@@ -19,19 +19,18 @@ import { dependencyEvidence } from "./agents.mjs";
 
 /**
  * The decision arms (plan 218.5 Task 6): the verdict reads these only. mem0 was the owner's side arm (Task 2); since the
- * Task 7 rerun (owner, 2026-11-26) it is a baseline the verdict's step 3 reads, with memory-off-llm.
+ * Task 7 rerun (owner, 2026-11-26) it is a baseline the verdict's step 3 reads, with memory-off-llm. The WM arms left
+ * on the owner's word (2026-11-27: WM dropped on the Task 7 pilots; Task 8 runs without them).
  */
-export const LONG_DECISION_ARMS = Object.freeze([
-  "memory-off-llm",
-  "mem0",
-  "STM-only",
-  "STM-only-protect",
-  "STM+WM",
-  "STM+WM-deterministic",
-]);
+export const LONG_DECISION_ARMS = Object.freeze(["memory-off-llm", "mem0", "STM-only", "STM-only-protect"]);
+/**
+ * The WM arms, out of the decision since the owner dropped WM (2026-11-27). Their configs stay so the Task 7 pilot rows
+ * (rules eb3b5269, f42e1fe0, c64c5b97) can be rerun offline; no live rule runs them. Plan 218.4 removes them with WM.
+ */
+export const LONG_RETIRED_ARMS = Object.freeze(["STM+WM", "STM+WM-deterministic"]);
 /** The benchmark's own instruments: the floor and the ceiling. They differ from the decision arms by design. */
 export const LONG_CALIBRATION_ARMS = Object.freeze(["amnesic", "oracle-notes"]);
-export const LONG_ARMS = Object.freeze([...LONG_DECISION_ARMS, ...LONG_CALIBRATION_ARMS]);
+export const LONG_ARMS = Object.freeze([...LONG_DECISION_ARMS, ...LONG_RETIRED_ARMS, ...LONG_CALIBRATION_ARMS]);
 /** The arms that run on session memory, and so have a ledger to instrument. */
 export const MEMORY_SYSTEM_ARMS = Object.freeze(["STM-only", "STM-only-protect", "STM+WM", "STM+WM-deterministic"]);
 /** The arms that set a scope through `memory:scope`, so WM runs. */

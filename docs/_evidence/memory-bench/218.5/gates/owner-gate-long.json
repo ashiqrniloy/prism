@@ -44,6 +44,12 @@
       "id": "tokenCeiling",
       "decision": "2.3B input tokens for the pilot and the full run under one hash: the upper-bound estimate of about 1.97B (1.64B decision arms, 0.23B mem0, 0.10B calibration) plus about 15% for jobs that rerun.",
       "text": "2.3B input tokens (Recommended)"
+    },
+    {
+      "date": "2026-11-27",
+      "id": "wmDropped",
+      "decision": "WM is dropped on the owner's call, not on the bench's verdict: every run since Task 3's fixes put both WM arms at or behind STM-only at a higher cost (rule c64c5b97's 3-session pilot: after -4.3 points, cost 1.09-1.19x). Plan 218.4 runs. Task 8 runs reduced, without the WM arms (STM-only, STM-only-protect, memory-off-llm, mem0 on the 12 dev sessions), carrying rule c64c5b97's pilot rows whose arm config hashes match; it decides the reference and the eviction default. The held-out run on heldout-a then reads the claims against memory-off-llm and mem0.",
+      "text": "I think we should just drop WM. No need to run th benchmark in my opinion. As STM has demonstrably provided for performance in all the tests so far compared to llm based compaction, mem0 or claude code or codex compaction prompt. So we can just lock STM only now. \u2014 then: Let's do the reduced task 8 and held out run. Because I do want to establish STM efficacy against other memory systems"
     }
   ],
   "design": {
@@ -315,10 +321,10 @@
       "scopesHash": "cbd0079917de67d2f0ffd907fccf5d4a07bd225eac847c53e0e841a9a9a51e8c",
       "idsHash": "194a6d5551c143959a8c9e4183db79ef13bc7ec14967aa32bf2c8dcdc511026c"
     },
-    "ruleHash": "c64c5b9782c7d3af59dd9039d5481933a806e910a4271a5fa5b6003e0cd96de9",
+    "ruleHash": "bf61d430da8c2f9ee264bfa94abf05a68ff627c2ba9be5e1421dd0672cf517bf",
     "rule": {
       "suite": "session-bench-long",
-      "plan": "218.5 Task 6",
+      "plan": "218.5 Task 8",
       "gateSection": "sessionBenchLong",
       "evidence": {
         "pilot": "docs/_evidence/memory-bench/218.5/session-bench-long-pilot.json",
@@ -344,7 +350,7 @@
           "src/agent-session/session.ts",
           "src/agent-session/session/assemble.ts"
         ],
-        "hash": "46e11c4cb39b72cbcdd4a3a6b903713a8a03011b8c1d19765678795cdf29f114",
+        "hash": "62864960bad1486831e4b2cc31723915e86b36f038fb27c449ebb7c03939e79f",
         "note": "the kernel's compaction vote (owner, 2026-11-26: \"Fix this already\"): its estimate counts the last main turn's instructions, rendered context blocks and tool declarations beside the branch, so every arm's trigger sees the memory block or mem0's retrieval it used to miss (rule f42e1fe0's mem0 arm overflowed W 4 times on that gap). Every arm compacts on the request it sends; the STM arms' trigger now counts their own memory block"
       },
       "harness": {
@@ -364,7 +370,7 @@
           "scripts/memory-bench/run.mjs",
           "scripts/memory-bench/stats.mjs"
         ],
-        "hash": "7d4fac1a50acc6700e533fac85b5d4bc8d730237cf93044fea6a4021db1e9784"
+        "hash": "19cbdf673746a936d55094aed3907f1342c20c87c4412b2fe71040d05ba43762"
       },
       "partition": "dev",
       "sessions": [
@@ -391,19 +397,19 @@
         "memory-off-llm",
         "mem0",
         "STM-only",
-        "STM-only-protect",
-        "STM+WM",
-        "STM+WM-deterministic"
+        "STM-only-protect"
       ],
       "decisionArms": [
         "memory-off-llm",
         "mem0",
         "STM-only",
-        "STM-only-protect",
+        "STM-only-protect"
+      ],
+      "retiredArms": [
         "STM+WM",
         "STM+WM-deterministic"
       ],
-      "armsNote": "each arm differs only in `memory` (arms.mjs). STM-only: the 0.14.0 defaults (WM off) with Task 1's fixes, context.eviction relevance; STM-only-protect: protect-user; STM+WM: WM on, model policy, each phase's scope through memory:scope; STM+WM-deterministic: the same, deterministic policy; mem0: memory-off-llm plus mem0's retrieval as a context block; a baseline with memory-off-llm (owner, 2026-11-26: it was the side arm, Task 2), read by the verdict's step 3",
+      "armsNote": "each arm differs only in `memory` (arms.mjs). STM-only: the 0.14.0 defaults (WM off) with Task 1's fixes, context.eviction relevance; STM-only-protect: protect-user; mem0: memory-off-llm plus mem0's retrieval as a context block; a baseline with memory-off-llm (owner, 2026-11-26: it was the side arm, Task 2), read by the verdict's step 3. STM+WM and STM+WM-deterministic are out (owner, 2026-11-27: WM dropped on the Task 7 pilots, so Task 8 runs without them)",
       "calibration": {
         "arms": [
           "amnesic",
@@ -421,15 +427,32 @@
         "mem0": "917fc4995dc09c3e1edf04a9c38ff94ae9faaad465cf525d83fbb8aec9cdc945",
         "STM-only": "baf861e274ef7317c009249ec1d0785394501697bebaf71d383b859e9e9e7268",
         "STM-only-protect": "0c20e3031daf712dfdbedddf80f0f11226a69e002ae8f3afb18f969b4523a899",
-        "STM+WM": "2a81794368ef0564d00a2632dc95de7e954c55571d2014b4e01f90788c22e037",
-        "STM+WM-deterministic": "73667082043a78e144126e6a2329ae90278889558b96890c14040877a01f11d9",
         "amnesic": "f849a7b27d057ff44484794430f92452592d225b1f1322793228b4718ebf7d55",
         "oracle-notes": "5928ef5374c811277765d13ac644d81b087b5d047a37192ef99d66a8dd211eb8"
       },
       "sharedConfigHash": "74137943c5f84dea335b036593aa2dc77a07b968e05a7b5f76273695745c511a",
       "wm": {
-        "triggerTokens": 3000,
-        "text": "both WM arms pin wm.triggerTokens 3,000 (one wm.batchTokens batch per pass; Task 3 finding 1). At the product default 10,000 WM's first pass comes at about task 89, after the pool overflows at about task 53. Offline (Task 5) the first pass comes at task 33-34, 2-4 passes per session. Live G11 applies to the STM arms only; the WM arms report their first pass and whether the pool overflowed. Benchmark version 2 (Task 7): live STM records about two thirds of the offline rate, so the pool first overflows at about task 84 (75-90) and the WM trigger fires later than these offline numbers; 3,000 stays, so WM still passes well before the overflow"
+        "outcome": "drop",
+        "decidedBy": "owner",
+        "decidedAt": "2026-11-27",
+        "text": "owner, 2026-11-27: \"I think we should just drop WM. No need to run the benchmark in my opinion. As STM has demonstrably provided for performance in all the tests so far\", then \"Let's do the reduced task 8 and held out run. Because I do want to establish STM efficacy against other memory systems\". Every run since Task 3's fixes put both WM arms at or behind STM-only at a higher cost (rule c64c5b97's pilot: after -4.3 points, cost 1.09-1.19x); the drop is the owner's call on that evidence, not this bench's verdict, and plan 218.4 runs"
+      },
+      "carry": {
+        "fromRule": "c64c5b9782c7d3af59dd9039d5481933a806e910a4271a5fa5b6003e0cd96de9",
+        "arms": [
+          "memory-off-llm",
+          "mem0",
+          "STM-only",
+          "STM-only-protect",
+          "amnesic",
+          "oracle-notes"
+        ],
+        "sessions": [
+          "sbl-sc-05",
+          "sbl-id-08",
+          "sbl-rt-07"
+        ],
+        "text": "the smoke, calibration and pilot rows of rule c64c5b97 (2026-11-26; every live guardrail held) are copied into this rule's root for this rule's arms, each only if its configHash equals this rule's for its arm; the guardrails are read again on them. Since c64c5b97 the product, every arm's config, the shared config and the run harness are unchanged; the changed harness files are arms.mjs, score.mjs and live.mjs (the WM arms out, the owner's drop recorded, this carry). The pinned kernel files changed in the 0.14.2 release on paths no arm runs (import order, RunOptions.approvals deny, chargeTo to an external parent, external drivers, endsRun tools); the compaction vote is unchanged. The ceiling counts this rule's spend only; the carried rows' spend is in their meters"
       },
       "rehearsal": "no arm runs the Rehearsal drop: the memory system turns it on only when wm and ltm are both on, and no arm turns ltm on (Task 5 finding 1); the rows count the drops (0 expected)",
       "model": "opencode-go/hy4-flash-free",
@@ -518,18 +541,19 @@
         "pressureMarginTasks": 10,
         "maxOverflowTasks": 0
       },
-      "controlNote": "analysis v2 (owner, 2026-11-25): the control guard reads C-stable, the C checks of every job but count-errors (score.mjs NOISY_JOBS); C and task keep every job. Analysis v3 (owner, 2026-11-26): after scores a check only at or past STM-only's first pool overflow in its session plus 10 tasks (score.mjs pressureTasksFrom); mem0 is a baseline in step 3",
+      "controlNote": "analysis v2 (owner, 2026-11-25): the control guard reads C-stable, the C checks of every job but count-errors (score.mjs NOISY_JOBS); C and task keep every job. Analysis v3 (owner, 2026-11-26): after scores a check only at or past STM-only's first pool overflow in its session plus 10 tasks (score.mjs pressureTasksFrom); mem0 is a baseline in step 3. Analysis v4 (owner, 2026-11-27): the WM comparisons are out and step 2 records the owner's drop",
       "order": [
         "pre-run: the offline guardrails G1-G11 pass with nothing pending (guardrails.mjs); the gate approves this hash",
         "smoke: memory-off-llm on the smallest pilot session, alone; no fault, no task failed outside the arm's outcomes, and a projected total within the ceiling; a miss stops the run. Provider errors the retries absorbed (a stream cut mid-answer and sent again) are reported, not a miss (owner, 2026-11-25: rule aeb684e0's smoke met one such cut at exchange 375 of the main model, and the strict rule would have stopped the run on a task that passed)",
         "calibration: amnesic and oracle-notes on the pilot sessions; oracle-notes passes >= 60% of tasks and amnesic fails >= 70% of D2 and D2R and >= 60% of D4 (owner, 2026-11-25: amnesic failed 70.4% then 63.0% of D4, the same 7 of 27 ship-day checks passing without memory both times), or the run stops",
+        "carry: rule c64c5b97's rows for this rule's arms on the pilot sessions (see carry); the stages below skip every job that has a row",
         "pilot: the decision arms on the pilot sessions; then live G11 (at least half of a session's after dependents sit at or past STM-only's first overflow plus 10 tasks, in >= 2 of 3 sessions) and no task ended on an overflow, or the run stops (Task 7)",
-        "the rest (Task 8, on the owner's word): the decision arms on the other 9 dev sessions; the pilot's rows count. The dev sessions decide the configuration; the claims against memory-off-llm and mem0 are read on held-out sessions under a later rule"
+        "the rest (Task 8, on the owner's word): the decision arms on the other 9 dev sessions; the pilot's rows count. The dev sessions decide the configuration (step 1: the reference and the eviction default); the claims against memory-off-llm and mem0 are read on heldout-a under a later rule (the reference, memory-off-llm and mem0)"
       ],
       "checkins": "every 30 minutes and after every job: rows done, input tokens spent, projected total",
       "instrumentation": "each memory-system row carries, per task, block tokens (rendered and description), active STM tokens, fullFold, records left out by relevance and how many were durable or user statements, Rehearsal drops, WM items, tombstones and passes; per dependent, whether its sources' records were in the block (ids only)",
       "analysis": {
-        "version": "session-bench-long-analysis-v3",
+        "version": "session-bench-long-analysis-v4",
         "unit": "check or task, paired by id across arms; sessions are the clusters",
         "statistic": "pairedClusterPermutation (scripts/memory-bench/stats.mjs): cluster bootstrap interval of the mean paired difference, sign-flip p",
         "iterations": 10000,
@@ -564,22 +588,6 @@
             "STM-only-protect"
           ],
           [
-            "STM-only",
-            "STM+WM"
-          ],
-          [
-            "STM-only",
-            "STM+WM-deterministic"
-          ],
-          [
-            "STM-only-protect",
-            "STM+WM"
-          ],
-          [
-            "STM-only-protect",
-            "STM+WM-deterministic"
-          ],
-          [
             "memory-off-llm",
             "STM-only"
           ],
@@ -608,17 +616,10 @@
           "text": "STM-only-protect becomes the reference, and protect-user the eviction default, if it beats STM-only on after dependency checks (95% lower bound > 0) and its C-stable lower bound is > -5 points; otherwise the reference is STM-only"
         },
         "wm": {
-          "arms": [
-            "STM+WM",
-            "STM+WM-deterministic"
-          ],
-          "metric": "after",
-          "keepLowerAbove": 0,
-          "controlLowerAbove": -0.05,
-          "maxCostRatio": 1.5,
-          "dropUpperBelow": 0.05,
-          "cost": "whole-run tokens (main and workers, input and output, plus embeddings) per passed task",
-          "text": "Each WM arm against the reference on after dependency checks, Holm-adjusted over the two WM arms. Keep WM if a WM arm's lower bound is > 0, its C-stable lower bound > -5 points and its whole-run tokens per passed task <= 1.5x the reference's (the best such arm sets WM's default policy under a host scope). Drop WM if both WM arms' upper bounds are < +5 points. Otherwise the owner decides"
+          "outcome": "drop",
+          "decidedBy": "owner",
+          "decidedAt": "2026-11-27",
+          "text": "WM dropped by the owner (2026-11-27) on the Task 7 pilots, not by this bench: no WM arm runs in Task 8, and plan 218.4 removes WM"
         },
         "baselines": {
           "arms": [
@@ -638,9 +639,8 @@
     },
     "approved": true,
     "approvedBy": "owner",
-    "approvedAt": "2026-11-26T08:11:29Z",
-    "text": "Owner, 2026-11-23 (plan 218.5 Task 7): \"Go ahead and run. But it must be able to handle model call failures and internet outage.\" Approves the rule as recommended in Task 6 (wm.triggerTokens 3,000; after pools D1-D4, D2R its own metric; a W overflow is the arm's scored outcome), after hearing that a WM arm can lose tasks to window overflow and that one overflow stops the pilot. Hash 4bf863b3 was the one put to the owner. Harness failure handling since (live.mjs): a provider setup failure is a provider fault, a stage with a job missing is a restart (7391bbc6, 0 rows); a 400 naming an upstream failure is resent up to 3 times (d1701bb0, 0 rows); the kernel's 60 s connect timeout is off around the waits (0de8550d, 0 rows; owner: \"You can go ahead\"). Owner, 2026-11-24: \"Let's use a different model from opencode go. Free if possible. Such as: Beam free or iceman contributor free\": the worker is beam-free (c2e39021). Product hash unchanged. Rule c2e39021 stopped at calibration (oracle-notes 54.7% < 60%): hy4-flash-free at thinking low spent its whole 2,048-token output on reasoning on hard turns. Owner, 2026-11-24: \"I am hesitant to go with thinking low for the main model as that does not correspond to real world usage. Can we increase the 32k window?\", then \"Yes go ahead with the proposed caps\": the main agent reserves 16,384 output tokens and its model window is the input cap plus that (46,336) (60898b62). Rule 60898b62 held calibration (oracle-notes 87%) and was paused in the pilot stage: live STM recorded 104 description tokens a task and the pool first overflowed at tasks 78-90, after every `after` dependent, so live G11 could not hold. Owner, 2026-11-24: \"Go with option 2, redesign the pressure\", choosing \"150-task sessions (Recommended)\": benchmark version 2, 150 tasks in 6 phases, buckets from the live ledgers (before < 75, after > 94), the offline worker mock at the live rates (0d6beef6). Rule 0d6beef6 stopped in calibration (1 row, the smoke job: 152/182 checks): beam-free answered 429 rate_limit_error with retry-after about 9.7 hours after about 2,950 calls that day, its free daily allowance. Owner, 2026-11-24: \"I want to switch the memory worker to paid model. Use deepseek-v4.1-flash\" (cddf6f16, stopped in its smoke job, 0 rows). Owner, 2026-11-24: \"I don't think deepseek-v4.1-flash has a low thinking mode and that is why it is taking so time. Let's try muse spark 1.2 or 1.3 contributor\": the worker is muse-spark-1.3-contributor, the screen's (eb3b5269: the pilot completed, every live guardrail held). Owner, 2026-11-25, after the investigation of that pilot: \"Do all four fixes now and then rerun everything for task 7 from the start\": WM items count against the pool, finished task requests are batched for WM, request protection lapses after wm.protectRequestTasks (3) newer user requests, deterministic WM keeps only high or critical outcomes (product hash changes), and the control guard reads C-stable (analysis v2) (aeb684e0). Its smoke job met one main-model stream cut the kernel retried (exchange 375, no task failed), which the strict smoke rule counted as a provider error and would have stopped the run on. Owner, 2026-11-25: \"Fix the smoke rule now\": the smoke stops on a task failed outside the arm's outcomes; absorbed provider errors are reported (f5b64d49). Its smoke job met muse-spark refusing reasoning_effort four times running at task 137 (a worker fault). Owner, 2026-11-25, asked to approve hash a1c81772 for the fallback (after the resends, a reasoning_effort refusal is sent once more without the parameter): \"Approve a1c81772 (Recommended)\" (a1c81772). It stopped at calibration: amnesic failed 63.0% of D4 against 70% (70.4% in eb3b5269; the same 7 of 27 ship-day checks passed without memory both times). Owner, 2026-11-25: \"Floor D4 at 60% (Recommended)\", then, asked to approve hash f42e1fe0: \"Approve f42e1fe0 (Recommended)\" (f42e1fe0). It completed its pilot and missed G11-live (1 of 3: the worker recorded 82-90 tokens a task, so STM-only overflowed at the first after dependents) and no-overflow (mem0, 4 overflows the kernel compacted around). Owner, 2026-11-26: \"My objective is to objectively measure whether we should have WM or not. I also would like objectively conclude that whatever memory system we have is better than simple compaction or mem0\"; on the proposal: \"I agree. Go ahead as you suggested\": Fix 1 reverted (product hash changes), benchmark version 3 and analysis v3 (after scored past STM-only's measured overflow plus 10 tasks; live G11 on the scored share), mem0 a baseline in verdict step 3, the no-overflow guardrail on task-ending overflows. Asked to approve hash a7dd52a3: \"Approve a7dd52a3 (Recommended)\". (a7dd52a3; launched, stopped in its smoke job with no row). Owner, 2026-11-26, on the compaction vote leaving out a host context block: \"Fix this already\": the kernel vote counts the last main turn's instructions, rendered context blocks and tool declarations, and the rule pins those kernel files. Asked to approve hash c64c5b97: \"Approve c64c5b97 (Recommended)\".",
-    "pending": "the owner's word on this hash (plan 218.5 Task 7). Owner calls folded into the rule as recommended: wm.triggerTokens 3,000; after pools D1-D4, D2R its own metric; a W overflow is the arm's scored outcome"
+    "approvedAt": "2026-11-27T15:51:36Z",
+    "text": "Approve bf61d430 (Recommended): the reduced Task 8 (STM-only, STM-only-protect, memory-off-llm, mem0 on the other 9 dev sessions; 36 jobs, about 0.75B new input tokens) carrying rule c64c5b97's 18 smoke, calibration and pilot rows; WM dropped on the owner's call (2026-11-27); the held-out run gets its own rule after this one."
   },
   "checkins": [
     {

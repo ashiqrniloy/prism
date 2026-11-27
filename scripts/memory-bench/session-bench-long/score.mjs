@@ -4,7 +4,7 @@
  * Scoring stays blind (G7): units are built from check rows that never name an arm (`../session-bench/score.mjs`
  * `scoreRows` refuses one), and the arm is attached afterwards. The statistic is `../stats.mjs`
  * `pairedClusterPermutation` (paired by check or task id, sessions as clusters, 10,000 resamples, seed 7), and Holm's
- * step-down (`holm`) sets the level of each WM arm's interval. `longVerdict` is a pure function of the units and the
+ * step-down (`holm`) sets the level of each baseline's interval. `longVerdict` is a pure function of the units and the
  * cost per passed task, so every branch is tested on synthetic units (`verdict.test.mjs`).
  *
  * Pooling (owner-facing choice, Task 4 finding 4): the bucket metrics `before` and `after` pool `D1`–`D4` only, so both
@@ -52,7 +52,7 @@ export function pressureTasksFrom(summaries = {}, margin = PRESSURE_MARGIN_TASKS
 
 /** The pre-registered analysis (G8). Positive `diff` means the second arm of a pair is better. */
 export const ANALYSIS_LONG = Object.freeze({
-  version: "session-bench-long-analysis-v3",
+  version: "session-bench-long-analysis-v4",
   unit: "check or task, paired by id across arms; sessions are the clusters",
   statistic:
     "pairedClusterPermutation (scripts/memory-bench/stats.mjs): cluster bootstrap interval of the mean paired difference, sign-flip p",
@@ -72,10 +72,6 @@ export const ANALYSIS_LONG = Object.freeze({
   control: "C-stable: the C checks of every job but count-errors (NOISY_JOBS); every check row of class C carries its task's job",
   comparisons: Object.freeze([
     ["STM-only", "STM-only-protect"],
-    ["STM-only", "STM+WM"],
-    ["STM-only", "STM+WM-deterministic"],
-    ["STM-only-protect", "STM+WM"],
-    ["STM-only-protect", "STM+WM-deterministic"],
     ["memory-off-llm", "STM-only"],
     ["memory-off-llm", "STM-only-protect"],
     ["mem0", "STM-only"],
@@ -95,15 +91,16 @@ export const LONG_DECISION = Object.freeze({
     controlLowerAbove: -0.05,
     text: "STM-only-protect becomes the reference, and protect-user the eviction default, if it beats STM-only on after dependency checks (95% lower bound > 0) and its C-stable lower bound is > -5 points; otherwise the reference is STM-only",
   }),
+  /**
+   * WM is dropped on the owner's word (2026-11-27), not by this bench: every run since Task 3's fixes put both WM arms
+   * at or behind STM-only at a higher cost (rule c64c5b97's pilot: after -4.3 points, cost 1.09-1.19x). Task 8 runs
+   * without the WM arms; the pre-registered keep / drop / owner rule they had is in rule c64c5b97 (git history).
+   */
   wm: Object.freeze({
-    arms: Object.freeze(["STM+WM", "STM+WM-deterministic"]),
-    metric: "after",
-    keepLowerAbove: 0,
-    controlLowerAbove: -0.05,
-    maxCostRatio: 1.5,
-    dropUpperBelow: 0.05,
-    cost: "whole-run tokens (main and workers, input and output, plus embeddings) per passed task",
-    text: "Each WM arm against the reference on after dependency checks, Holm-adjusted over the two WM arms. Keep WM if a WM arm's lower bound is > 0, its C-stable lower bound > -5 points and its whole-run tokens per passed task <= 1.5x the reference's (the best such arm sets WM's default policy under a host scope). Drop WM if both WM arms' upper bounds are < +5 points. Otherwise the owner decides",
+    outcome: "drop",
+    decidedBy: "owner",
+    decidedAt: "2026-11-27",
+    text: "WM dropped by the owner (2026-11-27) on the Task 7 pilots, not by this bench: no WM arm runs in Task 8, and plan 218.4 removes WM",
   }),
   baselines: Object.freeze({
     arms: Object.freeze(["memory-off-llm", "mem0"]),
@@ -281,11 +278,10 @@ export function bucketInteraction(units, [a, b], { iterations = ANALYSIS_LONG.it
 }
 
 const lower = (row, metric) => row?.metrics?.[metric]?.ci?.[0];
-const upper = (row, metric) => row?.metrics?.[metric]?.ci?.[1];
 
 /**
  * The verdict (pure). `input.units[arm]` are `longUnits(...).units`; `input.costPerPassedTask[arm]` the whole-run tokens
- * per passed task. Returns step 1 (the reference), step 2 (keep / drop / owner), step 3 (the reference against each
+ * per passed task. Returns step 1 (the reference), step 2 (the owner's WM decision, recorded), step 3 (the reference against each
  * baseline: beats / not shown) and the STM-at-length finding.
  */
 export function longVerdict(input, { decision = LONG_DECISION, iterations = ANALYSIS_LONG.iterations, seed = ANALYSIS_LONG.seed } = {}) {
@@ -299,59 +295,7 @@ export function longVerdict(input, { decision = LONG_DECISION, iterations = ANAL
     lower(step1, ref.metric) > ref.dependencyLowerAbove &&
     lower(step1, CONTROL_METRIC) > ref.controlLowerAbove;
   const reference = protectWins ? ref.candidate : ref.base;
-  // Step 2: each WM arm against the reference; Holm's step-down over the two arms' sign-flip p on `after`.
-  const wm = decision.wm;
   const alpha = ANALYSIS_LONG.alpha;
-  const raw = wm.arms.map((arm) => compareLong(units, [reference, arm], options));
-  const ran = raw.filter((row) => row.status === "compared" && row.metrics[wm.metric]?.p !== undefined);
-  let levels = {};
-  if (ran.length === wm.arms.length) {
-    const p = raw.map((row) => row.metrics[wm.metric].p);
-    const adjusted = holm(p);
-    const order = p.map((value, index) => ({ value, index })).sort((x, y) => x.value - y.value);
-    // Holm's step-down as intervals: the arm with the smaller p reads a 1 - alpha/2 interval; the other a 1 - alpha
-    // interval only when the first was rejected, else 1 - alpha/2 as well.
-    const firstRejected = adjusted[order[0].index] < alpha;
-    levels = Object.fromEntries(
-      order.map(({ index }, rank) => [index, rank === 0 || !firstRejected ? 1 - alpha / 2 : 1 - alpha]).map(([i, l]) => [wm.arms[i], l]),
-    );
-    levels.adjustedP = Object.fromEntries(wm.arms.map((arm, index) => [arm, adjusted[index]]));
-  }
-  const refCost = costPerPassedTask[reference] ?? null;
-  const arms = wm.arms.map((arm, index) => {
-    const level = levels[arm] ?? 1 - alpha / 2;
-    const row =
-      raw[index].status === "compared"
-        ? compareLong(units, [reference, arm], { ...options, levels: { [wm.metric]: level, [CONTROL_METRIC]: level } })
-        : raw[index];
-    const cost = costPerPassedTask[arm] ?? null;
-    const costRatio = refCost && cost ? cost / refCost : null;
-    const compared = row.status === "compared";
-    const keeps =
-      compared &&
-      lower(row, wm.metric) > wm.keepLowerAbove &&
-      lower(row, CONTROL_METRIC) > wm.controlLowerAbove &&
-      costRatio !== null &&
-      costRatio <= wm.maxCostRatio;
-    return {
-      arm,
-      status: row.status,
-      level,
-      adjustedP: levels.adjustedP?.[arm] ?? null,
-      after: compared ? row.metrics[wm.metric] : null,
-      control: compared ? row.metrics[CONTROL_METRIC] : null,
-      task: compared ? row.metrics.task : null,
-      costPerPassedTask: cost,
-      costRatio,
-      keeps,
-      underDropBound: compared && upper(row, wm.metric) < wm.dropUpperBelow,
-      detectableEffect: compared ? row.detectableEffect : null,
-      interaction: bucketInteraction(units, [reference, arm], options),
-    };
-  });
-  const complete = arms.every((row) => row.status === "compared");
-  const keepers = arms.filter((row) => row.keeps).sort((x, y) => y.after.diff - x.after.diff);
-  const outcome = !complete ? "incomplete" : keepers.length ? "keep" : arms.every((row) => row.underDropBound) ? "drop" : "owner";
   // The STM-at-length finding.
   const length = compareLong(units, [decision.stmAtLength.against, reference], options);
   const stmAtLength =
@@ -407,11 +351,11 @@ export function longVerdict(input, { decision = LONG_DECISION, iterations = ANAL
     },
     step2: {
       reference,
-      referenceCostPerPassedTask: refCost,
-      arms,
-      outcome,
-      wmDefaultPolicy: outcome === "keep" ? (keepers[0].arm === "STM+WM" ? "model" : "deterministic") : null,
-      rule: wm.text,
+      referenceCostPerPassedTask: costPerPassedTask[reference] ?? null,
+      outcome: decision.wm.outcome,
+      decidedBy: decision.wm.decidedBy,
+      decidedAt: decision.wm.decidedAt,
+      rule: decision.wm.text,
     },
     stmAtLength: {
       comparison: length.status === "compared" ? { after: length.metrics.after, before: length.metrics.before } : null,
@@ -421,7 +365,7 @@ export function longVerdict(input, { decision = LONG_DECISION, iterations = ANAL
     summary: {
       reference,
       evictionDefault: protectWins ? "protect-user" : "relevance",
-      wm: outcome,
+      wm: decision.wm.outcome,
       baselines: Object.fromEntries(baselines.map((row) => [row.baseline, row.outcome])),
       stmAtLengthFinding: Boolean(stmAtLength),
     },

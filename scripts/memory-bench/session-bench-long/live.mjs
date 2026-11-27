@@ -5,7 +5,7 @@
  *   bun scripts/memory-bench/session-bench-long/live.mjs --write-gate            # writes the rule to the gate, unapproved
  *   # the gate's `sessionBenchLong` must approve the rule's hash on the owner's word first; run as a systemd --user unit:
  *   bun scripts/memory-bench/session-bench-long/live.mjs --live --pilot          # Task 7: smoke, calibration, 3 sessions
- *   bun scripts/memory-bench/session-bench-long/live.mjs --live                  # Task 8: the pilot, then the other 9
+ *   bun scripts/memory-bench/session-bench-long/live.mjs --live                  # Task 8: the carried pilot, then the other 9
  *   bun scripts/memory-bench/session-bench-long/live.mjs --live --status | --report [--pilot] | --pause | --resume
  *
  * Session-Bench v3's live helpers (`../session-bench/live.mjs`: quota waits, stall guard, one call per turn, fault and
@@ -14,7 +14,7 @@
  * (`ledgers/`), never in evidence.
  */
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -44,9 +44,9 @@ import {
   assertLongEqualTreatment,
   LONG_CALIBRATION_ARMS,
   LONG_DECISION_ARMS,
+  LONG_RETIRED_ARMS,
   longArmConfig,
   MEMORY_SYSTEM_ARMS,
-  WM_TRIGGER_TOKENS,
 } from "./arms.mjs";
 import { createSession, partitionIds, sessionBenchLongPartitions, sessionSizes, WINDOW_TOKENS } from "./generate.mjs";
 import { LIVE_GUARDRAILS, LONG_GATE_FILE, liveLongGuardrails } from "./guardrails.mjs";
@@ -60,6 +60,13 @@ const file = sessionBenchLongPartitions();
 
 /** The kernel files of the compaction vote's estimate (plan 218.5 Task 7, 2026-11-26): pinned, so an edit is a new rule. */
 export const KERNEL_COMPACTION_FILES = Object.freeze(["src/agent-session/session.ts", "src/agent-session/session/assemble.ts"]);
+
+/**
+ * The rule whose pilot rows Task 8 carries (owner, 2026-11-27: WM dropped, Task 8 without the WM arms). Its arms'
+ * config hashes, product hash and run harness (run.mjs, agents.mjs, instrument.mjs and v3's helpers) are this rule's;
+ * a row is carried only when its configHash is this rule's for its arm ({@link seedCarriedRows}).
+ */
+export const CARRIED_RULE = "c64c5b9782c7d3af59dd9039d5481933a806e910a4271a5fa5b6003e0cd96de9";
 
 /** The memory system's product source (tests excluded): the rule pins its hash, so a product edit is a new rule. */
 export const PRODUCT_DIR = "packages/memory/system/src";
@@ -146,7 +153,7 @@ export function buildLongRule() {
   const product = productFiles();
   return {
     suite: "session-bench-long",
-    plan: "218.5 Task 6",
+    plan: "218.5 Task 8",
     gateSection: "sessionBenchLong",
     evidence: {
       pilot: "docs/_evidence/memory-bench/218.5/session-bench-long-pilot.json",
@@ -180,8 +187,9 @@ export function buildLongRule() {
       "every dev session (12: 4 per family; owner, Task 2), 150 tasks each (benchmark version 2; owner, Task 7, 2026-11-24: on the pilot's live rates the pool first overflowed at task 75-90, after every version-1 `after` dependent; version 3, owner 2026-11-26: `after` dependents in tasks 111-150, scored past STM-only's measured overflow plus 10 tasks); heldout-a and heldout-b stay unread. The pilot is the first dev session of each family in the label-blind order",
     arms: [...LONG_RUN_ARMS],
     decisionArms: [...LONG_DECISION_ARMS],
+    retiredArms: [...LONG_RETIRED_ARMS],
     armsNote:
-      "each arm differs only in `memory` (arms.mjs). STM-only: the 0.14.0 defaults (WM off) with Task 1's fixes, context.eviction relevance; STM-only-protect: protect-user; STM+WM: WM on, model policy, each phase's scope through memory:scope; STM+WM-deterministic: the same, deterministic policy; mem0: memory-off-llm plus mem0's retrieval as a context block; a baseline with memory-off-llm (owner, 2026-11-26: it was the side arm, Task 2), read by the verdict's step 3",
+      "each arm differs only in `memory` (arms.mjs). STM-only: the 0.14.0 defaults (WM off) with Task 1's fixes, context.eviction relevance; STM-only-protect: protect-user; mem0: memory-off-llm plus mem0's retrieval as a context block; a baseline with memory-off-llm (owner, 2026-11-26: it was the side arm, Task 2), read by the verdict's step 3. STM+WM and STM+WM-deterministic are out (owner, 2026-11-27: WM dropped on the Task 7 pilots, so Task 8 runs without them)",
     calibration: {
       arms: [...LONG_CALIBRATION_ARMS],
       sessions: pilotIds(),
@@ -189,8 +197,16 @@ export function buildLongRule() {
     },
     ...liveArmHashes(),
     wm: {
-      triggerTokens: WM_TRIGGER_TOKENS,
-      text: "both WM arms pin wm.triggerTokens 3,000 (one wm.batchTokens batch per pass; Task 3 finding 1). At the product default 10,000 WM's first pass comes at about task 89, after the pool overflows at about task 53. Offline (Task 5) the first pass comes at task 33-34, 2-4 passes per session. Live G11 applies to the STM arms only; the WM arms report their first pass and whether the pool overflowed. Benchmark version 2 (Task 7): live STM records about two thirds of the offline rate, so the pool first overflows at about task 84 (75-90) and the WM trigger fires later than these offline numbers; 3,000 stays, so WM still passes well before the overflow",
+      outcome: "drop",
+      decidedBy: "owner",
+      decidedAt: "2026-11-27",
+      text: "owner, 2026-11-27: \"I think we should just drop WM. No need to run the benchmark in my opinion. As STM has demonstrably provided for performance in all the tests so far\", then \"Let's do the reduced task 8 and held out run. Because I do want to establish STM efficacy against other memory systems\". Every run since Task 3's fixes put both WM arms at or behind STM-only at a higher cost (rule c64c5b97's pilot: after -4.3 points, cost 1.09-1.19x); the drop is the owner's call on that evidence, not this bench's verdict, and plan 218.4 runs",
+    },
+    carry: {
+      fromRule: CARRIED_RULE,
+      arms: [...LONG_RUN_ARMS, ...LONG_CALIBRATION_ARMS],
+      sessions: pilotIds(),
+      text: "the smoke, calibration and pilot rows of rule c64c5b97 (2026-11-26; every live guardrail held) are copied into this rule's root for this rule's arms, each only if its configHash equals this rule's for its arm; the guardrails are read again on them. Since c64c5b97 the product, every arm's config, the shared config and the run harness are unchanged; the changed harness files are arms.mjs, score.mjs and live.mjs (the WM arms out, the owner's drop recorded, this carry). The pinned kernel files changed in the 0.14.2 release on paths no arm runs (import order, RunOptions.approvals deny, chargeTo to an external parent, external drivers, endsRun tools); the compaction vote is unchanged. The ceiling counts this rule's spend only; the carried rows' spend is in their meters",
     },
     rehearsal:
       "no arm runs the Rehearsal drop: the memory system turns it on only when wm and ltm are both on, and no arm turns ltm on (Task 5 finding 1); the rows count the drops (0 expected)",
@@ -224,13 +240,14 @@ export function buildLongRule() {
     smokeOutcomes: ["ERR_PRISM_RUN_LIMIT", "context_overflow"],
     liveGuardrails: { ...LIVE_GUARDRAILS, amnesicFailRateMin: { ...LIVE_GUARDRAILS.amnesicFailRateMin } },
     controlNote:
-      "analysis v2 (owner, 2026-11-25): the control guard reads C-stable, the C checks of every job but count-errors (score.mjs NOISY_JOBS); C and task keep every job. Analysis v3 (owner, 2026-11-26): after scores a check only at or past STM-only's first pool overflow in its session plus 10 tasks (score.mjs pressureTasksFrom); mem0 is a baseline in step 3",
+      "analysis v2 (owner, 2026-11-25): the control guard reads C-stable, the C checks of every job but count-errors (score.mjs NOISY_JOBS); C and task keep every job. Analysis v3 (owner, 2026-11-26): after scores a check only at or past STM-only's first pool overflow in its session plus 10 tasks (score.mjs pressureTasksFrom); mem0 is a baseline in step 3. Analysis v4 (owner, 2026-11-27): the WM comparisons are out and step 2 records the owner's drop",
     order: [
       "pre-run: the offline guardrails G1-G11 pass with nothing pending (guardrails.mjs); the gate approves this hash",
       "smoke: memory-off-llm on the smallest pilot session, alone; no fault, no task failed outside the arm's outcomes, and a projected total within the ceiling; a miss stops the run. Provider errors the retries absorbed (a stream cut mid-answer and sent again) are reported, not a miss (owner, 2026-11-25: rule aeb684e0's smoke met one such cut at exchange 375 of the main model, and the strict rule would have stopped the run on a task that passed)",
       "calibration: amnesic and oracle-notes on the pilot sessions; oracle-notes passes >= 60% of tasks and amnesic fails >= 70% of D2 and D2R and >= 60% of D4 (owner, 2026-11-25: amnesic failed 70.4% then 63.0% of D4, the same 7 of 27 ship-day checks passing without memory both times), or the run stops",
+      "carry: rule c64c5b97's rows for this rule's arms on the pilot sessions (see carry); the stages below skip every job that has a row",
       "pilot: the decision arms on the pilot sessions; then live G11 (at least half of a session's after dependents sit at or past STM-only's first overflow plus 10 tasks, in >= 2 of 3 sessions) and no task ended on an overflow, or the run stops (Task 7)",
-      "the rest (Task 8, on the owner's word): the decision arms on the other 9 dev sessions; the pilot's rows count. The dev sessions decide the configuration; the claims against memory-off-llm and mem0 are read on held-out sessions under a later rule",
+      "the rest (Task 8, on the owner's word): the decision arms on the other 9 dev sessions; the pilot's rows count. The dev sessions decide the configuration (step 1: the reference and the eviction default); the claims against memory-off-llm and mem0 are read on heldout-a under a later rule (the reference, memory-off-llm and mem0)",
     ],
     checkins: "every 30 minutes and after every job: rows done, input tokens spent, projected total",
     instrumentation:
@@ -275,7 +292,7 @@ export function writeGate(path = LONG_GATE_FILE, rule = SESSION_BENCH_LONG_RULE)
     approvedAt: "",
     text: "",
     pending:
-      "the owner's word on this hash (plan 218.5 Task 7). Owner calls folded into the rule as recommended: wm.triggerTokens 3,000; after pools D1-D4, D2R its own metric; a W overflow is the arm's scored outcome",
+      "the owner's word on this hash (plan 218.5 Task 8): the reduced run without the WM arms (owner, 2026-11-27), carrying rule c64c5b97's pilot rows",
   };
   writeFileSync(path, `${JSON.stringify(gate, null, 2)}\n`);
   return gate[rule.gateSection];
@@ -329,6 +346,36 @@ export function readLongRows(root) {
     .map(String)
     .filter((entry) => entry.endsWith(".json"))
     .map((entry) => assertLongRowHoldsNoText(JSON.parse(readFileSync(join(dir, entry), "utf8"))));
+}
+
+/**
+ * Copies the carried rule's rows (and ledgers) for `rule.carry`'s arms and sessions into `root`, each only when its
+ * configHash is the rule's for its arm and `root` has no row for it yet. Returns `{ copied, skipped }` (ids only).
+ */
+export function seedCarriedRows(rule, root) {
+  const out = { copied: [], skipped: [] };
+  if (!rule.carry) return out;
+  const from = join(dirname(root), rule.carry.fromRule.slice(0, 16));
+  for (const arm of rule.carry.arms)
+    for (const session of rule.carry.sessions) {
+      const src = rowFile(from, arm, session);
+      const dest = rowFile(root, arm, session);
+      if (existsSync(dest) || !existsSync(src)) continue;
+      const row = assertLongRowHoldsNoText(JSON.parse(readFileSync(src, "utf8")));
+      if (row.arm !== arm || row.session !== session || row.configHash !== rule.configHashes[arm]) {
+        out.skipped.push(`${arm}:${session}`);
+        continue;
+      }
+      mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
+      copyFileSync(src, dest);
+      const ledger = ledgerFile(from, arm, session);
+      if (existsSync(ledger)) {
+        mkdirSync(dirname(ledgerFile(root, arm, session)), { recursive: true, mode: 0o700 });
+        copyFileSync(ledger, ledgerFile(root, arm, session));
+      }
+      out.copied.push(`${arm}:${session}`);
+    }
+  return out;
 }
 
 /**
@@ -615,6 +662,7 @@ export function longLiveReport(rows, rule = SESSION_BENCH_LONG_RULE, { pilot = f
       worker: rule.worker,
       ruleHash: longRuleHash(rule),
       ...(approval ? { approvedAt: approval.approvedAt } : {}),
+      ...(rule.carry ? { carriedFrom: rule.carry.fromRule } : {}),
       rows: kept.length,
       complete: longJobs(rule, { pilot }).every((job) => kept.some((row) => row.arm === job.arm && row.session === job.session)),
       firstAfterTask: Object.fromEntries(ids.map((id) => [id, firstAfterTask(createSession(id, { verify: false }))])),
@@ -680,6 +728,11 @@ export async function runLongLive({ rule = SESSION_BENCH_LONG_RULE, pilot = fals
   }
   const root = liveRoot(rule);
   mkdirSync(root, { recursive: true, mode: 0o700 });
+  const carried = seedCarriedRows(rule, root);
+  if (carried.copied.length || carried.skipped.length)
+    log(
+      `carried from ${rule.carry.fromRule.slice(0, 8)}: ${carried.copied.length} rows; refused (config differs): ${carried.skipped.join(", ") || "none"}`,
+    );
   const checkin = () => {
     const p = longProjection(readLongRows(root), rule, { pilot, spentInput: wireUsage(join(root, "wire")).inputTokens });
     log(

@@ -3,17 +3,19 @@
  * live runner's refusals (`live.mjs`). No call.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   assertLongGate,
   assertLongRowHoldsNoText,
+  CARRIED_RULE,
   liveArmHashes,
   longJobs,
   longRuleHash,
   pilotIds,
   SESSION_BENCH_LONG_RULE,
+  seedCarriedRows,
   writeGate,
 } from "./live.mjs";
 import { ANALYSIS_LONG, clusterInterval, longUnits, longVerdict, POOLED_CLASSES } from "./score.mjs";
@@ -46,8 +48,7 @@ const cost = (overrides = {}) => ({
   "memory-off-llm": 100,
   "STM-only": 100,
   "STM-only-protect": 100,
-  "STM+WM": 120,
-  "STM+WM-deterministic": 110,
+  mem0: 100,
   ...overrides,
 });
 const verdictOf = (units, costs = cost()) => longVerdict({ units, costPerPassedTask: costs }, FAST);
@@ -55,8 +56,6 @@ const allBase = (overrides = {}) => ({
   "memory-off-llm": base(),
   "STM-only": base(),
   "STM-only-protect": base(),
-  "STM+WM": base(),
-  "STM+WM-deterministic": base(),
   mem0: base(),
   ...overrides,
 });
@@ -71,55 +70,25 @@ describe("longVerdict", () => {
     expect(verdictOf(allBase({ "STM-only-protect": lossy })).step1.reference).toBe("STM-only");
   });
 
-  test("verdict_keeps_wm_when_bound_cost_and_control_hold", () => {
-    const v = verdictOf(allBase({ "STM+WM": better() }));
-    expect(v.step2.outcome).toBe("keep");
-    expect(v.step2.wmDefaultPolicy).toBe("model");
-    expect(v.step2.arms.find((row) => row.arm === "STM+WM").keeps).toBe(true);
-    // The deterministic arm wins the policy when it is the keeper.
-    expect(verdictOf(allBase({ "STM+WM-deterministic": better() })).step2.wmDefaultPolicy).toBe("deterministic");
-    // Cost over 1.5x the reference: no keep, and the upper bound is not under +5 points: the owner decides.
-    expect(verdictOf(allBase({ "STM+WM": better() }), cost({ "STM+WM": 151 })).step2.outcome).toBe("owner");
-    // A control loss below -5 points: no keep.
-    const lossy = armRows({ after: () => 14, control: () => 7 });
-    expect(verdictOf(allBase({ "STM+WM": lossy })).step2.outcome).toBe("owner");
-    // Against the reference step 1 chose: WM equal to protect, which beats STM-only, is no keep.
-    expect(verdictOf(allBase({ "STM-only-protect": better(), "STM+WM": better() })).step2.reference).toBe("STM-only-protect");
-    expect(verdictOf(allBase({ "STM-only-protect": better(), "STM+WM": better() })).step2.outcome).toBe("drop");
-  });
-
-  test("verdict_drops_wm_when_both_upper_bounds_under_five_points", () => {
+  test("step 2 records the owner's WM drop (2026-11-27); no WM arm is read", () => {
     const v = verdictOf(allBase());
-    expect(v.step2.outcome).toBe("drop");
-    expect(v.step2.arms.every((row) => row.underDropBound)).toBe(true);
-    expect(v.step2.wmDefaultPolicy).toBeNull();
+    expect(v.step2).toMatchObject({ reference: "STM-only", outcome: "drop", decidedBy: "owner", decidedAt: "2026-11-27" });
+    expect(v.summary.wm).toBe("drop");
+    expect(verdictOf(allBase({ "STM-only-protect": better() })).step2.reference).toBe("STM-only-protect");
   });
 
-  test("verdict_goes_to_owner_in_between", () => {
-    // Half the sessions gain 6 of 16 after checks, half lose 4: the interval spans 0 and reaches past +5 points.
-    const mixed = armRows({ after: (i) => (i % 2 ? 14 : 4) });
-    const v = verdictOf(allBase({ "STM+WM": mixed }));
-    const row = v.step2.arms.find((r) => r.arm === "STM+WM");
-    expect(row.after.ci[0]).toBeLessThanOrEqual(0);
-    expect(row.after.ci[1]).toBeGreaterThanOrEqual(0.05);
-    expect(v.step2.outcome).toBe("owner");
-    // The owner's report: the bucket interaction, the detectable effect and the cost are there.
-    expect(row.interaction.sessions).toBe(12);
-    expect(typeof row.detectableEffect).toBe("number");
-    expect(row.costRatio).toBeCloseTo(1.2);
-  });
-
-  test("holm_adjusts_over_two_wm_arms", () => {
-    // One strong arm, one null arm: the strong arm (smaller p) reads 97.5%; it is rejected, so the other reads 95%.
-    const strong = verdictOf(allBase({ "STM+WM": better() }));
-    const level = (v, arm) => v.step2.arms.find((row) => row.arm === arm).level;
-    expect(level(strong, "STM+WM")).toBe(0.975);
-    expect(level(strong, "STM+WM-deterministic")).toBe(0.95);
-    expect(strong.step2.arms.find((row) => row.arm === "STM+WM").adjustedP).toBeLessThan(0.05);
+  test("holm_adjusts_over_the_two_baselines", () => {
+    // One beaten baseline, one level: the smaller p reads 97.5%; it is rejected, so the other reads 95%.
+    const weak = () => armRows({ after: () => 2 });
+    const strong = verdictOf(allBase({ "memory-off-llm": weak() }));
+    const level = (v, arm) => v.step3.baselines.find((row) => row.baseline === arm).level;
+    expect(level(strong, "memory-off-llm")).toBe(0.975);
+    expect(level(strong, "mem0")).toBe(0.95);
+    expect(strong.step3.baselines.find((row) => row.baseline === "memory-off-llm").adjustedP).toBeLessThan(0.05);
     // Neither rejected: both read 97.5%.
     const none = verdictOf(allBase());
-    expect(level(none, "STM+WM")).toBe(0.975);
-    expect(level(none, "STM+WM-deterministic")).toBe(0.975);
+    expect(level(none, "memory-off-llm")).toBe(0.975);
+    expect(level(none, "mem0")).toBe(0.975);
     // A 97.5% interval is at least as wide as the 95% one on the same differences.
     const rows = SESSIONS.map((cluster, i) => ({ cluster, value: (i % 3) - 1 }));
     const [l95, u95] = clusterInterval(rows, { level: 0.95, ...FAST });
@@ -141,8 +110,9 @@ describe("longVerdict", () => {
 
   test("an arm that did not run leaves the verdict incomplete", () => {
     const units = allBase();
-    delete units["STM+WM-deterministic"];
-    expect(verdictOf(units).step2.outcome).toBe("incomplete");
+    delete units["STM-only-protect"];
+    expect(verdictOf(units).step1.status).not.toBe("compared");
+    expect(verdictOf(units).step1.reference).toBe("STM-only");
   });
 
   test("step_3_reads_the_reference_against_each_baseline (owner, 2026-11-26)", () => {
@@ -164,8 +134,10 @@ describe("longVerdict", () => {
 
   test("the analysis covers every decision arm, every class and both buckets (G8)", () => {
     for (const metric of ["task", "C", "D2R", "before", "after", "after:D4"]) expect(ANALYSIS_LONG.metrics).toContain(metric);
-    for (const arm of ["memory-off-llm", "mem0", "STM-only", "STM-only-protect", "STM+WM", "STM+WM-deterministic"])
-      expect(ANALYSIS_LONG.comparisons.flat()).toContain(arm);
+    for (const arm of ["memory-off-llm", "mem0", "STM-only", "STM-only-protect"]) expect(ANALYSIS_LONG.comparisons.flat()).toContain(arm);
+    // Analysis v4 (owner, 2026-11-27): no WM comparison.
+    expect(ANALYSIS_LONG.version).toBe("session-bench-long-analysis-v4");
+    expect(ANALYSIS_LONG.comparisons.flat().some((arm) => arm.includes("WM"))).toBe(false);
   });
 });
 
@@ -240,14 +212,40 @@ describe("live.mjs", () => {
     expect(rule.ceilingInputTokens).toBe(2_300_000_000);
     expect(rule.worker).toBe("opencode-go/muse-spark-1.3-contributor");
     expect(rule.sampling).toMatchObject({ workerReasoningEffort: "low", workerOutput: "window" });
-    expect(rule.wm.triggerTokens).toBe(3_000);
+    expect(rule.wm).toMatchObject({ outcome: "drop", decidedBy: "owner" });
+    expect(rule.arms).toEqual(["memory-off-llm", "mem0", "STM-only", "STM-only-protect"]);
+    expect(rule.carry.fromRule).toBe(CARRIED_RULE);
     expect(rule.product.hash).toMatch(/^[0-9a-f]{64}$/);
     expect(rule.configHashes).toEqual(liveArmHashes().configHashes);
     expect(Object.keys(rule.configHashes).sort()).toEqual([...rule.arms, ...rule.calibration.arms].sort());
-    // 6 arms x 12 sessions + 2 calibration arms x 3 pilot sessions; the pilot is 6 x 3 + 6. mem0 is a decision arm.
+    // 4 arms x 12 sessions + 2 calibration arms x 3 pilot sessions; the pilot is 4 x 3 + 6. mem0 is a decision arm.
     expect(rule.decisionArms).toContain("mem0");
-    expect(longJobs(rule)).toHaveLength(78);
-    expect(longJobs(rule, { pilot: true })).toHaveLength(24);
+    expect(longJobs(rule)).toHaveLength(54);
+    expect(longJobs(rule, { pilot: true })).toHaveLength(18);
+  });
+
+  test("the carry copies a pilot row only when its arm's config hash is this rule's (owner, 2026-11-27)", () => {
+    const live = mkdtempSync(join(tmpdir(), "sbl-carry-"));
+    const from = join(live, CARRIED_RULE.slice(0, 16));
+    const root = join(live, longRuleHash(rule).slice(0, 16));
+    const [s1, s2] = rule.carry.sessions;
+    const put = (arm, session, configHash) => {
+      mkdirSync(join(from, "rows", arm), { recursive: true });
+      const row = { arm, session, checks: [], tasks: [], status: {}, meter: {}, configHash, wallMs: 0, quotaWaitMs: 0 };
+      writeFileSync(join(from, "rows", arm, `${session}.json`), JSON.stringify(row));
+    };
+    put("STM-only", s1, rule.configHashes["STM-only"]);
+    put("mem0", s1, "0".repeat(64));
+    put("STM_WM", s1, "1".repeat(64));
+    put("STM-only", s2, rule.configHashes["STM-only"]);
+    mkdirSync(join(root, "rows", "STM-only"), { recursive: true });
+    writeFileSync(join(root, "rows", "STM-only", `${s2}.json`), "{}");
+    const out = seedCarriedRows(rule, root);
+    expect(out.copied).toEqual([`STM-only:${s1}`]);
+    expect(out.skipped).toEqual([`mem0:${s1}`]);
+    expect(existsSync(join(root, "rows", "mem0", `${s1}.json`))).toBe(false);
+    // A row the root already holds is never overwritten; a retired WM arm's row is never read.
+    expect(readFileSync(join(root, "rows", "STM-only", `${s2}.json`), "utf8")).toBe("{}");
   });
 
   test("a live row holds ids and counts only", () => {
