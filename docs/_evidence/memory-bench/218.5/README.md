@@ -6,6 +6,7 @@ Evidence for plan 218.5 (memory system: STM recording fixes and a long-session b
 | --- | --- | --- |
 | `stm-fixes-replay.json` | 1 | The 36-session replay of the STM recording fixes. |
 | `gates/owner-gate-long.json` | 2, 6, 7 | The owner's design decisions, the frozen rule `sessionBenchLong` with its hash, and the owner's approval of the hash. |
+| `session-bench-long.json` | 8 | The dev run's report under rule `bf61d430`: 54 rows (18 carried from `c64c5b97`), the live guardrails (all held) and the dev verdict. |
 | `session-bench-long-pilot.json` | 7 | The live pilot's report under rule `c64c5b97`: 24 rows (smoke, calibration and the pilot stage on 3 sessions), the live guardrails (all held) and the pilot verdict. |
 
 ## Task 7: the live pilot (rule `eb3b5269` held every live guardrail; rerun after the WM fixes)
@@ -42,3 +43,20 @@ The kernel's compaction vote then gained the request's instructions, context blo
 24 rows, 494M input tokens, 0 faults, 0 overflows on any row. `oracle-notes` passed 94.0% of tasks; `amnesic` failed 100% of D2 and D2R and 70.4% of D4; STM-only's pool first overflowed at tasks 99, 96 and 104, so 100%, 100% and 89% of the `after` dependents were scored. Tasks passed: `STM-only` 94.0%, `STM-only-protect` 94.0%, `STM+WM-deterministic` 92.0%, `STM+WM` 88.9%, `mem0` 87.6%, `memory-off-llm` 84.7%, `amnesic` 77.6%, `oracle-notes` 94.0%.
 
 The 3-session verdict (not the decision): reference `STM-only`, eviction `relevance`; WM `drop` (both WM arms -4.3 points on pressured `after` checks, upper bounds 0, costs 1.09-1.19x); the reference beats `memory-off-llm` (`after` +58.7 points, lower bound +43.8) and is ahead of `mem0` (`after` +37.0) without a lower bound above 0. Three sessions cannot reach significance; Task 8 runs the 12 dev sessions and the held-out run carries the claims.
+
+## Task 8: the dev run (rule `bf61d430`, 2026-11-27/28)
+
+The owner dropped WM on the Task 7 pilots (2026-11-27), so Task 8 ran without the WM arms: STM-only, STM-only-protect, `memory-off-llm` and `mem0` on the 12 dev sessions. Rule `bf61d430` carried `c64c5b97`'s 18 smoke, calibration and pilot rows, each only where its arm's config hash matched (all 18 did). 54 rows, 0 faults, 0 overflows, 825M input tokens on this rule. The run paused at 31 rows when the OpenCode Go workspace reached its monthly usage limit and resumed on a new key the owner supplied; the key is not part of the rule.
+
+Every live guardrail held. The dev verdict (analysis v4):
+
+| Step | Result |
+| --- | --- |
+| 1: reference | `STM-only`, eviction `relevance` (protect-user `after` +3.4 points [-2.9, 9.6]) |
+| 2: WM | `drop` (the owner's, 2026-11-27) |
+| 3: against `memory-off-llm` | beats: `after` +58.3 [48.1, 68.0], tasks +8.2 [4.6, 11.4], `C-stable` -0.2 |
+| 3: against `mem0` | beats: `after` +41.1 [28.9, 52.6], tasks +6.6 [2.7, 10.2], `C-stable` -0.2 |
+
+The main agent sometimes spends its whole 16,384-token output reserve counting log lines and records no answer; the arms with a memory block reach that cap about twice as often as compaction, which lowers STM's raw task rate only (`C-stable` leaves `count-errors` out). Without the `count-errors` tasks: STM-only 99.2%, `mem0` 90.5%, `memory-off-llm` 87.1%.
+
+Dev sessions fix the configuration; the claims are read once on `heldout-a` under the next rule.
