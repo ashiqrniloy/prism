@@ -10,10 +10,13 @@ import {
   assertLongGate,
   assertLongRowHoldsNoText,
   CARRIED_RULE,
+  heldoutIds,
+  heldoutPilotIds,
   liveArmHashes,
   longJobs,
   longRuleHash,
   pilotIds,
+  SESSION_BENCH_LONG_HELDOUT_RULE,
   SESSION_BENCH_LONG_RULE,
   seedCarriedRows,
   writeGate,
@@ -246,6 +249,34 @@ describe("live.mjs", () => {
     expect(existsSync(join(root, "rows", "mem0", `${s1}.json`))).toBe(false);
     // A row the root already holds is never overwritten; a retired WM arm's row is never read.
     expect(readFileSync(join(root, "rows", "STM-only", `${s2}.json`), "utf8")).toBe("{}");
+  });
+
+  test("the held-out rule reads heldout-a once with the dev run's pins (owner, 2026-11-27)", () => {
+    const h = SESSION_BENCH_LONG_HELDOUT_RULE;
+    expect(h.gateSection).toBe("sessionBenchLongHeldout");
+    expect(h.partition).toBe("heldout-a");
+    expect(h.sessions).toEqual(heldoutIds());
+    expect(h.sessions.some((id) => rule.sessions.includes(id))).toBe(false);
+    expect(h.arms).toEqual(["STM-only", "memory-off-llm", "mem0"]);
+    expect(h.calibration.sessions).toEqual(heldoutPilotIds());
+    for (const arm of [...h.arms, ...h.calibration.arms]) expect(h.configHashes[arm]).toBe(rule.configHashes[arm]);
+    for (const key of ["product", "kernel", "benchmark", "sharedConfigHash", "sampling", "liveGuardrails", "analysis"])
+      expect(h[key]).toEqual(rule[key]);
+    expect(h.carry).toBeUndefined();
+    expect(longJobs(h)).toHaveLength(42);
+    // The gate takes heldout-a ids for this rule only; the dev rule still refuses them.
+    const gate = {
+      sessionBenchLongHeldout: {
+        ruleHash: longRuleHash(h),
+        rule: JSON.parse(JSON.stringify(h)),
+        approved: true,
+        approvedBy: "owner",
+        approvedAt: "x",
+        text: "yes",
+      },
+    };
+    expect(assertLongGate(gate, h)).toBeTruthy();
+    expect(() => assertLongGate({ sessionBenchLong: gate.sessionBenchLongHeldout }, { ...rule, sessions: h.sessions })).toThrow();
   });
 
   test("a live row holds ids and counts only", () => {

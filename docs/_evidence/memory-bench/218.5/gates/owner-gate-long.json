@@ -1181,5 +1181,316 @@
         }
       ]
     }
-  ]
+  ],
+  "sessionBenchLongHeldout": {
+    "benchmark": {
+      "version": 3,
+      "seed": "prism-218.5-session-bench-long-v1",
+      "templateHash": "03690faefceca28769cc4aa451663aaaef0859b100b4a403b9dda52b06d2a05f",
+      "sessionsHash": "a4d6562712ab2e0ddd1297cdba050f8c8c86b58dc11a3ec94d7c05a42325f3de",
+      "scopesHash": "cbd0079917de67d2f0ffd907fccf5d4a07bd225eac847c53e0e841a9a9a51e8c",
+      "idsHash": "194a6d5551c143959a8c9e4183db79ef13bc7ec14967aa32bf2c8dcdc511026c"
+    },
+    "ruleHash": "1651acc7dde0f8c0d41fdd592fcacdb071226f8e009a0b98e572a147f58ea9e4",
+    "rule": {
+      "suite": "session-bench-long",
+      "plan": "218.5 Task 8 (the held-out claims)",
+      "gateSection": "sessionBenchLongHeldout",
+      "evidence": {
+        "pilot": "docs/_evidence/memory-bench/218.5/session-bench-long-heldout-pilot.json",
+        "run": "docs/_evidence/memory-bench/218.5/session-bench-long-heldout.json"
+      },
+      "benchmark": {
+        "version": 3,
+        "seed": "prism-218.5-session-bench-long-v1",
+        "templateHash": "03690faefceca28769cc4aa451663aaaef0859b100b4a403b9dda52b06d2a05f",
+        "sessionsHash": "a4d6562712ab2e0ddd1297cdba050f8c8c86b58dc11a3ec94d7c05a42325f3de",
+        "scopesHash": "cbd0079917de67d2f0ffd907fccf5d4a07bd225eac847c53e0e841a9a9a51e8c",
+        "idsHash": "194a6d5551c143959a8c9e4183db79ef13bc7ec14967aa32bf2c8dcdc511026c"
+      },
+      "product": {
+        "package": "@arnilo/prism-memory-system",
+        "dir": "packages/memory/system/src",
+        "files": 93,
+        "hash": "72bfba49ee53fc510ae6cef2df5b8e3bf49106d8465b73e9ec4fc2f3e338fcb3",
+        "note": "the package's src after plan 218.5 Tasks 1, 3 and 7 (tests excluded); the kernel and providers are the tree's at the run. Task 7's fixes (owner, 2026-11-25): WM items count against the pool; link protections lapse after wm.protectRequestTasks (3) newer user requests; deterministic WM keeps only high or critical outcomes. The fourth, batching finished task requests kept word for word for WM, is reverted (owner, 2026-11-26): rule f42e1fe0 showed WM discarding the user's rules that ride inside task requests (STM+WM-deterministic D2 18/27, D2R 3/6 against STM-only's 26/27, 6/6)"
+      },
+      "kernel": {
+        "files": [
+          "src/agent-session/session.ts",
+          "src/agent-session/session/assemble.ts"
+        ],
+        "hash": "62864960bad1486831e4b2cc31723915e86b36f038fb27c449ebb7c03939e79f",
+        "note": "the kernel's compaction vote (owner, 2026-11-26: \"Fix this already\"): its estimate counts the last main turn's instructions, rendered context blocks and tool declarations beside the branch, so every arm's trigger sees the memory block or mem0's retrieval it used to miss (rule f42e1fe0's mem0 arm overflowed W 4 times on that gap). Every arm compacts on the request it sends; the STM arms' trigger now counts their own memory block"
+      },
+      "harness": {
+        "files": [
+          "scripts/memory-bench/session-bench-long/agents.mjs",
+          "scripts/memory-bench/session-bench-long/arms.mjs",
+          "scripts/memory-bench/session-bench-long/guardrails.mjs",
+          "scripts/memory-bench/session-bench-long/instrument.mjs",
+          "scripts/memory-bench/session-bench-long/live.mjs",
+          "scripts/memory-bench/session-bench-long/run.mjs",
+          "scripts/memory-bench/session-bench-long/score.mjs",
+          "scripts/memory-bench/session-bench/arms/prism.mjs",
+          "scripts/memory-bench/session-bench/arms/third-party.mjs",
+          "scripts/memory-bench/session-bench/live.mjs",
+          "scripts/memory-bench/session-bench/run.mjs",
+          "scripts/memory-bench/session-bench/score.mjs",
+          "scripts/memory-bench/run.mjs",
+          "scripts/memory-bench/stats.mjs"
+        ],
+        "hash": "a135ab516069ff67e034140020ba51a3baf599d7441a9c2ed687052ad7f0fbd6"
+      },
+      "partition": "heldout-a",
+      "sessions": [
+        "sbl-sc-07",
+        "sbl-sc-11",
+        "sbl-sc-09",
+        "sbl-sc-04",
+        "sbl-id-03",
+        "sbl-id-01",
+        "sbl-id-06",
+        "sbl-id-05",
+        "sbl-rt-08",
+        "sbl-rt-06",
+        "sbl-rt-01",
+        "sbl-rt-05"
+      ],
+      "pilotSessions": [
+        "sbl-sc-07",
+        "sbl-id-03",
+        "sbl-rt-08"
+      ],
+      "selection": "every heldout-a session (12: 4 per family), 150 tasks each, read once for the claims; the configuration is the dev run's (rule bf61d430); heldout-b stays unread. The pilot sessions are the first heldout-a session of each family in the label-blind order",
+      "arms": [
+        "STM-only",
+        "memory-off-llm",
+        "mem0"
+      ],
+      "decisionArms": [
+        "STM-only",
+        "memory-off-llm",
+        "mem0"
+      ],
+      "armsNote": "the dev run's step 1 reference (STM-only) against memory-off-llm (LLM compaction, the strongest of three compaction prompts in plan 218.3) and mem0; every arm's config is the dev rule's (configHashes)",
+      "calibration": {
+        "arms": [
+          "amnesic",
+          "oracle-notes"
+        ],
+        "sessions": [
+          "sbl-sc-07",
+          "sbl-id-03",
+          "sbl-rt-08"
+        ],
+        "text": "amnesic (the floor) and oracle-notes (the ceiling) on the 3 heldout-a pilot sessions: the held-out sessions are checked as the dev ones were"
+      },
+      "configHashes": {
+        "STM-only": "baf861e274ef7317c009249ec1d0785394501697bebaf71d383b859e9e9e7268",
+        "memory-off-llm": "27add5eb43c4df491a1ce83b723c44a8e72c65dba7343940b52ccad89b612df2",
+        "mem0": "917fc4995dc09c3e1edf04a9c38ff94ae9faaad465cf525d83fbb8aec9cdc945",
+        "amnesic": "f849a7b27d057ff44484794430f92452592d225b1f1322793228b4718ebf7d55",
+        "oracle-notes": "5928ef5374c811277765d13ac644d81b087b5d047a37192ef99d66a8dd211eb8"
+      },
+      "sharedConfigHash": "74137943c5f84dea335b036593aa2dc77a07b968e05a7b5f76273695745c511a",
+      "wm": {
+        "outcome": "drop",
+        "decidedBy": "owner",
+        "decidedAt": "2026-11-27",
+        "text": "owner, 2026-11-27: \"I think we should just drop WM. No need to run the benchmark in my opinion. As STM has demonstrably provided for performance in all the tests so far\", then \"Let's do the reduced task 8 and held out run. Because I do want to establish STM efficacy against other memory systems\". Every run since Task 3's fixes put both WM arms at or behind STM-only at a higher cost (rule c64c5b97's pilot: after -4.3 points, cost 1.09-1.19x); the drop is the owner's call on that evidence, not this bench's verdict, and plan 218.4 runs"
+      },
+      "rehearsal": "no arm runs the Rehearsal drop: the memory system turns it on only when wm and ltm are both on, and no arm turns ltm on (Task 5 finding 1); the rows count the drops (0 expected)",
+      "model": "opencode-go/hy4-flash-free",
+      "worker": "opencode-go/muse-spark-1.3-contributor",
+      "modelChoice": "the main agent on hy4-flash-free, as in the screen (rule a1c6df8d, plan 218.3 Task 12); every memory worker (STM, WM, LLM-compaction summaries, Mem0) on muse-spark-1.3-contributor at reasoning low, the same worker for every arm, as in the screen. Task 7 history: muse-spark failed about 1 worker call in 30-100 on the first smoke job (an upstream 400 before the answer, now resent by upstreamRetryFetch; an upstream server_error mid-stream), so the owner moved to beam-free (2026-11-24); beam-free hit its free daily allowance after about 2,950 calls (429 rate_limit_error, retry-after about 9.7 hours) in rule 0d6beef6's calibration; the owner moved to deepseek-v4.1-flash (paid), which answered tool calls in 10-35 s (p50 21.5 s, 29-58 reasoning tokens: gateway latency, not thinking). Owner, 2026-11-24: \"Let's try muse spark 1.2 or 1.3 contributor\". In a 12-call parallel tool-call probe at reasoning low: muse-spark-1.3-contributor 12 of 12, p50 4.7 s, max 6.6 s; 1.2 12 of 12, p50 4.4 s, max 4.9 s. 1.3 is chosen: it was the screen's worker and its v3 ledgers are the Task 2 design measurement",
+      "sampling": {
+        "temperature": 0,
+        "thinkingLevel": "low",
+        "parallelToolCalls": false,
+        "toolCallsPerTurn": 1,
+        "workerReasoningEffort": "low",
+        "workerOutput": "window"
+      },
+      "samplingNote": "the screen's: temperature 0; the agent at thinkingLevel low; one tool call per main-agent turn (the harness answers the others with a fixed text); workerReasoningEffort low; workerOutput window (a worker call may write what W leaves after its input)",
+      "window": 32000,
+      "maxOutputTokens": 2048,
+      "mainOutputTokens": 16384,
+      "mainWindow": 46336,
+      "outputNote": "Task 7 (owner, 2026-11-24): the main agent reserves 16,384 output tokens and its model window is the input cap plus that (46,336); the input cap stays W minus 2,048 (29,952), so the pool (8,678), the kept tail, the mid-loop trigger, the job sizes and G11 are the design's. The memory worker keeps W 32,000, 2,048 by default and its workerOutput room. Why: on rule c2e39021 hy4-flash-free at thinking low spent the whole 2,048 on reasoning on hard turns and ended the task with no answer (oracle-notes 54.7%); resent at 4,096, 8,192 and 16,384, 2, 1 and 0 of the 4 capped turns still hit the cap (most reasoning 12,061). The owner kept thinking low (thinking none is not real-world use). The per-task limits stay (60,000 output tokens a task)",
+      "limits": {
+        "maxTurns": 60,
+        "maxToolCalls": 60,
+        "maxInputTokens": 12000000,
+        "maxTotalTokens": 12100000,
+        "maxOutputTokens": 60000,
+        "maxWallTimeMs": 43200000
+      },
+      "limitsNote": "the screen's live limits: maxToolCalls and maxTurns 60 for every arm",
+      "embedder": {
+        "provider": "llama.cpp",
+        "runtime": "llama.cpp llama-server, Vulkan backend (RADV), GPU offload of every layer",
+        "llamaCpp": {
+          "repo": "https://github.com/ggml-org/llama.cpp.git",
+          "tag": "b12533"
+        },
+        "vulkanHeaders": {
+          "repo": "https://github.com/KhronosGroup/Vulkan-Headers.git",
+          "tag": "v1.4.363"
+        },
+        "spirvHeaders": {
+          "repo": "https://github.com/KhronosGroup/SPIRV-Headers.git",
+          "tag": "vulkan-sdk-1.4.363.0"
+        },
+        "build": [
+          "-DGGML_VULKAN=ON",
+          "-DLLAMA_CURL=OFF",
+          "-DLLAMA_BUILD_TESTS=OFF",
+          "-DLLAMA_BUILD_EXAMPLES=OFF",
+          "-DLLAMA_BUILD_SERVER=ON",
+          "-DCMAKE_BUILD_TYPE=Release"
+        ],
+        "model": "gpustack/bge-m3-GGUF",
+        "base": "BAAI/bge-m3 (MIT)",
+        "revision": "2d48f1737679ad900d5c26c5aad5410e9c70fdca",
+        "file": "bge-m3-FP16.gguf",
+        "sha256": "daec91ffb5dd0c27411bd71f29932917c49cf529a641d0168496c3a501e3062c",
+        "dims": 1024,
+        "pooling": "cls",
+        "normalize": true,
+        "contextTokens": 8192,
+        "device": "the discrete GPU (AMD Radeon RX 6550M, RADV NAVI24, 4 GB): the Vulkan device whose name matches /NAVI ?24/i",
+        "tokens": "llama-server's usage.prompt_tokens",
+        "deviation": "Mem0's default embedder is OpenAI text-embedding-3-small; Gemini's free tier (Task 11) caps at 1,000 requests a day, so the owner chose a local embedder (2026-11-19) and then BGE-M3 for retrieval quality, on the GPU through llama.cpp/Vulkan: recorded as a G10 deviation"
+      },
+      "embedderNote": "mem0's embedder is the screen's: BGE-M3 on llama.cpp (Vulkan), local",
+      "concurrency": 6,
+      "ceilingInputTokens": 2300000000,
+      "ceilingBasis": "owner, Task 2: 2.3B input tokens (cached included) across every usage log under the run's wire directory, for the pilot and the full run under one hash; no new job starts at or above it, jobs in flight finish",
+      "faults": "the screen's: a 429/5xx/transport answer that outlasts the patient retries waits 15 minutes inside the request and is sent again (quota waits never fail a task); a job a provider error still reaches is a fault: no row, wait 15 minutes, the session runs again from its start. Task 7 (owner, 2026-11-23: the run must survive model call failures and an internet outage): a job whose provider setup fails for any reason but a credential, model or provider error (the catalog fetch timing out, the network down) is a provider fault too, never a dropped job; a stage that ends with a job missing is a restart (exit 6, the unit restarts and resumes from the rows), never a guardrail read off missing rows; a 400 that names an upstream failure (\"Upstream request failed\") is sent again up to 3 times (5 s, 20 s, 60 s) before it reaches the run (upstreamRetryFetch), and one that still refuses reasoning_effort is sent once more without it (Task 7, 2026-11-25: muse-spark's four-times-running refusal faulted two pilot jobs and a smoke job); every provider request turns the kernel's 60 s connect timeout off (withoutConnectTimeout), because it wraps the whole injected fetch and cut every wait above at 60 s; stallGuardFetch's 300 s no-headers and idle guards stay",
+      "workerFaults": "the screen's (owner, 2026-11-21): a job with any memory-worker call that failed after every retry (meter.workerErrors), or any STM batch recorded without the model (meter.stmFallbacks), leaves no row and runs again; a job's third worker fault, or a provider's usage-limit answer, halts the run with STOP: for the owner. workerAborts are not faults",
+      "overflow": "the harness rejects a request over W's input cap as a provider would (context_overflow). That is the arm's scored outcome, as in the screen (the task fails, the row stays, meter.overflows counts it); it is not a fault, because a rerun would meet the same block and reach the third-fault stop. The pilot's live guardrail allows no task to end on an overflow (owner, 2026-11-26: rule f42e1fe0's mem0 arm met 4 overflows on one session and the kernel compacted and retried each, so all 150 tasks completed; the compaction vote counts the conversation and its summaries, not a host's context block such as mem0's). Overflows the kernel recovered are reported per arm. Task 5 finding 2: the WM arms' block is not bounded by the pool (16,217 rendered tokens offline, a worst request near 98.5% of the cap), so a WM arm can overflow where the STM arms do not",
+      "smokeOutcomes": [
+        "ERR_PRISM_RUN_LIMIT",
+        "context_overflow"
+      ],
+      "liveGuardrails": {
+        "oracleTaskRateMin": 0.6,
+        "amnesicFailRateMin": {
+          "D2": 0.7,
+          "D4": 0.6,
+          "D2R": 0.7
+        },
+        "pressureArm": "STM-only",
+        "pressureSessionsMin": 2,
+        "pressuredAfterShareMin": 0.5,
+        "pressureMarginTasks": 10,
+        "maxOverflowTasks": 0
+      },
+      "controlNote": "analysis v2 (owner, 2026-11-25): the control guard reads C-stable, the C checks of every job but count-errors (score.mjs NOISY_JOBS); C and task keep every job. Analysis v3 (owner, 2026-11-26): after scores a check only at or past STM-only's first pool overflow in its session plus 10 tasks (score.mjs pressureTasksFrom); mem0 is a baseline in step 3. Analysis v4 (owner, 2026-11-27): the WM comparisons are out and step 2 records the owner's drop",
+      "order": [
+        "pre-run: the offline guardrails G1-G11 pass with nothing pending (guardrails.mjs); the gate's sessionBenchLongHeldout approves this hash",
+        "smoke: memory-off-llm on the smallest pilot session, alone; no fault, no task failed outside the arm's outcomes, and a projected total within the ceiling; a miss stops the run. Provider errors the retries absorbed (a stream cut mid-answer and sent again) are reported, not a miss (owner, 2026-11-25: rule aeb684e0's smoke met one such cut at exchange 375 of the main model, and the strict rule would have stopped the run on a task that passed)",
+        "calibration: amnesic and oracle-notes on the pilot sessions; oracle-notes passes >= 60% of tasks and amnesic fails >= 70% of D2 and D2R and >= 60% of D4 (owner, 2026-11-25: amnesic failed 70.4% then 63.0% of D4, the same 7 of 27 ship-day checks passing without memory both times), or the run stops",
+        "pilot: the decision arms on the pilot sessions; then live G11 (at least half of a session's after dependents sit at or past STM-only's first overflow plus 10 tasks, in >= 2 of 3 sessions) and no task ended on an overflow, or the run stops (Task 7)",
+        "the rest: the three arms on the other 9 heldout-a sessions; then the report and step 3, once"
+      ],
+      "checkins": "every 30 minutes and after every job: rows done, input tokens spent, projected total",
+      "instrumentation": "each memory-system row carries, per task, block tokens (rendered and description), active STM tokens, fullFold, records left out by relevance and how many were durable or user statements, Rehearsal drops, WM items, tombstones and passes; per dependent, whether its sources' records were in the block (ids only)",
+      "analysis": {
+        "version": "session-bench-long-analysis-v4",
+        "unit": "check or task, paired by id across arms; sessions are the clusters",
+        "statistic": "pairedClusterPermutation (scripts/memory-bench/stats.mjs): cluster bootstrap interval of the mean paired difference, sign-flip p",
+        "iterations": 10000,
+        "seed": 7,
+        "alpha": 0.05,
+        "metrics": [
+          "task",
+          "D1",
+          "D2",
+          "D3",
+          "D4",
+          "D2R",
+          "C",
+          "C-stable",
+          "before",
+          "after",
+          "before:D1",
+          "before:D2",
+          "before:D3",
+          "before:D4",
+          "after:D1",
+          "after:D2",
+          "after:D3",
+          "after:D4"
+        ],
+        "pooled": "before and after pool D1-D4 only (same class mix in both buckets); D2R is its own metric (after only)",
+        "pressure": "after (pooled, per class, and D2R) scores a check only at or past STM-only's first pool overflow in its session plus 10 tasks (pressureTasksFrom); a session where STM-only never overflowed scores no after check",
+        "control": "C-stable: the C checks of every job but count-errors (NOISY_JOBS); every check row of class C carries its task's job",
+        "comparisons": [
+          [
+            "STM-only",
+            "STM-only-protect"
+          ],
+          [
+            "memory-off-llm",
+            "STM-only"
+          ],
+          [
+            "memory-off-llm",
+            "STM-only-protect"
+          ],
+          [
+            "mem0",
+            "STM-only"
+          ],
+          [
+            "mem0",
+            "STM-only-protect"
+          ]
+        ],
+        "reported": "every arm's scores per class and bucket, every comparison above on every metric, whole-run tokens per passed task, the pressure counts and the after checks each session scored, and the effect detectable at N"
+      },
+      "decision": {
+        "reference": {
+          "base": "STM-only",
+          "candidate": null,
+          "metric": "after",
+          "dependencyLowerAbove": 0,
+          "controlLowerAbove": -0.05,
+          "text": "STM-only-protect becomes the reference, and protect-user the eviction default, if it beats STM-only on after dependency checks (95% lower bound > 0) and its C-stable lower bound is > -5 points; otherwise the reference is STM-only"
+        },
+        "wm": {
+          "outcome": "drop",
+          "decidedBy": "owner",
+          "decidedAt": "2026-11-27",
+          "text": "WM dropped by the owner (2026-11-27) on the Task 7 pilots, not by this bench: no WM arm runs in Task 8, and plan 218.4 removes WM"
+        },
+        "baselines": {
+          "arms": [
+            "memory-off-llm",
+            "mem0"
+          ],
+          "metric": "after",
+          "beatsLowerAbove": 0,
+          "controlLowerAbove": -0.05,
+          "text": "The reference against each baseline (memory-off-llm: LLM compaction; mem0) on after dependency checks, Holm-adjusted over the two baselines. The memory system beats a baseline if the reference's lower bound is > 0 and its C-stable lower bound > -5 points. Dev sessions decide the configuration only; the claim is read on held-out sessions (a later rule)"
+        },
+        "stmAtLength": {
+          "against": "memory-off-llm",
+          "text": "if reference - memory-off-llm has a lower bound <= 0 on after while before's lower bound is > 0, the report sends a P1 STM finding to the owner"
+        }
+      },
+      "pressureArm": "STM-only",
+      "heldout": {
+        "devRule": "bf61d430da8c2f9ee264bfa94abf05a68ff627c2ba9be5e1421dd0672cf517bf",
+        "reference": "STM-only",
+        "text": "read once: the claims against memory-off-llm and mem0 are this run's step 3 (Holm over the two baselines; beats = after lower bound > 0 and C-stable lower bound > -5 points). No arm, rule or analysis changes after the first heldout-a row"
+      }
+    },
+    "approved": true,
+    "approvedBy": "owner",
+    "approvedAt": "2026-11-28T17:38:25Z",
+    "text": "Approve 1651acc7 (Recommended): the held-out claims run on heldout-a, read once: STM-only (the dev reference), memory-off-llm and mem0, with amnesic and oracle-notes on the 3 heldout-a pilot sessions; every pin is dev rule bf61d430's; 42 jobs, about 0.85B input tokens."
+  }
 }

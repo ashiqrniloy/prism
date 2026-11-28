@@ -7,6 +7,7 @@
  *   bun scripts/memory-bench/session-bench-long/live.mjs --live --pilot          # Task 7: smoke, calibration, 3 sessions
  *   bun scripts/memory-bench/session-bench-long/live.mjs --live                  # Task 8: the carried pilot, then the other 9
  *   bun scripts/memory-bench/session-bench-long/live.mjs --live --status | --report [--pilot] | --pause | --resume
+ *   bun scripts/memory-bench/session-bench-long/live.mjs --heldout ...            # Task 8: the held-out claims (heldout-a)
  *
  * Session-Bench v3's live helpers (`../session-bench/live.mjs`: quota waits, stall guard, one call per turn, fault and
  * stop classes, pause files) are imported, never edited; the job, the rows, the report and the stages are the long
@@ -258,6 +259,64 @@ export function buildLongRule() {
 }
 
 export const SESSION_BENCH_LONG_RULE = Object.freeze(buildLongRule());
+
+/** The dev run that fixed the held-out rule's reference (plan 218.5 Task 8; its verdict's step 1). */
+export const HELDOUT_DEV_RULE = "bf61d430da8c2f9ee264bfa94abf05a68ff627c2ba9be5e1421dd0672cf517bf";
+/** The reference the dev run's step 1 chose: the arm the held-out run reads against the baselines. */
+export const HELDOUT_REFERENCE = "STM-only";
+export const heldoutIds = (partitions = file) => partitionIds(partitions, "heldout-a");
+export const heldoutPilotIds = (partitions = file) => Object.values(partitions.abilities["heldout-a"]).map((list) => list[0]);
+
+/**
+ * The held-out claims (plan 218.5 Task 8; owner, 2026-11-26 and 2026-11-27: "I do want to establish STM efficacy against
+ * other memory systems"). The dev rule's every pin, run once on heldout-a: the reference, memory-off-llm and mem0, the
+ * calibration arms on the first heldout-a session of each family, and the same stages and live guardrails. The verdict
+ * reads step 3 only; step 1 is the dev run's. heldout-b stays unread.
+ */
+export function buildHeldoutRule({ reference = HELDOUT_REFERENCE, devRule = HELDOUT_DEV_RULE } = {}) {
+  const base = buildLongRule();
+  const arms = [reference, "memory-off-llm", "mem0"];
+  const keep = [...arms, ...base.calibration.arms];
+  const { carry: _carry, retiredArms: _retired, ...rest } = base;
+  return {
+    ...rest,
+    plan: "218.5 Task 8 (the held-out claims)",
+    gateSection: "sessionBenchLongHeldout",
+    evidence: {
+      pilot: "docs/_evidence/memory-bench/218.5/session-bench-long-heldout-pilot.json",
+      run: "docs/_evidence/memory-bench/218.5/session-bench-long-heldout.json",
+    },
+    partition: "heldout-a",
+    sessions: heldoutIds(),
+    pilotSessions: heldoutPilotIds(),
+    selection:
+      "every heldout-a session (12: 4 per family), 150 tasks each, read once for the claims; the configuration is the dev run's (rule " +
+      devRule.slice(0, 8) +
+      "); heldout-b stays unread. The pilot sessions are the first heldout-a session of each family in the label-blind order",
+    arms,
+    decisionArms: arms,
+    armsNote: `the dev run's step 1 reference (${reference}) against memory-off-llm (LLM compaction, the strongest of three compaction prompts in plan 218.3) and mem0; every arm's config is the dev rule's (configHashes)`,
+    calibration: {
+      arms: [...base.calibration.arms],
+      sessions: heldoutPilotIds(),
+      text: "amnesic (the floor) and oracle-notes (the ceiling) on the 3 heldout-a pilot sessions: the held-out sessions are checked as the dev ones were",
+    },
+    configHashes: Object.fromEntries(keep.map((arm) => [arm, base.configHashes[arm]])),
+    pressureArm: reference,
+    heldout: {
+      devRule,
+      reference,
+      text: "read once: the claims against memory-off-llm and mem0 are this run's step 3 (Holm over the two baselines; beats = after lower bound > 0 and C-stable lower bound > -5 points). No arm, rule or analysis changes after the first heldout-a row",
+    },
+    order: [
+      "pre-run: the offline guardrails G1-G11 pass with nothing pending (guardrails.mjs); the gate's sessionBenchLongHeldout approves this hash",
+      ...base.order.filter((step) => /^(smoke|calibration|pilot):/.test(step)),
+      "the rest: the three arms on the other 9 heldout-a sessions; then the report and step 3, once",
+    ],
+    decision: { ...base.decision, reference: { ...base.decision.reference, base: reference, candidate: null } },
+  };
+}
+export const SESSION_BENCH_LONG_HELDOUT_RULE = Object.freeze(buildHeldoutRule());
 export const longRuleHash = (rule = SESSION_BENCH_LONG_RULE) => stableHash(rule);
 
 /** The gate must approve exactly this rule on the owner's word; a changed rule is a refusal, not a re-approval. */
@@ -275,8 +334,9 @@ export function assertLongGate(gate, rule = SESSION_BENCH_LONG_RULE) {
     throw new Error(`SessionBenchLongLive: ${rule.gateSection} is not approved on the owner's word`);
   if (section.ruleHash !== longRuleHash(rule) || stableHash(section.rule) !== longRuleHash(rule))
     throw new Error("SessionBenchLongLive: the rule differs from the approved one (its hash is not the gate's)");
+  const allowed = rule.partition === "heldout-a" ? heldoutIds() : devIds();
   for (const id of [...rule.sessions, ...rule.pilotSessions])
-    if (!devIds().includes(id)) throw new Error(`SessionBenchLongLive: ${id} is not a dev session (G2)`);
+    if (!allowed.includes(id)) throw new Error(`SessionBenchLongLive: ${id} is not a ${rule.partition} session (G2)`);
   return section;
 }
 
@@ -292,7 +352,9 @@ export function writeGate(path = LONG_GATE_FILE, rule = SESSION_BENCH_LONG_RULE)
     approvedAt: "",
     text: "",
     pending:
-      "the owner's word on this hash (plan 218.5 Task 8): the reduced run without the WM arms (owner, 2026-11-27), carrying rule c64c5b97's pilot rows",
+      rule.partition === "heldout-a"
+        ? "the owner's word on this hash (plan 218.5 Task 8): the held-out claims on heldout-a, read once"
+        : "the owner's word on this hash (plan 218.5 Task 8): the reduced run without the WM arms (owner, 2026-11-27), carrying rule c64c5b97's pilot rows",
   };
   writeFileSync(path, `${JSON.stringify(gate, null, 2)}\n`);
   return gate[rule.gateSection];
@@ -680,7 +742,7 @@ export function longLiveReport(rows, rule = SESSION_BENCH_LONG_RULE, { pilot = f
   // The analysis and the verdict read the decision arms on the sessions every one of them finished.
   const runRows = kept.filter((row) => rule.arms.includes(row.arm));
   // Analysis v3: `after` reads only the checks past STM-only's measured overflow in each session.
-  report.pressureTasks = pressureTasksFrom(report.pressure?.[PRESSURE_ARM] ?? {});
+  report.pressureTasks = pressureTasksFrom(report.pressure?.[rule.pressureArm ?? PRESSURE_ARM] ?? {});
   const units = unitsFromLongRows(runRows, { pressureTasks: report.pressureTasks });
   report.comparisons = ANALYSIS_LONG.comparisons.map((pair) => compareLong(units, pair));
   report.verdict = longVerdict({
@@ -902,10 +964,11 @@ export async function main(argv, { rule = SESSION_BENCH_LONG_RULE } = {}) {
 
 if (import.meta.main) {
   const argv = process.argv.slice(2);
-  if (argv.includes("--rule")) console.log(JSON.stringify({ ruleHash: longRuleHash(), rule: SESSION_BENCH_LONG_RULE }, null, 2));
+  const selected = argv.includes("--heldout") ? SESSION_BENCH_LONG_HELDOUT_RULE : SESSION_BENCH_LONG_RULE;
+  if (argv.includes("--rule")) console.log(JSON.stringify({ ruleHash: longRuleHash(selected), rule: selected }, null, 2));
   else if (argv.includes("--write-gate")) {
-    const section = writeGate();
-    console.log(`wrote sessionBenchLong (unapproved): ruleHash ${section.ruleHash}`);
+    const section = writeGate(LONG_GATE_FILE, selected);
+    console.log(`wrote ${selected.gateSection} (unapproved): ruleHash ${section.ruleHash}`);
   } else if (
     argv.includes("--live") ||
     argv.includes("--status") ||
@@ -913,9 +976,9 @@ if (import.meta.main) {
     argv.includes("--pause") ||
     argv.includes("--resume")
   )
-    await main(argv);
+    await main(argv, { rule: selected });
   else {
-    console.error("live.mjs: --rule | --write-gate | --live [--pilot] | --status | --report [--pilot] | --pause | --resume");
+    console.error("live.mjs: [--heldout] --rule | --write-gate | --live [--pilot] | --status | --report [--pilot] | --pause | --resume");
     process.exit(2);
   }
 }
