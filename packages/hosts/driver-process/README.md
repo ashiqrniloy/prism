@@ -62,7 +62,9 @@ Archived strings and object keys are checked against all declared protected cred
 
 ## Abort
 
-A run abort executes the adapter's declared steps in order. RPC steps send JSON-RPC notifications, stdin steps close the input, and signal steps signal the child. Each step receives a slice of `graceMs`, with two slices reserved for the fallback signal ladder; a hard SIGKILL deadline covers the whole abort budget. Failed interrupt writes do not prevent escalation. RPC steps require `json-rpc`.
+A run abort executes the adapter's declared steps in order. RPC steps send JSON-RPC notifications, stdin steps close the input, and signal steps signal the child's process group. Each step receives a slice of `graceMs`, with two slices reserved for the fallback signal ladder; a hard SIGKILL deadline covers the whole abort budget. Failed interrupt writes do not prevent escalation. RPC steps require `json-rpc`.
+
+The vendor is spawned `detached`, so it leads its own process group, and every signal step, the fallback ladder and the hard SIGKILL go to that group (falling back to the vendor alone if the group is gone). Shell tools the vendor runs as children, such as a `sleep` or a dev server, stop with it. Once the vendor exits, on any path, the driver sends SIGKILL to the group once, so descendants that ignored the earlier signals do not outlive the run. The interrupt a Prism tool's `endRun` triggers signals the vendor only. On Windows there are no process groups: signals reach the vendor process alone. Because the vendor is no longer in the host's group, a terminal Ctrl-C reaches the host, not the vendor; the host's abort stops it.
 
 Normal completion closes stdin and waits up to `graceMs` for flushing before using the fallback signal ladder. It can therefore take roughly twice the grace budget if escalation is needed. An abort during this final flush still executes the abort steps. Classified vendor limits also use the abort ladder, without retry.
 

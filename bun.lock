@@ -68,7 +68,7 @@
     },
     "packages/hosts": {
       "name": "@arnilo/prism-hosts",
-      "version": "0.14.2",
+      "version": "0.14.3",
       "bin": {
         "prism-devtools": "./devtools/bin/prism-devtools.ts",
         "prism-host-builder": "./host-builder/bin/prism-host-builder.ts",

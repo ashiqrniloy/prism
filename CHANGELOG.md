@@ -1,6 +1,8 @@
 ## [Unreleased]
 
-## [0.14.2] - 2026-11-26
+## [0.14.3] - 2026-11-28
+
+- `@arnilo/prism-hosts/driver-process`: **Fixed:** an aborted driver run left the vendor's descendants (shell tools such as `sleep` or a dev server) running. The vendor now leads its own process group (POSIX); the abort ladder, the fallback ladder and the hard SIGKILL signal the group, and the group is sent SIGKILL once when the vendor exits. The `endRun` interrupt still signals the vendor only. See `packages/hosts/CHANGELOG.md`. `@arnilo/prism` has no code change; it moves with the hosts bundle's lockstep line (`docs/drivers.md` notes the group signalling).
 
 - `@arnilo/prism`: a tool result can end the run after its round. Added: `ToolResult.endRun { reason }`, `ToolDefinition.endsRun`, and the `AgentFinishReason` `tool_end_run`. When a tool that declares `endsRun: true` returns `endRun`, the round finishes and is recorded, no further provider turn runs, later tool calls answer `run_ended`, and the run completes `stopped` with `stopReason: "tool_end_run"` and `stopDetail` set to the reason. The next run continues the conversation. An undeclared tool's `endRun` is dropped with a `kernel` `tool.end_run_ignored` event. Docs: `docs/tools.md` "Ending the run from a tool". Tests: `src/__tests__/tool-end-run.test.ts`.
 - `@arnilo/prism`: `RunOptions.external` narrows a driver agent's configured `ExternalAgentSpec` for one run (`systemPrompt`, `model`, `prismTools`, `builtinTools`, `limits.maxTurns`). It is exposed to loops as `RunController.external` and applied by the driver kit (`narrowSpec`, new export of `./driver-kit`). The driver kit only narrows: lists intersect, `deny` grows, `maxTurns` drops. A prompt mode the driver cannot honour fails with `driver_capability_missing`. Non-driver loops ignore it.

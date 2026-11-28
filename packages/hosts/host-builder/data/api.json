@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "prismVersion": "0.14.2",
-  "contentHash": "c01f62f588249cf95f50ebd29843d8c1c8c40bd937225a14c6c2f84dde42b7bd",
+  "prismVersion": "0.14.3",
+  "contentHash": "03a53d042903f70080e861f5fb0141961dd46770cdc2397fcc34cc7c5f350def",
   "packages": [
     {
       "name": "@arnilo/prism",
-      "version": "0.14.2",
+      "version": "0.14.3",
       "path": ".",
       "experimental": false,
       "entries": [
@@ -756,7 +756,7 @@
             {"name":"validateJsonSchema","kind":"function","signature":"export declare function validateJsonSchema(schema: JsonSchema, value: unknown): SchemaResult","summary":"Validates `value` against `schema` and returns it with defaults applied.","examples":["examples/secure-agent.ts","examples/web-research.ts"]},
             {"name":"validateLoadedSkillBodies","kind":"function","signature":"export declare function validateLoadedSkillBodies(value: unknown, bounds?: SkillBodyBounds): asserts value is readonly LoadedSkillBodiesEntry[]","summary":"Fail-closed shape/cap validation for a persisted bodies payload (load and save sides)."},
             {"name":"validateSessionAppendBatch","kind":"function","signature":"export declare function validateSessionAppendBatch(entries: readonly SessionEntry[]): SessionAppendBatch | undefined","summary":"The store-independent part of `SessionStore.appendMany` validation (plan 230 Task 5): one session, no id twice, and the parents the batch does not carry itself.","docs":["node_modules/@arnilo/prism/docs/slots.md"]},
-            {"name":"version","kind":"const","signature":"export declare const version = \"0.14.2\"","docs":["node_modules/@arnilo/prism/docs/agent-adapters.md","node_modules/@arnilo/prism/docs/events.md","node_modules/@arnilo/prism/docs/limits.md","node_modules/@arnilo/prism/docs/live-testing.md","node_modules/@arnilo/prism/docs/long-running.md","node_modules/@arnilo/prism/docs/manifest.md"]},
+            {"name":"version","kind":"const","signature":"export declare const version = \"0.14.3\"","docs":["node_modules/@arnilo/prism/docs/agent-adapters.md","node_modules/@arnilo/prism/docs/events.md","node_modules/@arnilo/prism/docs/limits.md","node_modules/@arnilo/prism/docs/live-testing.md","node_modules/@arnilo/prism/docs/long-running.md","node_modules/@arnilo/prism/docs/manifest.md"]},
             {"name":"waitForRetry","kind":"function","signature":"export declare function waitForRetry(decision: RetryDecision, signal?: AbortSignal): Promise<void>"},
             {"name":"withContextBlocks","kind":"function","signature":"export declare function withContextBlocks(draft: ContextDraft, blocks: readonly ContextBlock[]): ContextDraft | undefined","summary":"Append `blocks` to a draft's context, or return `undefined` when there is nothing to add — the transform's way of saying \"no change\", so the controller skips re-deriving the request.","examples":["examples/context.ts","examples/custom-builders.ts","examples/instruction-injection.ts","examples/rag.ts"]}
           ]
@@ -3127,7 +3127,7 @@
     },
     {
       "name": "@arnilo/prism-hosts",
-      "version": "0.14.2",
+      "version": "0.14.3",
       "path": "packages/hosts",
       "experimental": false,
       "entries": [

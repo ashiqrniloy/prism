@@ -322,11 +322,18 @@ binary major and adapter revision; a mismatch fails with `driver_revision_mismat
 slices reserved for the fallback signal ladder and a hard SIGKILL deadline over the whole budget. Failed writes do
 not block escalation.
 
+The vendor runs in its own process group (it is spawned `detached`, stdio piped, not `unref`ed). Every signal step,
+the fallback ladder and the hard SIGKILL go to that group, so the shell tools a coding CLI runs as its children stop
+with it. When the vendor exits, the driver sends SIGKILL to the group once, on every path (turn end, graceful
+shutdown, abort, crash), so no descendant outlives the run. The exception is the single interrupt step a Prism tool's
+`endRun` triggers: it signals the vendor alone, because the vendor must survive to end its turn. On Windows there are
+no process groups: signals reach the vendor process only, and descendants it started are not stopped.
+
 | Step | Meaning |
 | --- | --- |
 | `{ rpc: method, params?(ctx) }` | Send a JSON-RPC notification. Requires `json-rpc`. |
 | `{ closeStdin: true }` | Close the child's input. |
-| `{ signal: "SIGINT" \| "SIGTERM" }` | Signal the child. |
+| `{ signal: "SIGINT" \| "SIGTERM" }` | Signal the child's process group. |
 
 A graceful post-turn shutdown closes stdin and waits up to `graceMs` for flushing before the fallback ladder. A
 typical ladder for a stream binary is `[{ signal: "SIGINT" }, { signal: "SIGTERM" }]`; for an app server, interrupt

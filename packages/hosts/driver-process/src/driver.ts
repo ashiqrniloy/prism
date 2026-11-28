@@ -21,7 +21,7 @@ import {
   redactedStderr,
   relayCommand,
 } from "@arnilo/prism/driver-kit";
-import { processShutdown } from "./abort.js";
+import { PROCESS_GROUPS, processShutdown } from "./abort.js";
 import { type AgentAdapter, assertAdapter, type ProcessDriverConfig, quoteCommand } from "./adapter.js";
 import { ProcessDriverError } from "./errors.js";
 import { inspectDriver } from "./inspect.js";
@@ -262,7 +262,13 @@ async function converse(
 ): Promise<boolean> {
   const { run, binary, config, tools, spec } = ctx;
   if (run.signal.aborted) return false;
-  const child: ChildProcessWithoutNullStreams = spawn(binary.path, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
+  // Its own process group (POSIX), so an abort also stops the shell tools it runs; not `unref`ed.
+  const child: ChildProcessWithoutNullStreams = spawn(binary.path, args, {
+    cwd,
+    env,
+    stdio: ["pipe", "pipe", "pipe"],
+    detached: PROCESS_GROUPS,
+  });
   child.stdin.on("error", () => undefined);
   let spawnError: Error | undefined;
   child.on("error", (error) => {

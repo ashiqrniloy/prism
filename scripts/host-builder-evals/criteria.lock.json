@@ -5,8 +5,8 @@
     "hidden": "sha256:f41d3bd44cdaa34b6f63bf885cce5544a2e9e20b88f60df460491215d396f171",
     "solutions": "sha256:e079740efe55b963f6fad7cdca9cc948160ff83683c425ac9650c9b86bdcf644",
     "skill": "sha256:20ff5619a59943ddcc2d463a5d6853517b95b77d2453ae749cb445c3e087f5bc",
-    "indexes": "sha256:f6dbc7c3ee30a012503b5861b8cdafbac94d166e1e2a58e23964a1d81ba99d8d"
+    "indexes": "sha256:c15e7636512567801679b5c97ac9aa0b65adc23c11341570181060caa985a4ee"
   },
-  "registeredAt": "2026-11-26T18:48:44.764Z",
-  "gitHead": "2784704540dfd010c4ce2343f7978f63e237b7fe"
+  "registeredAt": "2026-11-28T17:51:56.187Z",
+  "gitHead": "00c83464684b1bdcbc72c9ceb345258cc8adff18"
 }
