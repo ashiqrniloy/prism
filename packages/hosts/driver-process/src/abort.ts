@@ -23,7 +23,7 @@ export const PROCESS_GROUPS = process.platform !== "win32";
  * Signals the vendor's process group (the vendor is its leader, spawned `detached`), so shell tools and
  * other descendants stop with it. Falls back to the leader alone when the group is gone or groups are off.
  */
-export function signalGroup(child: ChildProcessWithoutNullStreams, signal: NodeJS.Signals): void {
+function signalGroup(child: ChildProcessWithoutNullStreams, signal: NodeJS.Signals): void {
   if (PROCESS_GROUPS && child.pid !== undefined) {
     try {
       process.kill(-child.pid, signal);

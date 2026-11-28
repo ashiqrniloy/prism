@@ -60,8 +60,8 @@
       "reason": "Plan 224 consolidation: source export count at the seven-bundle proof, no export/signature additions."
     },
     "@arnilo/prism-hosts": {
-      "baseline": 1058,
-      "reason": "[2026-11-22] 1022 -> 1058 (+36) counted source exports from the uncommitted Phase 19 work consolidated onto main (plans 226-237 and 239: tool dispatch, provider retry, event delivery, workable defaults, session stores, run recovery, sub-agents, coding safety, MCP, structured output, interop, guardrails, host-configurable limits and long-running jobs) and the memory track (plans 218.3 and 218.5 Task 1). [2026-11-17] plan 231 Task 5: measured 1022 counted exports (+7 in ./headless: findInterruptedRuns, continueInterrupted, FindInterruptedRunsOptions, ContinueInterruptedOptions, ContinueInterruptedOutcome, InterruptedRun, RunListing). Plan 224 consolidation: source export count at the seven-bundle proof, no export/signature additions."
+      "baseline": 1059,
+      "reason": "[2026-11-29] Release 0.14.3: 1058 -> 1059 (+1) PROCESS_GROUPS in driver-process/src/abort.ts (internal module, not re-exported from the subpath index): driver.ts spawns the vendor detached with it and the shutdown ladder signals the group with it. [2026-11-22] 1022 -> 1058 (+36) counted source exports from the uncommitted Phase 19 work consolidated onto main (plans 226-237 and 239: tool dispatch, provider retry, event delivery, workable defaults, session stores, run recovery, sub-agents, coding safety, MCP, structured output, interop, guardrails, host-configurable limits and long-running jobs) and the memory track (plans 218.3 and 218.5 Task 1). [2026-11-17] plan 231 Task 5: measured 1022 counted exports (+7 in ./headless: findInterruptedRuns, continueInterrupted, FindInterruptedRunsOptions, ContinueInterruptedOptions, ContinueInterruptedOutcome, InterruptedRun, RunListing). Plan 224 consolidation: source export count at the seven-bundle proof, no export/signature additions."
     },
     "@arnilo/prism-knowledge": {
       "baseline": 399,
