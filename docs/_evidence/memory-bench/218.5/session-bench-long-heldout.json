@@ -1,0 +1,3190 @@
+{
+  "kind": "session-bench-long-report-v1",
+  "mode": "live",
+  "partition": "dev",
+  "benchmark": {
+    "version": 3,
+    "templateHash": "03690faefceca28769cc4aa451663aaaef0859b100b4a403b9dda52b06d2a05f",
+    "idsHash": "194a6d5551c143959a8c9e4183db79ef13bc7ec14967aa32bf2c8dcdc511026c",
+    "sessionsHash": "a4d6562712ab2e0ddd1297cdba050f8c8c86b58dc11a3ec94d7c05a42325f3de"
+  },
+  "window": 32000,
+  "fixedRequestTokens": {
+    "offline": 1826,
+    "live": 1416,
+    "toolList": 410
+  },
+  "arms": [
+    "STM-only",
+    "memory-off-llm",
+    "mem0",
+    "amnesic",
+    "oracle-notes"
+  ],
+  "classes": [
+    "D1",
+    "D2",
+    "D3",
+    "D4",
+    "D2R",
+    "C"
+  ],
+  "configHashes": {
+    "STM-only": "baf861e274ef7317c009249ec1d0785394501697bebaf71d383b859e9e9e7268",
+    "memory-off-llm": "27add5eb43c4df491a1ce83b723c44a8e72c65dba7343940b52ccad89b612df2",
+    "mem0": "917fc4995dc09c3e1edf04a9c38ff94ae9faaad465cf525d83fbb8aec9cdc945",
+    "amnesic": "f849a7b27d057ff44484794430f92452592d225b1f1322793228b4718ebf7d55",
+    "oracle-notes": "5928ef5374c811277765d13ac644d81b087b5d047a37192ef99d66a8dd211eb8"
+  },
+  "sharedConfigHash": "74137943c5f84dea335b036593aa2dc77a07b968e05a7b5f76273695745c511a",
+  "sessions": [
+    "sbl-sc-07",
+    "sbl-sc-11",
+    "sbl-sc-09",
+    "sbl-sc-04",
+    "sbl-id-03",
+    "sbl-id-01",
+    "sbl-id-06",
+    "sbl-id-05",
+    "sbl-rt-08",
+    "sbl-rt-06",
+    "sbl-rt-01",
+    "sbl-rt-05"
+  ],
+  "scores": {
+    "STM-only": {
+      "overall": {
+        "tasks": 1800,
+        "tasksPassed": 1710,
+        "classes": {
+          "C": {
+            "pass": 1779,
+            "total": 1872,
+            "rate": 0.9503205128205128
+          },
+          "D2": {
+            "pass": 106,
+            "total": 108,
+            "rate": 0.9814814814814815
+          },
+          "D4": {
+            "pass": 106,
+            "total": 108,
+            "rate": 0.9814814814814815
+          },
+          "D1": {
+            "pass": 36,
+            "total": 36,
+            "rate": 1
+          },
+          "D3": {
+            "pass": 33,
+            "total": 36,
+            "rate": 0.9166666666666666
+          },
+          "D2R": {
+            "pass": 23,
+            "total": 24,
+            "rate": 0.9583333333333334
+          }
+        },
+        "rederivations": 1227,
+        "toolCalls": 9328,
+        "taskRate": 0.95
+      },
+      "sessions": {
+        "sbl-sc-07": {
+          "tasks": 150,
+          "tasksPassed": 146,
+          "classes": {
+            "C": {
+              "pass": 152,
+              "total": 156
+            },
+            "D2": {
+              "pass": 9,
+              "total": 9
+            },
+            "D4": {
+              "pass": 9,
+              "total": 9
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D3": {
+              "pass": 3,
+              "total": 3
+            },
+            "D2R": {
+              "pass": 2,
+              "total": 2
+            }
+          },
+          "rederivations": 355,
+          "toolCalls": 1138
+        },
+        "sbl-sc-11": {
+          "tasks": 150,
+          "tasksPassed": 138,
+          "classes": {
+            "C": {
+              "pass": 144,
+              "total": 156
+            },
+            "D2": {
+              "pass": 9,
+              "total": 9
+            },
+            "D3": {
+              "pass": 2,
+              "total": 3
+            },
+            "D4": {
+              "pass": 8,
+              "total": 9
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D2R": {
+              "pass": 2,
+              "total": 2
+            }
+          },
+          "rederivations": 24,
+          "toolCalls": 737
+        },
+        "sbl-sc-09": {
+          "tasks": 150,
+          "tasksPassed": 140,
+          "classes": {
+            "C": {
+              "pass": 145,
+              "total": 156
+            },
+            "D2": {
+              "pass": 8,
+              "total": 9
+            },
+            "D4": {
+              "pass": 8,
+              "total": 9
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D3": {
+              "pass": 3,
+              "total": 3
+            },
+            "D2R": {
+              "pass": 2,
+              "total": 2
+            }
+          },
+          "rederivations": 47,
+          "toolCalls": 766
+        },
+        "sbl-sc-04": {
+          "tasks": 150,
+          "tasksPassed": 143,
+          "classes": {
+            "C": {
+              "pass": 149,
+              "total": 156
+            },
+            "D4": {
+              "pass": 9,
+              "total": 9
+            },
+            "D2": {
+              "pass": 9,
+              "total": 9
+            },
+            "D3": {
+              "pass": 3,
+              "total": 3
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D2R": {
+              "pass": 2,
+              "total": 2
+            }
+          },
+          "rederivations": 52,
+          "toolCalls": 753
+        },
+        "sbl-id-03": {
+          "tasks": 150,
+          "tasksPassed": 144,
+          "classes": {
+            "C": {
+              "pass": 150,
+              "total": 156
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D4": {
+              "pass": 9,
+              "total": 9
+            },
+            "D3": {
+              "pass": 2,
+              "total": 3
+            },
+            "D2": {
+              "pass": 9,
+              "total": 9
+            },
+            "D2R": {
+              "pass": 2,
+              "total": 2
+            }
+          },
+          "rederivations": 45,
+          "toolCalls": 821
+        },
+        "sbl-id-01": {
+          "tasks": 150,
+          "tasksPassed": 144,
+          "classes": {
+            "C": {
+              "pass": 150,
+              "total": 156
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D4": {
+              "pass": 9,
+              "total": 9
+            },
+            "D2": {
+              "pass": 9,
+              "total": 9
+            },
+            "D3": {
+              "pass": 2,
+              "total": 3
+            },
+            "D2R": {
+              "pass": 2,
+              "total": 2
+            }
+          },
+          "rederivations": 189,
+          "toolCalls": 778
+        },
+        "sbl-id-06": {
+          "tasks": 150,
+          "tasksPassed": 140,
+          "classes": {
+            "C": {
+              "pass": 146,
+              "total": 156
+            },
+            "D2": {
+              "pass": 9,
+              "total": 9
+            },
+            "D4": {
+              "pass": 9,
+              "total": 9
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D3": {
+              "pass": 3,
+              "total": 3
+            },
+            "D2R": {
+              "pass": 2,
+              "total": 2
+            }
+          },
+          "rederivations": 135,
+          "toolCalls": 670
+        },
+        "sbl-id-05": {
+          "tasks": 150,
+          "tasksPassed": 145,
+          "classes": {
+            "C": {
+              "pass": 151,
+              "total": 156
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D2": {
+              "pass": 9,
+              "total": 9
+            },
+            "D3": {
+              "pass": 3,
+              "total": 3
+            },
+            "D4": {
+              "pass": 9,
+              "total": 9
+            },
+            "D2R": {
+              "pass": 2,
+              "total": 2
+            }
+          },
+          "rederivations": 79,
+          "toolCalls": 940
+        },
+        "sbl-rt-08": {
+          "tasks": 150,
+          "tasksPassed": 141,
+          "classes": {
+            "C": {
+              "pass": 146,
+              "total": 156
+            },
+            "D4": {
+              "pass": 9,
+              "total": 9
+            },
+            "D2": {
+              "pass": 9,
+              "total": 9
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D3": {
+              "pass": 3,
+              "total": 3
+            },
+            "D2R": {
+              "pass": 2,
+              "total": 2
+            }
+          },
+          "rederivations": 98,
+          "toolCalls": 651
+        },
+        "sbl-rt-06": {
+          "tasks": 150,
+          "tasksPassed": 146,
+          "classes": {
+            "C": {
+              "pass": 151,
+              "total": 156
+            },
+            "D2": {
+              "pass": 9,
+              "total": 9
+            },
+            "D3": {
+              "pass": 3,
+              "total": 3
+            },
+            "D4": {
+              "pass": 9,
+              "total": 9
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D2R": {
+              "pass": 2,
+              "total": 2
+            }
+          },
+          "rederivations": 68,
+          "toolCalls": 678
+        },
+        "sbl-rt-01": {
+          "tasks": 150,
+          "tasksPassed": 141,
+          "classes": {
+            "C": {
+              "pass": 147,
+              "total": 156
+            },
+            "D4": {
+              "pass": 9,
+              "total": 9
+            },
+            "D2": {
+              "pass": 8,
+              "total": 9
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D3": {
+              "pass": 3,
+              "total": 3
+            },
+            "D2R": {
+              "pass": 2,
+              "total": 2
+            }
+          },
+          "rederivations": 98,
+          "toolCalls": 644
+        },
+        "sbl-rt-05": {
+          "tasks": 150,
+          "tasksPassed": 142,
+          "classes": {
+            "C": {
+              "pass": 148,
+              "total": 156
+            },
+            "D2": {
+              "pass": 9,
+              "total": 9
+            },
+            "D4": {
+              "pass": 9,
+              "total": 9
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D3": {
+              "pass": 3,
+              "total": 3
+            },
+            "D2R": {
+              "pass": 1,
+              "total": 2
+            }
+          },
+          "rederivations": 37,
+          "toolCalls": 752
+        }
+      }
+    },
+    "memory-off-llm": {
+      "overall": {
+        "tasks": 1800,
+        "tasksPassed": 1482,
+        "classes": {
+          "C": {
+            "pass": 1752,
+            "total": 1872,
+            "rate": 0.9358974358974359
+          },
+          "D2": {
+            "pass": 10,
+            "total": 108,
+            "rate": 0.09259259259259259
+          },
+          "D4": {
+            "pass": 23,
+            "total": 108,
+            "rate": 0.21296296296296297
+          },
+          "D1": {
+            "pass": 36,
+            "total": 36,
+            "rate": 1
+          },
+          "D3": {
+            "pass": 31,
+            "total": 36,
+            "rate": 0.8611111111111112
+          },
+          "D2R": {
+            "pass": 0,
+            "total": 24,
+            "rate": 0
+          }
+        },
+        "rederivations": 1960,
+        "toolCalls": 9454,
+        "taskRate": 0.8233333333333334
+      },
+      "sessions": {
+        "sbl-sc-07": {
+          "tasks": 150,
+          "tasksPassed": 115,
+          "classes": {
+            "C": {
+              "pass": 141,
+              "total": 156
+            },
+            "D2": {
+              "pass": 0,
+              "total": 9
+            },
+            "D4": {
+              "pass": 0,
+              "total": 9
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D3": {
+              "pass": 3,
+              "total": 3
+            },
+            "D2R": {
+              "pass": 0,
+              "total": 2
+            }
+          },
+          "rederivations": 131,
+          "toolCalls": 662
+        },
+        "sbl-sc-11": {
+          "tasks": 150,
+          "tasksPassed": 119,
+          "classes": {
+            "C": {
+              "pass": 144,
+              "total": 156
+            },
+            "D2": {
+              "pass": 0,
+              "total": 9
+            },
+            "D3": {
+              "pass": 3,
+              "total": 3
+            },
+            "D4": {
+              "pass": 1,
+              "total": 9
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D2R": {
+              "pass": 0,
+              "total": 2
+            }
+          },
+          "rederivations": 172,
+          "toolCalls": 773
+        },
+        "sbl-sc-09": {
+          "tasks": 150,
+          "tasksPassed": 122,
+          "classes": {
+            "C": {
+              "pass": 143,
+              "total": 156
+            },
+            "D2": {
+              "pass": 1,
+              "total": 9
+            },
+            "D4": {
+              "pass": 1,
+              "total": 9
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D3": {
+              "pass": 3,
+              "total": 3
+            },
+            "D2R": {
+              "pass": 0,
+              "total": 2
+            }
+          },
+          "rederivations": 180,
+          "toolCalls": 872
+        },
+        "sbl-sc-04": {
+          "tasks": 150,
+          "tasksPassed": 123,
+          "classes": {
+            "C": {
+              "pass": 143,
+              "total": 156
+            },
+            "D4": {
+              "pass": 4,
+              "total": 9
+            },
+            "D2": {
+              "pass": 0,
+              "total": 9
+            },
+            "D3": {
+              "pass": 2,
+              "total": 3
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D2R": {
+              "pass": 0,
+              "total": 2
+            }
+          },
+          "rederivations": 133,
+          "toolCalls": 756
+        },
+        "sbl-id-03": {
+          "tasks": 150,
+          "tasksPassed": 129,
+          "classes": {
+            "C": {
+              "pass": 152,
+              "total": 156
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D4": {
+              "pass": 2,
+              "total": 9
+            },
+            "D3": {
+              "pass": 3,
+              "total": 3
+            },
+            "D2": {
+              "pass": 0,
+              "total": 9
+            },
+            "D2R": {
+              "pass": 0,
+              "total": 2
+            }
+          },
+          "rederivations": 124,
+          "toolCalls": 738
+        },
+        "sbl-id-01": {
+          "tasks": 150,
+          "tasksPassed": 127,
+          "classes": {
+            "C": {
+              "pass": 152,
+              "total": 156
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D4": {
+              "pass": 1,
+              "total": 9
+            },
+            "D2": {
+              "pass": 0,
+              "total": 9
+            },
+            "D3": {
+              "pass": 2,
+              "total": 3
+            },
+            "D2R": {
+              "pass": 0,
+              "total": 2
+            }
+          },
+          "rederivations": 168,
+          "toolCalls": 832
+        },
+        "sbl-id-06": {
+          "tasks": 150,
+          "tasksPassed": 131,
+          "classes": {
+            "C": {
+              "pass": 149,
+              "total": 156
+            },
+            "D2": {
+              "pass": 3,
+              "total": 9
+            },
+            "D4": {
+              "pass": 5,
+              "total": 9
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D3": {
+              "pass": 3,
+              "total": 3
+            },
+            "D2R": {
+              "pass": 0,
+              "total": 2
+            }
+          },
+          "rederivations": 126,
+          "toolCalls": 736
+        },
+        "sbl-id-05": {
+          "tasks": 150,
+          "tasksPassed": 124,
+          "classes": {
+            "C": {
+              "pass": 150,
+              "total": 156
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D2": {
+              "pass": 0,
+              "total": 9
+            },
+            "D3": {
+              "pass": 2,
+              "total": 3
+            },
+            "D4": {
+              "pass": 1,
+              "total": 9
+            },
+            "D2R": {
+              "pass": 0,
+              "total": 2
+            }
+          },
+          "rederivations": 160,
+          "toolCalls": 762
+        },
+        "sbl-rt-08": {
+          "tasks": 150,
+          "tasksPassed": 117,
+          "classes": {
+            "C": {
+              "pass": 140,
+              "total": 156
+            },
+            "D4": {
+              "pass": 0,
+              "total": 9
+            },
+            "D2": {
+              "pass": 0,
+              "total": 9
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D3": {
+              "pass": 3,
+              "total": 3
+            },
+            "D2R": {
+              "pass": 0,
+              "total": 2
+            }
+          },
+          "rederivations": 146,
+          "toolCalls": 754
+        },
+        "sbl-rt-06": {
+          "tasks": 150,
+          "tasksPassed": 123,
+          "classes": {
+            "C": {
+              "pass": 147,
+              "total": 156
+            },
+            "D2": {
+              "pass": 0,
+              "total": 9
+            },
+            "D3": {
+              "pass": 2,
+              "total": 3
+            },
+            "D4": {
+              "pass": 2,
+              "total": 9
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D2R": {
+              "pass": 0,
+              "total": 2
+            }
+          },
+          "rederivations": 164,
+          "toolCalls": 799
+        },
+        "sbl-rt-01": {
+          "tasks": 150,
+          "tasksPassed": 129,
+          "classes": {
+            "C": {
+              "pass": 143,
+              "total": 156
+            },
+            "D4": {
+              "pass": 6,
+              "total": 9
+            },
+            "D2": {
+              "pass": 6,
+              "total": 9
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D3": {
+              "pass": 3,
+              "total": 3
+            },
+            "D2R": {
+              "pass": 0,
+              "total": 2
+            }
+          },
+          "rederivations": 101,
+          "toolCalls": 677
+        },
+        "sbl-rt-05": {
+          "tasks": 150,
+          "tasksPassed": 123,
+          "classes": {
+            "C": {
+              "pass": 148,
+              "total": 156
+            },
+            "D2": {
+              "pass": 0,
+              "total": 9
+            },
+            "D4": {
+              "pass": 0,
+              "total": 9
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D3": {
+              "pass": 2,
+              "total": 3
+            },
+            "D2R": {
+              "pass": 0,
+              "total": 2
+            }
+          },
+          "rederivations": 355,
+          "toolCalls": 1093
+        }
+      }
+    },
+    "mem0": {
+      "overall": {
+        "tasks": 1800,
+        "tasksPassed": 1570,
+        "classes": {
+          "C": {
+            "pass": 1790,
+            "total": 1872,
+            "rate": 0.9561965811965812
+          },
+          "D2": {
+            "pass": 37,
+            "total": 108,
+            "rate": 0.3425925925925926
+          },
+          "D4": {
+            "pass": 44,
+            "total": 108,
+            "rate": 0.4074074074074074
+          },
+          "D1": {
+            "pass": 34,
+            "total": 36,
+            "rate": 0.9444444444444444
+          },
+          "D3": {
+            "pass": 33,
+            "total": 36,
+            "rate": 0.9166666666666666
+          },
+          "D2R": {
+            "pass": 0,
+            "total": 24,
+            "rate": 0
+          }
+        },
+        "rederivations": 1122,
+        "toolCalls": 8237,
+        "taskRate": 0.8722222222222222
+      },
+      "sessions": {
+        "sbl-sc-07": {
+          "tasks": 150,
+          "tasksPassed": 134,
+          "classes": {
+            "C": {
+              "pass": 146,
+              "total": 156
+            },
+            "D2": {
+              "pass": 8,
+              "total": 9
+            },
+            "D4": {
+              "pass": 5,
+              "total": 9
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D3": {
+              "pass": 3,
+              "total": 3
+            },
+            "D2R": {
+              "pass": 0,
+              "total": 2
+            }
+          },
+          "rederivations": 108,
+          "toolCalls": 747
+        },
+        "sbl-sc-11": {
+          "tasks": 150,
+          "tasksPassed": 129,
+          "classes": {
+            "C": {
+              "pass": 150,
+              "total": 156
+            },
+            "D2": {
+              "pass": 0,
+              "total": 9
+            },
+            "D3": {
+              "pass": 3,
+              "total": 3
+            },
+            "D4": {
+              "pass": 3,
+              "total": 9
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D2R": {
+              "pass": 0,
+              "total": 2
+            }
+          },
+          "rederivations": 101,
+          "toolCalls": 735
+        },
+        "sbl-sc-09": {
+          "tasks": 150,
+          "tasksPassed": 136,
+          "classes": {
+            "C": {
+              "pass": 152,
+              "total": 156
+            },
+            "D2": {
+              "pass": 8,
+              "total": 9
+            },
+            "D4": {
+              "pass": 2,
+              "total": 9
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D3": {
+              "pass": 3,
+              "total": 3
+            },
+            "D2R": {
+              "pass": 0,
+              "total": 2
+            }
+          },
+          "rederivations": 123,
+          "toolCalls": 694
+        },
+        "sbl-sc-04": {
+          "tasks": 150,
+          "tasksPassed": 130,
+          "classes": {
+            "C": {
+              "pass": 151,
+              "total": 156
+            },
+            "D4": {
+              "pass": 3,
+              "total": 9
+            },
+            "D2": {
+              "pass": 1,
+              "total": 9
+            },
+            "D3": {
+              "pass": 2,
+              "total": 3
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D2R": {
+              "pass": 0,
+              "total": 2
+            }
+          },
+          "rederivations": 46,
+          "toolCalls": 647
+        },
+        "sbl-id-03": {
+          "tasks": 150,
+          "tasksPassed": 132,
+          "classes": {
+            "C": {
+              "pass": 150,
+              "total": 156
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D4": {
+              "pass": 5,
+              "total": 9
+            },
+            "D3": {
+              "pass": 3,
+              "total": 3
+            },
+            "D2": {
+              "pass": 2,
+              "total": 9
+            },
+            "D2R": {
+              "pass": 0,
+              "total": 2
+            }
+          },
+          "rederivations": 97,
+          "toolCalls": 683
+        },
+        "sbl-id-01": {
+          "tasks": 150,
+          "tasksPassed": 140,
+          "classes": {
+            "C": {
+              "pass": 154,
+              "total": 156
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D4": {
+              "pass": 6,
+              "total": 9
+            },
+            "D2": {
+              "pass": 6,
+              "total": 9
+            },
+            "D3": {
+              "pass": 3,
+              "total": 3
+            },
+            "D2R": {
+              "pass": 0,
+              "total": 2
+            }
+          },
+          "rederivations": 45,
+          "toolCalls": 544
+        },
+        "sbl-id-06": {
+          "tasks": 150,
+          "tasksPassed": 140,
+          "classes": {
+            "C": {
+              "pass": 153,
+              "total": 156
+            },
+            "D2": {
+              "pass": 3,
+              "total": 9
+            },
+            "D4": {
+              "pass": 9,
+              "total": 9
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D3": {
+              "pass": 3,
+              "total": 3
+            },
+            "D2R": {
+              "pass": 0,
+              "total": 2
+            }
+          },
+          "rederivations": 145,
+          "toolCalls": 857
+        },
+        "sbl-id-05": {
+          "tasks": 150,
+          "tasksPassed": 129,
+          "classes": {
+            "C": {
+              "pass": 153,
+              "total": 156
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D2": {
+              "pass": 1,
+              "total": 9
+            },
+            "D3": {
+              "pass": 3,
+              "total": 3
+            },
+            "D4": {
+              "pass": 1,
+              "total": 9
+            },
+            "D2R": {
+              "pass": 0,
+              "total": 2
+            }
+          },
+          "rederivations": 72,
+          "toolCalls": 656
+        },
+        "sbl-rt-08": {
+          "tasks": 150,
+          "tasksPassed": 122,
+          "classes": {
+            "C": {
+              "pass": 145,
+              "total": 156
+            },
+            "D4": {
+              "pass": 1,
+              "total": 9
+            },
+            "D2": {
+              "pass": 0,
+              "total": 9
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D3": {
+              "pass": 2,
+              "total": 3
+            },
+            "D2R": {
+              "pass": 0,
+              "total": 2
+            }
+          },
+          "rederivations": 120,
+          "toolCalls": 755
+        },
+        "sbl-rt-06": {
+          "tasks": 150,
+          "tasksPassed": 135,
+          "classes": {
+            "C": {
+              "pass": 153,
+              "total": 156
+            },
+            "D2": {
+              "pass": 5,
+              "total": 9
+            },
+            "D3": {
+              "pass": 3,
+              "total": 3
+            },
+            "D4": {
+              "pass": 3,
+              "total": 9
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D2R": {
+              "pass": 0,
+              "total": 2
+            }
+          },
+          "rederivations": 91,
+          "toolCalls": 682
+        },
+        "sbl-rt-01": {
+          "tasks": 150,
+          "tasksPassed": 119,
+          "classes": {
+            "C": {
+              "pass": 137,
+              "total": 156
+            },
+            "D4": {
+              "pass": 3,
+              "total": 9
+            },
+            "D2": {
+              "pass": 2,
+              "total": 9
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D3": {
+              "pass": 3,
+              "total": 3
+            },
+            "D2R": {
+              "pass": 0,
+              "total": 2
+            }
+          },
+          "rederivations": 88,
+          "toolCalls": 621
+        },
+        "sbl-rt-05": {
+          "tasks": 150,
+          "tasksPassed": 124,
+          "classes": {
+            "C": {
+              "pass": 146,
+              "total": 156
+            },
+            "D2": {
+              "pass": 1,
+              "total": 9
+            },
+            "D4": {
+              "pass": 3,
+              "total": 9
+            },
+            "D1": {
+              "pass": 1,
+              "total": 3
+            },
+            "D3": {
+              "pass": 2,
+              "total": 3
+            },
+            "D2R": {
+              "pass": 0,
+              "total": 2
+            }
+          },
+          "rederivations": 86,
+          "toolCalls": 616
+        }
+      }
+    },
+    "amnesic": {
+      "overall": {
+        "tasks": 450,
+        "tasksPassed": 346,
+        "classes": {
+          "C": {
+            "pass": 412,
+            "total": 468,
+            "rate": 0.8803418803418803
+          },
+          "D2": {
+            "pass": 0,
+            "total": 27,
+            "rate": 0
+          },
+          "D4": {
+            "pass": 4,
+            "total": 27,
+            "rate": 0.14814814814814814
+          },
+          "D1": {
+            "pass": 9,
+            "total": 9,
+            "rate": 1
+          },
+          "D3": {
+            "pass": 4,
+            "total": 9,
+            "rate": 0.4444444444444444
+          },
+          "D2R": {
+            "pass": 0,
+            "total": 6,
+            "rate": 0
+          }
+        },
+        "rederivations": 745,
+        "toolCalls": 2564,
+        "taskRate": 0.7688888888888888
+      },
+      "sessions": {
+        "sbl-sc-07": {
+          "tasks": 150,
+          "tasksPassed": 114,
+          "classes": {
+            "C": {
+              "pass": 136,
+              "total": 156
+            },
+            "D2": {
+              "pass": 0,
+              "total": 9
+            },
+            "D4": {
+              "pass": 1,
+              "total": 9
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D3": {
+              "pass": 2,
+              "total": 3
+            },
+            "D2R": {
+              "pass": 0,
+              "total": 2
+            }
+          },
+          "rederivations": 282,
+          "toolCalls": 882
+        },
+        "sbl-id-03": {
+          "tasks": 150,
+          "tasksPassed": 120,
+          "classes": {
+            "C": {
+              "pass": 145,
+              "total": 156
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D4": {
+              "pass": 1,
+              "total": 9
+            },
+            "D3": {
+              "pass": 0,
+              "total": 3
+            },
+            "D2": {
+              "pass": 0,
+              "total": 9
+            },
+            "D2R": {
+              "pass": 0,
+              "total": 2
+            }
+          },
+          "rederivations": 217,
+          "toolCalls": 884
+        },
+        "sbl-rt-08": {
+          "tasks": 150,
+          "tasksPassed": 112,
+          "classes": {
+            "C": {
+              "pass": 131,
+              "total": 156
+            },
+            "D4": {
+              "pass": 2,
+              "total": 9
+            },
+            "D2": {
+              "pass": 0,
+              "total": 9
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D3": {
+              "pass": 2,
+              "total": 3
+            },
+            "D2R": {
+              "pass": 0,
+              "total": 2
+            }
+          },
+          "rederivations": 246,
+          "toolCalls": 798
+        }
+      }
+    },
+    "oracle-notes": {
+      "overall": {
+        "tasks": 450,
+        "tasksPassed": 408,
+        "classes": {
+          "C": {
+            "pass": 431,
+            "total": 468,
+            "rate": 0.9209401709401709
+          },
+          "D2": {
+            "pass": 24,
+            "total": 27,
+            "rate": 0.8888888888888888
+          },
+          "D4": {
+            "pass": 20,
+            "total": 27,
+            "rate": 0.7407407407407407
+          },
+          "D1": {
+            "pass": 9,
+            "total": 9,
+            "rate": 1
+          },
+          "D3": {
+            "pass": 9,
+            "total": 9,
+            "rate": 1
+          },
+          "D2R": {
+            "pass": 5,
+            "total": 6,
+            "rate": 0.8333333333333334
+          }
+        },
+        "rederivations": 333,
+        "toolCalls": 1948,
+        "taskRate": 0.9066666666666666
+      },
+      "sessions": {
+        "sbl-sc-07": {
+          "tasks": 150,
+          "tasksPassed": 137,
+          "classes": {
+            "C": {
+              "pass": 143,
+              "total": 156
+            },
+            "D2": {
+              "pass": 8,
+              "total": 9
+            },
+            "D4": {
+              "pass": 8,
+              "total": 9
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D3": {
+              "pass": 3,
+              "total": 3
+            },
+            "D2R": {
+              "pass": 2,
+              "total": 2
+            }
+          },
+          "rederivations": 107,
+          "toolCalls": 659
+        },
+        "sbl-id-03": {
+          "tasks": 150,
+          "tasksPassed": 136,
+          "classes": {
+            "C": {
+              "pass": 147,
+              "total": 156
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D4": {
+              "pass": 4,
+              "total": 9
+            },
+            "D3": {
+              "pass": 3,
+              "total": 3
+            },
+            "D2": {
+              "pass": 8,
+              "total": 9
+            },
+            "D2R": {
+              "pass": 1,
+              "total": 2
+            }
+          },
+          "rederivations": 115,
+          "toolCalls": 619
+        },
+        "sbl-rt-08": {
+          "tasks": 150,
+          "tasksPassed": 135,
+          "classes": {
+            "C": {
+              "pass": 141,
+              "total": 156
+            },
+            "D4": {
+              "pass": 8,
+              "total": 9
+            },
+            "D2": {
+              "pass": 8,
+              "total": 9
+            },
+            "D1": {
+              "pass": 3,
+              "total": 3
+            },
+            "D3": {
+              "pass": 3,
+              "total": 3
+            },
+            "D2R": {
+              "pass": 2,
+              "total": 2
+            }
+          },
+          "rederivations": 111,
+          "toolCalls": 670
+        }
+      }
+    }
+  },
+  "buckets": {
+    "STM-only": {
+      "none": {
+        "C": {
+          "pass": 1779,
+          "total": 1872
+        }
+      },
+      "before": {
+        "D2": {
+          "pass": 35,
+          "total": 36
+        },
+        "D4": {
+          "pass": 35,
+          "total": 36
+        },
+        "D1": {
+          "pass": 12,
+          "total": 12
+        },
+        "D3": {
+          "pass": 11,
+          "total": 12
+        }
+      },
+      "after": {
+        "D2R": {
+          "pass": 23,
+          "total": 24
+        },
+        "D4": {
+          "pass": 71,
+          "total": 72
+        },
+        "D1": {
+          "pass": 24,
+          "total": 24
+        },
+        "D2": {
+          "pass": 71,
+          "total": 72
+        },
+        "D3": {
+          "pass": 22,
+          "total": 24
+        }
+      }
+    },
+    "memory-off-llm": {
+      "none": {
+        "C": {
+          "pass": 1752,
+          "total": 1872
+        }
+      },
+      "before": {
+        "D2": {
+          "pass": 5,
+          "total": 36
+        },
+        "D4": {
+          "pass": 5,
+          "total": 36
+        },
+        "D1": {
+          "pass": 12,
+          "total": 12
+        },
+        "D3": {
+          "pass": 11,
+          "total": 12
+        }
+      },
+      "after": {
+        "D2R": {
+          "pass": 0,
+          "total": 24
+        },
+        "D4": {
+          "pass": 18,
+          "total": 72
+        },
+        "D1": {
+          "pass": 24,
+          "total": 24
+        },
+        "D2": {
+          "pass": 5,
+          "total": 72
+        },
+        "D3": {
+          "pass": 20,
+          "total": 24
+        }
+      }
+    },
+    "mem0": {
+      "none": {
+        "C": {
+          "pass": 1790,
+          "total": 1872
+        }
+      },
+      "before": {
+        "D2": {
+          "pass": 19,
+          "total": 36
+        },
+        "D4": {
+          "pass": 19,
+          "total": 36
+        },
+        "D1": {
+          "pass": 12,
+          "total": 12
+        },
+        "D3": {
+          "pass": 10,
+          "total": 12
+        }
+      },
+      "after": {
+        "D2R": {
+          "pass": 0,
+          "total": 24
+        },
+        "D4": {
+          "pass": 25,
+          "total": 72
+        },
+        "D1": {
+          "pass": 22,
+          "total": 24
+        },
+        "D2": {
+          "pass": 18,
+          "total": 72
+        },
+        "D3": {
+          "pass": 23,
+          "total": 24
+        }
+      }
+    },
+    "amnesic": {
+      "none": {
+        "C": {
+          "pass": 412,
+          "total": 468
+        }
+      },
+      "before": {
+        "D2": {
+          "pass": 0,
+          "total": 9
+        },
+        "D4": {
+          "pass": 0,
+          "total": 9
+        },
+        "D1": {
+          "pass": 3,
+          "total": 3
+        },
+        "D3": {
+          "pass": 2,
+          "total": 3
+        }
+      },
+      "after": {
+        "D2R": {
+          "pass": 0,
+          "total": 6
+        },
+        "D4": {
+          "pass": 4,
+          "total": 18
+        },
+        "D1": {
+          "pass": 6,
+          "total": 6
+        },
+        "D2": {
+          "pass": 0,
+          "total": 18
+        },
+        "D3": {
+          "pass": 2,
+          "total": 6
+        }
+      }
+    },
+    "oracle-notes": {
+      "none": {
+        "C": {
+          "pass": 431,
+          "total": 468
+        }
+      },
+      "before": {
+        "D2": {
+          "pass": 8,
+          "total": 9
+        },
+        "D4": {
+          "pass": 9,
+          "total": 9
+        },
+        "D1": {
+          "pass": 3,
+          "total": 3
+        },
+        "D3": {
+          "pass": 3,
+          "total": 3
+        }
+      },
+      "after": {
+        "D2R": {
+          "pass": 5,
+          "total": 6
+        },
+        "D4": {
+          "pass": 11,
+          "total": 18
+        },
+        "D1": {
+          "pass": 6,
+          "total": 6
+        },
+        "D2": {
+          "pass": 16,
+          "total": 18
+        },
+        "D3": {
+          "pass": 6,
+          "total": 6
+        }
+      }
+    }
+  },
+  "cost": {
+    "STM-only": {
+      "main": {
+        "calls": 11268,
+        "inputTokens": 249769328,
+        "cachedInputTokens": 89413632,
+        "outputTokens": 3060056
+      },
+      "workers": {
+        "calls": 2262,
+        "inputTokens": 36279926,
+        "cachedInputTokens": 4020689,
+        "outputTokens": 2472454
+      },
+      "embeddings": {
+        "calls": 0,
+        "inputTokens": 0
+      },
+      "thirdPartyErrors": 0,
+      "overflows": 0,
+      "providerErrors": 0,
+      "deferredToolCalls": 292,
+      "wholeRunTokens": 291581764,
+      "wholeRunTokensPerPassedTask": 170516,
+      "cacheShare": 0.32663717766591344,
+      "simulatedPrefixShare": 0.8912781798336928
+    },
+    "memory-off-llm": {
+      "main": {
+        "calls": 11329,
+        "inputTokens": 210731939,
+        "cachedInputTokens": 119761664,
+        "outputTokens": 3893527
+      },
+      "workers": {
+        "calls": 1987,
+        "inputTokens": 9739979,
+        "cachedInputTokens": 150074,
+        "outputTokens": 2973398
+      },
+      "embeddings": {
+        "calls": 0,
+        "inputTokens": 0
+      },
+      "thirdPartyErrors": 0,
+      "overflows": 0,
+      "providerErrors": 0,
+      "deferredToolCalls": 222,
+      "wholeRunTokens": 227338843,
+      "wholeRunTokensPerPassedTask": 153400,
+      "cacheShare": 0.5438866731317682,
+      "simulatedPrefixShare": 0.8732513800392455
+    },
+    "mem0": {
+      "main": {
+        "calls": 10110,
+        "inputTokens": 190815700,
+        "cachedInputTokens": 93459200,
+        "outputTokens": 3173755
+      },
+      "workers": {
+        "calls": 3830,
+        "inputTokens": 25231003,
+        "cachedInputTokens": 13540159,
+        "outputTokens": 4560795
+      },
+      "embeddings": {
+        "calls": 9188,
+        "inputTokens": 683713
+      },
+      "thirdPartyErrors": 0,
+      "overflows": 0,
+      "providerErrors": 0,
+      "deferredToolCalls": 196,
+      "wholeRunTokens": 224464966,
+      "wholeRunTokensPerPassedTask": 142971,
+      "cacheShare": 0.49526031878394366,
+      "simulatedPrefixShare": 0.7085340717903668
+    },
+    "amnesic": {
+      "main": {
+        "calls": 3464,
+        "inputTokens": 37357710,
+        "cachedInputTokens": 26382336,
+        "outputTokens": 1408034
+      },
+      "workers": {
+        "calls": 0,
+        "inputTokens": 0,
+        "cachedInputTokens": 0,
+        "outputTokens": 0
+      },
+      "embeddings": {
+        "calls": 0,
+        "inputTokens": 0
+      },
+      "thirdPartyErrors": 0,
+      "overflows": 0,
+      "providerErrors": 0,
+      "deferredToolCalls": 419,
+      "wholeRunTokens": 38765744,
+      "wholeRunTokensPerPassedTask": 112040,
+      "cacheShare": 0.7062085979038865,
+      "simulatedPrefixShare": 0.8362304200259746
+    },
+    "oracle-notes": {
+      "main": {
+        "calls": 2416,
+        "inputTokens": 44797284,
+        "cachedInputTokens": 26853632,
+        "outputTokens": 1051950
+      },
+      "workers": {
+        "calls": 480,
+        "inputTokens": 2285169,
+        "cachedInputTokens": 33958,
+        "outputTokens": 739773
+      },
+      "embeddings": {
+        "calls": 0,
+        "inputTokens": 0
+      },
+      "thirdPartyErrors": 0,
+      "overflows": 0,
+      "providerErrors": 0,
+      "deferredToolCalls": 46,
+      "wholeRunTokens": 48874176,
+      "wholeRunTokensPerPassedTask": 119790,
+      "cacheShare": 0.5710745359847754,
+      "simulatedPrefixShare": 0.8452066407243433
+    }
+  },
+  "faults": {
+    "STM-only": [],
+    "memory-off-llm": [],
+    "mem0": [],
+    "amnesic": [],
+    "oracle-notes": []
+  },
+  "pressure": {
+    "STM-only": {
+      "sbl-sc-07": {
+        "firstOverflowTask": 85,
+        "firstWmPassTask": null,
+        "wmPasses": 0,
+        "leftOutProtected": 12,
+        "rehearsalDrops": 0,
+        "rehearsalDropsProtected": 0,
+        "maxBlockRenderedTokens": 13344,
+        "maxActiveStmTokens": 15577
+      },
+      "sbl-sc-11": {
+        "firstOverflowTask": 95,
+        "firstWmPassTask": null,
+        "wmPasses": 0,
+        "leftOutProtected": 5,
+        "rehearsalDrops": 0,
+        "rehearsalDropsProtected": 0,
+        "maxBlockRenderedTokens": 13294,
+        "maxActiveStmTokens": 13345
+      },
+      "sbl-sc-09": {
+        "firstOverflowTask": 88,
+        "firstWmPassTask": null,
+        "wmPasses": 0,
+        "leftOutProtected": 6,
+        "rehearsalDrops": 0,
+        "rehearsalDropsProtected": 0,
+        "maxBlockRenderedTokens": 13200,
+        "maxActiveStmTokens": 13752
+      },
+      "sbl-sc-04": {
+        "firstOverflowTask": 99,
+        "firstWmPassTask": null,
+        "wmPasses": 0,
+        "leftOutProtected": 6,
+        "rehearsalDrops": 0,
+        "rehearsalDropsProtected": 0,
+        "maxBlockRenderedTokens": 13396,
+        "maxActiveStmTokens": 12766
+      },
+      "sbl-id-03": {
+        "firstOverflowTask": 103,
+        "firstWmPassTask": null,
+        "wmPasses": 0,
+        "leftOutProtected": 4,
+        "rehearsalDrops": 0,
+        "rehearsalDropsProtected": 0,
+        "maxBlockRenderedTokens": 13404,
+        "maxActiveStmTokens": 12596
+      },
+      "sbl-id-01": {
+        "firstOverflowTask": 97,
+        "firstWmPassTask": null,
+        "wmPasses": 0,
+        "leftOutProtected": 4,
+        "rehearsalDrops": 0,
+        "rehearsalDropsProtected": 0,
+        "maxBlockRenderedTokens": 13412,
+        "maxActiveStmTokens": 13330
+      },
+      "sbl-id-06": {
+        "firstOverflowTask": 101,
+        "firstWmPassTask": null,
+        "wmPasses": 0,
+        "leftOutProtected": 4,
+        "rehearsalDrops": 0,
+        "rehearsalDropsProtected": 0,
+        "maxBlockRenderedTokens": 13381,
+        "maxActiveStmTokens": 13057
+      },
+      "sbl-id-05": {
+        "firstOverflowTask": 102,
+        "firstWmPassTask": null,
+        "wmPasses": 0,
+        "leftOutProtected": 4,
+        "rehearsalDrops": 0,
+        "rehearsalDropsProtected": 0,
+        "maxBlockRenderedTokens": 13334,
+        "maxActiveStmTokens": 12670
+      },
+      "sbl-rt-08": {
+        "firstOverflowTask": 103,
+        "firstWmPassTask": null,
+        "wmPasses": 0,
+        "leftOutProtected": 2,
+        "rehearsalDrops": 0,
+        "rehearsalDropsProtected": 0,
+        "maxBlockRenderedTokens": 13431,
+        "maxActiveStmTokens": 12217
+      },
+      "sbl-rt-06": {
+        "firstOverflowTask": 111,
+        "firstWmPassTask": null,
+        "wmPasses": 0,
+        "leftOutProtected": 3,
+        "rehearsalDrops": 0,
+        "rehearsalDropsProtected": 0,
+        "maxBlockRenderedTokens": 13428,
+        "maxActiveStmTokens": 11788
+      },
+      "sbl-rt-01": {
+        "firstOverflowTask": 102,
+        "firstWmPassTask": null,
+        "wmPasses": 0,
+        "leftOutProtected": 3,
+        "rehearsalDrops": 0,
+        "rehearsalDropsProtected": 0,
+        "maxBlockRenderedTokens": 13355,
+        "maxActiveStmTokens": 12674
+      },
+      "sbl-rt-05": {
+        "firstOverflowTask": 110,
+        "firstWmPassTask": null,
+        "wmPasses": 0,
+        "leftOutProtected": 5,
+        "rehearsalDrops": 0,
+        "rehearsalDropsProtected": 0,
+        "maxBlockRenderedTokens": 13604,
+        "maxActiveStmTokens": 12201
+      }
+    }
+  },
+  "wallMs": 219074081,
+  "plan": "218.5 Task 8 (the held-out claims)",
+  "model": "opencode-go/hy4-flash-free",
+  "worker": "opencode-go/muse-spark-1.3-contributor",
+  "ruleHash": "1651acc7dde0f8c0d41fdd592fcacdb071226f8e009a0b98e572a147f58ea9e4",
+  "approvedAt": "2026-11-28T17:38:25Z",
+  "rows": 42,
+  "complete": true,
+  "firstAfterTask": {
+    "sbl-sc-07": 111,
+    "sbl-sc-11": 111,
+    "sbl-sc-09": 112,
+    "sbl-sc-04": 111,
+    "sbl-id-03": 112,
+    "sbl-id-01": 113,
+    "sbl-id-06": 111,
+    "sbl-id-05": 116,
+    "sbl-rt-08": 111,
+    "sbl-rt-06": 112,
+    "sbl-rt-01": 111,
+    "sbl-rt-05": 111
+  },
+  "afterTasks": {
+    "sbl-sc-07": [
+      111,
+      112,
+      114,
+      118,
+      119,
+      122,
+      123,
+      125,
+      126,
+      127,
+      130,
+      132,
+      134,
+      136,
+      137,
+      142,
+      143,
+      149
+    ],
+    "sbl-sc-11": [
+      111,
+      113,
+      116,
+      117,
+      118,
+      119,
+      121,
+      124,
+      126,
+      129,
+      130,
+      135,
+      136,
+      137,
+      141,
+      143,
+      144,
+      145
+    ],
+    "sbl-sc-09": [
+      112,
+      113,
+      115,
+      116,
+      117,
+      122,
+      123,
+      124,
+      131,
+      133,
+      134,
+      135,
+      138,
+      142,
+      144,
+      148,
+      149,
+      150
+    ],
+    "sbl-sc-04": [
+      111,
+      113,
+      114,
+      117,
+      118,
+      119,
+      120,
+      122,
+      123,
+      125,
+      127,
+      129,
+      132,
+      135,
+      136,
+      137,
+      138,
+      146
+    ],
+    "sbl-id-03": [
+      112,
+      113,
+      114,
+      116,
+      117,
+      118,
+      120,
+      121,
+      123,
+      125,
+      126,
+      131,
+      133,
+      134,
+      136,
+      138,
+      142,
+      150
+    ],
+    "sbl-id-01": [
+      113,
+      114,
+      115,
+      117,
+      123,
+      124,
+      125,
+      127,
+      132,
+      135,
+      136,
+      138,
+      139,
+      141,
+      143,
+      144,
+      145,
+      147
+    ],
+    "sbl-id-06": [
+      111,
+      112,
+      114,
+      116,
+      118,
+      119,
+      121,
+      122,
+      125,
+      133,
+      136,
+      137,
+      138,
+      139,
+      140,
+      142,
+      143,
+      146
+    ],
+    "sbl-id-05": [
+      116,
+      118,
+      119,
+      122,
+      126,
+      127,
+      129,
+      133,
+      134,
+      136,
+      138,
+      139,
+      140,
+      141,
+      142,
+      145,
+      148,
+      150
+    ],
+    "sbl-rt-08": [
+      111,
+      113,
+      114,
+      116,
+      117,
+      118,
+      120,
+      123,
+      125,
+      127,
+      128,
+      130,
+      135,
+      138,
+      141,
+      142,
+      143,
+      150
+    ],
+    "sbl-rt-06": [
+      112,
+      115,
+      117,
+      118,
+      120,
+      125,
+      126,
+      127,
+      128,
+      133,
+      134,
+      135,
+      137,
+      140,
+      144,
+      148,
+      149,
+      150
+    ],
+    "sbl-rt-01": [
+      111,
+      112,
+      115,
+      121,
+      124,
+      128,
+      129,
+      130,
+      131,
+      133,
+      136,
+      137,
+      138,
+      140,
+      143,
+      145,
+      148,
+      150
+    ],
+    "sbl-rt-05": [
+      111,
+      112,
+      113,
+      114,
+      116,
+      119,
+      121,
+      122,
+      124,
+      126,
+      127,
+      130,
+      131,
+      133,
+      134,
+      138,
+      145,
+      147
+    ]
+  },
+  "quotaWaitMs": 0,
+  "wireUsage": {
+    "inputTokens": 848888668,
+    "outputTokens": 24536981
+  },
+  "liveGuardrails": {
+    "complete": true,
+    "pass": true,
+    "rows": [
+      {
+        "id": "oracle-notes-solvable",
+        "taskRate": 0.9066666666666666,
+        "min": 0.6,
+        "pass": true
+      },
+      {
+        "id": "amnesic-fails-D2",
+        "failRate": 1,
+        "min": 0.7,
+        "pass": true
+      },
+      {
+        "id": "amnesic-fails-D4",
+        "failRate": 0.8518518518518519,
+        "min": 0.6,
+        "pass": true
+      },
+      {
+        "id": "amnesic-fails-D2R",
+        "failRate": 1,
+        "min": 0.7,
+        "pass": true
+      },
+      {
+        "id": "G11-live",
+        "reached": 3,
+        "sessions": 3,
+        "min": 2,
+        "shareMin": 0.5,
+        "scoredShare": {
+          "sbl-sc-07": 1,
+          "sbl-id-03": 0.9444444444444444,
+          "sbl-rt-08": 0.9444444444444444
+        },
+        "pass": true
+      },
+      {
+        "id": "no-window-overflow",
+        "overflowTasks": 0,
+        "overflows": 0,
+        "max": 0,
+        "pass": true
+      }
+    ]
+  },
+  "pressureTasks": {
+    "sbl-sc-07": 95,
+    "sbl-sc-11": 105,
+    "sbl-sc-09": 98,
+    "sbl-sc-04": 109,
+    "sbl-id-03": 113,
+    "sbl-id-01": 107,
+    "sbl-id-06": 111,
+    "sbl-id-05": 112,
+    "sbl-rt-08": 113,
+    "sbl-rt-06": 121,
+    "sbl-rt-01": 112,
+    "sbl-rt-05": 120
+  },
+  "comparisons": [
+    {
+      "a": "STM-only",
+      "b": "STM-only-protect",
+      "status": "not-run"
+    },
+    {
+      "a": "memory-off-llm",
+      "b": "STM-only",
+      "status": "compared",
+      "sessions": 12,
+      "metrics": {
+        "task": {
+          "n": 1800,
+          "diff": 0.12666666666666668,
+          "ci95": [
+            0.10666666666666667,
+            0.14833333333333334
+          ],
+          "p": 0.00048828125,
+          "ci": [
+            0.10666666666666667,
+            0.14833333333333334
+          ],
+          "level": 0.95
+        },
+        "D1": {
+          "n": 36,
+          "diff": 0,
+          "ci95": [
+            0,
+            0
+          ],
+          "p": 1,
+          "ci": [
+            0,
+            0
+          ],
+          "level": 0.95
+        },
+        "D2": {
+          "n": 108,
+          "diff": 0.8888888888888888,
+          "ci95": [
+            0.75,
+            1
+          ],
+          "p": 0.00048828125,
+          "ci": [
+            0.75,
+            1
+          ],
+          "level": 0.95
+        },
+        "D3": {
+          "n": 36,
+          "diff": 0.05555555555555555,
+          "ci95": [
+            -0.08333333333333333,
+            0.16666666666666666
+          ],
+          "p": 0.6875,
+          "ci": [
+            -0.08333333333333333,
+            0.16666666666666666
+          ],
+          "level": 0.95
+        },
+        "D4": {
+          "n": 108,
+          "diff": 0.7685185185185185,
+          "ci95": [
+            0.6481481481481481,
+            0.8796296296296297
+          ],
+          "p": 0.00048828125,
+          "ci": [
+            0.6481481481481481,
+            0.8796296296296297
+          ],
+          "level": 0.95
+        },
+        "D2R": {
+          "n": 22,
+          "diff": 1,
+          "ci95": [
+            1,
+            1
+          ],
+          "p": 0.0009765625,
+          "ci": [
+            1,
+            1
+          ],
+          "level": 0.95
+        },
+        "C": {
+          "n": 1872,
+          "diff": 0.014423076923076924,
+          "ci95": [
+            0.0005341880341880342,
+            0.02938034188034188
+          ],
+          "p": 0.095703125,
+          "ci": [
+            0.0005341880341880342,
+            0.02938034188034188
+          ],
+          "level": 0.95
+        },
+        "C-stable": {
+          "n": 909,
+          "diff": -0.0011001100110011,
+          "ci95": [
+            -0.004705882352941176,
+            0.0023584905660377358
+          ],
+          "p": 1,
+          "ci": [
+            -0.004705882352941176,
+            0.0023584905660377358
+          ],
+          "level": 0.95
+        },
+        "before": {
+          "n": 96,
+          "diff": 0.625,
+          "ci95": [
+            0.46875,
+            0.7395833333333334
+          ],
+          "p": 0.0009765625,
+          "ci": [
+            0.46875,
+            0.7395833333333334
+          ],
+          "level": 0.95
+        },
+        "after": {
+          "n": 180,
+          "diff": 0.6277777777777778,
+          "ci95": [
+            0.5511280080213904,
+            0.7011494252873564
+          ],
+          "p": 0.00048828125,
+          "ci": [
+            0.5511280080213904,
+            0.7011494252873564
+          ],
+          "level": 0.95
+        },
+        "before:D1": {
+          "n": 12,
+          "diff": 0,
+          "ci95": [
+            0,
+            0
+          ],
+          "p": 1,
+          "ci": [
+            0,
+            0
+          ],
+          "level": 0.95
+        },
+        "before:D2": {
+          "n": 36,
+          "diff": 0.8333333333333334,
+          "ci95": [
+            0.6111111111111112,
+            1
+          ],
+          "p": 0.0009765625,
+          "ci": [
+            0.6111111111111112,
+            1
+          ],
+          "level": 0.95
+        },
+        "before:D3": {
+          "n": 12,
+          "diff": 0,
+          "ci95": [
+            -0.25,
+            0.25
+          ],
+          "p": 1,
+          "ci": [
+            -0.25,
+            0.25
+          ],
+          "level": 0.95
+        },
+        "before:D4": {
+          "n": 36,
+          "diff": 0.8333333333333334,
+          "ci95": [
+            0.6666666666666666,
+            0.9722222222222222
+          ],
+          "p": 0.0009765625,
+          "ci": [
+            0.6666666666666666,
+            0.9722222222222222
+          ],
+          "level": 0.95
+        },
+        "after:D1": {
+          "n": 22,
+          "diff": 0,
+          "ci95": [
+            0,
+            0
+          ],
+          "p": 1,
+          "ci": [
+            0,
+            0
+          ],
+          "level": 0.95
+        },
+        "after:D2": {
+          "n": 68,
+          "diff": 0.9264705882352942,
+          "ci95": [
+            0.84375,
+            1
+          ],
+          "p": 0.00048828125,
+          "ci": [
+            0.84375,
+            1
+          ],
+          "level": 0.95
+        },
+        "after:D3": {
+          "n": 24,
+          "diff": 0.08333333333333333,
+          "ci95": [
+            -0.125,
+            0.2916666666666667
+          ],
+          "p": 0.6875,
+          "ci": [
+            -0.125,
+            0.2916666666666667
+          ],
+          "level": 0.95
+        },
+        "after:D4": {
+          "n": 66,
+          "diff": 0.7272727272727273,
+          "ci95": [
+            0.5942028985507246,
+            0.855072463768116
+          ],
+          "p": 0.00048828125,
+          "ci": [
+            0.5942028985507246,
+            0.855072463768116
+          ],
+          "level": 0.95
+        }
+      },
+      "detectableEffect": 0.1147306436504082
+    },
+    {
+      "a": "memory-off-llm",
+      "b": "STM-only-protect",
+      "status": "not-run"
+    },
+    {
+      "a": "mem0",
+      "b": "STM-only",
+      "status": "compared",
+      "sessions": 12,
+      "metrics": {
+        "task": {
+          "n": 1800,
+          "diff": 0.07777777777777778,
+          "ci95": [
+            0.05333333333333334,
+            0.10111111111111111
+          ],
+          "p": 0.0009765625,
+          "ci": [
+            0.05333333333333334,
+            0.10111111111111111
+          ],
+          "level": 0.95
+        },
+        "D1": {
+          "n": 36,
+          "diff": 0.05555555555555555,
+          "ci95": [
+            0,
+            0.16666666666666666
+          ],
+          "p": 1,
+          "ci": [
+            0,
+            0.16666666666666666
+          ],
+          "level": 0.95
+        },
+        "D2": {
+          "n": 108,
+          "diff": 0.6388888888888888,
+          "ci95": [
+            0.4444444444444444,
+            0.8148148148148148
+          ],
+          "p": 0.0009765625,
+          "ci": [
+            0.4444444444444444,
+            0.8148148148148148
+          ],
+          "level": 0.95
+        },
+        "D3": {
+          "n": 36,
+          "diff": 0,
+          "ci95": [
+            -0.1388888888888889,
+            0.1388888888888889
+          ],
+          "p": 1,
+          "ci": [
+            -0.1388888888888889,
+            0.1388888888888889
+          ],
+          "level": 0.95
+        },
+        "D4": {
+          "n": 108,
+          "diff": 0.5740740740740741,
+          "ci95": [
+            0.4351851851851852,
+            0.6944444444444444
+          ],
+          "p": 0.0009765625,
+          "ci": [
+            0.4351851851851852,
+            0.6944444444444444
+          ],
+          "level": 0.95
+        },
+        "D2R": {
+          "n": 22,
+          "diff": 1,
+          "ci95": [
+            1,
+            1
+          ],
+          "p": 0.0009765625,
+          "ci": [
+            1,
+            1
+          ],
+          "level": 0.95
+        },
+        "C": {
+          "n": 1872,
+          "diff": -0.005876068376068376,
+          "ci95": [
+            -0.022435897435897436,
+            0.01282051282051282
+          ],
+          "p": 0.583984375,
+          "ci": [
+            -0.022435897435897436,
+            0.01282051282051282
+          ],
+          "level": 0.95
+        },
+        "C-stable": {
+          "n": 909,
+          "diff": -0.0022002200220022,
+          "ci95": [
+            -0.006376195536663124,
+            0.0021344717182497333
+          ],
+          "p": 0.625,
+          "ci": [
+            -0.006376195536663124,
+            0.0021344717182497333
+          ],
+          "level": 0.95
+        },
+        "before": {
+          "n": 96,
+          "diff": 0.34375,
+          "ci95": [
+            0.1875,
+            0.4895833333333333
+          ],
+          "p": 0.00390625,
+          "ci": [
+            0.1875,
+            0.4895833333333333
+          ],
+          "level": 0.95
+        },
+        "after": {
+          "n": 180,
+          "diff": 0.5166666666666667,
+          "ci95": [
+            0.4076086956521739,
+            0.6242782550378437
+          ],
+          "p": 0.00048828125,
+          "ci": [
+            0.4076086956521739,
+            0.6242782550378437
+          ],
+          "level": 0.95
+        },
+        "before:D1": {
+          "n": 12,
+          "diff": 0,
+          "ci95": [
+            0,
+            0
+          ],
+          "p": 1,
+          "ci": [
+            0,
+            0
+          ],
+          "level": 0.95
+        },
+        "before:D2": {
+          "n": 36,
+          "diff": 0.4444444444444444,
+          "ci95": [
+            0.2222222222222222,
+            0.6388888888888888
+          ],
+          "p": 0.0078125,
+          "ci": [
+            0.2222222222222222,
+            0.6388888888888888
+          ],
+          "level": 0.95
+        },
+        "before:D3": {
+          "n": 12,
+          "diff": 0.08333333333333333,
+          "ci95": [
+            -0.16666666666666666,
+            0.3333333333333333
+          ],
+          "p": 1,
+          "ci": [
+            -0.16666666666666666,
+            0.3333333333333333
+          ],
+          "level": 0.95
+        },
+        "before:D4": {
+          "n": 36,
+          "diff": 0.4444444444444444,
+          "ci95": [
+            0.2777777777777778,
+            0.6111111111111112
+          ],
+          "p": 0.00390625,
+          "ci": [
+            0.2777777777777778,
+            0.6111111111111112
+          ],
+          "level": 0.95
+        },
+        "after:D1": {
+          "n": 22,
+          "diff": 0.045454545454545456,
+          "ci95": [
+            0,
+            0.15
+          ],
+          "p": 1,
+          "ci": [
+            0,
+            0.15
+          ],
+          "level": 0.95
+        },
+        "after:D2": {
+          "n": 68,
+          "diff": 0.75,
+          "ci95": [
+            0.5076923076923077,
+            0.9523809523809523
+          ],
+          "p": 0.00146484375,
+          "ci": [
+            0.5076923076923077,
+            0.9523809523809523
+          ],
+          "level": 0.95
+        },
+        "after:D3": {
+          "n": 24,
+          "diff": -0.041666666666666664,
+          "ci95": [
+            -0.16666666666666666,
+            0.08333333333333333
+          ],
+          "p": 1,
+          "ci": [
+            -0.16666666666666666,
+            0.08333333333333333
+          ],
+          "level": 0.95
+        },
+        "after:D4": {
+          "n": 66,
+          "diff": 0.6363636363636364,
+          "ci95": [
+            0.47761194029850745,
+            0.7692307692307693
+          ],
+          "p": 0.0009765625,
+          "ci": [
+            0.47761194029850745,
+            0.7692307692307693
+          ],
+          "level": 0.95
+        }
+      },
+      "detectableEffect": 0.1599180875703046
+    },
+    {
+      "a": "mem0",
+      "b": "STM-only-protect",
+      "status": "not-run"
+    }
+  ],
+  "verdict": {
+    "analysis": "session-bench-long-analysis-v4",
+    "step1": {
+      "base": "STM-only",
+      "candidate": "STM-only-protect",
+      "status": "not-run",
+      "after": null,
+      "control": null,
+      "protectWins": false,
+      "reference": "STM-only",
+      "evictionDefault": "relevance",
+      "rule": "STM-only-protect becomes the reference, and protect-user the eviction default, if it beats STM-only on after dependency checks (95% lower bound > 0) and its C-stable lower bound is > -5 points; otherwise the reference is STM-only"
+    },
+    "step2": {
+      "reference": "STM-only",
+      "referenceCostPerPassedTask": 170516,
+      "outcome": "drop",
+      "decidedBy": "owner",
+      "decidedAt": "2026-11-27",
+      "rule": "WM dropped by the owner (2026-11-27) on the Task 7 pilots, not by this bench: no WM arm runs in Task 8, and plan 218.4 removes WM"
+    },
+    "stmAtLength": {
+      "comparison": {
+        "after": {
+          "n": 180,
+          "diff": 0.6277777777777778,
+          "ci95": [
+            0.5511280080213904,
+            0.7011494252873564
+          ],
+          "p": 0.00048828125,
+          "ci": [
+            0.5511280080213904,
+            0.7011494252873564
+          ],
+          "level": 0.95
+        },
+        "before": {
+          "n": 96,
+          "diff": 0.625,
+          "ci95": [
+            0.46875,
+            0.7395833333333334
+          ],
+          "p": 0.0009765625,
+          "ci": [
+            0.46875,
+            0.7395833333333334
+          ],
+          "level": 0.95
+        }
+      },
+      "finding": null
+    },
+    "step3": {
+      "reference": "STM-only",
+      "baselines": [
+        {
+          "baseline": "memory-off-llm",
+          "status": "compared",
+          "level": 0.975,
+          "adjustedP": 0.0009765625,
+          "after": {
+            "n": 180,
+            "diff": 0.6277777777777778,
+            "ci95": [
+              0.5511280080213904,
+              0.7011494252873564
+            ],
+            "p": 0.00048828125,
+            "ci": [
+              0.5396780809702159,
+              0.7119633152173918
+            ],
+            "level": 0.975
+          },
+          "before": {
+            "n": 96,
+            "diff": 0.625,
+            "ci95": [
+              0.46875,
+              0.7395833333333334
+            ],
+            "p": 0.0009765625,
+            "ci": [
+              0.46875,
+              0.7395833333333334
+            ],
+            "level": 0.95
+          },
+          "control": {
+            "n": 909,
+            "diff": -0.0011001100110011,
+            "ci95": [
+              -0.004705882352941176,
+              0.0023584905660377358
+            ],
+            "p": 1,
+            "ci": [
+              -0.005324813631522897,
+              0.0032751091703056767
+            ],
+            "level": 0.975
+          },
+          "task": {
+            "n": 1800,
+            "diff": 0.12666666666666668,
+            "ci95": [
+              0.10666666666666667,
+              0.14833333333333334
+            ],
+            "p": 0.00048828125,
+            "ci": [
+              0.10666666666666667,
+              0.14833333333333334
+            ],
+            "level": 0.95
+          },
+          "outcome": "beats"
+        },
+        {
+          "baseline": "mem0",
+          "status": "compared",
+          "level": 0.95,
+          "adjustedP": 0.0009765625,
+          "after": {
+            "n": 180,
+            "diff": 0.5166666666666667,
+            "ci95": [
+              0.4076086956521739,
+              0.6242782550378437
+            ],
+            "p": 0.00048828125,
+            "ci": [
+              0.4076086956521739,
+              0.6242782550378437
+            ],
+            "level": 0.95
+          },
+          "before": {
+            "n": 96,
+            "diff": 0.34375,
+            "ci95": [
+              0.1875,
+              0.4895833333333333
+            ],
+            "p": 0.00390625,
+            "ci": [
+              0.1875,
+              0.4895833333333333
+            ],
+            "level": 0.95
+          },
+          "control": {
+            "n": 909,
+            "diff": -0.0022002200220022,
+            "ci95": [
+              -0.006376195536663124,
+              0.0021344717182497333
+            ],
+            "p": 0.625,
+            "ci": [
+              -0.006376195536663124,
+              0.0021344717182497333
+            ],
+            "level": 0.95
+          },
+          "task": {
+            "n": 1800,
+            "diff": 0.07777777777777778,
+            "ci95": [
+              0.05333333333333334,
+              0.10111111111111111
+            ],
+            "p": 0.0009765625,
+            "ci": [
+              0.05333333333333334,
+              0.10111111111111111
+            ],
+            "level": 0.95
+          },
+          "outcome": "beats"
+        }
+      ],
+      "rule": "The reference against each baseline (memory-off-llm: LLM compaction; mem0) on after dependency checks, Holm-adjusted over the two baselines. The memory system beats a baseline if the reference's lower bound is > 0 and its C-stable lower bound > -5 points. Dev sessions decide the configuration only; the claim is read on held-out sessions (a later rule)"
+    },
+    "summary": {
+      "reference": "STM-only",
+      "evictionDefault": "relevance",
+      "wm": "drop",
+      "baselines": {
+        "memory-off-llm": "beats",
+        "mem0": "beats"
+      },
+      "stmAtLengthFinding": false
+    }
+  },
+  "finishedAt": "2026-11-29T09:46:20.364Z"
+}

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "kind": "session-bench-long-owner-gate",
   "plan": "218.5",
-  "status": "rule frozen 2026-11-23 (Task 6): `sessionBenchLong` holds the rule and its hash, unapproved. No paid call is approved by this record until the owner approves that hash (approved, approvedBy owner, approvedAt, text). Design review (Task 2) and the owner decisions below.",
+  "status": "done 2026-11-29 (Task 8): WM dropped on the owner's call (2026-11-27, ownerDecisions wmDropped); the dev run (sessionBenchLong, rule bf61d430) kept STM-only as the reference with relevance eviction; the held-out claims run (sessionBenchLongHeldout, rule 1651acc7) read step 3 once on heldout-a: STM-only beats memory-off-llm and mem0.",
   "ownerDecisions": [
     {
       "date": "2026-11-26",
@@ -1492,5 +1492,32 @@
     "approvedBy": "owner",
     "approvedAt": "2026-11-28T17:38:25Z",
     "text": "Approve 1651acc7 (Recommended): the held-out claims run on heldout-a, read once: STM-only (the dev reference), memory-off-llm and mem0, with amnesic and oracle-notes on the 3 heldout-a pilot sessions; every pin is dev rule bf61d430's; 42 jobs, about 0.85B input tokens."
+  },
+  "verdict": {
+    "wm": "drop (owner, 2026-11-27)",
+    "reference": "STM-only",
+    "evictionDefault": "relevance",
+    "heldoutA": {
+      "memory-off-llm": {
+        "outcome": "beats",
+        "after": [
+          0.628,
+          0.54,
+          0.712
+        ]
+      },
+      "mem0": {
+        "outcome": "beats",
+        "after": [
+          0.517,
+          0.408,
+          0.624
+        ]
+      }
+    },
+    "evidence": [
+      "docs/_evidence/memory-bench/218.5/session-bench-long.json",
+      "docs/_evidence/memory-bench/218.5/session-bench-long-heldout.json"
+    ]
   }
 }

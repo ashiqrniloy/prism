@@ -105,7 +105,16 @@ rehearsal pass makes its own model call ([Session cost, security, and failure
 behavior](#session-cost-security-and-failure-behavior)). Measured on Session-Bench (W = 32K, 36 sessions of 8–14 tasks,
 plan 218.5 Task 1), STM on with WM off made about 34 worker calls and used about 1.9M total tokens per session, against
 2.5M for Prism's LLM compaction. It passed 361 of 384 tasks against 281. Working memory added 1.27× cost on the screen
-with no measured gain, which is why it is off unless configured. Long-term memory is set up only when `ltm` is configured;
+with no measured gain, which is why it is off unless configured (plan 218.5 Task 8: dropped on the owner's call).
+
+**Against LLM compaction and mem0, on held-out long sessions (plan 218.5 Task 8, rule `1651acc7`).** On Session-Bench
+Long's 12 held-out sessions (150 tool-using tasks each at a 32K window; main agent hy4-flash-free, every memory worker
+muse-spark-1.3-contributor, both on OpenCode Go), STM with WM off passed more of the memory checks made after its pool
+overflowed than Prism's LLM compaction (+62.8 points, 95% interval [54.0, 71.2]) and mem0 (+51.7 [40.8, 62.4]),
+Holm-adjusted, with no loss on the control checks (-0.1 and -0.2 points). It passed 95.0% of tasks against 82.3% and
+87.2%. The gap is in what exists only in the conversation: the user's rules, revoked rules and changed facts. It cost
+1.12× and 1.20× their tokens per passed task. One benchmark, one model pair; the evidence is
+`docs/_evidence/memory-bench/218.5/session-bench-long-heldout.json`. Long-term memory is set up only when `ltm` is configured;
 its retrieval is lexical and makes no model call and no embedding call by default; the passes that do call a model are
 listed in [Long-term memory cost, security, and failure
 behavior](#long-term-memory-cost-security-and-failure-behavior). Session-tier workers get secrets only from the
@@ -264,8 +273,9 @@ items and items marked `neededLater` left out last:
   user statement is left out while one of the agent's remains. Past that, user records go lowest relevance first, then
   oldest.
 
-`"protect-user"` is a candidate under measurement (plan 218.5's long-session benchmark); the default may change on its
-verdict, which is why the key is `tuning`. The order costs one sort per compaction either way. It does not order the
+`"protect-user"` was measured on plan 218.5's long-session benchmark and not adopted: on the 12 dev sessions it gained
++3.4 points [−2.9, 9.6] on the pressured checks, no gain with a lower bound above 0, so `"relevance"` stays the default.
+The key stays `tuning`. The order costs one sort per compaction either way. It does not order the
 Rehearsal drop, which keeps its own policy (`rehearsal.policy`).
 
 A session with memory off (its `memory:session` toggle off) is compacted by the kernel default, at the kernel's

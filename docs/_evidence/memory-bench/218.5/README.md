@@ -7,6 +7,7 @@ Evidence for plan 218.5 (memory system: STM recording fixes and a long-session b
 | `stm-fixes-replay.json` | 1 | The 36-session replay of the STM recording fixes. |
 | `gates/owner-gate-long.json` | 2, 6, 7 | The owner's design decisions, the frozen rule `sessionBenchLong` with its hash, and the owner's approval of the hash. |
 | `session-bench-long.json` | 8 | The dev run's report under rule `bf61d430`: 54 rows (18 carried from `c64c5b97`), the live guardrails (all held) and the dev verdict. |
+| `session-bench-long-heldout.json` | 8 | The held-out claims run under rule `1651acc7`: 42 rows on `heldout-a`, the live guardrails (all held) and step 3, read once. Its `partition` field reads `dev` (a label hardcoded in `run.mjs`); its sessions are heldout-a's. |
 | `session-bench-long-pilot.json` | 7 | The live pilot's report under rule `c64c5b97`: 24 rows (smoke, calibration and the pilot stage on 3 sessions), the live guardrails (all held) and the pilot verdict. |
 
 ## Task 7: the live pilot (rule `eb3b5269` held every live guardrail; rerun after the WM fixes)
@@ -60,3 +61,14 @@ Every live guardrail held. The dev verdict (analysis v4):
 The main agent sometimes spends its whole 16,384-token output reserve counting log lines and records no answer; the arms with a memory block reach that cap about twice as often as compaction, which lowers STM's raw task rate only (`C-stable` leaves `count-errors` out). Without the `count-errors` tasks: STM-only 99.2%, `mem0` 90.5%, `memory-off-llm` 87.1%.
 
 Dev sessions fix the configuration; the claims are read once on `heldout-a` under the next rule.
+
+## Task 8: the held-out claims (rule `1651acc7`, 2026-11-28/29)
+
+STM-only (the dev run's reference), `memory-off-llm` and `mem0` on the 12 `heldout-a` sessions, which no arm or analysis had read, with the calibration arms on 3 of them; every pin is the dev rule's. 42 rows, 0 overflows, 849M input tokens; every live guardrail held (`oracle-notes` 90.7%; `amnesic` fails D2 100%, D4 85.2%, D2R 100%; G11-live 3 of 3).
+
+| STM-only against | `after` | `before` | Tasks passed | `C-stable` | Step 3 |
+| --- | --- | --- | --- | --- | --- |
+| `memory-off-llm` | +62.8 [54.0, 71.2] | +62.5 [46.9, 74.0] | +12.7 [10.7, 14.8] | -0.1 | beats (adjusted p 0.001) |
+| `mem0` | +51.7 [40.8, 62.4] | +34.4 [18.8, 49.0] | +7.8 [5.3, 10.1] | -0.2 | beats (adjusted p 0.001) |
+
+The gap is the facts that exist only in the conversation: a rule the user stated (D2 `after`: STM-only 99%, `mem0` 25%, `memory-off-llm` 7%), a revoked rule (D2R: 96% / 0% / 0%) and a changed fact (D4 `after`: 99% / 35% / 25%). STM-only spends more tokens per passed task on these sessions: 171K against 153K and 143K.

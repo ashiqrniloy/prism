@@ -617,6 +617,13 @@ overflow task plus 10). It adds ship-day chains of 2 or 3 changes, standing rule
 rule scored jointly (`D2R`). The methodology, the size rules and the limits are in
 [`session-bench-long/README.md`](session-bench-long/README.md).
 
+**Result (plan 218.5 Task 8, 2026-11-29).** Benchmark version 3 (150 tasks; `after` scored past STM-only's measured pool
+overflow plus 10). WM dropped on the owner's call before the run. The dev run (rule `bf61d430`, 12 sessions) kept
+STM-only as the reference with `relevance` eviction. The held-out run (rule `1651acc7`, 12 `heldout-a` sessions, read
+once): STM-only beats `memory-off-llm` (`after` +62.8 points [54.0, 71.2]) and `mem0` (+51.7 [40.8, 62.4]), Holm-adjusted,
+`C-stable` within ±0.6 points; 1.12× and 1.20× their tokens per passed task. Evidence:
+`docs/_evidence/memory-bench/218.5/session-bench-long-heldout.json`.
+
 | File | Role |
 | --- | --- |
 | `session-bench-long/pressure.mjs` | The design review (Task 2): STM's measured pressure per task, the task at which the pool overflows, the worst request after a compaction, and so the artifact range and the buckets. |
@@ -629,7 +636,7 @@ rule scored jointly (`D2R`). The methodology, the size rules and the limits are 
 | `session-bench-long/instrument.mjs` | Per-task counts read from the session store: the block, the pool, records left out by relevance, Rehearsal drops, WM; per dependent, whether its sources' records were in the block. Counts and record ids only. |
 | `session-bench-long/guardrails.mjs` | G1–G10 over the long bench, plus G11 (the pool overflows before the first `after` dependent, offline); `--live` checks a live report. |
 | `session-bench-long/score.mjs` | The pre-registered analysis (`ANALYSIS_LONG`, G8) and the verdict (`longVerdict`): the STM reference, then keep / drop / owner for WM on the `after` bucket, Holm over the two WM arms, and the STM-at-length finding. |
-| `session-bench-long/live.mjs` | The frozen rule (`SESSION_BENCH_LONG_RULE`; `--rule`, `--write-gate`) and the live runner (`--live [--pilot]`, `--status`, `--report`, `--pause`, `--resume`); refuses a rule hash the gate does not approve. |
+| `session-bench-long/live.mjs` | The frozen rules (`SESSION_BENCH_LONG_RULE`, and `SESSION_BENCH_LONG_HELDOUT_RULE` with `--heldout`; `--rule`, `--write-gate`) and the live runner (`--live [--pilot]`, `--status`, `--report`, `--pause`, `--resume`); refuses a rule hash the gate does not approve. |
 
 ```sh
 timeout 600  bun scripts/memory-bench/session-bench-long/generate.mjs --check
