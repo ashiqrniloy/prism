@@ -24,6 +24,27 @@ const RETIRED: readonly [string, RegExp][] = [
   ["the budget field", new RegExp(`\\b${c}\\.(maxTokens|scopes|kinds)\\b`)],
 ];
 
+// Plan 219 Task 3: session consolidation and the observational promotion path, retired with no alias.
+const k = "Consolid" + "ation";
+const CONSOLIDATION_RETIRED: readonly [string, RegExp][] = [
+  ["the consolidate command", new RegExp(`memory:${"conso"}lidate\\b`)],
+  ["the fabric consolidate method", new RegExp(`\\b(?:fabric|ltm)\\.${"conso"}lidate\\(`)],
+  ["the consolidation module", new RegExp(`ltm/${k.toLowerCase()}/`)],
+  ["the pass", new RegExp(`\\brun${k}Pass\\b`)],
+  ["the gatherer", new RegExp(`\\bgather${k}Candidates\\b`)],
+  ["the pattern sets", new RegExp(`\\b${k.toUpperCase()}_PATTERNS\\b`)],
+  ["the observational-material check", new RegExp(`\\bhasNewObservational${"Material"}\\b`)],
+  ["the promote config types", new RegExp(`\\b(?:MemoryFabric|Resolved)Pro${"mote"}Config\\b`)],
+  ["the pass report", new RegExp(`\\bFabric${k}Report\\b`)],
+  ["the extractor reason", new RegExp(`\\b${k}ExtractionReason\\b`)],
+  ["the promotion weights", new RegExp(`\\bPro${"motion"}Weights\\b`)],
+  ["the consolidate types", new RegExp(`\\bMemoryFabric${"Conso"}lidate(?:Options|Result|Source)\\b`)],
+  ["the promote root", new RegExp(`\\bpro${"mote"}Root\\b`)],
+];
+// Migration pages name the removed surface by design.
+const CONSOLIDATION_SKIP =
+  /(^|\/)(CHANGELOG\.md|migrate-to-[0-9.]+\.md|migration\.md|limits-inventory\.json|limits\.md|retired-names\.json)$/;
+
 function* walk(dir: string): Generator<string> {
   for (const name of readdirSync(dir)) {
     if (SKIP_DIRS.has(name)) continue;
@@ -49,6 +70,25 @@ describe("retired pinned-core names (plan 209 Task 3)", () => {
         if (SKIP_FILES.test(rel) || rel.endsWith("retired-names.test.ts")) continue;
         const text = readFileSync(path, "utf8");
         for (const [label, pattern] of RETIRED) if (pattern.test(text)) hits.push(`${rel}: ${label}`);
+      }
+    }
+    assert.deepEqual(hits, []);
+  });
+
+  it("consolidation_names_absent_repo_wide", () => {
+    const hits: string[] = [];
+    for (const top of SCAN) {
+      const dir = join(ROOT, top);
+      try {
+        statSync(dir);
+      } catch {
+        continue;
+      }
+      for (const path of walk(dir)) {
+        const rel = relative(ROOT, path).split("\\").join("/");
+        if (CONSOLIDATION_SKIP.test(rel) || rel.endsWith("retired-names.test.ts")) continue;
+        const text = readFileSync(path, "utf8");
+        for (const [label, pattern] of CONSOLIDATION_RETIRED) if (pattern.test(text)) hits.push(`${rel}: ${label}`);
       }
     }
     assert.deepEqual(hits, []);

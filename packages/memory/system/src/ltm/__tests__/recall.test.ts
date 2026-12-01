@@ -148,7 +148,7 @@ describe("memory fabric recall", () => {
     const { memory } = makeMemory();
     const fabric = createLongTermMemory({ memory });
     const procedure = await fabric.remember({ kind: "procedure", content: "Drain the canary before rollback" });
-    // A stored episode is written raw: `fabric.remember({ kind: "episode" })` needs an observational memory.
+    // A stored episode is written raw so it can be seeded archived (plan 219 Task 1 stores episodes with their fields).
     await memory.remember(
       {
         entries: [
@@ -158,7 +158,17 @@ describe("memory fabric recall", () => {
             createdAt: "2026-01-01T00:00:00.000Z",
             metadata: {
               status: "archived",
-              fabric: encodeMemoryNoteMetadata({ kind: "episode", key: "canary.drain", created: 0 }),
+              fabric: encodeMemoryNoteMetadata({
+                kind: "episode",
+                key: "canary.drain",
+                created: 0,
+                episode: {
+                  title: "Canary drain",
+                  startedAt: "2026-01-01T00:00:00.000Z",
+                  endedAt: "2026-01-01T01:00:00.000Z",
+                  outcome: "done",
+                },
+              }),
             },
           },
         ],

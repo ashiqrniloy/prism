@@ -12,6 +12,11 @@
  * module adds the screen's rule (fixed before the run, its hash in the gate record), the held-out refusal and the
  * pre-registered verdict (`screenVerdict`). It is its own entry, never imported by `live.mjs` (an entry module waiting
  * in its top-level await cannot be imported back).
+ *
+ * Frozen (plan 218.4 Task 5): the screen of record is rule a1c6df8d. Its rule, `SCREEN_ARMS` (STM+WM among them) and
+ * the `wm` decision stay as approved, so the gate's hash and the evidence's verdict still read; its arms hash from the
+ * frozen 218.3 arm data (`arms/frozen-218.3.json`). `--live` refuses it (`assertRunnableRule`): working memory left
+ * the product, and a new rule builds only the live arms.
  */
 import { readFileSync } from "node:fs";
 import { stableHash } from "../journal.mjs";

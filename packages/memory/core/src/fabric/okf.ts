@@ -1,7 +1,7 @@
 import type { JsonObject } from "@arnilo/prism";
 import { MemoryValidationError } from "../errors.js";
 import type { MemoryVectorRecord } from "../types.js";
-import { fabricKind, noteDescription, noteTitle } from "./layout.js";
+import { episodeTitle, fabricKind, noteDescription, noteTitle } from "./layout.js";
 
 /**
  * OKF v0.2 markdown codec for the markdown fabric store (plan 188.1 Task 4).
@@ -146,7 +146,7 @@ export function renderNoteFile(record: MemoryVectorRecord): string {
   const lines = [
     "---",
     `type: ${json(okfTypeForKind(fabricKind(record)))}`,
-    `title: ${json(noteTitle(record.text))}`,
+    `title: ${json(episodeTitle(record) ?? noteTitle(record.text))}`,
     `description: ${json(noteDescription(record.text))}`,
   ];
   if (fabric?.tags !== undefined) lines.push(`tags: ${json(fabric.tags)}`);

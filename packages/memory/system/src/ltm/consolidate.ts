@@ -67,7 +67,6 @@ export function mergeNoteMetadata(existing: MemoryNoteMetadata, incoming: Memory
   const validFrom = incoming.validFrom ?? existing.validFrom;
   const context = incoming.context ?? existing.context;
   const supersedes = incoming.supersedes ?? existing.supersedes;
-  const promotedFrom = incoming.promotedFrom ?? existing.promotedFrom;
   const path = existing.path ?? incoming.path;
   const scope = incoming.scope ?? existing.scope;
   const appliesTo = incoming.appliesTo ?? existing.appliesTo;
@@ -95,7 +94,6 @@ export function mergeNoteMetadata(existing: MemoryNoteMetadata, incoming: Memory
     ...(links === undefined ? {} : { links }),
     ...(sourceEntryIds === undefined ? {} : { sourceEntryIds }),
     ...(supersedes === undefined ? {} : { supersedes }),
-    ...(promotedFrom === undefined ? {} : { promotedFrom }),
     ...(path === undefined ? {} : { path }),
     ...(scope === undefined ? {} : { scope }),
     ...(appliesTo === undefined ? {} : { appliesTo }),

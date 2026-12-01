@@ -1,8 +1,9 @@
 #!/usr/bin/env bun
 // Plan 215 Task 35: the standing retired-name sweep (was plan 187 Task 1).
 //
-// `scripts/retired-names.json` lists every name the 0.13.0 train retired. The generated half comes
-// from the compat-baseline diff against a release tag (default `v0.12.1`):
+// `scripts/retired-names.json` lists every name the 0.13.0 train and later lines retired. The generated
+// half is the union of the compat-baseline diffs against each release tag (default `v0.12.1` and
+// `v0.14.3`; plan 218.4 Task 2). Per tag:
 //   - `packages`   the `@arnilo/*` names with a v0.12.1 baseline, a registry-deprecation entry or a
 //                  stale baseline file, and no live workspace;
 //   - `exports`    every export name in a v0.12.1 baseline that no live baseline exports;
@@ -13,7 +14,7 @@
 // The hand-curated half (`vocabulary`, `allow`) is kept across regenerations. Retired tool names stay in
 // `scripts/retired-tool-names.json` (plan 215 Task 7), which the sweep reads too.
 //
-//   bun scripts/retired-names.mjs --generate [--from v0.12.1]   rewrite the generated half
+//   bun scripts/retired-names.mjs --generate [--from v0.12.1 --from v0.14.3]   rewrite the generated half
 //   bun scripts/retired-names.mjs                                run the sweep, exit 1 on any hit
 //
 // The sweep is a Bun/Node walk over `git ls-files` (no `rg` dependency). Each matcher is chosen so
@@ -40,6 +41,8 @@ export const ROOT = join(import.meta.dirname, "..");
 export const LIST_FILE = "scripts/retired-names.json";
 export const TOOL_LIST_FILE = "scripts/retired-tool-names.json";
 export const DEFAULT_FROM = "v0.12.1";
+/** The tags `--generate` diffs against by default: the 0.13.0 train's base, then the 0.14 line (plan 218.4 working-memory removal). */
+export const DEFAULT_FROM_TAGS = [DEFAULT_FROM, "v0.14.3"];
 
 export const SCAN_ROOTS = ["src", "packages", "apps", "scripts", "examples", "docs", "README.md", "PRODUCT.md"];
 
@@ -135,8 +138,37 @@ function flagsIn(text) {
   return (text.match(/["'](--?[a-z][a-z0-9-]*)["']/g) ?? []).map((quoted) => quoted.slice(1, -1));
 }
 
-/** The generated half of the list: a pure function of the tag and the live tree. */
-export function generate({ from = DEFAULT_FROM, root = ROOT } = {}) {
+/**
+ * The generated half of the list: a pure function of the tags and the live tree. `from` is one tag or
+ * several; several tags give the union of each tag's diff (a name retired since any of them).
+ */
+export function generate({ from = DEFAULT_FROM_TAGS, root = ROOT } = {}) {
+  const tags = [...new Set(Array.isArray(from) ? from : [from])];
+  if (tags.length === 0) throw new TypeError("generate needs at least one tag");
+  const parts = tags.map((tag) => generateFromTag(tag, root));
+  if (parts.length === 1) return parts[0];
+  const union = (key) => [...new Set(parts.flatMap((part) => part[key]))].sort();
+  const exportsByName = new Map();
+  for (const part of parts) {
+    for (const entry of part.exports) {
+      if (!exportsByName.has(entry.name)) exportsByName.set(entry.name, new Set());
+      for (const pkg of entry.from) exportsByName.get(entry.name).add(pkg);
+    }
+  }
+  return {
+    generatedFrom: tags,
+    packages: union("packages"),
+    // The earliest tag's successor wins; every tag reads the same live bundles, so they agree.
+    successors: Object.assign({}, ...parts.map((part) => part.successors).reverse()),
+    subpaths: union("subpaths"),
+    exports: [...exportsByName].map(([name, pkgs]) => ({ name, from: [...pkgs].sort() })).sort((a, b) => a.name.localeCompare(b.name)),
+    errorCodes: union("errorCodes"),
+    cliFlags: union("cliFlags"),
+  };
+}
+
+/** One tag's diff against the live tree. */
+function generateFromTag(from, root) {
   const manifests = livePackages(root);
   const live = new Set(manifests.map((manifest) => manifest.name));
   const candidates = new Set();
@@ -189,8 +221,28 @@ export function generate({ from = DEFAULT_FROM, root = ROOT } = {}) {
     .map(([name, pkgs]) => ({ name, from: [...pkgs].sort() }))
     .sort((a, b) => a.name.localeCompare(b.name));
 
+  // The host-builder kit's `data/` is generated with truncated summaries (`ERR_PRIS…`), so it is not code.
   const tagCodes = new Set(
-    codesIn(git(["grep", "-h", "-o", "-E", "ERR_[A-Z0-9_]+", from, "--", "src", "packages", ":!**/__tests__/**", ":!**/*.test.*"], root)),
+    codesIn(
+      git(
+        [
+          "grep",
+          "-h",
+          "-o",
+          "-w",
+          "-E",
+          "ERR_[A-Z0-9_]+",
+          from,
+          "--",
+          "src",
+          "packages",
+          ":!**/__tests__/**",
+          ":!**/*.test.*",
+          ":!packages/hosts/host-builder/data/**",
+        ],
+        root,
+      ),
+    ),
   );
   const liveCodes = new Set();
   for (const file of liveSourceFiles(root)) for (const code of codesIn(readFileSync(join(root, file), "utf8"))) liveCodes.add(code);
@@ -219,7 +271,7 @@ export function writeList(generated, root = ROOT) {
   const previous = existsSync(join(root, LIST_FILE)) ? readList(root) : {};
   const list = {
     $comment:
-      "Plan 215 Task 35. Names the 0.13.0 train retired. `generatedFrom`, `packages`, `exports`, `errorCodes` and `cliFlags` are generated by `bun scripts/retired-names.mjs --generate` from the compat-baseline diff against that tag; do not edit them by hand. `vocabulary` (retired export names that stay ordinary words, such as a field name) and `allow` (path prefixes with the names they may keep, and why) are hand-curated and survive regeneration. Retired tool names live in scripts/retired-tool-names.json. `scripts/retired-names.test.mjs` fails on any hit in the live tree.",
+      "Plan 215 Task 35. Names the 0.13.0 train and later lines retired. `generatedFrom`, `packages`, `exports`, `errorCodes` and `cliFlags` are generated by `bun scripts/retired-names.mjs --generate` from the union of the compat-baseline diffs against those tags (plan 218.4 Task 2); do not edit them by hand. `vocabulary` (retired export names that stay ordinary words, such as a field name) and `allow` (path prefixes with the names they may keep, and why) are hand-curated and survive regeneration. Retired tool names live in scripts/retired-tool-names.json. `scripts/retired-names.test.mjs` fails on any hit in the live tree.",
     ...generated,
     vocabulary: previous.vocabulary ?? [],
     allow: previous.allow ?? [],
@@ -404,11 +456,13 @@ export function sweep({ root = ROOT, list = readList(root), files: given } = {})
 if (import.meta.main) {
   const args = process.argv.slice(2);
   if (args.includes("--generate")) {
-    const fromIndex = args.indexOf("--from");
-    const from = fromIndex === -1 ? DEFAULT_FROM : args[fromIndex + 1].replace(/^.*@/, "");
-    const list = writeList(generate({ from }));
+    const from = args.flatMap((arg, index) =>
+      arg === "--from" && args[index + 1] !== undefined ? [args[index + 1].replace(/^.*@/, "")] : [],
+    );
+    const tags = from.length === 0 ? DEFAULT_FROM_TAGS : from;
+    const list = writeList(generate({ from: tags }));
     console.log(
-      `${LIST_FILE}: ${list.packages.length} packages, ${list.subpaths.length} subpaths, ${list.exports.length} exports, ${list.errorCodes.length} error codes, ${list.cliFlags.length} CLI flags (from ${from})`,
+      `${LIST_FILE}: ${list.packages.length} packages, ${list.subpaths.length} subpaths, ${list.exports.length} exports, ${list.errorCodes.length} error codes, ${list.cliFlags.length} CLI flags (from ${tags.join(", ")})`,
     );
   } else {
     const { hits, files, ms } = sweep();

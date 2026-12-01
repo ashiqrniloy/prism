@@ -15,8 +15,8 @@ import {
   providerToolCall,
   toolCallContent,
 } from "@arnilo/prism/testing";
-import { createHashEmbedder, type Embedder } from "@arnilo/prism-memory-system/core";
 import { contextEngineering } from "@arnilo/prism-extensions/context-engineering";
+import { createHashEmbedder, type Embedder } from "@arnilo/prism-memory-system/core";
 
 import memorySystem, { type MemoryFabricConfig } from "../../index.js";
 import { parseProjectFile, projectResourceId, resolveProjectIdentity } from "../scope/identity.js";
@@ -471,14 +471,13 @@ describe("long-term memory package (plan 158 Task 4; moved by plan 216 Task 5)",
     ] as const;
     const { agent } = await harness({ config: { store: "memory" }, script });
     const session = await agent.session({ id: "fabric-inspect", create: true });
-    type Status = { ok: boolean; candidate: number; verified: number; archived: number; refused: number; text: string };
+    type Status = { ok: boolean; candidate: number; verified: number; archived: number; text: string };
     const empty = (await agent.commands.run("memory:status", {} as JsonObject, { session })) as Status;
     assert.equal(empty.ok, true);
     assert.equal(empty.candidate + empty.verified + empty.archived, 0, "status counts an empty store as empty");
     await session.run("remember the canary rule");
     const after = (await agent.commands.run("memory:status", {} as JsonObject, { session })) as Status;
     assert.equal(after.candidate + after.verified, 1, "status counts the note the turn wrote");
-    assert.equal(after.refused, 0);
     assert.match(after.text, /Fabric notes: \d+ candidate, \d+ verified, 0 archived/);
     const off = (await agent.commands.run("memory", {} as JsonObject, { session })) as { enabled: boolean; text?: string };
     assert.equal(off.enabled, false, "the toggle reports the state it set");

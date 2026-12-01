@@ -45,7 +45,7 @@ provide one slot with no assignment fail the load (`ERR_PRISM_SLOT_CONFLICT`). A
 `slots`, as `node_modules/@arnilo/prism/docs/slots.md` shows.
 
 - Need long sessions to stay coherent (the default choice): session memory, `@arnilo/prism-memory-system` with
-  `enabled: true`. STM records the session and compaction removes only what it recorded; `recall` returns originals.
+  `enabled: true`. STM records the session and compaction removes only what it recorded; `memory.recall` returns originals.
   It installs off: without `enabled: true` no session uses it. Example: `examples/session-memory.ts`.
 - Need a plain summary instead: `@arnilo/prism-extensions/compaction`, one model call per compaction. It replaces
   session memory. One compaction system runs per agent: listing both fails `createAgent`, unless the memory system
@@ -55,9 +55,9 @@ provide one slot with no assignment fail the load (`ERR_PRISM_SLOT_CONFLICT`). A
 
 ## The experimental memory parts
 
-`@arnilo/prism-memory-system` is stable for its session tier (STM, session compaction, `recall`). Its `wm`, `rehearsal`,
-`scope`, `ltm` and `sleep` config are experimental, and `@arnilo/prism-knowledge/wiki` and `/rag` ship on the
-`experimental` dist-tag. Experimental parts may change in any release; a `^0.14.0` range never matches a prerelease, so
+`@arnilo/prism-memory-system` is stable for its session tier (STM, session compaction, `memory.recall`'s session tier). Its `rehearsal`, `scope`,
+`ltm` and `sleep` config are experimental, and `@arnilo/prism-knowledge/wiki` and `/rag` ship on the `experimental`
+dist-tag. Experimental parts may change in any release; a `^0.14.0` range never matches a prerelease, so
 opt in by tag:
 
 ```bash

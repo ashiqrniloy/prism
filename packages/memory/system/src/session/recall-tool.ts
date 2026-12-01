@@ -1,18 +1,31 @@
 /**
- * The `recall` tool: exact-id memory lookup, a lexical query over this session's STM records and WM items (discarded ones
- * included, plan 218.2 Task 7), raw-source paging over the current branch, and one original entry paged by byte offset
- * (plan 218.3 Task 4).
+ * The session tier behind `memory.recall` (plan 219 Task 4: one recall surface). The session `recall` tool is retired:
+ * `memory.recall` resolves STM ids (records Rehearsal released included, with their reason), searches this session's
+ * STM records by query in a section of its own, pages the current branch from a cursor, and reads one original entry by
+ * byte offset (plan 218.3 Task 4).
  *
- * Registered with `when: on`, so a session with observational memory off neither sees the tool nor
- * can call it. Entries come from the executing session itself (`ToolExecutionContext.session`), so the
- * tool can only read its own session's branch. Originals are read from the session store, never from a copy; every
- * answer stays within the page bytes, and its `value` (what the model receives) names entries by id instead of
- * carrying them whole.
+ * Every answer comes from the executing session itself (`ToolExecutionContext.session`): an in-memory fold of its
+ * branch, so a session reads only its own records and its ancestors' (a fork's branch holds its parent's entries), and
+ * no store is queried for a session id. Every answer stays within the page bytes.
+ *
+ * With long-term memory on, its `memory.recall` takes this port. With `ltm: false`, {@link createSessionRecallTool}
+ * registers a read-only `memory.recall` over the session tier alone, so an STM-only profile keeps recall.
  */
-import type { JsonObject, ToolDefinition, ToolResult } from "@arnilo/prism";
+import type { JsonObject, SessionContext, ToolDefinition, ToolResult } from "@arnilo/prism";
+
+import {
+  hasText,
+  MAX_RECALL_IDS,
+  readRecallIds,
+  renderSessionIdRecalls,
+  SESSION_RECALL_PARAMETERS,
+  type SessionIdRecall,
+  type SessionRecall,
+} from "../recall-surface.js";
 
 import { isMemoryId } from "./ids.js";
-import { DEFAULT_RECALL_PAGE_LIMIT, resolveRecallPageBytes } from "./limits.js";
+import { foldObservationalMemoryLedger } from "./ledger.js";
+import { DEFAULT_RECALL_PAGE_LIMIT, MIN_RECALL_PAGE_BYTES, resolveRecallPageBytes } from "./limits.js";
 import {
   recallObservationalMemory,
   recallObservationalMemoryBranchPage,
@@ -20,48 +33,115 @@ import {
   recallObservationalMemoryQuery,
 } from "./recall.js";
 
-export interface RecallToolOptions {
-  readonly name?: string;
-  /** The page size when the call carries none. Default {@link DEFAULT_RECALL_PAGE_LIMIT}. */
+export interface SessionRecallOptions {
+  /** The page size of a cursor page when the call carries none. Default {@link DEFAULT_RECALL_PAGE_LIMIT}. */
   readonly pageLimit?: number;
   /** Bytes one answer may carry. Default 16_384 (`DEFAULT_RECALL_PAGE_BYTES`), at least 1_024. */
   readonly pageBytes?: number;
   /** Ceiling on the model's `limit`. Default 100 (`DEFAULT_MAX_RECALL_PAGE_LIMIT`). */
   readonly maxPageLimit?: number;
-  /** The executing session's secrets; query and id results are redacted with them again on output. */
+  /** The executing session's secrets; every answer is redacted with them again on output. */
   readonly secretsFor?: (sessionId: string) => readonly (string | undefined)[];
+  /** Whether the session tier is on for this session (`memory:session`). Off, it answers nothing. */
+  readonly enabled: (session: SessionContext) => boolean;
 }
 
-export function createObservationalRecallTool(options: RecallToolOptions = {}): ToolDefinition {
-  const name = options.name ?? "recall";
+export function createSessionRecall(options: SessionRecallOptions): SessionRecall {
   const pageBytes = resolveRecallPageBytes(options.pageBytes);
   const maxPageLimit = options.maxPageLimit;
   if (maxPageLimit !== undefined && (!Number.isSafeInteger(maxPageLimit) || maxPageLimit < 1))
     throw new RangeError("maxPageLimit must be a positive safe integer");
+  const secretsOf = (session: SessionContext) => options.secretsFor?.(session.id) ?? [];
+  return {
+    enabled: (session) => options.enabled(session),
+    async ids(session, ids, detail) {
+      const candidates = ids.filter(isMemoryId);
+      if (!options.enabled(session) || candidates.length === 0) return { records: [], unknown: [...ids] };
+      const entries = await session.entries();
+      const ledger = foldObservationalMemoryLedger(entries);
+      // The answer stays within the page bytes: each record gets an equal share of them.
+      const share = Math.max(MIN_RECALL_PAGE_BYTES, Math.floor(pageBytes / candidates.length));
+      const records: SessionIdRecall[] = [];
+      const unknown: string[] = [];
+      for (const id of ids) {
+        const result = isMemoryId(id)
+          ? recallObservationalMemory(entries, id, secretsOf(session), { ledger, detail, pageBytes: share })
+          : undefined;
+        if (result === undefined || !result.found) {
+          unknown.push(id);
+          continue;
+        }
+        const { sourceEntries, ...value } = result;
+        records.push({ ...value, ...(sourceEntries ? { sourceEntryIds: sourceEntries.map((entry) => entry.id) } : {}) });
+      }
+      return { records, unknown };
+    },
+    async query(session, query, limit) {
+      if (!options.enabled(session))
+        return { found: false, query, limit: limit ?? 0, tiers: ["stm"], hits: [], reason: "no_match", text: "Session memory is off." };
+      return recallObservationalMemoryQuery(
+        await session.entries(),
+        { query, ...(limit === undefined ? {} : { limit }) },
+        secretsOf(session),
+        { pageBytes, ...(maxPageLimit === undefined ? {} : { maxPageLimit }) },
+      );
+    },
+    async page(session, args) {
+      if (!options.enabled(session)) return { found: false, reason: "session_memory_off", text: "Session memory is off for this session." };
+      const entries = await session.entries();
+      const secrets = secretsOf(session);
+      const limit = typeof args.limit === "number" ? args.limit : undefined;
+      if (typeof args.entry === "string") {
+        // The model receives the value: the page travels once, in `text` (plan 218.3 Task 12; `content` doubled it).
+        const { content: _page, ...page } = recallObservationalMemoryEntryPage(
+          entries,
+          {
+            entry: args.entry,
+            ...(typeof args.offset === "number" ? { offset: args.offset } : {}),
+            ...(limit === undefined ? {} : { limit }),
+          },
+          secrets,
+          { pageBytes },
+        );
+        return page;
+      }
+      const { entries: page, ...value } = recallObservationalMemoryBranchPage(
+        entries,
+        {
+          cursor: String(args.cursor ?? "").trim(),
+          limit: limit ?? options.pageLimit ?? DEFAULT_RECALL_PAGE_LIMIT,
+          direction: args.direction === "forward" ? "forward" : "backward",
+          detail: args.detail === "full" ? "full" : "summary",
+        },
+        secrets,
+        { pageBytes, ...(maxPageLimit === undefined ? {} : { maxPageLimit }) },
+      );
+      return { ...value, entryIds: page.map((entry) => entry.id) };
+    },
+  };
+}
+
+/**
+ * The session tier's `memory.recall` for a profile without long-term memory (`ltm: false`): read-only, session tier
+ * only. Long-term memory's own `memory.recall` takes the same arguments plus its own.
+ */
+export function createSessionRecallTool(recall: SessionRecall): ToolDefinition {
+  const name = "memory.recall";
   return {
     name,
+    kind: "search",
     description:
-      "Recall session memory. Give exactly one of: id (an exact 12-character record id: its description, kind, time, count and source entry ids; detail full adds the original source entries); query (search terms over this session's memory record descriptions, records working memory discarded included; returns ids, kinds, times, states and descriptions); cursor (a current-branch message entry id: page user/assistant/tool messages around it); or entry (a message entry id: its original content, verbatim, one page at a time from offset).",
+      "Recall this session's memory. Give exactly one of: ids (record ids from the memory block or a citation: each record's description, kind, time, state and source entry ids; detail full adds the original source entries); query (search terms over this session's record descriptions, records no longer shown included; returns ids, kinds, times, states and descriptions); cursor (a current-branch message entry id: page user/assistant/tool messages around it); or entry (a message entry id: its original content, verbatim, one page at a time from offset).",
     parameters: {
       type: "object",
       properties: {
-        id: { type: "string", description: "Exact 12-character observational-memory id." },
-        query: {
-          type: "string",
-          description: "Search terms; finds this session's memory records, discarded ones included, by their descriptions.",
-        },
-        cursor: { type: "string", description: "Current-branch message entry id for raw-source paging." },
-        entry: { type: "string", description: "A message entry id (from sources, a cursor page or a page header): its original content." },
-        offset: { type: "integer", description: "With entry: the byte offset to read from (a page names the next one). Default 0." },
+        ids: { type: "array", items: { type: "string" }, minItems: 1, maxItems: MAX_RECALL_IDS, description: "Record ids to resolve." },
+        query: { type: "string", description: "Search terms; finds this session's memory records by their descriptions." },
+        tier: { type: "string", enum: ["session"], description: "The tier to search; only session is available here." },
+        ...SESSION_RECALL_PARAMETERS,
         limit: {
           type: "integer",
           description: "With query: hits to return (default 8). With cursor: page size in messages. With entry: page bytes.",
-        },
-        direction: { type: "string", enum: ["forward", "backward"] },
-        detail: {
-          type: "string",
-          enum: ["summary", "full"],
-          description: "With id: full adds the original source entries. With cursor: full shows the original entries.",
         },
       },
     } as JsonObject,
@@ -74,63 +154,35 @@ export function createObservationalRecallTool(options: RecallToolOptions = {}): 
       });
       const session = context.session;
       if (!session) return answer({ found: false, reason: "no_session", text: "Recall needs the executing session." });
-
-      const present = (key: string) => typeof args[key] === "string" && (args[key] as string).trim().length > 0;
-      const modes = ["id", "cursor", "query", "entry"].filter(present);
+      if (args.tier !== undefined && args.tier !== "session")
+        return answer({ found: false, reason: "tier_unavailable", text: "Long-term memory is off; only tier session is available." });
+      const modes = [
+        args.ids !== undefined ? "ids" : undefined,
+        ...(["query", "cursor", "entry"] as const).filter((key) => hasText(args, key)),
+      ].filter(Boolean);
       if (modes.length !== 1)
-        return answer({ found: false, reason: "invalid_request", text: "Provide exactly one of id, cursor, query or entry." });
-
-      const entries = await session.entries();
-      const secrets = options.secretsFor?.(session.id) ?? [];
-      const limit = typeof args.limit === "number" ? args.limit : undefined;
+        return answer({ found: false, reason: "invalid_request", text: "Provide exactly one of ids, query, cursor or entry." });
       switch (modes[0]) {
-        case "query":
-          return answer({
-            ...recallObservationalMemoryQuery(
-              entries,
-              { query: args.query as string, ...(limit === undefined ? {} : { limit }) },
-              secrets,
-              { pageBytes, ...(maxPageLimit === undefined ? {} : { maxPageLimit }) },
-            ),
-          });
-        case "entry": {
-          // The model receives the value: the page travels once, in `text` (plan 218.3 Task 12; `content` doubled it).
-          const { content: _page, ...page } = recallObservationalMemoryEntryPage(
-            entries,
-            {
-              entry: args.entry as string,
-              ...(typeof args.offset === "number" ? { offset: args.offset } : {}),
-              ...(limit === undefined ? {} : { limit }),
-            },
-            secrets,
-            { pageBytes },
-          );
-          return answer(page);
+        case "ids": {
+          let ids: readonly string[];
+          try {
+            ids = readRecallIds(args) ?? [];
+          } catch (error) {
+            return answer({ found: false, reason: "invalid_request", text: (error as Error).message });
+          }
+          const { records, unknown } = await recall.ids(session, ids, args.detail === "full" ? "full" : "summary");
+          const lines = [
+            ...renderSessionIdRecalls(records),
+            ...unknown.map((id) => `${id} unknown: no record with this id in this session`),
+          ];
+          return answer({ found: records.length > 0, records, unknown, text: lines.join("\n\n") });
         }
-        case "id": {
-          const id = args.id as string;
-          if (!isMemoryId(id))
-            return answer({ found: false, id, reason: "invalid_id", text: "Invalid memory id; expected 12 lowercase hex characters." });
-          const { sourceEntries, ...value } = recallObservationalMemory(entries, id, secrets, {
-            detail: args.detail === "full" ? "full" : "summary",
-            pageBytes,
-          });
-          return answer({ ...value, ...(sourceEntries ? { sourceEntryIds: sourceEntries.map((entry) => entry.id) } : {}) });
+        case "query": {
+          const limit = typeof args.limit === "number" ? args.limit : undefined;
+          return answer({ ...(await recall.query(session, args.query as string, limit)) });
         }
-        default: {
-          const { entries: page, ...value } = recallObservationalMemoryBranchPage(
-            entries,
-            {
-              cursor: (args.cursor as string).trim(),
-              limit: limit ?? options.pageLimit ?? DEFAULT_RECALL_PAGE_LIMIT,
-              direction: args.direction === "forward" ? "forward" : "backward",
-              detail: args.detail === "full" ? "full" : "summary",
-            },
-            secrets,
-            { pageBytes, ...(maxPageLimit === undefined ? {} : { maxPageLimit }) },
-          );
-          return answer({ ...value, entryIds: page.map((entry) => entry.id) });
-        }
+        default:
+          return answer(await recall.page(session, args));
       }
     },
   };

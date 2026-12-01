@@ -1,19 +1,21 @@
-/** Plan 210 Task 2: observational-memory probes (observer, reflector, droppers, task state, compaction, recall). */
+/**
+ * Plan 210 Task 2: observational-memory probes (observer, droppers, task state, compaction, recall). The reflector's
+ * probe (`om.reflector`, working memory since plan 216) left with working memory (plan 218.4 Task 5).
+ */
 import { digest, events, packages, receivedText, responder } from "./harness.mjs";
 
 const OM_MODEL = "worker/om";
-const ids = (text) => [...new Set(text.match(/\b[0-9a-f]{12}\b/g) ?? [])];
 
 /**
  * One agent with the real observational package. The worker answers whichever OM tool its request
- * offers: an observation per prompt entry, a WM summary over the records it is sent (plan 218 Task 2), a drop, a task state.
+ * offers: an observation per prompt entry, a drop, a task state.
  */
-export async function omAgent({ config = {}, mainCalls = [], compaction, mainModel, reflect = true } = {}) {
+export async function omAgent({ config = {}, mainCalls = [], compaction, mainModel } = {}) {
   const { prism, testing } = await packages();
   const om = await import("@arnilo/prism-memory-system");
   const ev = await events();
   const requests = [];
-  const workerCalls = { record_event: 0, judge: 0, drop_observations: 0, record_task_state: 0 };
+  const workerCalls = { record_event: 0, judge: 0, record_task_state: 0 };
   const queue = [...mainCalls];
   const main = await responder(
     "mock",
@@ -62,18 +64,11 @@ export async function omAgent({ config = {}, mainCalls = [], compaction, mainMod
           ]
         : ev.say("");
     }
+    // Rehearsal (plan 219 Task 2): one `judge` call releasing every numbered record it is shown.
     if (tools.includes("judge")) {
       workerCalls.judge++;
-      if (!reflect) return ev.say("");
-      const sent = [...text.matchAll(/^- \[r([0-9]+)\] \d{4}-/gm)].map((match) => Number(match[1]));
-      return sent.length
-        ? ev.call("judge", { summaries: [{ of: sent.slice(0, 2), text: "The user is migrating the staging cluster", relevance: "high" }] })
-        : ev.say("");
-    }
-    if (tools.includes("drop_observations")) {
-      workerCalls.drop_observations++;
-      const shown = ids(text);
-      return ev.call("drop_observations", { observationIds: shown.slice(-1) });
+      const shown = [...text.matchAll(/^\[(\d+)\] /gm)].map((match) => ({ n: Number(match[1]), reason: "done" }));
+      return ev.call("judge", { release: shown });
     }
     return ev.say("");
   });
@@ -148,22 +143,23 @@ export const probes = [
     },
   },
   {
-    id: "om.reflector",
+    id: "om.dropper-model",
     async run() {
-      // The off arm turns WM off rather than raising its trigger. (Until plan 218.5 Task 3 a new boundary also ran WM
-      // below the trigger; a pass now runs on pressure only.)
-      const arm = async (on) => {
+      const arm = async (end) => {
+        // Plan 216: `dropper` → `rehearsal`, which needs `stm` and `ltm` on (plan 218.4). Plan 219 Task 2: Rehearsal runs
+        // at an episode end (its backstop is out of reach here). Mid-episode, the task state citing the probe's one user
+        // entry protects every record, so the probe ends the episode.
         const h = await omAgent({
-          // Plan 216: `reflector` → `wm`, `dropper` → `rehearsal` (inert here, as before), which needs `ltm` on (Task 6).
-          config: on
-            ? { wm: { model: OM_MODEL, triggerTokens: 1 }, rehearsal: { targetTokens: 2_000_000, policy: "lowest-relevance" }, ltm: {} }
-            : { wm: false, rehearsal: false, ltm: {} },
+          config: {
+            rehearsal: { model: OM_MODEL, policy: "model" },
+            ltm: {},
+          },
         });
         try {
           await h.run("Where does the staging cluster run?");
-          await h.run("And the failover?");
+          if (end) await h.agent.commands.run("memory:episode:end", {}, { session: h.session });
           const status = await h.status();
-          return { reflections: status.wmItems?.recorded ?? 0, view: (await h.view()).text };
+          return { dropped: status.observations.dropped, calls: h.workerCalls.judge, view: (await h.view()).text };
         } finally {
           await h.close();
         }
@@ -172,42 +168,7 @@ export const probes = [
       const off = await arm(false);
       return {
         surface: "rendered-om-block",
-        property: "past wm.triggerTokens WM summarizes the STM records it is sent into a WM item that the rendered block shows",
-        fires: on.reflections,
-        reaches: digest(on.view) !== digest(off.view),
-        correct: on.reflections >= 1 && /migrating the staging cluster/.test(on.view) && off.reflections === 0,
-        on: digest(on.view),
-        off: digest(off.view),
-      };
-    },
-  },
-  {
-    id: "om.dropper-model",
-    async run() {
-      const arm = async (targetTokens) => {
-        // The reflector declines, so the observation pool stays over the dropper's target.
-        const h = await omAgent({
-          reflect: false,
-          config: {
-            // Plan 216: `reflector` → `wm`, `dropper` → `rehearsal`, which needs `ltm` on (Task 6).
-            wm: { model: OM_MODEL, triggerTokens: targetTokens },
-            rehearsal: { model: OM_MODEL, targetTokens, policy: "model" },
-            ltm: {},
-          },
-        });
-        try {
-          await h.run("Where does the staging cluster run?");
-          const status = await h.status();
-          return { dropped: status.observations.dropped, calls: h.workerCalls.drop_observations, view: (await h.view()).text };
-        } finally {
-          await h.close();
-        }
-      };
-      const on = await arm(1);
-      const off = await arm(1_000_000);
-      return {
-        surface: "rendered-om-block",
-        property: "over dropper.targetTokens the model dropper makes one call and the observations it names leave the active pool",
+        property: "at an episode end the model Rehearsal pass runs and the records it releases leave the active pool",
         fires: on.calls,
         reaches: digest(on.view) !== digest(off.view),
         correct: on.calls >= 1 && on.dropped >= 1 && off.dropped === 0,
@@ -220,28 +181,27 @@ export const probes = [
   {
     id: "om.dropper-lowest-relevance",
     async run() {
-      const arm = async (targetTokens) => {
+      const arm = async (end) => {
         const h = await omAgent({
-          reflect: false,
           config: {
-            wm: { model: OM_MODEL, triggerTokens: targetTokens },
-            rehearsal: { targetTokens, policy: "lowest-relevance" },
+            rehearsal: { policy: "lowest-relevance" },
             ltm: {},
           },
         });
         try {
           await h.run("Where does the staging cluster run?");
+          if (end) await h.agent.commands.run("memory:episode:end", {}, { session: h.session });
           const status = await h.status();
-          return { dropped: status.observations.dropped, calls: h.workerCalls.drop_observations, view: (await h.view()).text };
+          return { dropped: status.observations.dropped, calls: h.workerCalls.judge, view: (await h.view()).text };
         } finally {
           await h.close();
         }
       };
-      const on = await arm(1);
-      const off = await arm(1_000_000);
+      const on = await arm(true);
+      const off = await arm(false);
       return {
         surface: "rendered-om-block",
-        property: "lowest-relevance drops the lowest-relevance observations first with no model call",
+        property: "lowest-relevance releases the lowest-relevance records first with no model call",
         fires: on.dropped,
         reaches: digest(on.view) !== digest(off.view),
         correct: on.dropped >= 1 && on.calls === 0 && !/lunch plans/.test(on.view) && /lunch plans/.test(off.view),
@@ -309,18 +269,20 @@ export const probes = [
   {
     id: "om.recall-tool",
     async run() {
-      const arm = async (recall) => {
-        const h = await omAgent({ config: { recall } });
+      // Plan 219 Task 4: the session `recall` tool and its `recall` switch are retired; `memory.recall` is the one recall
+      // surface. The off arm asks for an id this session does not hold, so the probe still shows the read is by exact id.
+      const arm = async (own) => {
+        const h = await omAgent({ config: {} });
         try {
           await h.run("Where does the staging cluster run?");
           // The tool reads by exact observation id (or pages raw messages by cursor); take an id from the ledger view.
-          const id = /\[([0-9a-f]{12})\][^\n]*staging cluster/.exec((await h.view()).text)?.[1] ?? "000000000000";
-          h.queueMain({ name: "recall", args: { id } });
+          const id = own ? (/\[([0-9a-f]{12})\][^\n]*staging cluster/.exec((await h.view()).text)?.[1] ?? "000000000000") : "000000000000";
+          h.queueMain({ name: "memory.recall", args: { ids: [id] } });
           const results = await h.run("what did I ask before?");
           const tools = h.requests.at(-1)?.tools ?? [];
           return {
             text: results.map((row) => receivedText({ messages: [{ content: row.result.content }] })).join("\n"),
-            visible: tools.includes("recall"),
+            visible: tools.includes("memory.recall") && !tools.includes("recall"),
           };
         } finally {
           await h.close();
@@ -330,10 +292,10 @@ export const probes = [
       const off = await arm(false);
       return {
         surface: "tool-result",
-        property: "the OM recall tool reads this session's observation by exact id (and pages raw messages by cursor)",
+        property: "memory.recall reads this session's observation by exact id (and pages raw messages by cursor)",
         fires: /staging cluster/.test(on.text) ? 1 : 0,
         reaches: digest(on.text) !== digest(off.text),
-        correct: on.visible && /staging cluster/.test(on.text) && !off.visible,
+        correct: on.visible && off.visible && /staging cluster/.test(on.text) && !/staging cluster/.test(off.text),
         on: digest(on.text),
         off: digest(off.text),
       };

@@ -27,10 +27,13 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createAgent, createMemorySessionStore, providerDone, providerTextDelta, providerToolCall, toolCallContent } from "@arnilo/prism";
 import { providerPackage } from "@arnilo/prism/provider-kit";
-import { armMemory, longSessionWmStats } from "../../work-outcome/long-session.mjs";
+import { armMemory, assertLongSessionArm, longSessionCompactionStats } from "../../work-outcome/long-session.mjs";
 
-/** The arms this adapter replays. `OM-before` needs the pinned pre-216 worktree (as in gate M-2). */
-export const COMPACT_BENCH_ARMS = Object.freeze(["memory-off", "OM-before", "STM-only", "WM"]);
+/**
+ * The arms this adapter replays. `OM-before` needs the pinned pre-216 worktree (as in gate M-2). Gate M-2's `WM` arm
+ * left with working memory (plan 218.4 Task 5): `summarizeHistory` refuses it by name.
+ */
+export const COMPACT_BENCH_ARMS = Object.freeze(["memory-off", "OM-before", "STM-only"]);
 /** Upstream's tail cap (`cb_common.H_CAP`). */
 export const UPSTREAM_H_CAP = 250_000;
 /** Kept messages after the final compaction (gate M-2's arms), set as the kernel's `compaction.keepRecentEntries`. */
@@ -265,14 +268,12 @@ export function stmStats(entries) {
   };
 }
 
-/** Plan 218.1 Task 3's engagement definition: at least one WM pass that wrote at least one item. */
-export const wmEngaged = (wm) => (wm?.items ?? []).some((count) => count > 0);
-
 /**
- * Summarize one history as `arm`. `workerProviders` serve `workerModel` (the arm's STM/WM/observer worker); offline they
+ * Summarize one history as `arm`. `workerProviders` serve `workerModel` (the arm's STM or observer worker); offline they
  * are mocks. Returns S, the block-only S and counts; the caller keeps the text out of evidence.
  */
 export async function summarizeHistory({ H, track, arm, workerProviders = [], workerModel, id = "h", settleMs = 600_000 }) {
+  assertLongSessionArm(arm);
   if (!COMPACT_BENCH_ARMS.includes(arm)) throw new Error(`CompactBenchAdapter: unknown arm ${arm}`);
   if (arm !== "memory-off" && !workerModel) throw new Error("CompactBenchAdapter: a memory arm needs its worker model");
   const view = transcriptView(H, track);
@@ -303,7 +304,7 @@ export async function summarizeHistory({ H, track, arm, workerProviders = [], wo
   const sessionId = `cb-${arm}-${id}`.replace(/[^A-Za-z0-9_.-]/g, "_");
   const replyLines = new Map();
   let compactions = 0;
-  let wm = null;
+  let compactionStats = null;
   let stm = null;
   try {
     const session = await agent.session({ id: sessionId, create: true });
@@ -323,7 +324,7 @@ export async function summarizeHistory({ H, track, arm, workerProviders = [], wo
     if (!main.state.probe) throw new Error("CompactBenchAdapter: the probe request was not captured");
     if (typeof session.entries === "function") {
       const entries = await session.entries();
-      wm = longSessionWmStats(entries);
+      compactionStats = longSessionCompactionStats(entries);
       stm = stmStats(entries);
     }
     const seen = renderSeen(main.state.probe, replyLines);
@@ -343,7 +344,7 @@ export async function summarizeHistory({ H, track, arm, workerProviders = [], wo
         keptMessages: seen.kept,
         sChars: cp(seen.S).length,
         blockChars: cp(seen.block).length,
-        ...(wm ? { wm, wmEngaged: wmEngaged(wm) } : {}),
+        ...(compactionStats ? { compactionStats } : {}),
         ...(stm ? { stm } : {}),
       },
     };
@@ -356,7 +357,7 @@ export async function summarizeHistory({ H, track, arm, workerProviders = [], wo
 
 /**
  * The offline memory worker for every arm: STM records one event per replayed message (its first 300 characters),
- * the pre-216 observer one observation, and WM keeps every record it is sent. It reads only what the worker request
+ * and the pre-216 observer one observation. It reads only what the worker request
  * shows, never an annotation.
  */
 export function compactBenchWorkerMock(id = "cb-worker") {
@@ -365,7 +366,7 @@ export function compactBenchWorkerMock(id = "cb-worker") {
     async *generate(request) {
       const tools = (request.tools ?? []).map((tool) => tool.name);
       const shape = tools.includes("record_event") ? "event" : tools.includes("record_observation") ? "observation" : null;
-      if ((!shape && !tools.includes("judge")) || request.messages.some((message) => message.role === "tool")) {
+      if (!shape || request.messages.some((message) => message.role === "tool")) {
         yield providerDone();
         return;
       }
@@ -374,16 +375,6 @@ export function compactBenchWorkerMock(id = "cb-worker") {
         .map((message) => textOf(message.content))
         .join("\n");
       let n = 0;
-      if (!shape) {
-        // Plan 218.2 Task 5: one `judge` call keeps every record (and re-judged record) the prompt lists by ordinal.
-        const keep = [...prompt.matchAll(/^- \[([rj])([0-9]+)\] /gm)].map((match) => ({
-          [match[1]]: Number(match[2]),
-          reason: "kept offline",
-        }));
-        if (keep.length) yield providerToolCall(toolCallContent(`k${++n}`, "judge", { keep }));
-        yield providerDone();
-        return;
-      }
       for (const line of prompt.split("\n")) {
         const match = /^\[[^\]]+\] \[([^\]]+)\] (?:message|user|assistant): (\{"role":"(user|assistant)".*)$/.exec(line);
         if (!match) continue;
@@ -451,9 +442,7 @@ if (import.meta.main) {
   const args = process.argv.slice(2);
   const flag = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
   if (!args.includes("--offline")) {
-    process.stderr.write(
-      "usage: adapter.mjs --offline [--limit N] [--arms memory-off,STM-only,WM] (live runs belong to Task 3's screen)\n",
-    );
+    process.stderr.write("usage: adapter.mjs --offline [--limit N] [--arms memory-off,STM-only] (live runs belong to Task 3's screen)\n");
     process.exit(2);
   }
   const { COMPACT_BENCH_PIN, compactBenchPaths, verifyCompactBenchCode } = await import("./fetch.mjs");
@@ -461,7 +450,7 @@ if (import.meta.main) {
   const paths = compactBenchPaths(COMPACT_BENCH_PIN);
   verifyCompactBenchCode({ dir: paths.code });
   const draw = JSON.parse(readFileSync(COMPACT_BENCH_DRAW_FILE, "utf8"));
-  const arms = (flag("--arms") ?? "memory-off,STM-only,WM").split(",");
+  const arms = (flag("--arms") ?? "memory-off,STM-only").split(",");
   const histories = loadDrawnHistories({ track: "retention", draw, dataDir: paths.data, limit: Number(flag("--limit") ?? 0) });
   const workDir = join(paths.root, "offline", new Date().toISOString().replace(/[:.]/g, "-"));
   mkdirSync(workDir, { recursive: true });

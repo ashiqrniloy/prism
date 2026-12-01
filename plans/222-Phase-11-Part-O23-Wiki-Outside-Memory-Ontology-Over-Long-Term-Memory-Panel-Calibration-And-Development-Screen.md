@@ -142,6 +142,27 @@ This implements the wiki half of roadmap Phase 11 "Memory model" ("the ontology 
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
+- [ ] Task 2.1: R3 re-read on the calibrated panel (added 2026-12-01, owner, from plan 219 Task 7's gate M-3)
+  - Why: gate M-3's R3 read `missing` on an uncalibrated panel (development reading 0.34 supported). Plan 219.2 fixes Rehearsal's write grounding and R3's measurement before any further live run; this task re-reads R3 once Task 2 has calibrated the panel.
+  - Acceptance Criteria:
+    - Functional: R3 is read on Task 2's calibrated panel, `full-r` on the work-outcome development families (gate M-3's personas, one route), using plan 219.2's measurement: claims judged against the STM records they cite, unjudged claims re-judged or reported apart. R3 passes at ≥ 0.9 supported; a miss goes to the owner before plan 223.
+    - Performance: one work-outcome job plus the panel; cost reported.
+    - Code Quality: the plan 219 gate M-3 harness (`rehearsal-gate.mjs`, `work-outcome/run.mjs`); no product change.
+    - Security: evidence carries ids, counts and hashes only.
+  - Approach:
+    - Documentation Reviewed: memory-model-criteria.json R3; plan 219 Task 7 evidence; plan 219.2's grounding and measurement tasks.
+    - Options Considered: re-read on the uncalibrated panel. Rejected: R3 requires a calibrated panel.
+    - Chosen Approach: one live read after calibration.
+    - Files to Create/Edit: `docs/_evidence/memory-bench/222/` (R3 evidence); `memory-model/M-3` verdict note.
+    - References: plan 219.2.
+  - Test Cases to Write:
+    - `r3_reads_calibrated_panel_only`.
+  - Documentation/Wiki Assessment:
+    - Public API or behavior impacted: no.
+    - Docs pages to create/edit: the 222 evidence README.
+    - `docs/index.md` update: no
+    - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+
 - [ ] Task 3: Gate K-1 — the wiki's development screen (paid), the ontology rows' disposition, and plan end
   - Acceptance Criteria:
     - Functional: **Gate record.** `docs/_evidence/memory-bench/222/gates/owner-gate-k1.json` gives the budget (including Task 2's share), the models (C-1's paid roles unless the owner names others; never `openrouter/free`), the arms, partitions and caps. The run starts on the owner's word.

@@ -3,14 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { assertMemoryModelFixture, MEMORY_MODEL_CRITERIA } from "../robustness.mjs";
-import {
-  buildWorkerReplayFixture,
-  LONG_SCOPE_MIN_BYTES,
-  loadWorkerReplayFixture,
-  STM_SETS,
-  WORKER_REPLAY_MAX_REQUESTS,
-  workerReplayIndex,
-} from "./build.mjs";
+import { buildWorkerReplayFixture, loadWorkerReplayFixture, STM_SETS, WORKER_REPLAY_MAX_REQUESTS, workerReplayIndex } from "./build.mjs";
 import {
   assertReplayGate,
   assertRulesUnchanged,
@@ -25,7 +18,7 @@ import {
   scriptedClients,
   waitForNetwork,
 } from "./run.mjs";
-import { aggregateStm, aggregateWm, pairReplays, REPLAY_RULES, scoreStmRequest, scoreWmRequest } from "./score.mjs";
+import { aggregateStm, pairReplays, REPLAY_RULES, scoreStmRequest } from "./score.mjs";
 
 const fixture = loadWorkerReplayFixture();
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
@@ -48,12 +41,18 @@ test("replay_fixture_is_frozen_and_hash_matches_the_criteria_index", () => {
   const changed = buildWorkerReplayFixture();
   changed["stm.json"].requests[0].entries[0].message.content[0].text += " (edited)";
   assert.notEqual(workerReplayIndex(changed).sha256["stm.json"], fixture.index.sha256["stm.json"]);
-  // Shape: at most 120 requests, every hard case at least 6 times, the long scope at least 16 KB.
-  const { stm, wm } = fixture.index.counts;
-  const total = Object.values(stm).reduce((a, b) => a + b, 0) + Object.values(wm).reduce((a, b) => a + b, 0);
+  // Shape: at most 120 requests, every hard case at least 6 times. The WM requests left with working memory (plan
+  // 218.4 Task 5): the fixture is the STM requests and their annotations only.
+  const { stm } = fixture.index.counts;
+  assert.deepEqual(Object.keys(fixture.index.counts), ["stm"]);
+  assert.deepEqual(Object.keys(fixture.index.sha256), ["stm.json", "annotations.json"]);
+  assert.equal(fixture.wm, undefined);
+  assert.equal(fixture.annotations.wm, undefined);
+  const total = Object.values(stm).reduce((a, b) => a + b, 0);
   assert.ok(total <= WORKER_REPLAY_MAX_REQUESTS, `${total} requests`);
   for (const set of STM_SETS.filter((name) => name !== "base")) assert.ok(stm[set] >= 6, `${set}: ${stm[set]}`);
-  for (const request of fixture.wm.requests.filter((r) => r.set === "long-scope")) assert.ok(request.scope.bytes >= LONG_SCOPE_MIN_BYTES);
+  // The STM requests are the frozen 218.2 bytes, unchanged by the removal.
+  assert.equal(fixture.index.sha256["stm.json"], "96e12ffe6479c43d60b2702e545c862a17075331cbfdeb1eb48f540d852a8d5e");
   // The long-session fixture and its pinned hash are untouched.
   const longSession = MEMORY_MODEL_CRITERIA.fixtures.index.find((entry) => entry.id === "long-session-replay");
   assert.equal(longSession.hash, "50a496470d0a9ac90b77e1f3656b558069cadc28bcd24797b91112fa3a8c06cb");
@@ -134,37 +133,6 @@ test("replay_scores_scripted_worker_exactly", async () => {
   assert.equal(agg.eventsPer10kSourceTokens, 40);
   assert.deepEqual(agg.refused, { no_valid_ids: 1 });
 
-  // WM: keep, summarize, discard and a record left without a verdict.
-  const records = ["111111111111", "222222222222", "333333333333", "444444444444"].map((id) => event(id, "result", `r ${id}`, ["e1"]));
-  const wmRow = scoreWmRequest({
-    request: { id: "w", set: "base", records },
-    annotation: {
-      laterStep: ["111111111111", "333333333333"],
-      changedValues: [{ record: "222222222222", mustInclude: ["retry", "7"] }],
-      durable: ["333333333333"],
-      finished: ["333333333333", "444444444444"],
-    },
-    output: {
-      items: [
-        { id: "i1", kind: "event", text: "r 111111111111", citedIds: ["111111111111"], tokenCount: 4 },
-        { id: "i2", kind: "summary", text: "retry 3 → 7", citedIds: ["222222222222"], tokenCount: 3 },
-      ],
-      verdicts: new Map([
-        ["111111111111", { verdict: "keep" }],
-        ["222222222222", { verdict: "summarize" }],
-        ["333333333333", { verdict: "discard" }],
-      ]),
-    },
-    run: { ...run({ refused: { protected: 2 } }), capStop: 0 },
-  });
-  assert.equal(wmRow.verdicts, 3);
-  assert.deepEqual(wmRow.laterStep, { annotated: 2, kept: 1, discarded: 1 });
-  assert.deepEqual(wmRow.changedValues, { annotated: 1, kept: 1 });
-  assert.deepEqual(wmRow.durable, { annotated: 1, discarded: 1 });
-  assert.deepEqual(wmRow.finished, { annotated: 2, discarded: 1 });
-  assert.equal(aggregateWm([wmRow]).verdictShare, 0.75);
-  assert.equal(aggregateWm([wmRow]).achievedRatio, 7 / 30);
-
   // Refusals come from the worker transcript's tool results: an error code or an `{ ok: false }` reason.
   assert.deepEqual(
     refusedReasons([
@@ -183,16 +151,20 @@ test("replay_refuses_a_rule_changed_after_the_baseline", () => {
   const draft = JSON.parse(readFileSync(REPLAY_GATE, "utf8"));
   assert.equal(draft.rulesHash, rulesHash());
   assert.deepEqual(draft.rules, JSON.parse(JSON.stringify(REPLAY_RULES)));
-  assert.equal(draft.fixture.hash, fixture.indexSha256);
+  // The gate approved the 218.2 fixture, WM requests included (index 0ce56d6b...). Plan 218.4 Task 5 rebuilt it without
+  // them, so a live replay on the old approval is refused: a new replay needs a new gate.
+  assert.equal(draft.fixture.hash, "0ce56d6b27d145f017833065a55880f45ca626ece39d9b4e3f1b1f21a7b806b7");
   const approved = { ...draft, approved: true, approvedBy: "owner", approvedAt: "2026-11-13", text: "go" };
-  assert.equal(assertReplayGate(approved, { fixture }), approved);
-  if (draft.approved !== true) assert.throws(() => assertReplayGate(draft, { fixture }), /not approved/);
+  assert.throws(() => assertReplayGate(approved, { fixture }), /fixture differs/);
+  const frozen = { indexSha256: draft.fixture.hash };
+  assert.equal(assertReplayGate(approved, { fixture: frozen }), approved);
+  if (draft.approved !== true) assert.throws(() => assertReplayGate(draft, { fixture: frozen }), /not approved/);
   // A rule edited in the gate record is refused, even with its hash recomputed against the edit.
   const edited = structuredClone(approved);
   edited.rules.task5.minOutputTokensPerRecordFall = 0.1;
-  assert.throws(() => assertReplayGate(edited, { fixture }), /decision rules differ/);
+  assert.throws(() => assertReplayGate(edited, { fixture: frozen }), /decision rules differ/);
   edited.rulesHash = rulesHash(edited.rules);
-  assert.throws(() => assertReplayGate(edited, { fixture }), /decision rules differ/);
+  assert.throws(() => assertReplayGate(edited, { fixture: frozen }), /decision rules differ/);
   // Once a baseline exists, its rules hash is the one every later run must carry.
   assert.doesNotThrow(() => assertRulesUnchanged(approved, { rulesHash: rulesHash() }));
   assert.throws(() => assertRulesUnchanged(approved, { rulesHash: "0".repeat(64) }), /changed after the baseline/);
@@ -201,12 +173,12 @@ test("replay_refuses_a_rule_changed_after_the_baseline", () => {
     /changed after the baseline/,
   );
   // A free route is never a gate model.
-  assert.throws(() => assertReplayGate({ ...approved, models: ["openrouter/free"] }, { fixture }), /free route/);
+  assert.throws(() => assertReplayGate({ ...approved, models: ["openrouter/free"] }, { fixture: frozen }), /free route/);
   // Plan 218.2 Task 8: a later fixture-only amendment keeps the approved criteria pin; a pin from before an owner
   // decision (amendment 6, qaSuitesRemoved) or one the log never held is refused.
-  assert.equal(assertReplayGate(approved, { fixture, criteriaHash: "8".repeat(64) }), approved);
+  assert.equal(assertReplayGate(approved, { fixture: frozen, criteriaHash: "8".repeat(64) }), approved);
   for (const pin of ["52ba02ffcc489f93f9da6f940328e0ea61b6d650de0e2f98f7025c0d1d3fdd4e", "0".repeat(64)])
-    assert.throws(() => assertReplayGate({ ...approved, memoryModelCriteriaHash: pin }, { fixture }), /criteria hash differs/);
+    assert.throws(() => assertReplayGate({ ...approved, memoryModelCriteriaHash: pin }, { fixture: frozen }), /criteria hash differs/);
 });
 
 test("replay_evidence_carries_no_text", async () => {
@@ -220,14 +192,8 @@ test("replay_evidence_carries_no_text", async () => {
       for (const block of item.message.content) add(block.text ?? (typeof block.result === "string" ? block.result : ""));
     for (const record of request.recent) add(record.description);
   }
-  for (const request of fixture.wm.requests) {
-    for (const record of request.records) add(record.description);
-    for (const item of request.wmItems) add(item.text);
-    add(request.scope.text);
-    add(request.taskState.goal);
-  }
   for (const annotation of Object.values(fixture.annotations.stm)) for (const span of annotation.evidence) add(span.text);
-  assert.ok(needles.size > 1000, `${needles.size} needles`);
+  assert.ok(needles.size > 300, `${needles.size} needles`);
   const leaked = [...needles].filter((needle) => text.includes(needle));
   assert.deepEqual(leaked, []);
 });
@@ -293,14 +259,14 @@ test("replay_after_pairs_with_baseline_on_the_same_fixture_hash", async () => {
   const after = structuredClone(baseline);
   after.productHash = "1".repeat(64);
   const model = after.models[OFFLINE_MODEL];
-  model.wm.all.verdicts += 1;
-  model.wm.all.verdictShare = model.wm.all.verdicts / model.wm.all.records;
+  model.stm.all.durable.recorded += 1;
   const paired = pairReplays(after, baseline);
   assert.deepEqual(paired.productHash, { baseline: "0".repeat(64), after: "1".repeat(64) });
   assert.equal(paired.fixture, fixture.indexSha256);
   assert.deepEqual(paired.models, [OFFLINE_MODEL]);
   const row = paired.perModel[OFFLINE_MODEL];
-  assert.ok(row.wm.all.verdictShare.delta > 0);
+  assert.equal(row.stm.all["durable.recorded"].delta, 1);
+  assert.equal(row.wm, undefined);
   assert.equal(row.stm.all["evidence.covered"].delta, 0);
   assert.equal(typeof row.stm.all.outputTokensPer10kSourceTokens.after, "number");
   // A different fixture, a different model set, different rules or a one-tier run is refused.

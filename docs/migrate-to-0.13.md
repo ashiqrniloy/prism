@@ -160,16 +160,46 @@ Plan 216 Task 3 (owner decision 2026-11-08) moved the ontology out of memory. Th
 | `resolveMemoryWorkerLimits`, `measureWorkerJson`, `truncateWorkerText`, `runMemoryWorkerLoop` (and their types) from `@arnilo/prism-memory-observational`; `ObservationalMemoryError`/`ObservationalMemoryLimitError` from the worker loop | `@arnilo/prism-memory-system/core`, with `MemoryWorkerError`/`MemoryWorkerLimitError` |
 | `scanScopedMemoryContent` inside the fabric | `@arnilo/prism-memory-system/core` (the wiki runs the same trust scan) |
 
+## Long-term memory: session consolidation retired (plan 219 Task 3)
+
+Rehearsal is the only door from a session into long-term memory (`@arnilo/prism-memory-system`, README `## Rehearsal`). The session-consolidation pass and the observational promotion path it replaces are removed with no alias. A host config that still sets `ltm.promote` (any value, `false` included) fails when the package loads with `promote_retired` and a hint to Rehearsal.
+
+| Removed | Was | Migration |
+| --- | --- | --- |
+| config `ltm.promote` and every `promote.*` field (`model`, `minScore`, `weights.*`, `maxCandidates`, `minTurnsBetween`, `derivableFrom`, `maxOutputTokens`, `thinkingLevel`) | the opt-in extractor pass over the session tail | delete it; Rehearsal is on when `stm` and `ltm` are both on (`rehearsal.model` picks its worker) |
+| command `memory:consolidate`; `MemoryFabric.consolidate(session)` | one consolidation pass now | `memory:episode:end` / `memory.system.endEpisode(session)`, or `memory:rehearse` / `memory.system.rehearse(session)` |
+| the `turn.completed` and `session.opened` consolidation triggers | a background pass every `minTurnsBetween` turns with new STM task-state decisions, and a catch-up on restore | Rehearsal's triggers: episode end, the 80,000-token STM backstop, the command, the API, and one bounded pass on dispose |
+| `memory:status` fields `refused` and `last` (the last pass's counts) | consolidation counts and trust-scan refusals | Rehearsal's report in `memory:session:status` (`rehearsal.last`): written by kind, rejected by reason |
+| type exports `MemoryFabricPromoteConfig`, `ResolvedPromoteConfig`, `FabricConsolidationReport`, `ConsolidationExtractionReason`, `PromotionWeights`, `MemoryFabricConsolidateOptions`, `MemoryFabricConsolidateResult`, `MemoryFabricConsolidateSource` | the pass's config, report and API types | none |
+| `CreateMemoryFabricOptions.promote`, `.promoteRoot`, `.repositoryRules`, `.exchanges`, `.resolveModelClient` | the extractor's inputs on the direct `createLongTermMemory` API | none: long-term memory makes no model call |
+
+Kept, through Rehearsal's write gate: the rejection reasons and the trust, secret, ephemeral and derivable checks, and narrowing by contradiction (`write_note { overrides }` writes the narrower exception). A stored note that carries a `promotion` score stamp, `generated.by: "promotion"` or an exchange's `consolidatedAt` still reads; nothing writes them now.
+
+## Session recall tool retired: one recall surface (plan 219 Task 4)
+
+`memory.recall` is the one recall surface across tiers (`@arnilo/prism-memory-system`, README `### Recall`). The session `recall` tool and its `recall` config switch were stable in 0.14 and are retired with no alias (an owner exception to the session tier's stability promise). A host config that sets `recall` (any value) fails when the package loads with `option_retired`.
+
+| Removed | Was | Migration |
+| --- | --- | --- |
+| tool `recall { id, detail? }` | one STM record by its 12-character id | `memory.recall { ids: [id], detail? }`; the same call also resolves long-term note ids, and `memory.read { ids }` accepts STM ids too |
+| tool `recall { query, limit? }` | a lexical query over this session's STM records | `memory.recall { query, tier: "session", limit? }`; without `tier`, a query shows long-term hits, then at most 3 STM lines in their own section |
+| tool `recall { cursor, … }` and `recall { entry, offset?, limit? }` | branch paging and one original entry by byte offset | `memory.recall { cursor, … }` and `memory.recall { entry, offset?, limit? }`, unchanged |
+| config `recall` (default `true`) | expose the `recall` tool while the session toggle is on | delete it; `memory.recall` reaches the session tier whenever `stm` is on, and `recallLimits` still bounds it |
+| an approval or policy rule naming the tool `recall` | the session tool | name `memory.recall` (its effect is `read`) |
+
+With `ltm: false`, the session tier registers a read-only `memory.recall` of its own, so the `stm` profile keeps recall. A record's result value moves under `sessionRecords` (and long-term notes under `notes`, unknown ids under `unknown`).
+
 ## Observational memory → `@arnilo/prism-memory-system`
 
-Plan 216 Task 4 (owner decision 2026-11-08) moved the session tiers into the memory system, under the component names of the memory model (STM → WM → rehearsal → LTM). There is no alias: a manifest or host config that still names `@arnilo/prism-memory-observational` fails closed with the loader's own `package_missing` or `import_failed` error, which names the package. The old name was never published.
+Plan 216 Task 4 (owner decision 2026-11-08) moved the session tiers into the memory system, under the component names of the memory model (STM → WM → rehearsal → LTM). WM was later removed (plan 218.4): the `wm` key, `wm.*`, `stm`/`wm` `.instruction` for WM, `memory:session:model { wm }` and the `wmModel` state field below are retired, and a `wm` key fails closed ([migration.md](migration.md)). There is no alias: a manifest or host config that still names `@arnilo/prism-memory-observational` fails closed with the loader's own `package_missing` or `import_failed` error, which names the package. The old name was never published.
 
 | Before | Now |
 | --- | --- |
 | `@arnilo/prism-memory-observational` (`packages/memory/observational`), `memoryObservational(config)` | `@arnilo/prism-memory-system` (`packages/memory/system`), `memorySystem(config)` |
 | `memoryObservationalConfigSchema`, `resolveMemoryObservationalConfig`, `MemoryObservationalConfig` and the `MemoryObservational*` config types | `memorySystemConfigSchema`, `resolveMemorySystemConfig`, `MemorySystemConfig`, `MemorySystem*` |
 | config `observer.*` (`observer.messageTokens`) | `stm.*` (`stm.triggerTokens`); config validation rejects the old key and `resolveMemorySystemConfig` names the successor |
-| config `reflector.*`, `dropper.*` | `wm.*`, `rehearsal.*`; they run today's reflector and dropper until plans 218–219 |
+| config `reflector.*`, `dropper.*` | `wm.*` (later removed, plan 218.4), `rehearsal.*`. Rehearsal replaced the dropper (plan 219 Task 2): `rehearsal.targetTokens` fails naming `rehearsal.triggerTokens` (the 80,000-token backstop) and `rehearsal.targetRatio` (0.2) |
+| the dropper's `drop_observations` worker tool | Rehearsal's `write_note`, `write_episode`, `skip` and `judge { retain, release }`; a release is a `memory.session.observations.dropped` record with `by: "rehearsal"` and a reason |
 | no way to pass a worker prompt or reasoning level from package config | `stm`/`wm`/`rehearsal` `.instruction` (appended to the default prompt) and `.thinkingLevel` |
 | commands `om`, `om:model { observer?, reflector? }`, `om:status`, `om:view` | `memory:session`, `memory:session:model { stm?, wm? }`, `memory:session:status`, `memory:session:view` |
 | event `om.status`; background task `om.observe` | `memory.session.status`; `memory.session.observe` |
@@ -197,7 +227,7 @@ Plan 216 Task 5 (owner decision 2026-11-08) moved the fabric into the memory sys
 
 ### Long-term working memory, the episode view and episode merge (removed)
 
-Plan 216 Task 7 (owner decision 2026-11-08) removed three long-term memory features; the working-memory name now belongs to the memory system's WM component. A retired config field fails closed when the package loads (`/ltm/<path> unknown key "<field>"`, or an enum error for a list value); a retired write or store fails with a named `MemoryValidationError` code.
+Plan 216 Task 7 (owner decision 2026-11-08) removed three long-term memory features; the working-memory name then belonged to the memory system's WM component (itself removed by plan 218.4). A retired config field fails closed when the package loads (`/ltm/<path> unknown key "<field>"`, or an enum error for a list value); a retired write or store fails with a named `MemoryValidationError` code.
 
 | Removed | Was | Migration |
 | --- | --- | --- |
@@ -206,7 +236,7 @@ Plan 216 Task 7 (owner decision 2026-11-08) removed three long-term memory featu
 | config `ltm.workingMemoryTemplate`, `ltm.limits.maxWorkingMemoryBytes`, `"working"` in `ltm.inject.kinds` | the working block's template and byte cap | remove them |
 | `Memory.getWorking`, `updateWorking`, `deleteWorking`, `renderWorking`, `createWorkingMemoryProcessor`; `CreateMemoryOptions.workingStore`, `.schema`, `.validateWorkingMemory`, `.workingMemoryTemplate`; `MemoryContextProviderOptions.includeWorking`; `MemoryLimits.maxWorkingMemoryBytes` | the library working-memory API | none in long-term memory; drop the calls and options |
 | `WorkingMemoryStore`, `WorkingMemoryRecord`, `WorkingMemoryKey`, `WorkingMemoryUpdateMode`, `WorkingMemoryUpdateOptions`, `WorkingMemoryProcessorOptions`, `renderTemplate` (`@arnilo/prism-memory-system/core`); `createMemoryWorkingStore`, `MemoryWorkingStoreOptions` (`@arnilo/prism-memory-system`); the `workingStore` member of the SQLite, Postgres, markdown and conformance store sets and of `MemoryOkfStores`; `ExportMemoryOkfResult.working` | the working store contract and its drivers | pass only `vectorStore`. A markdown store (or OKF bundle) that still holds `<resource>/working/<thread>.md` fails to open with `working_memory_retired`: export what you need from the file (one fenced JSON block), then move the `working/` directory out of the root. An SQL `working_memory` table is left in place and never read |
-| the episode view: `remember({ kind: "episode", id })` over an observational-memory id | a note read from the session ledger without writing a row | none yet: the `episode` kind is reserved for the stored episode (plan 219) and writing it fails with `episode_kind_not_available`. `observational` stays for `reflectionId` promotion and `searchConversation` |
+| the episode view: `remember({ kind: "episode", id })` over an observational-memory id | a note read from the session ledger without writing a row | a stored, immutable episode (plan 219 Task 1): `remember({ kind: "episode", content, episode: { title, startedAt, endedAt, outcome } })`; the old call fails with `requires the episode fields`. `observational` stays for `searchConversation` |
 | config `ltm.lifecycle.merge.episodes` (`minCluster`, `model`); `EPISODE_MERGE_TOOL`, `EPISODE_MERGE_SYSTEM`, `episodeClusters`, `summarizeEpisodeCluster`, `MAX_EPISODE_CLUSTER`, `DEFAULT_EPISODE_MIN_CLUSTER`, `EpisodeCluster`, `EpisodeSummary`; `memory:maintain` / `maintain()` report field `episodesMerged` | one model call per episode cluster during maintenance | remove the field; maintenance makes no model call |
 
 The presets' context blocks are unchanged. Their tool schemas changed (the `block` parameters, the `working` kind and the descriptions that named them), so the tool catalogue the model sees changed with them.

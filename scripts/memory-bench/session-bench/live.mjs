@@ -23,7 +23,16 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pool, wireUsage } from "../external/loca-bench/pilot.mjs";
 import { stableHash } from "../journal.mjs";
-import { armConfig, assertEqualTreatment, CALIBRATION_ARMS, configHash, SESSION_BENCH_ARMS } from "./arms/prism.mjs";
+import {
+  armConfig,
+  assertArmNotRetired,
+  assertEqualTreatment,
+  CALIBRATION_ARMS,
+  configHash,
+  FROZEN_ARMS,
+  frozenArmMemoryConfig,
+  isFrozenRule,
+} from "./arms/prism.mjs";
 import { GEMINI_EMBEDDER, geminiEmbedder, LOCAL_EMBEDDER, localEmbedder, localEmbedderStatus, mem0Status } from "./arms/third-party.mjs";
 import { WORKSPACE_TOOL_NAMES } from "./env/workspace.mjs";
 import { createSession, sessionBenchPartitions, sessionSizes, WINDOW_TOKENS } from "./generate.mjs";
@@ -66,8 +75,8 @@ export const SESSION_BENCH_TEST_RULE = Object.freeze({
   partition: "dev",
   sessions: sliceIds(file),
   selection: "the first two dev sessions of each family in the partition file's label-blind order (6 sessions)",
-  // Task 11's approved arms (memory-off-drop came in Task 12, 2026-11-20).
-  arms: SESSION_BENCH_ARMS.filter((arm) => arm !== "memory-off-drop"),
+  // Task 11's approved arms (memory-off-drop came in Task 12, 2026-11-20), frozen as run (plan 218.4 Task 5).
+  arms: FROZEN_ARMS.arms.filter((arm) => arm !== "memory-off-drop"),
   model: "opencode-go/deepseek-v4.1-flash",
   worker: "opencode-go/deepseek-v4.1-flash",
   modelChoice:
@@ -150,6 +159,17 @@ export function assertTestGate(gate, rule = SESSION_BENCH_TEST_RULE) {
   return section;
 }
 
+/**
+ * A rule the runner may start: not a frozen 218.3 rule (its arms carry working memory, which the product no longer
+ * has; its evidence and `--report` still read), and no retired arm (`SessionBenchArmRetired`).
+ */
+export function assertRunnableRule(rule) {
+  if (isFrozenRule(rule))
+    throw new Error(`SessionBenchLive: rule ${rule.plan} is frozen (plan 218.4 Task 5); its rows and evidence read, it never runs again`);
+  for (const arm of [...rule.arms, ...(rule.calibration?.arms ?? [])]) assertArmNotRetired(arm);
+  return rule;
+}
+
 /** The live shared config (G6) and each arm's config hash on the live model. */
 export function liveConfigs(rule = SESSION_BENCH_TEST_RULE) {
   const [provider, ...rest] = rule.model.split("/");
@@ -164,8 +184,10 @@ export function liveConfigs(rule = SESSION_BENCH_TEST_RULE) {
     workerReasoningEffort: rule.sampling.workerReasoningEffort,
     workerOutput: rule.sampling.workerOutput,
   });
-  // A separate calibration slice (Task 12) is pinned with the rule's arms; calibration arms are exempt from G6.
-  return [...new Set([...rule.arms, ...(rule.calibration?.arms ?? [])])].map((arm) => armConfig(arm, shared));
+  // A separate calibration slice (Task 12) is pinned with the rule's arms; calibration arms are exempt from G6. A frozen
+  // 218.3 rule hashes the arms as it ran them (plan 218.4 Task 5); any later rule builds the live arms.
+  const memoryOf = isFrozenRule(rule) ? frozenArmMemoryConfig : undefined;
+  return [...new Set([...rule.arms, ...(rule.calibration?.arms ?? [])])].map((arm) => armConfig(arm, shared, memoryOf));
 }
 export function liveConfigHashes(rule = SESSION_BENCH_TEST_RULE) {
   const configs = liveConfigs(rule);
@@ -391,7 +413,7 @@ export function stallGuardFetch(inner, { headersMs = 300_000, idleMs = 300_000 }
 /**
  * Serial tool calls (rule `sampling.parallelToolCalls: false`): the main agent's chat requests (those that carry a
  * workspace tool) get `parallel_tool_calls: false` in their JSON body, for every arm alike. Memory workers and every
- * request without a workspace tool pass unchanged: STM and WM record through several tool calls in one turn and end
+ * request without a workspace tool pass unchanged: STM records through several tool calls in one turn and end
  * after one clean turn, so a serial flag there cuts each batch to one record (found 2026-11-18).
  */
 export function serialToolCallsFetch(inner) {
@@ -721,8 +743,9 @@ async function ruleEmbedder(rule) {
   return geminiEmbedder();
 }
 
-export async function runLive({ rule = SESSION_BENCH_TEST_RULE, log = defaultLog, extendReport } = {}) {
-  const gate = JSON.parse(readFileSync(SESSION_BENCH_TEST_GATE, "utf8"));
+export async function runLive({ rule = SESSION_BENCH_TEST_RULE, log = defaultLog, extendReport, gatePath = SESSION_BENCH_TEST_GATE } = {}) {
+  assertRunnableRule(rule);
+  const gate = JSON.parse(readFileSync(gatePath, "utf8"));
   const approval = assertTestGate(gate, rule);
   const { checkGuardrails } = await import("./guardrails.mjs");
   const pre = await checkGuardrails({ probe: false });
@@ -789,19 +812,23 @@ export async function runLive({ rule = SESSION_BENCH_TEST_RULE, log = defaultLog
   try {
     const done = () => new Set(readLiveRows(root).map((row) => `${row.arm}:${row.session}`));
     let plan = ordered(rule, done());
-    await pool(jobs(plan.smoke), 1, log, options);
-    pausePoint();
-    const [{ session: smokeSession }] = ordered(rule, new Set()).smoke;
-    const smoke = readLiveRows(root).find((row) => row.arm === "memory-off-llm" && row.session === smokeSession);
-    if (!smoke) throw new SessionBenchIncomplete("the smoke job left no row");
-    // Task 11's rule allows only the agent's own limits; a rule naming `smokeOutcomes` (Task 12) allows every outcome the
-    // arm owns and is scored on (a window overflow included), as the job's fault rule does.
-    const smokeFailed = rule.smokeOutcomes ? faultedTasks(smoke.status) : failedTasks(smoke.status);
-    if (smokeFailed.length || smoke.meter.providerErrors)
-      throw new SessionBenchStop(`smoke: ${smokeFailed.length} failed tasks, ${smoke.meter.providerErrors} provider errors`);
-    const projected = checkin();
-    if (projected.projectedInputTokens > rule.ceilingInputTokens)
-      throw new SessionBenchStop("smoke: the projected total exceeds the ceiling");
+    // A rule with `smoke: false` (plan 218.4 Task 5's STM-only check: one arm on sessions the screen already ran)
+    // has no smoke stage; its token ceiling still holds before every job.
+    if (rule.smoke !== false) {
+      await pool(jobs(plan.smoke), 1, log, options);
+      pausePoint();
+      const [{ session: smokeSession }] = ordered(rule, new Set()).smoke;
+      const smoke = readLiveRows(root).find((row) => row.arm === "memory-off-llm" && row.session === smokeSession);
+      if (!smoke) throw new SessionBenchIncomplete("the smoke job left no row");
+      // Task 11's rule allows only the agent's own limits; a rule naming `smokeOutcomes` (Task 12) allows every outcome the
+      // arm owns and is scored on (a window overflow included), as the job's fault rule does.
+      const smokeFailed = rule.smokeOutcomes ? faultedTasks(smoke.status) : failedTasks(smoke.status);
+      if (smokeFailed.length || smoke.meter.providerErrors)
+        throw new SessionBenchStop(`smoke: ${smokeFailed.length} failed tasks, ${smoke.meter.providerErrors} provider errors`);
+      const projected = checkin();
+      if (projected.projectedInputTokens > rule.ceilingInputTokens)
+        throw new SessionBenchStop("smoke: the projected total exceeds the ceiling");
+    }
     plan = ordered(rule, done());
     // A rule without calibration arms (Task 12's screen: Task 11 checked the live guardrails) skips this stage.
     if (rule.liveGuardrails) {

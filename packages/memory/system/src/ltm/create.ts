@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { HookRegistrar, JsonObject, Message, ModelClient, ModelRef } from "@arnilo/prism";
-import { resolveRedactor } from "@arnilo/prism";
+import type { HookRegistrar, JsonObject } from "@arnilo/prism";
 import type { Memory, MemoryConsentInput, MemoryContextProviderOptions, RecallScoringOptions } from "@arnilo/prism-memory-system/core";
 import {
   lexicalDice,
@@ -9,24 +8,12 @@ import {
   MemoryValidationError,
   type MemoryVectorRecord,
   RECALL_OVERSAMPLE,
-  resolveMemoryWorkerLimits,
   scanScopedMemoryContent,
 } from "@arnilo/prism-memory-system/core";
 import { createMemoryId } from "../session/ids.js";
-import { foldObservationalMemoryLedger } from "../session/ledger.js";
 import { isMemoryId } from "../session/types.js";
 import { type MemoryConsolidationPlan, mergeNoteMetadata, planMemoryConsolidation } from "./consolidate.js";
-import { ConsolidationExtractionError } from "./consolidation/extract.js";
-import {
-  type ConsolidationExchangeCandidate,
-  type ConsolidationLifecycle,
-  consolidationReport,
-  createConsolidationLease,
-  runConsolidationPass,
-} from "./consolidation/pass.js";
-import type { ConsolidationExistingNote } from "./consolidation/prompts.js";
 import { createFabricCitationTracker } from "./context.js";
-import { exchangeDialogue } from "./exchanges.js";
 import {
   assertEvidenceInput,
   assertLessonInput,
@@ -53,8 +40,11 @@ import { createFabricConversationSearch } from "./search.js";
 import { createLongTermMemoryTools } from "./tools.js";
 import {
   type CreateMemoryFabricOptions,
+  cueText,
+  DEFAULT_EPISODE_MAX_EXCERPT_BYTES,
   defaultScopeFor,
   encodeMemoryNoteMetadata,
+  episodeImmutableError,
   estimateNoteTokens,
   type FabricScopeLevel,
   isDecisionScope,
@@ -65,9 +55,6 @@ import {
   MEMORY_NOTE_METADATA_KEY,
   type MemoryDecisionStatus,
   type MemoryFabric,
-  type MemoryFabricConsolidateOptions,
-  type MemoryFabricConsolidateResult,
-  type MemoryFabricConsolidateSource,
   type MemoryFabricForgetInput,
   type MemoryFabricForgetResult,
   type MemoryFabricRememberInput,
@@ -77,7 +64,6 @@ import {
   type MemoryNoteKind,
   type MemoryNoteLink,
   type MemoryNoteMetadata,
-  type MemoryNotePromotion,
   type MemoryNoteProvenance,
   type MemoryNoteScope,
   noteFields,
@@ -86,6 +72,8 @@ import {
   parsePromotionStamp,
   stampProvenance,
   validateAppliesTo,
+  validateCuesInput,
+  validateEpisodeInput,
   validateNoteKey,
 } from "./types.js";
 import { resolveMemoryFabricSettings } from "./workers.js";
@@ -98,43 +86,25 @@ const ARCHIVE_WINDOW_PAGE = 200;
 // filtering before an archive outgrows that bound.
 const ARCHIVE_WINDOW_SCAN_ROWS = 5_000;
 
-/**
- * Re-resolve the extractor's model with `parameters.maxTokens`, capped by the model's own limit (the
- * same rule compaction's `withOutputBudget` uses). No budget means the host's client, untouched.
- */
-function withOutputBudget(resolve: (ref?: ModelRef) => ModelClient, ref: string | undefined, maxTokens: number | undefined): ModelClient {
-  const base = resolve(ref);
-  if (maxTokens === undefined) return base;
-  const declared = base.model.limits?.maxOutputTokens;
-  const cap = Number.isSafeInteger(declared) && (declared as number) > 0 ? Math.min(maxTokens, declared as number) : maxTokens;
-  return resolve({ ...base.model, parameters: { ...base.model.parameters, maxTokens: cap } });
-}
-
 /** Storage identity of a note's scope: notes written before scopes existed are project notes. */
 function noteScopeKey(level: MemoryNoteScope | undefined, appliesTo: readonly string[] | undefined): string {
   const resolved = level ?? "project";
   return resolved === "path" ? `path|${[...(appliesTo ?? [])].sort().join(",")}` : resolved;
 }
 
-/**
- * Who wrote a durable note. Promotion wins (it derives from a reflection), then an explicit
- * `generatedBy`, then an agent when the caller named a session, else the host.
- */
-function resolveActor(writeOptions: MemoryFabricWriteOptions, promotedFrom?: MemoryNotePromotion): MemoryNoteActor {
-  if (promotedFrom !== undefined) return "promotion";
+/** Who wrote a durable note: an explicit `generatedBy`, then an agent when the caller named a session, else the host. */
+function resolveActor(writeOptions: MemoryFabricWriteOptions): MemoryNoteActor {
   return writeOptions.generatedBy ?? (writeOptions.sessionId === undefined ? "host" : "agent");
 }
 
 /** The one provenance stamp the fabric write paths share. */
 function provenanceFor(
   writeOptions: MemoryFabricWriteOptions,
-  promotedFrom?: MemoryNotePromotion,
   sourceEntryIds?: readonly string[],
   at = new Date().toISOString(),
 ): MemoryNoteProvenance {
-  return stampProvenance(resolveActor(writeOptions, promotedFrom), at, {
+  return stampProvenance(resolveActor(writeOptions), at, {
     ...(writeOptions.sessionId === undefined ? {} : { session: writeOptions.sessionId }),
-    ...(promotedFrom === undefined ? {} : { reflectionId: promotedFrom.reflectionId }),
     ...(sourceEntryIds === undefined ? {} : { sourceEntryIds }),
   });
 }
@@ -184,11 +154,23 @@ function assertRememberInput(input: MemoryFabricRememberInput, maxTextChars: num
   if (input.kind !== "decision" && (input.rationale !== undefined || input.decisionStatus !== undefined)) {
     throw new MemoryValidationError("rationale and decisionStatus are only valid for kind decision");
   }
+  if (input.kind !== "episode" && input.episode !== undefined) {
+    throw new MemoryValidationError('"episode" is only valid for kind episode');
+  }
+  if (input.kind === "episode" && input.supersedes !== undefined) {
+    throw new MemoryValidationError(
+      "episode_immutable: an episode never supersedes another; write it with episode.corrects instead",
+      "episode_immutable",
+    );
+  }
   if (input.kind === "decision" && !isDecisionScope(input.scope)) {
     throw new MemoryValidationError("decision scope must be user, project or path");
   }
-  if (input.reflectionId !== undefined && !isMemoryId(input.reflectionId)) {
-    throw new MemoryValidationError("reflectionId must be a 12-hex observational memory id");
+  // Promotion from a working-memory item left with working memory (plan 218.4 Task 2); refused, never ignored.
+  if ("reflectionId" in input) {
+    throw new MemoryValidationError(
+      '"reflectionId" was retired (plan 218.4): working memory was removed, so there is no item to promote; pass content instead',
+    );
   }
   if (
     input.importance !== undefined &&
@@ -227,16 +209,10 @@ function assertRememberInput(input: MemoryFabricRememberInput, maxTextChars: num
 }
 
 /** Metadata fields carried by the input (content/block/path are stored, not duplicated). */
-function toNoteMetadata(
-  input: MemoryFabricRememberInput,
-  kind: MemoryNoteKind,
-  path?: string,
-  promotedFrom?: MemoryNotePromotion,
-): MemoryNoteMetadata {
+function toNoteMetadata(input: MemoryFabricRememberInput, kind: MemoryNoteKind, path?: string): MemoryNoteMetadata {
   return {
     v: 1,
     kind,
-    ...(promotedFrom === undefined ? {} : { promotedFrom }),
     ...(input.session === undefined ? {} : { session: input.session }),
     ...(input.tRef === undefined ? {} : { tRef: input.tRef }),
     ...(input.dates === undefined ? {} : { dates: input.dates }),
@@ -256,6 +232,8 @@ function toNoteMetadata(
     ...(input.subject === undefined ? {} : { subject: input.subject }),
     ...(input.overrides === undefined ? {} : { overrides: input.overrides }),
     ...(input.promotion === undefined ? {} : { promotion: input.promotion }),
+    ...(input.episode === undefined ? {} : { episode: input.episode }),
+    ...(input.cues === undefined ? {} : { cues: input.cues }),
     ...(path === undefined ? {} : { path }),
     ...(input.contentHash === undefined ? {} : { contentHash: input.contentHash }),
   };
@@ -263,7 +241,7 @@ function toNoteMetadata(
 
 /**
  * Opt-in notes over the host's existing stores: `fact`/`procedure`/`file` and the other durable kinds are
- * tagged vector records. `episode` is reserved for the stored episode kind (plan 219) and is not writable yet.
+ * tagged vector records. An `episode` is written once and never modified (plan 219 Task 1, design I8).
  *
  * Creating a fabric starts nothing: no workers, no timers, no tools.
  */
@@ -278,20 +256,9 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
   }
   const limits = memory.limits;
   const settings = resolveMemoryFabricSettings(options);
-  const redactor = resolveRedactor(options.redactor, options.secrets);
-  const promotion = options.promote?.enabled === true ? options.promote : undefined;
-  const consolidationLimits = promotion === undefined ? undefined : resolveMemoryWorkerLimits(options.workerLimits);
-  const consolidationLease = createConsolidationLease();
-  const consolidationLifecycles = new Map<Memory, ConsolidationLifecycle>();
-  const lifecycleFor = (target: Memory): ConsolidationLifecycle => {
-    let lifecycle = consolidationLifecycles.get(target);
-    if (lifecycle === undefined) {
-      lifecycle = createFabricLifecycle(target);
-      consolidationLifecycles.set(target, lifecycle);
-    }
-    return lifecycle;
-  };
-
+  const episodeMaxExcerptBytes = options.episodes?.maxExcerptBytes ?? DEFAULT_EPISODE_MAX_EXCERPT_BYTES;
+  if (!Number.isSafeInteger(episodeMaxExcerptBytes) || episodeMaxExcerptBytes < 0)
+    throw new MemoryValidationError("episodes.maxExcerptBytes must be a non-negative safe integer");
   // Active scope memories, narrowest first, as the package resolved them. A direct caller that passes
   // no bindings keeps one memory: every scope writes there and no scope is "disabled".
   const orderedMemories = options.scopes === undefined ? [memory] : options.scopes.map((binding) => binding.memory);
@@ -317,6 +284,14 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
       if ((await candidate.getEntry(id, signal === undefined ? {} : { signal })) !== undefined) return candidate;
     }
     return undefined;
+  }
+
+  /** `episode.corrects` must name a stored episode in an active scope, other than the one being written. */
+  async function assertCorrectableEpisode(id: string, self: string | undefined, signal: AbortSignal | undefined): Promise<void> {
+    const owner = id === self ? undefined : await memoryWithNote(id, signal);
+    const row = owner === undefined ? undefined : await owner.getEntry(id, signal === undefined ? {} : { signal });
+    if (row === undefined || parseMemoryNoteMetadata(row.metadata)?.kind !== "episode")
+      throw new MemoryValidationError("episode.corrects must reference an accessible, distinct episode");
   }
 
   /**
@@ -351,47 +326,6 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
       links.push({ id, relation: EVIDENCE_RELATION });
     }
     return links;
-  }
-
-  /**
-   * `fact`/`procedure` promoted from an observational-memory reflection.
-   *
-   * 0.12 required the reflection to be bound to a closed work scope; work scopes were deleted with the
-   * observational-memory attach surface (plan 157 Task 1 (h)), so the gate is now the reflection's
-   * presence in the ledger. A future scope source restores the narrower gate.
-   */
-  async function rememberReflection(
-    kind: "fact" | "procedure",
-    reflectionId: string,
-    input: MemoryFabricRememberInput,
-    writeOptions: MemoryFabricWriteOptions,
-  ): Promise<MemoryNote> {
-    if (observational === undefined) {
-      throw new MemoryValidationError(
-        `kind "${kind}" with reflectionId requires createLongTermMemory({ observational }) with an attached session`,
-      );
-    }
-    const entries = await observational.session.entries();
-    const ledger = foldObservationalMemoryLedger(entries);
-    // `reflectionId` names a working-memory item since plan 218 Task 2 (plan 219 retires this promotion path).
-    const reflection = ledger.wmItems.find((item) => item.id === reflectionId);
-    if (reflection === undefined) throw new MemoryValidationError(`unknown session working-memory item: ${reflectionId}`);
-    // The evidence the item still points at: STM records it cites.
-    const support = new Set(reflection.citedIds);
-    const evidence = [
-      ...new Set([
-        ...(input.sourceEntryIds ?? []),
-        ...ledger.observations.filter((item) => support.has(item.id)).flatMap((item) => item.sourceEntryIds),
-      ]),
-    ];
-    return rememberIndexed(
-      kind,
-      evidence.length === 0 ? input : { ...input, sourceEntryIds: evidence },
-      reflection.text,
-      undefined,
-      writeOptions,
-      { reflectionId },
-    );
   }
 
   interface IndexedRowWrite {
@@ -429,7 +363,6 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
     content: string,
     path: string | undefined,
     writeOptions: MemoryFabricWriteOptions,
-    promotedFrom?: MemoryNotePromotion,
   ): Promise<MemoryNote> {
     const signal = writeOptions.signal;
     const { level, memory: target } = writeTarget(kind, input);
@@ -437,8 +370,9 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
     // Evidence is checked before any write: an unreadable or foreign id rejects the whole note.
     const evidenceLinks = input.evidence === undefined ? undefined : await resolveEvidence(level, target, input.evidence, signal);
     const ingestedAt = new Date().toISOString();
-    const generated = provenanceFor(writeOptions, promotedFrom, input.sourceEntryIds, ingestedAt);
-    const consolidate = settings.consolidate && input.id === undefined && input.supersedes === undefined;
+    const generated = provenanceFor(writeOptions, input.sourceEntryIds, ingestedAt);
+    // An episode never folds into another: each one is its own event (I8).
+    const consolidate = settings.consolidate && kind !== "episode" && input.id === undefined && input.supersedes === undefined;
     const rawCandidates = consolidate
       ? await recallCandidates(content, new Set([kind]), Date.now(), 1, signal, undefined, undefined, target)
       : [];
@@ -489,6 +423,7 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
         }
         throw new MemoryValidationError("supersedes must reference an accessible, distinct fabric note");
       }
+      if (metadata.kind === "episode") throw episodeImmutableError(row.id, "superseded");
       candidate = { hit: { ...row, score: 1 }, metadata };
       plan = { action: "supersede", id: row.id };
     }
@@ -520,7 +455,7 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
           metadata: {
             ...(candidate.hit.metadata ?? {}),
             status: "retired",
-            auditVerb: promotedFrom !== undefined ? "superseded-by-om" : "superseded",
+            auditVerb: "superseded",
             [MEMORY_NOTE_METADATA_KEY]: encodeMemoryNoteMetadata({
               ...candidate.metadata,
               validTo: ingestedAt,
@@ -568,7 +503,6 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
         },
         kind,
         path,
-        promotedFrom,
       ),
       scope: level,
       ...(created > 0 ? { created } : {}),
@@ -620,28 +554,38 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
         "working_memory_retired",
       );
     }
-    if (kind === "episode") {
-      throw new MemoryValidationError(
-        'episode_kind_not_available: kind "episode" is reserved for the stored episode kind and cannot be written yet',
-        "episode_kind_not_available",
-      );
-    }
     if (!isMemoryNoteKind(kind)) throw new MemoryValidationError(`Unknown memory note kind: ${String(kind)}`);
     assertRememberInput(input, limits.maxEntryTextChars);
+    if (input.cues !== undefined) {
+      // Cues are validated by name and trust-scanned with the note; redaction is the store's, as for every field.
+      validateCuesInput(input.cues);
+      const scan = scanScopedMemoryContent(cueText(input.cues));
+      if (!scan.ok) throw new MemoryValidationError(`cues refused by the trust scan: ${scan.class}`);
+    }
+    if (kind === "episode") {
+      if (input.episode === undefined) throw new MemoryValidationError('kind "episode" requires the episode fields');
+      validateEpisodeInput(input.episode, {
+        maxExcerptBytes: episodeMaxExcerptBytes,
+        ...(input.sourceEntryIds === undefined ? {} : { sourceEntryIds: input.sourceEntryIds }),
+      });
+      const scan = scanScopedMemoryContent(
+        [input.episode.title, input.content ?? "", ...(input.episode.excerpts ?? []).map((excerpt) => excerpt.text)].join("\n"),
+      );
+      if (!scan.ok) throw new MemoryValidationError(`episode refused by the trust scan: ${scan.class}`);
+      if (input.episode.corrects !== undefined) await assertCorrectableEpisode(input.episode.corrects, input.id, writeOptions.signal);
+    }
+    // I8: a stored episode is never rewritten, whatever kind the new write names.
+    if (input.id !== undefined) {
+      const existing = await memoryWithNote(input.id, writeOptions.signal);
+      const row = existing === undefined ? undefined : await existing.getEntry(input.id, { signal: writeOptions.signal });
+      if (row !== undefined && (kind === "episode" || parseMemoryNoteMetadata(row.metadata)?.kind === "episode"))
+        throw episodeImmutableError(input.id, "rewritten");
+    }
     if (kind === "decision") {
       const scan = scanScopedMemoryContent(`${input.content ?? ""}\n${input.rationale ?? ""}`);
       if (!scan.ok) throw new MemoryValidationError(`decision refused by the trust scan: ${scan.class}`);
     }
     if (kind !== "file" && input.path !== undefined) throw new MemoryValidationError('"path" is only valid for kind "file"');
-    if (input.reflectionId !== undefined) {
-      if (kind !== "fact" && kind !== "procedure") {
-        throw new MemoryValidationError('"reflectionId" is only valid for kind "fact" or "procedure"');
-      }
-      if (input.content !== undefined) {
-        throw new MemoryValidationError('"reflectionId" derives content from observational memory; content is not accepted');
-      }
-      return rememberReflection(kind, input.reflectionId, input, writeOptions);
-    }
     let path: string | undefined;
     if (kind === "file") {
       path = input.path;
@@ -653,168 +597,6 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
     const content = input.content ?? path;
     if (content === undefined) throw new MemoryValidationError(`content is required for kind "${kind}"`);
     return rememberIndexed(kind, input, content, path, writeOptions);
-  }
-
-  /**
-   * Archived exchanges the pass has not consolidated, read through the same scoped recall the tools
-   * use, with the session tail as the query. Bounded and scope-tagged; text is bounded by the pass.
-   */
-  async function gatherExchanges(
-    entries: readonly import("@arnilo/prism").SessionEntry[],
-    limit: number,
-    levels: Map<string, FabricScopeLevel>,
-    signal?: AbortSignal,
-  ): Promise<readonly ConsolidationExchangeCandidate[]> {
-    const query = [...entries]
-      .reverse()
-      .flatMap((entry) => (entry.kind === "message" && entry.message?.role === "user" ? messageTextOf(entry.message) : []))
-      .join("\n")
-      .slice(0, 2_000);
-    if (query.trim().length === 0 || limit < 1) return [];
-    const found = new Map<string, ConsolidationExchangeCandidate>();
-    for (const binding of options.scopes ?? [{ level: "project" as const, memory }]) {
-      const rows = await recallCandidates(query, EXCHANGE_KINDS, Date.now(), limit, signal, undefined, undefined, binding.memory);
-      for (const { hit, metadata } of rows) {
-        if (metadata.consolidatedAt !== undefined || found.has(hit.id)) continue;
-        const level: FabricScopeLevel = metadata.scope === undefined || metadata.scope === "path" ? binding.level : metadata.scope;
-        levels.set(hit.id, level);
-        found.set(hit.id, {
-          id: hit.id,
-          text: exchangeDialogue(hit.text),
-          level,
-          ...(metadata.tRef === undefined ? {} : { tRef: metadata.tRef }),
-        });
-      }
-    }
-    return [...found.values()].slice(0, limit);
-  }
-
-  /** Mark the exchanges a pass read, so the next pass gathers only new history. */
-  async function markExchangesConsolidated(
-    ids: readonly string[],
-    at: string,
-    levels: ReadonlyMap<string, FabricScopeLevel>,
-  ): Promise<void> {
-    for (const id of ids) {
-      const level = levels.get(id);
-      if (level === undefined) continue;
-      await memoryForScope(level).patchMetadata(id, (current) => {
-        const metadata = parseMemoryNoteMetadata(current);
-        return metadata === undefined
-          ? current
-          : { ...current, [MEMORY_NOTE_METADATA_KEY]: encodeMemoryNoteMetadata({ ...metadata, consolidatedAt: at }) };
-      });
-    }
-  }
-
-  /**
-   * One consolidation pass over the session tail. The extractor client resolves only when candidates
-   * exist, so a turn or command with nothing to consolidate makes no model call.
-   */
-  async function consolidate(
-    session: MemoryFabricConsolidateSource,
-    consolidateOptions: MemoryFabricConsolidateOptions = {},
-  ): Promise<MemoryFabricConsolidateResult> {
-    if (promotion === undefined) return { ran: false, reason: "disabled" };
-    if (!consolidationLease.enter(session.id)) return { ran: false, reason: "busy" };
-    try {
-      const entries = await session.entries();
-      if (consolidateOptions.signal?.aborted) throw consolidateOptions.signal.reason;
-      const exchangeLevels = new Map<string, FabricScopeLevel>();
-      const exchanges =
-        options.exchanges?.enabled === true
-          ? await gatherExchanges(entries, promotion.maxCandidates, exchangeLevels, consolidateOptions.signal)
-          : [];
-      const result = await runConsolidationPass({
-        sessionId: session.id,
-        entries,
-        ...(consolidateOptions.cursor === undefined ? {} : { cursor: consolidateOptions.cursor }),
-        remember,
-        memory,
-        ...(options.scopes === undefined ? {} : { scopes: options.scopes }),
-        lifecycleFor,
-        config: promotion,
-        resolveClient: () => {
-          if (options.resolveModelClient === undefined) {
-            throw new MemoryValidationError("consolidation needs resolveModelClient to reach a model");
-          }
-          return withOutputBudget(options.resolveModelClient, promotion.model, promotion.maxOutputTokens);
-        },
-        limits: consolidationLimits!,
-        ...(redactor === undefined ? {} : { redactor }),
-        ...(options.secrets === undefined ? {} : { secrets: options.secrets }),
-        root: options.promoteRoot ?? process.cwd(),
-        ...(options.repositoryRules === true ? { repositoryRules: true } : {}),
-        ...(exchanges.length === 0 ? {} : { exchanges }),
-        ...(exchanges.length === 0
-          ? {}
-          : { markExchangesConsolidated: (ids: readonly string[], at: string) => markExchangesConsolidated(ids, at, exchangeLevels) }),
-        ...(consolidateOptions.signal === undefined ? {} : { signal: consolidateOptions.signal }),
-        recallExisting: async (query, scope, limit) => {
-          // A disabled scope has no existing notes to reconcile against; consolidation must still run
-          // in a configuration that turns `user` or `agent` off (plan 188.9 Task 9 found this).
-          if (scoped && !scopeMemories.has(scope === "path" ? "project" : scope)) return [];
-          const source = memoryForScope(scope === "path" ? "project" : scope);
-          const recalled = await source.recall(query, { topK: limit });
-          const notes: ConsolidationExistingNote[] = [];
-          for (const hit of recalled.hits) {
-            const metadata = parseMemoryNoteMetadata(hit.metadata);
-            if (metadata === undefined) continue;
-            if (metadata.scope !== undefined && metadata.scope !== scope) continue;
-            if (!isActiveNote(metadata, { allowCandidate: true })) continue;
-            notes.push({
-              id: hit.id,
-              text: hit.text,
-              scope: metadata.scope ?? scope,
-              kind: metadata.kind,
-              ...(metadata.key === undefined ? {} : { key: metadata.key }),
-              ...(metadata.tRef === undefined ? {} : { tRef: metadata.tRef }),
-            });
-          }
-          return notes;
-        },
-      });
-      const report = result.report;
-      // The pass wrote to this session's project scope, so maintain it now: archive and capacity only.
-      // Widening compares projects and belongs to the scheduled pass; a maintenance failure never
-      // fails a consolidation that already wrote its notes.
-      if (options.vectorStore?.scanMetadata !== undefined) {
-        const project = options.scopes?.find((binding) => binding.level === "project")?.memory;
-        if (project !== undefined) {
-          try {
-            await maintain({
-              scope: project.scope.resourceId,
-              ...(consolidateOptions.signal === undefined ? {} : { signal: consolidateOptions.signal }),
-            });
-          } catch {
-            // Reported by the next scheduled pass; the notes the consolidation wrote are already durable.
-          }
-        }
-      }
-      return {
-        ran: report.modelCalls > 0 || report.retired > 0,
-        ...(report.modelCalls === 0 && report.retired === 0 ? { reason: "empty" as const } : {}),
-        ...(result.cursor === undefined ? {} : { cursor: result.cursor }),
-        report,
-      };
-    } catch (error) {
-      // A failed extraction writes nothing and keeps the cursor, so the material is retried next
-      // pass. The reason is counted in a report instead of thrown away: `memory:status` reads it.
-      if (!(error instanceof ConsolidationExtractionError)) throw error;
-      return {
-        ran: false,
-        reason: "failed",
-        reasonCode: error.reasonCode,
-        report: consolidationReport(new Date().toISOString(), {
-          modelCalls: error.modelCalls,
-          ...(error.correctionCalls === 0 ? {} : { correctionCalls: error.correctionCalls }),
-          failures: { [error.reasonCode]: 1 },
-          ...(error.reasonCode === "output_truncated" ? { outputLimited: 1 } : {}),
-        }),
-      };
-    } finally {
-      consolidationLease.exit(session.id);
-    }
   }
 
   /**
@@ -1015,7 +797,6 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
 
   return {
     remember,
-    consolidate,
     recall,
     maintain,
     searchConversation: createFabricConversationSearch({ observational: options.observational }),
@@ -1056,15 +837,4 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
       },
     }),
   };
-}
-
-/** The one kind an exchange candidate carries; a pass never gathers anything else from the store. */
-const EXCHANGE_KINDS: ReadonlySet<MemoryNoteKind> = new Set<MemoryNoteKind>(["exchange"]);
-
-function messageTextOf(message: Message): string {
-  return message.content
-    .filter((block) => block.type === "text")
-    .map((block) => (block.type === "text" ? block.text : ""))
-    .join("\n")
-    .trim();
 }

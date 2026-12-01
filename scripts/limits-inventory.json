@@ -3936,132 +3936,6 @@
       "reason": "algorithm parameter, not a limit"
     },
     {
-      "name": "RECALL_QUERY_CHARS",
-      "file": "packages/memory/system/src/ltm/consolidation/extract.ts",
-      "class": "format",
-      "default": 2000,
-      "reason": "extractor prompt shape: the recall query text one candidate carries"
-    },
-    {
-      "name": "DEFAULT_MAX_CONSOLIDATION_CANDIDATES",
-      "file": "packages/memory/system/src/ltm/consolidation/gather.ts",
-      "class": "policy",
-      "default": 48,
-      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.promote.maxCandidates"
-    },
-    {
-      "name": "PASS_CANDIDATE_LIMIT",
-      "file": "packages/memory/system/src/ltm/consolidation/pass.ts",
-      "class": "format",
-      "default": 256,
-      "reason": "pass shape: candidates one pass scans before maxCandidates selects"
-    },
-    {
-      "name": "EXISTING_TEXT_CHARS",
-      "file": "packages/memory/system/src/ltm/consolidation/prompts.ts",
-      "class": "format",
-      "default": 240,
-      "reason": "extractor prompt shape: the existing-note excerpt"
-    },
-    {
-      "name": "MAX_EPISODE_CHARS",
-      "file": "packages/memory/system/src/ltm/consolidation/prompts.ts",
-      "class": "format",
-      "default": 280,
-      "reason": "extractor answer schema field bound (structured-output record)"
-    },
-    {
-      "name": "MAX_EXISTING_NOTES_PER_SCOPE",
-      "file": "packages/memory/system/src/ltm/consolidation/prompts.ts",
-      "class": "format",
-      "default": 12,
-      "reason": "extractor prompt shape: existing notes listed per scope"
-    },
-    {
-      "name": "MAX_EXTRACTED_ALIASES",
-      "file": "packages/memory/system/src/ltm/consolidation/prompts.ts",
-      "class": "format",
-      "default": 8,
-      "reason": "extractor answer schema field bound (structured-output record)"
-    },
-    {
-      "name": "MAX_EXTRACTED_EVIDENCE",
-      "file": "packages/memory/system/src/ltm/consolidation/prompts.ts",
-      "class": "format",
-      "default": 16,
-      "reason": "extractor answer schema field bound (structured-output record)"
-    },
-    {
-      "name": "MAX_EXTRACTED_KEYWORDS",
-      "file": "packages/memory/system/src/ltm/consolidation/prompts.ts",
-      "class": "format",
-      "default": 8,
-      "reason": "extractor answer schema field bound (structured-output record)"
-    },
-    {
-      "name": "MAX_EXTRACTED_NOTES",
-      "file": "packages/memory/system/src/ltm/consolidation/prompts.ts",
-      "class": "format",
-      "default": 48,
-      "reason": "extractor answer schema field bound (structured-output record)"
-    },
-    {
-      "name": "MAX_EXTRACTED_SUBJECT_CHARS",
-      "file": "packages/memory/system/src/ltm/consolidation/prompts.ts",
-      "class": "format",
-      "default": 64,
-      "reason": "extractor answer schema field bound (structured-output record)"
-    },
-    {
-      "name": "MAX_EXTRACTED_TEXT_CHARS",
-      "file": "packages/memory/system/src/ltm/consolidation/prompts.ts",
-      "class": "format",
-      "default": 1000,
-      "reason": "extractor answer schema field bound (structured-output record)"
-    },
-    {
-      "name": "DEFAULT_DERIVABLE_FROM",
-      "file": "packages/memory/system/src/ltm/consolidation/score.ts",
-      "class": "format",
-      "default": "[\"AGENTS.md\", \"README.md\", \"package.json\", \"CLAUDE.md\"]",
-      "reason": "not a limit"
-    },
-    {
-      "name": "DEFAULT_PROMOTION_MIN_SCORE",
-      "file": "packages/memory/system/src/ltm/consolidation/score.ts",
-      "class": "format",
-      "default": 0.5,
-      "reason": "scoring threshold, not a bound on work (still settable with packageConfig[\"@arnilo/prism-memory-system\"].ltm.promote.minScore)"
-    },
-    {
-      "name": "DEFAULT_PROMOTION_WEIGHTS",
-      "file": "packages/memory/system/src/ltm/consolidation/score.ts",
-      "class": "format",
-      "default": "{ explicit: 1, correction: 1, outcome: 0.5, recurrence: 0.5, generality: 0.5, ephemerality: -1, derivability: -1, duplicate: -0.5, }",
-      "reason": "scoring weight, not a limit"
-    },
-    {
-      "name": "DEFAULT_RECURRENCE_SATURATION",
-      "file": "packages/memory/system/src/ltm/consolidation/score.ts",
-      "class": "format",
-      "default": 4,
-      "reason": "scoring calibration constant"
-    },
-    {
-      "name": "MAX_DERIVABLE_FILE_BYTES",
-      "file": "packages/memory/system/src/ltm/consolidation/score.ts",
-      "class": "format",
-      "default": 65536,
-      "reason": "derivability check shape: the head of a derivable file it compares against"
-    },
-    {
-      "name": "MAX_DERIVABLE_FILES",
-      "file": "packages/memory/system/src/ltm/consolidation/score.ts",
-      "class": "format",
-      "default": 16,
-      "reason": "derivability check shape: files one check reads (promote.derivableFrom is the host list)"
-    },
-    {
       "name": "DEFAULT_INJECT_BUDGET_TOKENS",
       "file": "packages/memory/system/src/ltm/context.ts",
       "class": "policy",
@@ -4116,6 +3990,13 @@
       "class": "format",
       "default": 1024,
       "reason": "in-memory bookkeeping: cue ids one session remembers as shown"
+    },
+    {
+      "name": "DEFAULT_PROBATION_OPTIONS",
+      "file": "packages/memory/system/src/ltm/delivery/probation.ts",
+      "class": "policy",
+      "default": "Object.freeze({ maxNotes: 2, budgetTokens: 200 })",
+      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.delivery.probation.maxNotes / .budgetTokens"
     },
     {
       "name": "DEFAULT_CAPTURE_RULES_TOKENS",
@@ -4426,20 +4307,6 @@
       "reason": "LtmPort.read batch contract; callers chunk"
     },
     {
-      "name": "DEFAULT_PROMOTE_MIN_TURNS_BETWEEN",
-      "file": "packages/memory/system/src/ltm/promote.ts",
-      "class": "policy",
-      "default": 8,
-      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.promote.minTurnsBetween"
-    },
-    {
-      "name": "MIN_PROMOTE_MAX_OUTPUT_TOKENS",
-      "file": "packages/memory/system/src/ltm/promote.ts",
-      "class": "format",
-      "default": 256,
-      "reason": "floor: below 256 tokens an extractor answer cannot hold one note"
-    },
-    {
       "name": "DEFAULT_MEMORY_FABRIC_PROVIDER_NAME",
       "file": "packages/memory/system/src/ltm/provider.ts",
       "class": "format",
@@ -4459,6 +4326,27 @@
       "class": "format",
       "default": 0.5,
       "reason": "similarity threshold, not a bound on work"
+    },
+    {
+      "name": "DEFAULT_DERIVABLE_FROM",
+      "file": "packages/memory/system/src/ltm/rehearsal-write.ts",
+      "class": "format",
+      "default": "[\"AGENTS.md\", \"README.md\", \"package.json\", \"CLAUDE.md\"]",
+      "reason": "not a limit"
+    },
+    {
+      "name": "MAX_DERIVABLE_FILE_BYTES",
+      "file": "packages/memory/system/src/ltm/rehearsal-write.ts",
+      "class": "format",
+      "default": 65536,
+      "reason": "derivability check shape: the head of a derivable file it compares against"
+    },
+    {
+      "name": "MAX_DERIVABLE_FILES",
+      "file": "packages/memory/system/src/ltm/rehearsal-write.ts",
+      "class": "format",
+      "default": 16,
+      "reason": "derivability check shape: files one check reads (the repository's own instruction files)"
     },
     {
       "name": "SLUG_CAP",
@@ -4531,11 +4419,53 @@
       "reason": "render shape: one snippet line; the model's budget bounds the page"
     },
     {
+      "name": "CUE_MAX_ITEM_CHARS",
+      "file": "packages/memory/system/src/ltm/types.ts",
+      "class": "format",
+      "default": 128,
+      "reason": "schema bound: one retrieval-cue entity or participant; a longer one is refused with cue_limit"
+    },
+    {
+      "name": "CUE_MAX_QUESTION_CHARS",
+      "file": "packages/memory/system/src/ltm/types.ts",
+      "class": "format",
+      "default": 120,
+      "reason": "schema bound: one retrieval-cue question; a longer one is refused with cue_limit"
+    },
+    {
+      "name": "DEFAULT_EPISODE_MAX_EXCERPT_BYTES",
+      "file": "packages/memory/system/src/ltm/types.ts",
+      "class": "policy",
+      "default": 16384,
+      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.episodes.maxExcerptBytes"
+    },
+    {
       "name": "DEFAULT_RECALL_KINDS",
       "file": "packages/memory/system/src/ltm/types.ts",
       "class": "format",
       "default": "[\"fact\", \"preference\", \"file\", \"exchange\"]",
       "reason": "not a limit"
+    },
+    {
+      "name": "EPISODE_TITLE_CHARS",
+      "file": "packages/memory/system/src/ltm/types.ts",
+      "class": "format",
+      "default": 120,
+      "reason": "schema bound: an episode title is one line"
+    },
+    {
+      "name": "MAX_RECALL_IDS",
+      "file": "packages/memory/system/src/recall-surface.ts",
+      "class": "format",
+      "default": 8,
+      "reason": "memory.recall schema bound: ids one call names; the answer shares recallLimits.pageBytes"
+    },
+    {
+      "name": "SESSION_QUERY_SECTION_LIMIT",
+      "file": "packages/memory/system/src/recall-surface.ts",
+      "class": "format",
+      "default": 3,
+      "reason": "render shape: this session's lines beside long-term hits in a memory.recall query (tier session pages more)"
     },
     {
       "name": "DEFAULT_COMPACT_AFTER_RUN_TOKENS",
@@ -4566,11 +4496,25 @@
       "reason": "not a limit"
     },
     {
-      "name": "DEFAULT_REHEARSAL_TARGET_TOKENS",
+      "name": "DEFAULT_REHEARSAL_DISPOSE_TIMEOUT_MS",
       "file": "packages/memory/system/src/session/config.ts",
       "class": "policy",
       "default": 20000,
-      "config": "packageConfig[\"@arnilo/prism-memory-system\"].rehearsal.targetTokens"
+      "config": "packageConfig[\"@arnilo/prism-memory-system\"].rehearsal.disposeTimeoutMs"
+    },
+    {
+      "name": "DEFAULT_REHEARSAL_TARGET_RATIO",
+      "file": "packages/memory/system/src/session/config.ts",
+      "class": "format",
+      "default": 0.2,
+      "reason": "ratio target, not a bound on work (still settable with packageConfig[\"@arnilo/prism-memory-system\"].rehearsal.targetRatio)"
+    },
+    {
+      "name": "DEFAULT_REHEARSAL_TRIGGER_TOKENS",
+      "file": "packages/memory/system/src/session/config.ts",
+      "class": "policy",
+      "default": 80000,
+      "config": "packageConfig[\"@arnilo/prism-memory-system\"].rehearsal.triggerTokens"
     },
     {
       "name": "DEFAULT_STM_BOUNDARY_GAP_MINUTES",
@@ -4606,55 +4550,6 @@
       "class": "policy",
       "default": 2000,
       "config": "packageConfig[\"@arnilo/prism-memory-system\"].stm.verbatimUserChars"
-    },
-    {
-      "name": "DEFAULT_WM_BATCH_TOKENS",
-      "file": "packages/memory/system/src/session/config.ts",
-      "class": "policy",
-      "default": 3000,
-      "config": "packageConfig[\"@arnilo/prism-memory-system\"].wm.batchTokens"
-    },
-    {
-      "name": "DEFAULT_WM_LOOKAHEAD_RECORDS",
-      "file": "packages/memory/system/src/session/config.ts",
-      "class": "policy",
-      "default": 12,
-      "config": "packageConfig[\"@arnilo/prism-memory-system\"].wm.lookAheadRecords"
-    },
-    {
-      "name": "DEFAULT_WM_LOOKAHEAD_TOKENS",
-      "file": "packages/memory/system/src/session/config.ts",
-      "class": "policy",
-      "default": 3000,
-      "config": "packageConfig[\"@arnilo/prism-memory-system\"].wm.lookAheadTokens"
-    },
-    {
-      "name": "DEFAULT_WM_PROTECT_REQUEST_TASKS",
-      "file": "packages/memory/system/src/session/config.ts",
-      "class": "policy",
-      "default": 3,
-      "config": "packageConfig[\"@arnilo/prism-memory-system\"].wm.protectRequestTasks"
-    },
-    {
-      "name": "DEFAULT_WM_REJUDGE_TOKENS",
-      "file": "packages/memory/system/src/session/config.ts",
-      "class": "policy",
-      "default": 8000,
-      "config": "packageConfig[\"@arnilo/prism-memory-system\"].wm.rejudgeTokens"
-    },
-    {
-      "name": "DEFAULT_WM_TARGET_RATIO",
-      "file": "packages/memory/system/src/session/config.ts",
-      "class": "format",
-      "default": 0.2,
-      "reason": "ratio target, not a bound on work (still settable with packageConfig[\"@arnilo/prism-memory-system\"].wm.targetRatio)"
-    },
-    {
-      "name": "DEFAULT_WM_TRIGGER_TOKENS",
-      "file": "packages/memory/system/src/session/config.ts",
-      "class": "policy",
-      "default": 10000,
-      "config": "packageConfig[\"@arnilo/prism-memory-system\"].wm.triggerTokens"
     },
     {
       "name": "MAX_FOLLOW_UP_PASSES",
@@ -4703,7 +4598,7 @@
       "file": "packages/memory/system/src/session/limits.ts",
       "class": "format",
       "default": 8,
-      "reason": "recall { query } default hit count (the model picks limit; recallLimits.maxPageLimit is the ceiling)"
+      "reason": "memory.recall { query, tier: \"session\" } default hit count (the model picks limit; recallLimits.maxPageLimit is the ceiling)"
     },
     {
       "name": "MIN_RECALL_PAGE_BYTES",
@@ -4755,6 +4650,13 @@
       "config": "packageConfig[\"@arnilo/prism-memory-system\"].scope.maxBytes"
     },
     {
+      "name": "MAX_DISPOSE_SESSIONS",
+      "file": "packages/memory/system/src/session/setup.ts",
+      "class": "format",
+      "default": 64,
+      "reason": "in-memory bookkeeping: sessions the dispose pass keeps"
+    },
+    {
       "name": "MAX_LOOP_SESSIONS",
       "file": "packages/memory/system/src/session/setup.ts",
       "class": "format",
@@ -4776,18 +4678,39 @@
       "config": "createObservationalMemoryCompactor({ observationsPoolMaxTokens })"
     },
     {
-      "name": "MAX_TOMBSTONE_REASON_LENGTH",
+      "name": "MAX_NOTES_RECALLED",
       "file": "packages/memory/system/src/session/types.ts",
       "class": "format",
-      "default": 200,
-      "reason": "wire or storage format invariant"
+      "default": 32,
+      "reason": "ledger record bound: note ids one recalled-notes record names; the rest go in the next record"
     },
     {
-      "name": "DEFAULT_DROPPER_INSTRUCTION",
-      "file": "packages/memory/system/src/session/workers/dropper.ts",
+      "name": "EVIDENCE_CHARS",
+      "file": "packages/memory/system/src/session/workers/rehearsal.ts",
       "class": "format",
-      "default": "\"Drop enough observations to approach the target token budget. Call drop_observations.\"",
-      "reason": "not a limit"
+      "default": 120,
+      "reason": "prompt rendering: characters of an off-surface evidence record quoted beside a note"
+    },
+    {
+      "name": "MAX_RECONSOLIDATING_NOTES",
+      "file": "packages/memory/system/src/session/workers/rehearsal.ts",
+      "class": "format",
+      "default": 4,
+      "reason": "prompt bound: reconsolidation notes one episode-end Rehearsal pass is offered"
+    },
+    {
+      "name": "MAX_REHEARSAL_NOTES",
+      "file": "packages/memory/system/src/session/workers/rehearsal.ts",
+      "class": "format",
+      "default": 8,
+      "reason": "prompt bound: long-term notes one Rehearsal pass judges; the rest wait for the next pass"
+    },
+    {
+      "name": "MAX_WRITE_SOURCES",
+      "file": "packages/memory/system/src/session/workers/rehearsal.ts",
+      "class": "format",
+      "default": 16,
+      "reason": "schema bound: records one Rehearsal write may cite"
     },
     {
       "name": "DEFAULT_STM_INSTRUCTION",
@@ -4816,34 +4739,6 @@
       "class": "format",
       "default": 120,
       "reason": "STM request shape: one record description in the recent-record index"
-    },
-    {
-      "name": "DEFAULT_WM_INSTRUCTION",
-      "file": "packages/memory/system/src/session/workers/wm.ts",
-      "class": "format",
-      "default": "[ \"You are working memory. Call judge once with a verdict for every new STM record (r1…rN): keep it (it stays as an event), fold it with related records into...",
-      "reason": "not a limit"
-    },
-    {
-      "name": "MAX_JUDGE_REFUSALS",
-      "file": "packages/memory/system/src/session/workers/wm.ts",
-      "class": "format",
-      "default": 64,
-      "reason": "in-memory bookkeeping: refusals one WM pass remembers"
-    },
-    {
-      "name": "MAX_WM_ITEM_CHARS",
-      "file": "packages/memory/system/src/session/workers/wm.ts",
-      "class": "format",
-      "default": 1200,
-      "reason": "WM item record field bound"
-    },
-    {
-      "name": "MAX_WM_SUPERSEDES",
-      "file": "packages/memory/system/src/session/workers/wm.ts",
-      "class": "format",
-      "default": 3,
-      "reason": "WM item record field bound: items one summary or fact may supersede"
     },
     {
       "name": "DEFAULT_EXPIRES_IN_SECONDS",

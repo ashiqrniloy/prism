@@ -32,8 +32,49 @@ const edited = (edit) => {
 };
 const QA_SUITES = ["beam-1m", "longmemeval-m"];
 const LME_BEAM_LOCOMO = ["longmemeval-m", "beam-1m", "locomo"];
+/** The disposition amendment 12 gives rows M1-M7 and gate M-2 (plan 218.4 Task 5, owner decision workingMemoryRemoved). */
+const WM_DROPPED = "dropped (owner, 2026-11-21: working memory removed, plan 218.4)";
+const WM_ROWS = ["M1", "M2", "M3", "M4", "M5", "M6", "M7"];
+const WORKER_REPLAY_WITH_WM = {
+  spec: 'worker replay screen: frozen STM and WM worker requests (at most 120) with annotations, built by scripts/memory-bench/worker-replay/build.mjs from the long-session dev personas and written hard cases (passed outcomes that read as failures, a non-correcting "actually", Bengali/Japanese/Spanish corrections, constraints and failed checks, an off-topic constraint, a >= 16 KB plan scope)',
+  hash: "0ce56d6b27d145f017833065a55880f45ca626ece39d9b4e3f1b1f21a7b806b7",
+};
 /**
- * Amendment 11 (plan 218.3 Task 12, owner decision sessionBenchRows) undone: rows M6 and M7, arm memory-off-llm and the
+ * Amendment 13 (plan 219 Task 7) undone: the multi-session-lifecycle fixture back to its unhashed slot and the
+ * ama-bench fixture out of the index.
+ */
+const beforeThirteenth = (c) => {
+  c.amendments = c.amendments.slice(0, 12);
+  const lifecycle = c.fixtures.index.find((entry) => entry.id === "multi-session-lifecycle");
+  lifecycle.hash = null;
+  delete lifecycle.hashOf;
+  c.fixtures.index = c.fixtures.index.filter((entry) => entry.id !== "ama-bench");
+};
+/**
+ * Amendment 12 (plan 218.4 Task 5, owner decision workingMemoryRemoved) undone: the dispositions, the decision, the
+ * memoryModel note, the three arm notes and the worker-replay fixture's WM set and hash.
+ */
+const beforeTwelfth = (c) => {
+  beforeThirteenth(c);
+  c.amendments = c.amendments.slice(0, 11);
+  delete c.ownerDecisions.workingMemoryRemoved;
+  delete c.ownerDecisions.memoryModel.amended;
+  for (const id of WM_ROWS) {
+    delete c.rows[id].disposition;
+    delete c.rows[id].dispositionDecision;
+  }
+  delete c.gates["M-2"].disposition;
+  delete c.gates["M-2"].dispositionDecision;
+  c.arms.WM = "STM + WM (plan 218)";
+  c.arms.session = "the `session` profile: STM + WM, no Rehearsal and no LTM writes from the session";
+  c.arms["full-r"] = "the plan 219 product: stm + wm + rehearsal + ltm; store snapshots kept for plan 219.1";
+  Object.assign(
+    c.fixtures.index.find((entry) => entry.id === "worker-replay"),
+    WORKER_REPLAY_WITH_WM,
+  );
+};
+/**
+ * Amendment 11 (plan 218.3 Task 12, owner decision sessionBenchRows) undone (after 12): rows M6 and M7, arm memory-off-llm and the
  * decision leave; gate M-2 lists M1-M5; S3 awaits "a new held-out outcome set"; session-bench is unhashed again; the
  * long-horizon fixture (its family deleted by Task 12) returns to its slot.
  */
@@ -45,7 +86,14 @@ const LONG_HORIZON_FIXTURE = {
   hash: "52c8b3683963e65c96ab55de3c9da6d2ad02003b681cfb0a3b76cfa2bb0a5f5b",
   hashOf: "scripts/memory-bench/work-outcome-long-horizon.json",
 };
+/** The rules M1-M7 had before amendment 12 dropped them: their frozen tests still read as written. */
+const WM_ROWS_AS_RUN = (() => {
+  const copy = structuredClone(MEMORY_MODEL_CRITERIA);
+  beforeTwelfth(copy);
+  return copy;
+})();
 const beforeEleventh = (c) => {
+  beforeTwelfth(c);
   c.amendments = c.amendments.slice(0, 10);
   delete c.ownerDecisions.sessionBenchRows;
   delete c.arms["memory-off-llm"];
@@ -273,9 +321,9 @@ test("every_qa_row_reports_evidence_coverage_beside_accuracy", () => {
     assert.equal(covered.status, awaiting ? "missing" : "pass", `${row} with coverage`);
   }
   // S3 and M5 left the QA rows with amendment 6: M5 is Compact-Bench retention and needs no coverage.
-  assert.equal(memoryModelVerdict("M5", { tests: { "vs-stm-only": ci(-1) } }).status, "pass");
+  assert.equal(memoryModelVerdict("M5", { tests: { "vs-stm-only": ci(-1) } }, WM_ROWS_AS_RUN).status, "pass");
   // A non-QA row needs no coverage.
-  assert.equal(memoryModelVerdict("M2", { tests: { loss: { value: 0 } } }).status, "pass");
+  assert.equal(memoryModelVerdict("M2", { tests: { loss: { value: 0 } } }, WM_ROWS_AS_RUN).status, "pass");
 });
 
 test("retrieval_set_rules_pinned_before_sets_exist", () => {
@@ -326,14 +374,14 @@ test("memory_model_verdicts_follow_the_frozen_rules", () => {
   assert.equal(memoryModelVerdict("S1", { tests: { "vs-om-before": mixed } }).status, "miss");
   assert.equal(memoryModelVerdict("S1", {}).status, "missing");
   // M1: non-inferior to STM-only and a gain over OM-before, both required.
-  assert.equal(memoryModelVerdict("M1", { tests: { "vs-stm-only": ci(-1.9), "vs-om-before": ci(0.1) } }).status, "pass");
-  assert.equal(memoryModelVerdict("M1", { tests: { "vs-stm-only": ci(-2.1), "vs-om-before": ci(0.1) } }).status, "miss");
+  assert.equal(memoryModelVerdict("M1", { tests: { "vs-stm-only": ci(-1.9), "vs-om-before": ci(0.1) } }, WM_ROWS_AS_RUN).status, "pass");
+  assert.equal(memoryModelVerdict("M1", { tests: { "vs-stm-only": ci(-2.1), "vs-om-before": ci(0.1) } }, WM_ROWS_AS_RUN).status, "miss");
   // S4 passes at 1.25x, or above it with a written justification.
   assert.equal(memoryModelVerdict("S4", { tests: { "token-ratio": { value: 1.3 } } }).status, "miss");
   assert.equal(memoryModelVerdict("S4", { tests: { "token-ratio": { value: 1.3, justification: "chunk store" } } }).status, "pass");
   // M3 compares with the evidence's target; R1 needs the powered write count.
-  assert.equal(memoryModelVerdict("M3", { tests: { ratio: { value: 0.45, target: 0.35 } } }).status, "pass");
-  assert.equal(memoryModelVerdict("M3", { tests: { ratio: { value: 0.46, target: 0.35 } } }).status, "miss");
+  assert.equal(memoryModelVerdict("M3", { tests: { ratio: { value: 0.45, target: 0.35 } } }, WM_ROWS_AS_RUN).status, "pass");
+  assert.equal(memoryModelVerdict("M3", { tests: { ratio: { value: 0.46, target: 0.35 } } }, WM_ROWS_AS_RUN).status, "miss");
   assert.equal(memoryModelVerdict("R1", { tests: { "verified-share": { value: 0.25, writes: 31 } } }).status, "missing");
   assert.equal(memoryModelVerdict("R1", { tests: { "verified-share": { value: 0.25, writes: 42 } } }).status, "pass");
   // Panel rows wait for a calibrated panel.
@@ -627,17 +675,20 @@ test("deferred_rows_read_missing_not_pass", () => {
 test("criteria_amendment_adds_session_bench_rows_only", () => {
   // Plan 218.3 Task 12: amendment 11 (owner decision sessionBenchRows) adds M6 and M7 under gate M-2, hashes
   // session-bench, points S3's held-out reading at it and drops the long-horizon fixture; nothing else moves.
-  const eleventh = MEMORY_MODEL_CRITERIA.amendments.at(-1);
+  const eleventh = MEMORY_MODEL_CRITERIA.amendments[10];
   assert.deepEqual([eleventh.plan, eleventh.task, eleventh.kind, eleventh.decision], ["218.3", 12, "owner-decision", "sessionBenchRows"]);
+  // Read against the file amendment 11 made (amendment 12 undone).
+  const atEleventh = edited(beforeTwelfth);
+  assert.equal(memoryModelCriteriaHash(atEleventh), MEMORY_MODEL_CRITERIA.amendments[11].previousHash);
   // It declares that no existing row's thresholds change (the worker replay gate keeps its approved hash on that).
   assert.equal(eleventh.changesThresholds, false);
   const atTenth = edited(beforeEleventh);
   assert.equal(memoryModelCriteriaHash(atTenth), eleventh.previousHash);
-  const { M6, M7, ...others } = MEMORY_MODEL_CRITERIA.rows;
+  const { M6, M7, ...others } = atEleventh.rows;
   const { S3, ...othersBefore } = atTenth.rows;
   assert.deepEqual({ ...others, S3: undefined }, { ...othersBefore, S3: undefined });
-  assert.deepEqual({ ...MEMORY_MODEL_CRITERIA.rows.S3, scope: undefined }, { ...S3, scope: undefined });
-  assert.match(MEMORY_MODEL_CRITERIA.rows.S3.scope.awaitingSuite.for, /Session-Bench heldout-a/);
+  assert.deepEqual({ ...atEleventh.rows.S3, scope: undefined }, { ...S3, scope: undefined });
+  assert.match(atEleventh.rows.S3.scope.awaitingSuite.for, /Session-Bench heldout-a/);
   for (const [row, vs] of [
     [M6, "STM-only"],
     [M7, "memory-off-llm"],
@@ -650,19 +701,56 @@ test("criteria_amendment_adds_session_bench_rows_only", () => {
   }
   assert.deepEqual([M6.arms.candidate, M6.tests[1].kind, M6.tests[1].value], ["WM", "atMost", 1.5]);
   assert.deepEqual([M7.arms.candidate, M7.tests[1].kind, M7.tests[1].value], ["STM-only", "atLeast", -5]);
-  assert.deepEqual(MEMORY_MODEL_CRITERIA.gates["M-2"].rows, ["M1", "M2", "M3", "M4", "M5", "M6", "M7"]);
+  assert.deepEqual(atEleventh.gates["M-2"].rows, ["M1", "M2", "M3", "M4", "M5", "M6", "M7"]);
   // Only M-2 and its record changed among the gates; statistics, partitions and test kinds are untouched.
   for (const key of ["statistics", "partitions", "testKinds", "qaRows", "retrievalSets", "wiki", "acceptance", "baselines"])
-    assert.deepEqual(MEMORY_MODEL_CRITERIA[key], atTenth[key], key);
-  for (const gate of Object.keys(MEMORY_MODEL_CRITERIA.gates).filter((id) => id !== "M-2"))
-    assert.deepEqual(MEMORY_MODEL_CRITERIA.gates[gate], atTenth.gates[gate], gate);
+    assert.deepEqual(atEleventh[key], atTenth[key], key);
+  for (const gate of Object.keys(atEleventh.gates).filter((id) => id !== "M-2"))
+    assert.deepEqual(atEleventh.gates[gate], atTenth.gates[gate], gate);
   // The fixture is hashed and the file still hashes to it; the long-horizon fixture is gone.
-  assert.equal(assertMemoryModelFixture("session-bench"), MEMORY_MODEL_CRITERIA.fixtures.index.find((e) => e.id === "session-bench").hash);
-  assert.ok(!MEMORY_MODEL_CRITERIA.fixtures.index.some((entry) => entry.id === "long-horizon"));
+  assert.equal(assertMemoryModelFixture("session-bench"), atEleventh.fixtures.index.find((e) => e.id === "session-bench").hash);
+  assert.ok(!atEleventh.fixtures.index.some((entry) => entry.id === "long-horizon"));
   assert.deepEqual(
-    MEMORY_MODEL_CRITERIA.fixtures.index.filter((entry) => entry.id !== "session-bench"),
+    atEleventh.fixtures.index.filter((entry) => entry.id !== "session-bench"),
     atTenth.fixtures.index.filter((entry) => entry.id !== "session-bench" && entry.id !== "long-horizon"),
   );
+});
+
+test("criteria_rows_m1_m7_dropped_with_disposition", () => {
+  // Plan 218.4 Task 5: amendment 12 dispositions M1-M7 and gate M-2; it deletes no row and changes no test.
+  const twelfth = MEMORY_MODEL_CRITERIA.amendments[11];
+  assert.deepEqual([twelfth.plan, twelfth.task, twelfth.kind, twelfth.decision], ["218.4", 5, "owner-decision", "workingMemoryRemoved"]);
+  assert.equal(twelfth.changesThresholds, false);
+  const atEleventh = edited(beforeTwelfth);
+  assert.equal(memoryModelCriteriaHash(atEleventh), twelfth.previousHash);
+  assert.equal(twelfth.previousHash, "019cb2e9b1f7089a4f516aeea0c8e4dd61de894ab50816689960c2580c334804");
+  const { rows, gates } = edited(beforeThirteenth);
+  for (const id of WM_ROWS) {
+    assert.ok(rows[id], `${id} is kept, not deleted`);
+    assert.equal(rows[id].disposition, WM_DROPPED, id);
+    assert.equal(rows[id].dispositionDecision, "workingMemoryRemoved", id);
+    const { disposition: _d, dispositionDecision: _dd, ...rest } = rows[id];
+    assert.deepEqual(rest, atEleventh.rows[id], `${id} keeps its text, metric and tests`);
+  }
+  for (const [id, row] of Object.entries(rows)) if (!WM_ROWS.includes(id)) assert.deepEqual(row, atEleventh.rows[id], id);
+  assert.equal(gates["M-2"].disposition, WM_DROPPED);
+  assert.deepEqual(gates["M-2"].rows, WM_ROWS);
+  for (const gate of Object.keys(gates).filter((id) => id !== "M-2")) assert.deepEqual(gates[gate], atEleventh.gates[gate], gate);
+  for (const key of ["statistics", "partitions", "testKinds", "qaRows", "retrievalSets", "wiki", "acceptance", "baselines"])
+    assert.deepEqual(MEMORY_MODEL_CRITERIA[key], atEleventh[key], key);
+  // The worker-replay fixture is re-hashed (its WM set left) and the file still hashes to it.
+  assert.equal(assertMemoryModelFixture("worker-replay"), "6d946ce4c00ba5d0b5297ecdcfc6bfbe6287a03a9601c76f10c332a35db150ce");
+  // A dropped row reads `dropped` whatever its evidence says; gate M-2 reads `dropped`; gate A's other rows decide it.
+  assert.equal(memoryModelVerdict("M1", { tests: { "vs-stm-only": ci(5), "vs-om-before": ci(5) } }).status, "dropped");
+  const m2 = memoryModelGateVerdict("M-2", undefined, { partition: "dev" });
+  assert.equal(m2.status, "dropped");
+  assert.ok(m2.rows.every((row) => row.status === "dropped"));
+  // A disposition needs a recorded owner decision.
+  assert.throws(
+    () => verifyMemoryModelCriteria(edited((c) => (c.rows.M1.dispositionDecision = "nobody"))),
+    /disposition without an owner decision/,
+  );
+  assert.throws(() => verifyMemoryModelCriteria(edited((c) => delete c.rows.M3.disposition)), /dropped but lists a row/);
 });
 
 test("closed_gate_m1_still_reads_its_own_hash", () => {
@@ -672,7 +760,9 @@ test("closed_gate_m1_still_reads_its_own_hash", () => {
   assert.notEqual(record.memoryModelCriteriaHash, closed.memoryModelCriteriaHash);
   const hashes = memoryModelCriteriaHashes();
   assert.equal(hashes.at(-1), frozenMemoryModelHash());
-  assert.equal(record.amendments.at(-6).previousHash, "52ba02ffcc489f93f9da6f940328e0ea61b6d650de0e2f98f7025c0d1d3fdd4e");
+  assert.equal(record.amendments.at(-8).previousHash, "52ba02ffcc489f93f9da6f940328e0ea61b6d650de0e2f98f7025c0d1d3fdd4e");
+  assert.equal(record.amendments.at(-7).previousHash, record.amendments.at(-8).hash);
+  assert.equal(record.amendments.at(-6).previousHash, record.amendments.at(-7).hash);
   assert.equal(record.amendments.at(-5).previousHash, record.amendments.at(-6).hash);
   assert.equal(record.amendments.at(-4).previousHash, record.amendments.at(-5).hash);
   assert.equal(record.amendments.at(-3).previousHash, record.amendments.at(-4).hash);
@@ -697,4 +787,37 @@ test("closed_gate_m1_still_reads_its_own_hash", () => {
   );
   assert.equal(verdict.status, "pass");
   assert.equal(verdict.rows.find((row) => row.row === "S3").status, "deferred");
+});
+
+test("criteria_amendment_13_hashes_the_m3_fixtures_only", () => {
+  // Plan 219 Task 7: amendment 13 hashes multi-session-lifecycle and adds ama-bench (owner, 2026-11-30); nothing else moves.
+  const thirteenth = MEMORY_MODEL_CRITERIA.amendments[12];
+  assert.deepEqual([thirteenth.plan, thirteenth.task, thirteenth.changesThresholds], [219, 7, false]);
+  const atTwelfth = edited(beforeThirteenth);
+  assert.equal(memoryModelCriteriaHash(atTwelfth), thirteenth.previousHash);
+  for (const key of [
+    "rows",
+    "gates",
+    "arms",
+    "statistics",
+    "partitions",
+    "testKinds",
+    "qaRows",
+    "retrievalSets",
+    "wiki",
+    "acceptance",
+    "baselines",
+    "ownerDecisions",
+  ])
+    assert.deepEqual(MEMORY_MODEL_CRITERIA[key], atTwelfth[key], key);
+  assert.equal(
+    assertMemoryModelFixture("multi-session-lifecycle"),
+    MEMORY_MODEL_CRITERIA.fixtures.index.find((entry) => entry.id === "multi-session-lifecycle").hash,
+  );
+  const ama = MEMORY_MODEL_CRITERIA.fixtures.index.find((entry) => entry.id === "ama-bench");
+  assert.equal(assertMemoryModelFixture("ama-bench"), ama.hash);
+  assert.equal(ama.kind, "external");
+  assert.ok(ama.codeRevision && ama.datasetRevision && /^[0-9a-f]{64}$/.test(ama.sha256sums));
+  // R5 still waits for MemoryArena or STATE-Bench: AMA-Bench is reported beside it, never its verdict.
+  assert.ok(MEMORY_MODEL_CRITERIA.rows.R5.scope.awaitingSuite);
 });

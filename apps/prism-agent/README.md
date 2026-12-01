@@ -21,7 +21,7 @@ Every agent is one `createAgent` call with a package list. The host code for eac
 | Agent | Source | Why it has these packages |
 | --- | --- | --- |
 | orchestrator | [`src/host/orchestrator.ts`](src/host/orchestrator.ts) | `workflows` for the graph, `delegate` for a research child (a tool-less session linked to the calling session, stored in the shared SQLite file), and one `definePackage` that registers the host's `build` command |
-| coding | [`src/host/coding.ts`](src/host/coding.ts) | `tools-coding` to edit the workspace, `approval` to gate writes, `context-files` and `hooks-json` for repo context, `context-engineering` for accounting, and `memory-system` as the compaction system (session memory: STM on every session, no WM); with `memory` set, the same package adds long-term memory; with `compaction: "llm"`, `memory-compaction` and folding instead (and `@arnilo/prism-knowledge/wiki` when `ontology` is on, with or without `memory`) |
+| coding | [`src/host/coding.ts`](src/host/coding.ts) | `tools-coding` to edit the workspace, `approval` to gate writes, `context-files` and `hooks-json` for repo context, `context-engineering` for accounting, and `memory-system` as the compaction system (session memory: STM on every session); with `memory` set, the same package adds long-term memory; with `compaction: "llm"`, `memory-compaction` and folding instead (and `@arnilo/prism-knowledge/wiki` when `ontology` is on, with or without `memory`) |
 | research | [`src/host/research.ts`](src/host/research.ts) | `tools-web`, `tools-browser`, `tools-research` (the citation ledger and `run.end` check), session memory as the compaction system (or `memory-compaction` with folding under `compaction: "llm"`), and accounting with a 20% block cap; `memory-rag` only when `embeddings` is set, and long-term memory only when `memory` is set |
 | external | [`src/host/external.ts`](src/host/external.ts) | a host-owned adapter over `driver-process`, for a vendor CLI the host does not control |
 | remote | [`src/host/remote.ts`](src/host/remote.ts) | `connectAgent`, reaching a worker served from a second process |
@@ -116,7 +116,7 @@ tools as every other backend.
 ## Memory
 
 > The default coding and research workers load `@arnilo/prism-memory-system` (stable since 0.14.0) as their compaction
-> system: session memory, with working memory off. `memory` adds its long-term memory (`ltm`, experimental). `ontology`
+> system: session memory. `memory` adds its long-term memory (`ltm`, experimental), with rehearsal off. `ontology`
 > and `embeddings` load `@arnilo/prism-knowledge` (experimental): the wiki, and `memory-rag` with `rag_search` on the
 > research worker.
 
@@ -145,8 +145,8 @@ model otherwise. The host adds the package and nothing else. The wiki is unmeasu
 not the default.
 
 `compaction` picks the workers' compaction system; one runs per agent. `"session-memory"` (the default) lists the memory
-system with every session on (`enabled: true`): STM records the session and is the only compaction, on its two triggers,
-and working memory stays off. `memory` adds long-term memory to it. `"llm"` opts into LLM compaction
+system with every session on (`enabled: true`): STM records the session and is the only compaction, on its two triggers.
+`memory` adds long-term memory to it, with rehearsal off until memory beyond the session is worked on. `"llm"` opts into LLM compaction
 (`@arnilo/prism-extensions/compaction`) with tool-result folding; the memory system then loads only with `memory`, and
 only records and recalls (`context: { compaction: false }`).
 

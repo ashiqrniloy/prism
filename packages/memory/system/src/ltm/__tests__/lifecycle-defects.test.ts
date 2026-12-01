@@ -1,6 +1,6 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import type { ContextDraft, HookContext, Session, SessionEntry } from "@arnilo/prism";
+import type { ContextDraft, HookContext } from "@arnilo/prism";
 import { createMemoryVectorStore } from "@arnilo/prism-memory-system/core";
 import { createFabricContext } from "../context.js";
 import { createFabricDirectory, DEFAULT_DIRECTORY_OPTIONS, renderFabricDirectory } from "../directory.js";
@@ -36,106 +36,7 @@ function makeMemory(store = createMemoryVectorStore()) {
   });
 }
 
-function mockSession(entries: SessionEntry[]): Session {
-  return {
-    id: "session-test",
-    entries: async () => entries,
-  } as unknown as Session;
-}
-
 describe("Lifecycle defect fixes (D4, D5, D13)", () => {
-  it("superseded_reflection_retires_its_note", async () => {
-    const memory = makeMemory();
-    const lifecycle = createFabricLifecycle(memory);
-    const entries: SessionEntry[] = [
-      {
-        id: "entry-1",
-        sessionId: "s",
-        kind: "package_state",
-        timestamp: "2026-10-18T10:00:00.000Z",
-        data: {
-          op: "append",
-          value: {
-            type: "memory.session.wm.recorded",
-            items: [
-              {
-                id: "012345678901",
-                kind: "summary",
-                text: "Always prefer small retry budget.",
-                relevance: "medium",
-                citedIds: ["aaaaaaaaaaaa"],
-                tokenCount: 5,
-              },
-            ],
-          },
-        },
-      },
-    ];
-    const session = mockSession(entries);
-    const fabric = createLongTermMemory({ memory, observational: { session } });
-    const noteA = await fabric.remember({ kind: "fact", reflectionId: "012345678901" }, { status: "candidate" });
-
-    const result = await lifecycle.handleSupersededReflections(new Set(["012345678901"]));
-    assert.equal(result.reconsolidated.length, 0);
-    assert.equal(result.supersededNotes.get("012345678901")?.id, noteA.id, "the note is handed to the pass for retirement");
-    await lifecycle.retireNote(noteA.id, "2026-10-18T12:00:00.000Z");
-    const rowA = await memory.getEntry(noteA.id);
-    assert.ok(rowA);
-    assert.ok(parseMemoryNoteMetadata(rowA.metadata)?.validTo, "validTo is set on the superseded note");
-    assert.ok(!(await fabric.recall("small retry budget", { minSimilarity: 0 })).hits.some((hit) => hit.id === noteA.id));
-  });
-
-  it("promotion_keeps_edited_note_and_marks_reconsolidate", async () => {
-    const memory = makeMemory();
-    const lifecycle = createFabricLifecycle(memory);
-    const entries: SessionEntry[] = [
-      {
-        id: "entry-1",
-        sessionId: "s",
-        kind: "package_state",
-        timestamp: "2026-10-18T10:00:00.000Z",
-        data: {
-          op: "append",
-          value: {
-            type: "memory.session.wm.recorded",
-            items: [
-              {
-                id: "012345678901",
-                kind: "summary",
-                text: "Always prefer small retry budget.",
-                relevance: "medium",
-                citedIds: ["aaaaaaaaaaaa"],
-                tokenCount: 5,
-              },
-            ],
-          },
-        },
-      },
-    ];
-    const session = mockSession(entries);
-    const fabric = createLongTermMemory({ memory, observational: { session } });
-    const noteA = await fabric.remember({ kind: "fact", reflectionId: "012345678901" }, { status: "candidate" });
-
-    // Verify noteA and then edit it (creating correction lineage)
-    await lifecycle.verify(noteA.id);
-    await memory.correct(noteA.id, "Always prefer small retry budget, specifically 2.");
-
-    const result = await lifecycle.handleSupersededReflections(new Set(["012345678901"]));
-    assert.deepEqual(result.reconsolidated, [noteA.id]);
-
-    // Note A must NOT be retired: it was edited after promotion
-    const rowA = await memory.getEntry(noteA.id);
-    assert.ok(rowA);
-    assert.notEqual(rowA.metadata?.status, "retired");
-    const metaA = parseMemoryNoteMetadata(rowA.metadata);
-    assert.equal(metaA?.validTo, undefined, "validTo not set because note was preserved");
-    assert.equal(metaA?.reconsolidate, true, "marked reconsolidate");
-
-    // Census counts it under reconsolidate
-    const census = await lifecycle.census();
-    assert.equal(census.reconsolidate, 1);
-  });
-
   it("archive_sets_status_not_valid_to_and_as_of_recall_still_sees_it", async () => {
     const memory = makeMemory();
     const fabric = createLongTermMemory({ memory });

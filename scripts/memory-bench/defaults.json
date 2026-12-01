@@ -3,30 +3,25 @@
   "defaults": {
     "observational": {
       "enabled": false,
-      "recall": true,
+      "recallLimits": {},
       "stm": {
+        "thinkingLevel": "low",
         "triggerTokens": 10000,
         "contextTokens": 4000,
         "habituation": {
           "windowEvents": 50
         },
         "boundaries": false,
-        "boundaryGapMinutes": 10
-      },
-      "wm": {
-        "enabled": true,
-        "triggerTokens": 10000,
-        "batchTokens": 3000,
-        "targetRatio": 0.2,
-        "rejudgeTokens": 8000,
-        "lookAheadRecords": 12,
-        "lookAheadTokens": 3000,
-        "protectRequestTasks": 3,
-        "policy": "model"
+        "boundaryGapMinutes": 10,
+        "verbatimUserChars": 2000
       },
       "rehearsal": {
+        "thinkingLevel": "low",
         "enabled": true,
-        "targetTokens": 20000,
+        "triggerTokens": 80000,
+        "targetRatio": 0.2,
+        "disposeTimeoutMs": 20000,
+        "episodes": false,
         "policy": "model"
       },
       "context": {
@@ -36,7 +31,8 @@
         },
         "compactAfterRun": {
           "maxTokens": 80000
-        }
+        },
+        "eviction": "relevance"
       },
       "worker": {},
       "scope": {
@@ -71,6 +67,12 @@
         "budgetTokens": 300,
         "maxPerTurn": 2
       },
+      "delivery": {
+        "probation": {
+          "maxNotes": 2,
+          "budgetTokens": 200
+        }
+      },
       "team": false,
       "exchanges": {
         "enabled": false,
@@ -81,6 +83,9 @@
         "nudge": false,
         "minTurnsBetweenNudges": 5,
         "archiveAfterSessions": 20
+      },
+      "episodes": {
+        "maxExcerptBytes": 16384
       },
       "lifecycle": {
         "verifyAfterSessions": 2,
@@ -133,19 +138,8 @@
       },
       "recall": {
         "expansion": false,
-        "gather": false
-      },
-      "promote": {
-        "enabled": false,
-        "minScore": 0.5,
-        "maxCandidates": 48,
-        "minTurnsBetween": 8,
-        "derivableFrom": [
-          "AGENTS.md",
-          "README.md",
-          "package.json",
-          "CLAUDE.md"
-        ]
+        "gather": false,
+        "window": 32
       },
       "decisions": false
     }

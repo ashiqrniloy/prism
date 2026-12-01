@@ -368,16 +368,14 @@ export const FEATURES = [
   {
     id: "write.session-consolidation",
     group: "write",
-    name: "Session consolidation (`promote`) and its extractor",
+    name: "Session consolidation (`promote`) and its extractor (retired by plan 219 Task 3; replaced by Rehearsal)",
     owner: FABRIC,
-    config: ["fabric:promote.*"],
-    commands: ["memory:consolidate"],
-    defaultRef: "fabric.promote.enabled",
-    presetKeys: ["promote"],
+    // The retired key stays in the schema only to fail closed with `promote_retired`.
+    config: ["fabric:promote"],
     cost: {
-      modelCalls: "1.26 extractor calls per session (measured)",
-      writes: "candidate notes",
-      tokens: "8,185 input tokens per session (measured)",
+      modelCalls: "0 (retired; was 1.26 extractor calls per session, measured)",
+      writes: "none (retired; Rehearsal writes the candidates)",
+      tokens: "0 (retired; was 8,185 input tokens per session, measured)",
     },
     roles: ["accuracy"],
     evidence: [
@@ -388,7 +386,8 @@ export const FEATURES = [
       e(EV.promotion1886, "synthetic promotion weight search (provisional)"),
     ],
     status: "unmeasured",
-    statusBasis: "No accuracy arm completed; the measured write side failed in half the sessions (F4). Presets set promote: false.",
+    statusBasis:
+      "No accuracy arm completed; the measured write side failed in half the sessions (F4). Retired with no alias by plan 219 Task 3: Rehearsal is the one door into long-term memory, and its write gate keeps the pass's trust, secret, ephemeral, derivable and narrowing checks.",
   },
   {
     id: "write.om-promotion",
@@ -881,6 +880,20 @@ export const FEATURES = [
     statusBasis: "No model-run coding row.",
   },
   {
+    id: "delivery.probation",
+    group: "delivery",
+    // Plan 219 Task 5: the only passive path for a candidate (I9). Gate M-3 measures it with `full-r-noprobation`.
+    name: "Probation channel (unverified Rehearsal candidates once per session in the tail)",
+    owner: FABRIC,
+    config: ["fabric:delivery.*"],
+    defaultRef: "fabric.delivery",
+    cost: { modelCalls: "0", writes: "one recalled-notes ledger record", tokens: "up to delivery.probation.budgetTokens (200) per session" },
+    roles: ["accuracy"],
+    evidence: [],
+    status: "unmeasured",
+    statusBasis: "No row yet: gate M-3 (plan 219 Task 7) runs the leave-one-out.",
+  },
+  {
     id: "decisions.binding",
     group: "delivery",
     name: "Decision-model binding (`decisions`, batched calls, abstain band)",
@@ -922,14 +935,16 @@ export const FEATURES = [
   {
     id: "kind.episode",
     group: "kinds",
-    name: "`episode` kind (reserved for plan 219; writing it fails with episode_kind_not_available)",
+    name: "`episode` kind (stored, immutable episodes; plan 219 Task 1)",
     owner: FABRIC,
     kinds: ["episode"],
+    config: ["fabric:episodes", "fabric:episodes.maxExcerptBytes"],
     cost: free,
     roles: ["accuracy"],
     evidence: [],
     status: "unmeasured",
-    statusBasis: "The episode view left with plan 216 Task 7; no arm writes the kind.",
+    statusBasis:
+      "Stored since plan 219 Task 1; Rehearsal (Task 2) writes it and gate M-3 (Task 7) measures it. No arm writes the kind yet.",
   },
   {
     id: "kind.fact",
@@ -1268,21 +1283,19 @@ export const FEATURES = [
   {
     id: "om.reflector",
     group: "om",
-    name: "OM reflector",
+    name: "OM reflector (became working memory; removed by plan 218.4)",
     owner: OM,
-    config: ["om:wm.*"],
-    defaultRef: "observational.wm",
     cost: {
-      // Plan 218 Task 2: verdicts on named STM records replaced the whole-log reflector.
-      modelCalls:
-        "1 pass per wm.triggerTokens (10k) of the STM records WM can judge (pressure only since plan 218.5 Task 3), at most wm.batchTokens (3k) sent",
-      writes: "wm.recorded and tombstone records",
-      tokens: "1.29 reflector calls per arm (offline mock)",
+      // Plan 218 Task 2: verdicts on named STM records replaced the whole-log reflector; plan 218.4 removed WM.
+      modelCalls: "0 (removed; was 1 WM pass per wm.triggerTokens of judgeable STM records)",
+      writes: "none (removed; old wm.recorded and tombstone records are ignored by the fold)",
+      tokens: "1.29 reflector calls per arm (offline mock, before the removal)",
     },
     roles: ["accuracy", "cost"],
     evidence: [e(EV.omRole202, "reflector calls counted; no ablation")],
     status: "unmeasured",
-    statusBasis: "Never ablated.",
+    statusBasis:
+      "Never ablated. Removed with working memory on the owner's word (2026-11-21, plan 218.4); the Session-Bench screen (rule a1c6df8d) and the long bench (rule c64c5b97) put WM at or behind STM-only.",
   },
   {
     id: "om.dropper-model",
@@ -1292,7 +1305,10 @@ export const FEATURES = [
     config: [
       "om:rehearsal",
       "om:rehearsal.model",
-      "om:rehearsal.targetTokens",
+      "om:rehearsal.triggerTokens",
+      "om:rehearsal.targetRatio",
+      "om:rehearsal.disposeTimeoutMs",
+      "om:rehearsal.episodes",
       "om:rehearsal.policy",
       "om:rehearsal.instruction",
       "om:rehearsal.thinkingLevel",
@@ -1359,11 +1375,13 @@ export const FEATURES = [
   {
     id: "om.recall-tool",
     group: "om",
-    name: "OM `recall` tool (own session; ids and raw-source paging)",
+    // Plan 219 Task 4: one recall surface. The session `recall` tool and its `recall` switch are retired with no alias;
+    // the session tier answers through `memory.recall` (registered by long-term memory, or read-only under `ltm: false`).
+    name: "Session tier of `memory.recall` (own session; ids, query and raw-source paging; the `recall` tool retired by plan 219 Task 4)",
     owner: OM,
-    config: ["om:recall"],
-    tools: ["recall"],
-    defaultRef: "observational.recall",
+    config: ["om:recallLimits.*"],
+    tools: ["memory.recall"],
+    defaultRef: "observational.recallLimits",
     cost: { modelCalls: "0", writes: "0", tokens: "tool result" },
     roles: ["accuracy"],
     evidence: [],
@@ -1373,7 +1391,7 @@ export const FEATURES = [
   {
     id: "om.episode-scope",
     group: "om",
-    name: "Episode scope (memory:scope, scope.text, memory.system.setScope): read by WM and Rehearsal only",
+    name: "Episode scope (memory:scope, scope.text, memory.system.setScope): read by Rehearsal only",
     owner: OM,
     config: ["om:scope", "om:scope.text", "om:scope.maxBytes"],
     commands: ["memory:scope"],
@@ -1381,16 +1399,17 @@ export const FEATURES = [
     cost: {
       modelCalls: "0 extra",
       writes: "1 state entry + 1 ledger record per set",
-      tokens: "at most scope.maxBytes per WM and Rehearsal request",
+      tokens: "at most scope.maxBytes per Rehearsal request",
     },
     roles: ["accuracy", "safety"],
     evidence: [],
     tests: [
-      t("packages/memory/system/src/session/__tests__/scope.test.ts", "scope_reaches_wm_and_rehearsal_only"),
+      t("packages/memory/system/src/session/__tests__/scope.test.ts", "scope_reaches_rehearsal_only"),
       t("packages/memory/system/src/session/__tests__/scope.test.ts", "scope_injection_probe_changes_no_tool_call"),
     ],
     status: "unmeasured",
-    statusBasis: "Plan 218 Task 1 landed the mechanism; gate M-2 (plan 218 Task 6) measures WM with the scope.",
+    statusBasis:
+      "Plan 218 Task 1 landed the mechanism; gate M-2, which was to measure WM with the scope, was dropped with working memory (plan 218.4).",
   },
   {
     id: "om.pinned-context",
@@ -1675,7 +1694,8 @@ export const FEATURES = [
     evidence: [],
     tests: [
       t(`${FT}/memory.test.ts`, "rejects oversized entry text"),
-      t(`${FT}/extractor-budget.test.ts`, "extractor_output_budget_caps_at_model_limit"),
+      // Plan 219 Task 3 retired the consolidation extractor and its budget test; the worker loop's caps stay proven here.
+      t(`${OT}/workers.test.ts`, "worker_loop_still_fails_on_the_limits_by_default"),
     ],
     status: "safety-proven",
     statusBasis: "Named cap tests.",

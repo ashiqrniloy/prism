@@ -7,7 +7,7 @@ import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { armMemory, longSessionWorkerMock } from "../../work-outcome/long-session.mjs";
@@ -119,7 +119,7 @@ test("loca_arms_are_the_gate_m2_arms", async () => {
     assert.deepEqual(loca, gate, arm);
   }
   // The comparison is sensitive: the same arm off the defaults is a different arm.
-  for (const arm of ["STM-only", "WM", "llm-summary"])
+  for (const arm of ["STM-only", "llm-summary"])
     assert.notDeepEqual(
       describe(await armMemory(arm, locaArmMemoryOptions("w/x"))),
       describe(await armMemory(arm, { workerModel: "w/x", defaults: false })),
@@ -152,19 +152,21 @@ test("loca_run_is_not_cut_by_the_kernel_default_fence", async () => {
   assert.equal(calls.length, 61);
 });
 
-test("loca_wm_engages_when_the_environment_exceeds_the_budget", async () => {
-  const above = (await runFake("WM", { chars: 40_000, steps: 20, budget: 16_384 })).row;
-  assert.ok(above.peakInputTokens > above.budget, "the environment outgrew B");
-  assert.ok(above.wmPasses >= 1, `WM passes above B: ${above.wmPasses}`);
-  assert.ok(above.compactions >= 1);
-  const below = (await runFake("WM", { chars: 40, steps: 6, budget: 32_768 })).row;
-  assert.ok(below.peakInputTokens < below.budget * 0.6);
-  assert.equal(below.wmPasses, 0, "no WM pass while the environment stays below B");
-  assert.equal(below.compactions, 0);
+test("loca_wm_arm_is_retired_and_the_frozen_pilot_rule_still_reads", async () => {
+  // Plan 218.4 Task 5: WM left with working memory. A run refuses it by name; the 218.1 pilot rule that named it stays
+  // as approved (its hash is the gate's) and reads its recorded rows, but never runs again.
+  assert.ok(!LOCA_PRISM_ARMS.includes("WM"));
+  await assert.rejects(runFake("WM", { chars: 40, steps: 2, budget: 32_768 }), /SessionBenchArmRetired: WM/);
+  assert.ok(LOCA_PILOT_RULE.arms.includes("WM"));
+  const gate = JSON.parse(
+    readFileSync(new URL("../../../../docs/_evidence/memory-bench/218/gates/owner-gate-m2.json", import.meta.url), "utf8"),
+  );
+  assert.equal(gate.locaBenchPilot.ruleHash, pilotRuleHash());
+  assert.ok(assertPilotGate(gate));
 });
 
 test("loca_evidence_holds_no_text", async () => {
-  const { row } = await runFake("WM", { chars: 4_000, steps: 6, budget: 32_768 });
+  const { row } = await runFake("STM-only", { chars: 4_000, steps: 6, budget: 32_768 });
   assert.ok(!JSON.stringify(row).includes(MARKER));
   assert.ok(!JSON.stringify(row).includes("Arrange the exams"));
   assert.throws(() => assertLocaRowHoldsNoText({ ...row, note: "x" }), /unknown key/);
@@ -172,8 +174,8 @@ test("loca_evidence_holds_no_text", async () => {
   assert.throws(() => assertLocaRowHoldsNoText({ ...row, main: { text: "a sentence with spaces" } }), /holds text/);
   const root = mkdtempSync(join(tmpdir(), "loca-rows-"));
   try {
-    mkdirSync(join(root, "rows", "64k-32768", "WM"), { recursive: true });
-    writeFileSync(join(root, "rows", "64k-32768", "WM", "a.json"), JSON.stringify({ ...row, prompt: "leak" }));
+    mkdirSync(join(root, "rows", "64k-32768", "STM-only"), { recursive: true });
+    writeFileSync(join(root, "rows", "64k-32768", "STM-only", "a.json"), JSON.stringify({ ...row, prompt: "leak" }));
     assert.throws(() => readRows(root), /unknown key/);
   } finally {
     rmSync(root, { recursive: true, force: true });

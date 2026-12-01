@@ -111,7 +111,7 @@ describe("config stability tiers", () => {
     const experimental = [...documented].filter(([, tier]) => tier === "experimental").map(([path]) => path);
     const expected = [...tiers.keys()].filter(isExperimentalPath);
     assert.deepEqual(experimental.sort(), expected.sort());
-    assert.ok(expected.some((path) => path.startsWith("wm")) && !expected.some((path) => path.startsWith("stm")));
+    assert.ok(expected.some((path) => path.startsWith("rehearsal")) && !expected.some((path) => path.startsWith("stm")));
     // Each held feature's own README section carries the marker.
     assert.equal((text.match(/^> \*\*Experimental\.\*\*/gm) ?? []).length, experimentalFeatures.length);
   });

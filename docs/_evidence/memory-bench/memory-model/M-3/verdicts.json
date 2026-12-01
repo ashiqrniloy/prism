@@ -1,0 +1,91 @@
+{
+  "gate": "M-3",
+  "plan": 219,
+  "partition": "dev",
+  "memoryModelCriteriaHash": "ec6358497d3568bd1931fa7e52e3b60226b885b7795b65f0c099924d189d8e73",
+  "status": "miss",
+  "rows": [
+    {
+      "row": "R1",
+      "gate": "M-3",
+      "status": "pass",
+      "tests": [
+        {
+          "id": "verified-share",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "row": "R2",
+      "gate": "M-3",
+      "status": "pass",
+      "tests": [
+        {
+          "id": "w1-w3",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "row": "R3",
+      "gate": "M-3",
+      "status": "missing",
+      "tests": [
+        {
+          "id": "supported",
+          "pass": null
+        }
+      ]
+    },
+    {
+      "row": "R4",
+      "gate": "M-3",
+      "status": "pass",
+      "tests": [
+        {
+          "id": "offline",
+          "pass": true
+        },
+        {
+          "id": "live",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "row": "R5",
+      "gate": "M-3",
+      "status": "missing",
+      "tests": [
+        {
+          "id": "vs-p",
+          "pass": null
+        },
+        {
+          "id": "evidence-coverage",
+          "pass": null
+        },
+        {
+          "id": "suite-adopted",
+          "pass": null
+        }
+      ]
+    },
+    {
+      "row": "R6",
+      "gate": "M-3",
+      "status": "miss",
+      "tests": [
+        {
+          "id": "vs-p",
+          "pass": false
+        },
+        {
+          "id": "evidence-coverage",
+          "pass": true
+        }
+      ]
+    }
+  ]
+}

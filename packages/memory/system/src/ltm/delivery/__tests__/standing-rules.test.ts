@@ -9,21 +9,12 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  type ContextDraft,
-  createSessionEntry,
-  type HookContext,
-  type ModelClient,
-  providerDone,
-  providerToolCall,
-  toolCallContent,
-} from "@arnilo/prism";
+import type { ContextDraft, HookContext } from "@arnilo/prism";
 import { createMemoryVectorStore, type VectorStore } from "@arnilo/prism-memory-system/core";
 import { createLongTermMemory, createMemory } from "../../../index.js";
 import { resolveLifecycleConfig } from "../../config.js";
 import { createFabricContext } from "../../context.js";
 import { createFabricLifecycle } from "../../lifecycle/index.js";
-import { resolvePromoteConfig } from "../../promote.js";
 import { encodeMemoryNoteMetadata, type MemoryNoteMetadata, parseMemoryNoteMetadata } from "../../types.js";
 import {
   type CreateFabricRulesOptions,
@@ -51,8 +42,6 @@ const explicit = (value: number): MemoryNoteMetadata["promotion"] => ({ score: 0
 interface HarnessOptions {
   readonly rules?: false | MemoryFabricRulesConfig;
   readonly capacityNotes?: number;
-  readonly promote?: boolean;
-  readonly client?: ModelClient;
   readonly writeFile?: CreateFabricRulesOptions["writeFile"];
   readonly vectorStore?: VectorStore;
 }
@@ -72,16 +61,7 @@ function harness(input: HarnessOptions = {}) {
     vectorStore,
     lifecycle: resolveLifecycleConfig(input.capacityNotes === undefined ? {} : { capacity: { project: { notes: input.capacityNotes } } }),
     clock: () => 0,
-    ...(input.promote === true
-      ? {
-          promote: resolvePromoteConfig({ minTurnsBetween: 1 }),
-          promoteRoot: "/nonexistent-prism-core-promote-root",
-          resolveModelClient: () => {
-            assert.ok(input.client);
-            return input.client;
-          },
-        }
-      : { consolidate: false }),
+    consolidate: false,
   });
   let scans = 0;
   assert.ok(vectorStore.scanMetadata);
@@ -117,14 +97,6 @@ async function rulesBlock(projection: ReturnType<typeof createFabricContext>) {
   const built = await projection.build(draft, hook);
   const block = built.context?.find((item) => item.metadata?.source === "fabric-rules");
   return block && { title: block.title, content: String(block.content), metadata: block.metadata };
-}
-
-async function advance(vectorStore: VectorStore, sessions: number): Promise<void> {
-  const counter = vectorStore.scopeCounter;
-  assert.ok(counter);
-  for (let index = 0; index < sessions; index += 1) {
-    await counter.increment({ tenantId: TENANT, resourceId: PROJECT, name: "sessions" });
-  }
 }
 
 describe("standing rules (plan 188.5 Task 1, plan 209 Task 3)", () => {
@@ -206,34 +178,6 @@ describe("standing rules (plan 188.5 Task 1, plan 209 Task 3)", () => {
     assert.ok(afterMaintenance);
     content = afterMaintenance.content;
     assert.equal(notes.filter((note) => content.includes(note.id)).length, 1, "maintain rebuilds the core");
-
-    // A consolidation pass archives a stale verified note through its maintenance tail.
-    const client: ModelClient = {
-      model: { provider: "scripted", model: "test" },
-      async *generate() {
-        yield providerToolCall(toolCallContent("x1", "record_notes", { notes: [] }));
-        yield providerDone();
-      },
-    };
-    const consolidated = harness({ promote: true, client });
-    const stale = await consolidated.fabric.remember({ kind: "fact", content: "stale gate rule" });
-    await advance(consolidated.vectorStore, 200);
-    const beforeConsolidation = await rulesBlock(consolidated.projection);
-    assert.ok(beforeConsolidation);
-    assert.ok(beforeConsolidation.content.includes(stale.id));
-    await consolidated.fabric.consolidate({
-      id: "s1",
-      entries: async () => [
-        createSessionEntry({
-          id: "u1",
-          sessionId: "s1",
-          timestamp: "2026-01-01T00:00:00.000Z",
-          kind: "message",
-          message: { role: "user", content: [{ type: "text", text: "keep the retry budget small" }] },
-        }),
-      ],
-    });
-    assert.equal(await rulesBlock(consolidated.projection), undefined, "a consolidation tail archive rebuilds the core");
   });
 
   it("rules_excludes_candidates_flagged_and_archived", async () => {

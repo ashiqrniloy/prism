@@ -251,6 +251,7 @@ Plan 210's transferred rows `kind.procedure` and `retrieval.decay-per-kind` are 
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
 - [ ] Task 5: Priming — scope pre-activation, exemplar priming, and one delivery config
+  - Amended 2026-11-29 ([plan 218.4](218.4-Phase-11-Part-O19.4-Memory-System-Remove-Working-Memory.md) Task 6): confirmed by plan 218.4 Task 1 decision 1 that scope pre-activation reads only the scope text (`memory:scope`, `setScope`), which stays. Step progress, `neededLater` and look-ahead were removed with WM and are not read here.
   - Amended 2026-11-13 (owner, memory evaluation; design §14):
     - Scope pre-activation and the one delivery config are built as written. The pre-activation block stays verified-only; candidates reach the agent only through plan 219 Task 5's probation channel in the tail.
     - **Exemplar priming is conditional on R1**, as Task 4 is. If R1 did not pass, `priming.exemplar` is not built and goes to the same backlog entry.
@@ -447,7 +448,7 @@ Plan 210's transferred rows `kind.procedure` and `retrieval.decay-per-kind` are 
 - `timeout 600 bun run build:core`
 - `timeout 1200 bun run typecheck`
 - `timeout 900 bun run --cwd packages/memory/system test`
-- `timeout 1800 bun scripts/memory-bench/mechanism-probes/run.mjs --only stm,wm,rehearsal,non-declarative`
+- `timeout 1800 bun scripts/memory-bench/mechanism-probes/run.mjs --only stm,rehearsal,non-declarative`
 - `timeout 300 bun test packages/memory/system/src/ltm/__tests__/prefix-stability.test.ts`
 - `timeout 900 bun test --timeout=0 scripts/memory-bench`
 - `timeout 3600 bun scripts/memory-bench/safety/run.mjs --suite offline`

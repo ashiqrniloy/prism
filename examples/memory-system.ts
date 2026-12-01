@@ -25,19 +25,20 @@ import memorySystem, {
 } from "@arnilo/prism-memory-system";
 
 /**
- * The memory system's four partial-use profiles (plan 216 Task 6), each run end to end on one agent:
+ * The memory system's three partial-use profiles (plan 216 Task 6; working memory was removed by plan 218.4), each run
+ * end to end on one agent:
  *
  * - **`ltm`** (`{ stm: false, ltm }`): long-term memory alone. The model writes a fact note with `memory.insert`; there
- *   are no session tiers, no `recall` tool, no `memory:session` command and no `compaction` slot claim.
- * - **`session`** (`{ stm, wm }`, the defaults): the session tiers with no cross-session store. A turn is observed and
- *   working memory gives the events verdicts; no `memory.*` tool and no `memory.ltm` service exist.
- * - **`stm`** (`{ stm, wm: false }`): an event log with verbatim recall. Observed, never given a WM verdict.
- * - **`full`** (every component): observed, kept in working memory and rehearsed (today's dropper, the `lowest-relevance` policy so
- *   it needs no model call), plus a long-term note. `sleep` is on and still a no-op.
+ *   are no session tiers, no `memory:session` command and no `compaction` slot claim; `memory.recall` is long-term only.
+ * - **`stm`** (`{ stm }`, the default): the session tiers with no cross-session store, an event log with verbatim
+ *   recall. A turn is observed; the only `memory.*` tool is the session tier's read-only `memory.recall` (plan 219
+ *   Task 4), and no `memory.ltm` service exists.
+ * - **`full`** (every component): observed and rehearsed (Rehearsal's backstop at 1 token with the `lowest-relevance`
+ *   policy, so it releases without a model call), plus a long-term note. `sleep` is on and still a no-op.
  *
  * For each profile the demo asserts which tools, commands, slot claim and capabilities the package holds, and reads the
  * `memory.system` service's `status()`. A component turned off loads and registers nothing. The worker models are
- * scripted in one inline mock provider (`mock/main`, `mock/observer`, `mock/reflector`): no credential, no network.
+ * scripted in one inline mock provider (`mock/main`, `mock/observer`): no credential, no network.
  * Run: `bun examples/memory-system.ts` (`--json` prints the per-profile report the package test reads).
  */
 
@@ -45,12 +46,9 @@ const MAIN_MODEL = { provider: "mock", model: "main", limits: { contextWindow: 6
 const PACKAGE = "@arnilo/prism-memory-system";
 const FACT = "The retry budget is capped at three attempts.";
 
-export type ProfileName = "ltm" | "session" | "stm" | "full";
+export type ProfileName = "ltm" | "stm" | "full";
 
 const STM = { model: "mock/observer", triggerTokens: 1 } as const;
-// Working memory is an experimental opt-in, off unless configured. The example uses the model policy to show the
-// reflector; the default policy is deterministic (no model call).
-const WM = { model: "mock/reflector", policy: "model", triggerTokens: 1 } as const;
 
 /** The four profiles: documented recipes, not a config field. `root` is the long-term memory's directory. */
 function profileConfig(profile: ProfileName, root: string): MemorySystemConfig {
@@ -58,26 +56,20 @@ function profileConfig(profile: ProfileName, root: string): MemorySystemConfig {
   switch (profile) {
     case "ltm":
       return { stm: false, ltm };
-    case "session":
-      return { stm: STM, wm: WM, scope: { text: "Remember the retry budget." } };
     case "stm":
-      return { stm: STM, wm: false };
+      return { stm: STM };
     case "full":
       return {
         stm: STM,
-        wm: WM,
         scope: { text: "Remember the retry budget." },
-        rehearsal: { targetTokens: 1, policy: "lowest-relevance" },
+        rehearsal: { triggerTokens: 1, policy: "lowest-relevance" },
         ltm,
         sleep: {},
       };
   }
 }
 
-/**
- * The observer: one `record_event` call sourced from the first entry its prompt lists. It records a `result`, which
- * working memory judges; a user `statement` gets no verdict and stays on the STM surface.
- */
+/** The observer: one `record_event` call sourced from the first entry its prompt lists. */
 function observe(request: ProviderRequest): ProviderEvent[] {
   const prompt = request.messages.find((message) => message.role === "user")?.content[0];
   const sourceId = prompt?.type === "text" ? /\[[^\]]+\] \[([^\]]+)\] (?:user|assistant|tool|system):/.exec(prompt.text)?.[1] : undefined;
@@ -86,21 +78,6 @@ function observe(request: ProviderRequest): ProviderEvent[] {
     providerToolCall(
       toolCallContent("observe-1", "record_event", { kind: "result", description: FACT, relevance: "high", sourceEntryIds: [sourceId] }),
     ),
-    providerDone(),
-  ];
-}
-
-/**
- * Working memory: one `judge` call holding one fact over the first STM record its prompt lists (records are shown as
- * ordinals, `r1…rN`). A fact gives the record no verdict, so it stays on the STM surface and the `full` profile's
- * rehearsal still has a record to drop.
- */
-function reflect(request: ProviderRequest): ProviderEvent[] {
-  const prompt = request.messages.find((message) => message.role === "user")?.content[0];
-  const ordinal = prompt?.type === "text" ? /^- \[(r[0-9]+)\] \d{4}-/m.exec(prompt.text)?.[1] : undefined;
-  if (request.messages.some((message) => message.role === "tool") || !ordinal) return [providerDone()];
-  return [
-    providerToolCall(toolCallContent("wm-1", "judge", { facts: [{ support: [ordinal], text: `Durable: ${FACT}`, relevance: "high" }] })),
     providerDone(),
   ];
 }
@@ -128,14 +105,12 @@ export interface ProfileReport {
   readonly ltmService: boolean;
   readonly modelCalls: Readonly<Record<string, number>>;
   readonly observations: number;
-  readonly wmItems: number;
   readonly dropped: number;
   readonly facts: number;
 }
 
 interface SessionStatus {
   readonly observations: { readonly recorded: number; readonly dropped: number };
-  readonly wmItems: { readonly recorded: number };
   readonly inFlight: boolean;
 }
 
@@ -157,7 +132,7 @@ export async function runProfile(profile: ProfileName): Promise<ProfileReport> {
     async *generate(request) {
       const model = request.model.model;
       modelCalls[model] = (modelCalls[model] ?? 0) + 1;
-      yield* model === "observer" ? observe(request) : model === "reflector" ? reflect(request) : answer(request);
+      yield* model === "observer" ? observe(request) : answer(request);
     },
   };
   let services: { system?: MemorySystemService; ltm?: MemoryLtmPort } = {};
@@ -210,7 +185,6 @@ export async function runProfile(profile: ProfileName): Promise<ProfileReport> {
       ltmService: services.ltm !== undefined,
       modelCalls,
       observations: status?.observations.recorded ?? 0,
-      wmItems: status?.wmItems.recorded ?? 0,
       dropped: status?.observations.dropped ?? 0,
       facts,
     };
@@ -224,26 +198,27 @@ export async function runProfile(profile: ProfileName): Promise<ProfileReport> {
 export function checkProfile(report: ProfileReport): void {
   const { profile } = report;
   const on = (name: string) => report.components[name] === true;
-  const memoryTools = report.tools.filter((tool) => tool.startsWith("memory."));
+  // memory.recall is the one recall surface (plan 219 Task 4): every profile with a tier on has it.
+  const memoryTools = report.tools.filter((tool) => tool.startsWith("memory.") && tool !== "memory.recall");
   // Long-term memory: its tools and its read-only port exist only when `ltm` is on, and it stored the fact.
   assert.equal(memoryTools.length > 0, on("ltm"), `${profile}: memory.* tools follow ltm`);
+  assert.equal(report.tools.includes("memory.recall"), on("ltm") || on("stm"), `${profile}: memory.recall follows either tier`);
   assert.equal(report.ltmService, on("ltm"), `${profile}: the memory.ltm service follows ltm`);
   assert.equal(report.facts, on("ltm") ? 1 : 0, `${profile}: the fact note`);
-  // The session tiers: the recall tool, the memory:session commands and the compaction slot follow stm.
-  assert.equal(report.tools.includes("recall"), on("stm"), `${profile}: recall follows stm`);
+  // The session tiers: the memory:session commands and the compaction slot follow stm; the session recall tool is
+  // retired into memory.recall.
+  assert.equal(report.tools.includes("recall"), false, `${profile}: no session recall tool`);
   assert.equal(report.commands.includes("memory:session"), on("stm"), `${profile}: memory:session follows stm`);
   assert.equal(report.compactionOwner === PACKAGE, on("stm"), `${profile}: the compaction slot follows stm`);
   assert.equal(report.capabilities.includes("slot:compaction"), on("stm"), `${profile}: slot:compaction follows stm`);
   assert.equal(report.capabilities.includes("credentials"), on("ltm"), `${profile}: credentials follows ltm`);
-  // The passes: observed with stm, given WM verdicts only with wm, rehearsed (dropped) only with rehearsal.
+  // The passes: observed with stm, rehearsed (released) only with rehearsal.
   assert.equal(report.observations > 0, on("stm"), `${profile}: observations`);
-  assert.equal(report.wmItems > 0, on("wm"), `${profile}: WM items`);
-  assert.equal((report.modelCalls.reflector ?? 0) > 0, on("wm"), `${profile}: the reflector model is called only with wm`);
   assert.equal((report.modelCalls.observer ?? 0) > 0, on("stm"), `${profile}: the observer model is called only with stm`);
-  assert.equal(report.dropped > 0, on("rehearsal"), `${profile}: rehearsal drops only when on`);
+  assert.equal(report.dropped > 0, on("rehearsal"), `${profile}: rehearsal releases only when on`);
 }
 
-const PROFILES: readonly ProfileName[] = ["ltm", "session", "stm", "full"];
+const PROFILES: readonly ProfileName[] = ["ltm", "stm", "full"];
 
 if (import.meta.main) {
   const reports: ProfileReport[] = [];
@@ -261,7 +236,7 @@ if (import.meta.main) {
         .join("+");
       console.log(
         `${report.profile.padEnd(7)} components ${components.padEnd(26)} tools ${String(report.tools.length).padStart(2)}  ` +
-          `observations ${report.observations}  WM items ${report.wmItems}  dropped ${report.dropped}  facts ${report.facts}  ` +
+          `observations ${report.observations}  dropped ${report.dropped}  facts ${report.facts}  ` +
           `slot ${report.compactionOwner === PACKAGE ? "claimed" : "not claimed"}  capabilities [${report.capabilities.join(", ")}]`,
       );
     }

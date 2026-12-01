@@ -70,9 +70,8 @@ test("reference_host_default_loads_no_experimental_package", async () => {
         assert.equal(names.includes("@arnilo/prism-extensions/compaction"), false, "LLM compaction is the opt-in");
         assert.equal(agent.inspect().slots.compaction, "@arnilo/prism-memory-system");
         const memory = agent.inspect().packages.find((entry) => entry.name === "@arnilo/prism-memory-system");
-        const memoryConfig = memory?.config as { enabled?: boolean; wm?: unknown; ltm?: unknown } | undefined;
+        const memoryConfig = memory?.config as { enabled?: boolean; ltm?: unknown } | undefined;
         assert.equal(memoryConfig?.enabled, true, "every session is on");
-        assert.equal(memoryConfig?.wm ?? null, null, "working memory stays off");
         assert.equal(memoryConfig?.ltm ?? null, null, "no long-term memory without the memory opt-in");
       }
       assert.equal(
@@ -100,8 +99,11 @@ test("reference_host_memory_opt_in_loads_the_memory_system_with_ltm", async () =
         const names = agent.inspect().packages.map((entry) => entry.name);
         assert.equal(names.includes("@arnilo/prism-memory-system"), true);
         const memory = agent.inspect().packages.find((entry) => entry.name === "@arnilo/prism-memory-system");
-        assert.notEqual((memory?.config as { ltm?: unknown } | undefined)?.ltm ?? null, null, "the memory opt-in configures ltm");
-        // Plan 240 Task 6: the opt-in adds long-term memory to the default session memory (STM, no WM).
+        const memoryConfig = memory?.config as { ltm?: unknown; rehearsal?: unknown } | undefined;
+        assert.notEqual(memoryConfig?.ltm ?? null, null, "the memory opt-in configures ltm");
+        // Plan 218.4 Task 4 (owner 2026-11-29): rehearsal stays off on the reference host until memory beyond the session is worked on.
+        assert.equal(memoryConfig?.rehearsal, false, "the memory opt-in turns rehearsal off");
+        // Plan 240 Task 6: the opt-in adds long-term memory to the default session memory (STM).
         assert.ok(
           agent.inspect().tools.some((tool) => tool.name === "memory.recall"),
           "ltm's tools",

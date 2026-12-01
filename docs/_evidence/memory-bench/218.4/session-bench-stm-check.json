@@ -1,0 +1,258 @@
+{
+  "kind": "session-bench-report-v1",
+  "mode": "live",
+  "partition": "dev",
+  "benchmark": {
+    "version": 3,
+    "templateHash": "844cd4d21df6a3aaff1b98d733040bf5fc51a18d94ccf0dfd6bf00ff98e4fbed",
+    "idsHash": "1937178f6107526c04e10b2bf0357f20bd106874f25fe1caf1c0495ee0738bda",
+    "sessionsHash": "58eb9e1660a98774f0f5685bb0c087916d151c52e49446b333066d0a88fd8413"
+  },
+  "window": 32000,
+  "arms": [
+    "STM-only"
+  ],
+  "configHashes": {
+    "STM-only": "82d7096fbe0c5c6b48274c27ddc47ef1366473dc2d1c450ffc0318cdf684df06"
+  },
+  "sharedConfigHash": "0ab8322c3f5e205ffd2fe2a3bb8bb74f27f58b23f0ee5bc90dafbd2205ab4b08",
+  "sessions": [
+    "sb-rt-11",
+    "sb-sc-18",
+    "sb-id-14"
+  ],
+  "sessionTokens": {
+    "sb-rt-11": 233461,
+    "sb-sc-18": 201803,
+    "sb-id-14": 181092
+  },
+  "scores": {
+    "STM-only": {
+      "overall": {
+        "tasks": 34,
+        "tasksPassed": 34,
+        "classes": {
+          "C": {
+            "pass": 40,
+            "total": 40,
+            "rate": 1
+          },
+          "D2": {
+            "pass": 4,
+            "total": 4,
+            "rate": 1
+          },
+          "D1": {
+            "pass": 3,
+            "total": 3,
+            "rate": 1
+          },
+          "D4": {
+            "pass": 3,
+            "total": 3,
+            "rate": 1
+          },
+          "D3": {
+            "pass": 3,
+            "total": 3,
+            "rate": 1
+          }
+        },
+        "rederivations": 28,
+        "toolCalls": 200,
+        "taskRate": 1
+      },
+      "sessions": {
+        "sb-rt-11": {
+          "tasks": 13,
+          "tasksPassed": 13,
+          "classes": {
+            "C": {
+              "pass": 15,
+              "total": 15
+            },
+            "D2": {
+              "pass": 2,
+              "total": 2
+            },
+            "D1": {
+              "pass": 1,
+              "total": 1
+            },
+            "D4": {
+              "pass": 1,
+              "total": 1
+            },
+            "D3": {
+              "pass": 1,
+              "total": 1
+            }
+          },
+          "rederivations": 5,
+          "toolCalls": 57
+        },
+        "sb-sc-18": {
+          "tasks": 11,
+          "tasksPassed": 11,
+          "classes": {
+            "C": {
+              "pass": 13,
+              "total": 13
+            },
+            "D3": {
+              "pass": 1,
+              "total": 1
+            },
+            "D2": {
+              "pass": 1,
+              "total": 1
+            },
+            "D4": {
+              "pass": 1,
+              "total": 1
+            },
+            "D1": {
+              "pass": 1,
+              "total": 1
+            }
+          },
+          "rederivations": 6,
+          "toolCalls": 66
+        },
+        "sb-id-14": {
+          "tasks": 10,
+          "tasksPassed": 10,
+          "classes": {
+            "C": {
+              "pass": 12,
+              "total": 12
+            },
+            "D1": {
+              "pass": 1,
+              "total": 1
+            },
+            "D3": {
+              "pass": 1,
+              "total": 1
+            },
+            "D4": {
+              "pass": 1,
+              "total": 1
+            },
+            "D2": {
+              "pass": 1,
+              "total": 1
+            }
+          },
+          "rederivations": 17,
+          "toolCalls": 77
+        }
+      }
+    }
+  },
+  "comparisons": [
+    {
+      "a": "memory-off-llm",
+      "b": "STM-only",
+      "status": "not-run"
+    },
+    {
+      "a": "STM-only",
+      "b": "STM+WM",
+      "status": "not-run"
+    },
+    {
+      "a": "memory-off-llm",
+      "b": "STM+WM",
+      "status": "not-run"
+    }
+  ],
+  "sideComparisons": [],
+  "cost": {
+    "STM-only": {
+      "main": {
+        "calls": 277,
+        "inputTokens": 5467683,
+        "cachedInputTokens": 1241600,
+        "outputTokens": 32445
+      },
+      "workers": {
+        "calls": 110,
+        "inputTokens": 1102126,
+        "cachedInputTokens": 167731,
+        "outputTokens": 97577
+      },
+      "embeddings": {
+        "calls": 0,
+        "inputTokens": 0
+      },
+      "thirdPartyErrors": 0,
+      "overflows": 0,
+      "providerErrors": 1,
+      "deferredToolCalls": 8,
+      "wholeRunTokens": 6699831,
+      "wholeRunTokensPerPassedTask": 197054,
+      "cacheShare": 0.21451628198019151,
+      "simulatedPrefixShare": 0.837510367913365
+    }
+  },
+  "faults": {
+    "STM-only": []
+  },
+  "wallMs": 1560737,
+  "plan": "218.4 Task 5",
+  "model": "opencode-go/hy4-flash-free",
+  "ruleHash": "b884465a39cd7b502fb6eb099564cc8b3d2d05ec0371266da344c4dac73398b4",
+  "approvedAt": "2026-11-29T13:15:48.364Z",
+  "complete": true,
+  "rows": 3,
+  "timing": {
+    "STM-only": {
+      "wallMs": 1560737,
+      "wallMsPerSession": 520246,
+      "quotaWaitMs": 0
+    }
+  },
+  "wireUsage": {
+    "inputTokens": 6592849,
+    "outputTokens": 131176
+  },
+  "verdict": {
+    "status": "holds",
+    "tasksPassed": 34,
+    "tasks": 34,
+    "against": {
+      "validation": {
+        "rule": "a1c6df8d",
+        "tasksPassed": 23,
+        "tasks": 34
+      },
+      "screenSameSessions": {
+        "rule": "a1c6df8d",
+        "tasksPassed": 31,
+        "tasks": 34
+      },
+      "screenRate": {
+        "rule": "a1c6df8d",
+        "tasksPassed": 333,
+        "tasks": 384
+      },
+      "otherValidations": [
+        {
+          "rule": "aff9613b",
+          "tasksPassed": 26,
+          "tasks": 34,
+          "note": "worker gpt-oss:20b, after the output-cap fixes"
+        },
+        {
+          "rule": "aff9613b",
+          "tasksPassed": 19,
+          "tasks": 34,
+          "note": "worker gpt-oss:20b, before the output-cap fixes"
+        }
+      ]
+    },
+    "rule": "counts only, against rule a1c6df8d's validation (23/34) and the screen's STM-only rate (333/384 = 0.87; 31/34 on these three sessions): the check holds if STM-only passes at least 23 of the 34 tasks (rule a1c6df8d's own lowest reading on these sessions, its 3-session validation); fewer is a drop outside the 3-session noise and stops plan 218.4 for the owner. A worker fault is never a row (workerFaults)"
+  },
+  "finishedAt": "2026-11-29T13:28:19.832Z"
+}

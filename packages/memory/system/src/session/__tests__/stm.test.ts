@@ -16,13 +16,11 @@ import {
   toolCallContent,
 } from "@arnilo/prism";
 import { providerPackage } from "@arnilo/prism/provider-kit";
-import memorySystem, { foldObservationalMemoryLedger } from "../../index.js";
-import { gatherConsolidationCandidates } from "../../ltm/consolidation/gather.js";
+import memorySystem from "../../index.js";
 import { recallObservationalMemory } from "../recall.js";
 import { renderObservationalMemory } from "../render.js";
 import { type MemoryObservation, memoryEventKindValues, OBSERVATIONS_DROPPED, OBSERVATIONS_RECORDED } from "../types.js";
 import { DEFAULT_STM_INSTRUCTION, runStm, STM_INDEX_DESCRIPTION_CHARS } from "../workers/stm.js";
-import { runWm } from "../workers/wm.js";
 import { clientFor } from "./helpers.js";
 
 const source: SessionEntry = {
@@ -131,7 +129,7 @@ describe("short-term memory encoder (plan 217 Task 1)", () => {
     assert.equal(outcome?.description, description);
     assert.equal(outcome?.count, 1);
     assert.equal(outcome?.lastAt, source.timestamp);
-    assert.match(renderObservationalMemory([], [outcome!]), /\(high\) outcome \(passed\): Campaign retries/);
+    assert.match(renderObservationalMemory([outcome!]), /\(high\) outcome \(passed\): Campaign retries/);
   });
 
   it("stm_sees_recent_index_within_budget_and_uses_supersedes", async () => {
@@ -173,13 +171,11 @@ describe("short-term memory encoder (plan 217 Task 1)", () => {
     ]);
   });
 
-  it("stm_request_never_contains_scope_wm_or_ltm_text", async () => {
+  it("stm_request_never_contains_scope_or_ltm_text", async () => {
     const SCOPE = "EPISODE-SCOPE-SENTINEL";
     const LTM = "LTM-NOTE-SENTINEL";
-    const WM = "WM-ITEM-SENTINEL";
     const stmRequests: ProviderRequest[] = [];
     const mainRequests: ProviderRequest[] = [];
-    let reflected = false;
     const provider: ModelProvider = {
       id: "scripted",
       async *generate(request) {
@@ -197,13 +193,7 @@ describe("short-term memory encoder (plan 217 Task 1)", () => {
               }),
             );
           }
-        } else if (names.has("judge")) {
-          if (!answered) {
-            reflected = true;
-            const of = [...userText(request).matchAll(/^- \[r([0-9]+)\] \d{4}-/gm)].map((match) => Number(match[1]));
-            yield providerToolCall(toolCallContent("r1", "judge", { summaries: [{ of, text: `${WM} summary`, relevance: "medium" }] }));
-          }
-        } else if (!names.has("drop_observations")) {
+        } else if (!names.has("judge")) {
           mainRequests.push(request);
           yield providerTextDelta("ok");
         }
@@ -230,7 +220,6 @@ describe("short-term memory encoder (plan 217 Task 1)", () => {
         memorySystem({
           enabled: true,
           stm: { model: "scripted/stm", triggerTokens: 1 },
-          wm: { model: "scripted/stm", policy: "model", triggerTokens: 1 },
           scope: { text: "Check status." },
           context: { compactAfterRun: { maxTokens: 999_999 } },
           worker: { maxTurns: 2 },
@@ -245,7 +234,7 @@ describe("short-term memory encoder (plan 217 Task 1)", () => {
         assert.ok(await check(), "background pass settled");
       };
       await session.run("What is the status?");
-      await waitFor(async () => reflected && foldObservationalMemoryLedger(await session.entries()).wmItems.length > 0);
+      await waitFor(() => stmRequests.length > 0);
       const before = stmRequests.length;
       await session.run("And now?");
       await waitFor(() => stmRequests.length > before);
@@ -256,7 +245,7 @@ describe("short-term memory encoder (plan 217 Task 1)", () => {
       assert.ok(stmRequests.length >= 2);
       for (const request of stmRequests) {
         const text = JSON.stringify(request);
-        for (const sentinel of [SCOPE, LTM, WM]) assert.ok(!text.includes(sentinel), `STM request carries ${sentinel}`);
+        for (const sentinel of [SCOPE, LTM]) assert.ok(!text.includes(sentinel), `STM request carries ${sentinel}`);
       }
     } finally {
       await agent.dispose();
@@ -266,16 +255,7 @@ describe("short-term memory encoder (plan 217 Task 1)", () => {
   it("consumers_read_event_shape", async () => {
     const outcome = { ...event("aaaaaaaaaaaa", "Fixed retry counter; 35 tests pass", 5, "outcome"), relevance: "high" as const };
     // Render: `kind: description`.
-    assert.match(renderObservationalMemory([], [outcome]), /- \[aaaaaaaaaaaa\] 09:05 \(high\) outcome: Fixed retry counter/);
-    // WM sees the kind and description.
-    const requests: ProviderRequest[] = [];
-    await runWm({
-      client: clientFor(scripted(requests, [])),
-      records: [outcome],
-      ledger: foldObservationalMemoryLedger([{ type: OBSERVATIONS_RECORDED, observations: [outcome] }]),
-      maxTurns: 1,
-    });
-    assert.match(userText(requests[0]!), /outcome \(high\): Fixed retry counter; 35 tests pass/);
+    assert.match(renderObservationalMemory([outcome]), /- \[aaaaaaaaaaaa\] 09:05 \(high\) outcome: Fixed retry counter/);
     // Recall shows the kind and description.
     const entries = [
       { ...source, id: "m0" },
@@ -289,9 +269,6 @@ describe("short-term memory encoder (plan 217 Task 1)", () => {
     ] as SessionEntry[];
     const recalled = recallObservationalMemory(entries, "aaaaaaaaaaaa");
     assert.match(JSON.stringify(recalled), /outcome: Fixed retry counter/);
-    // LTM promotion reads the description.
-    const candidates = gatherConsolidationCandidates(entries);
-    assert.ok(candidates.some((candidate) => candidate.text === outcome.description));
   });
 });
 
@@ -381,7 +358,7 @@ describe("structured signals on record_event (plan 218.2 Task 2)", () => {
     assert.equal(user?.durable, "constraint");
     assert.equal(user?.corrects, true);
     assert.equal(mixed?.durable, "preference");
-    assert.match(renderObservationalMemory([], [user!]), /statement \(constraint, correction\): User: fix retries only/);
+    assert.match(renderObservationalMemory([user!]), /statement \(constraint, correction\): User: fix retries only/);
   });
 
   it("resolves_outside_recent_index_dropped_with_warning", async () => {
@@ -424,7 +401,7 @@ describe("structured signals on record_event (plan 218.2 Task 2)", () => {
     assert.match(results[0]!, new RegExp(`"id":"${events[0]?.id}"`), "the result names the new record's id");
   });
 
-  it("stm_request_never_carries_scope_wm_or_ltm", async () => {
+  it("stm_request_never_carries_scope_or_ltm", async () => {
     // I1 extended: the new fields describe the cited messages; the schema names no scope, WM item or LTM note.
     const requests: ProviderRequest[] = [];
     await runStm({ verbatimUserChars: 0, entries: [source], client: clientFor(scripted(requests, [])), maxTurns: 1 });

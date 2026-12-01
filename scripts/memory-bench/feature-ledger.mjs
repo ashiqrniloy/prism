@@ -13,9 +13,8 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { memoryFabricConfigSchema } from "@arnilo/prism-memory-system";
-import { memorySystemConfigSchema } from "@arnilo/prism-memory-system";
 import wiki from "@arnilo/prism-knowledge/wiki";
+import { memoryFabricConfigSchema, memorySystemConfigSchema } from "@arnilo/prism-memory-system";
 import { presetFields } from "../../packages/memory/system/src/ltm/config.ts";
 import {
   CLOSURE_202,
@@ -68,10 +67,11 @@ export function enumerateSurface() {
   const fabricTools = [...read("packages/memory/system/src/ltm/tools.ts").matchAll(/const \w+Name = "(memory\.[a-z]+)";/g)].map(
     (m) => m[1],
   );
-  const omTool = /options\.name \?\? "([a-z_]+)"/.exec(read("packages/memory/system/src/session/recall-tool.ts"))?.[1];
+  // Plan 219 Task 4: the session tier answers through `memory.recall` (one recall surface; the `recall` tool is retired).
+  const omTool = /const name = "(memory\.recall)";/.exec(read("packages/memory/system/src/session/recall-tool.ts"))?.[1];
   const wikiTool = /WIKI_INGEST_TOOL_NAME = "([a-z_]+)"/.exec(read("packages/knowledge/wiki/src/tools/ingest.ts"))?.[1];
   if (!omTool || !wikiTool || fabricTools.length === 0) throw new Error("feature-ledger: a tool name was not found in source");
-  const tools = [...fabricTools, omTool, wikiTool];
+  const tools = [...new Set([...fabricTools, omTool, wikiTool])];
 
   const fabricCommands = [...read("packages/memory/system/src/ltm/index.ts").matchAll(/name: "(memory(?::[a-z]+)?)",/g)].map((m) => m[1]);
   const omCommands = [

@@ -34,7 +34,7 @@ import memorySystem from "@arnilo/prism-memory-system";
  *    session; a second session of the same agent stays off.
  * 4. **State survives resume.** Process A spawns `bun <file> --phase=b <dir> <sessionId> <leafId>`;
  *    B reopens the session on the same database and reports the toggle, the worker model, the ledger
- *    counts, the rendered ledger, and whether `recall` was offered to the model.
+ *    counts, the rendered ledger, and whether `memory.recall` was offered to the model.
  * 5. **The host holds no memory logic.** This file lists packages, runs commands, reads the session's
  *    entries, and reads `memory.session.status` events. Nothing here touches a ledger, a worker, or a prompt.
  * 6. **One compaction system per agent.** Listing LLM compaction beside session memory's compaction fails
@@ -136,7 +136,6 @@ type OmStatus = {
   readonly contextMode: "none" | "own-compaction" | "pinned";
   readonly stm: unknown;
   readonly observations: { readonly recorded: number; readonly active: number };
-  readonly wmItems: { readonly recorded: number };
 };
 
 /** Reads the package's own status command — the host's only view of memory state. */
@@ -188,7 +187,6 @@ type PhaseB = {
   readonly enabled: boolean;
   readonly observer: string;
   readonly observations: number;
-  readonly wmItems: number;
   readonly messageCount: number;
   readonly ledgerHasObservation: boolean;
   readonly recallVisible: boolean;
@@ -251,9 +249,8 @@ async function phaseA(script: string): Promise<Record<string, unknown>> {
     assert.equal(b.enabled, true, "the toggle survived the restart");
     assert.equal(b.observer, OBSERVER_MODEL, "the observer model is unchanged");
     assert.equal(b.observations >= 2, true, "the ledger still holds A's observations");
-    assert.equal(b.wmItems, 0, "the WM trigger was never crossed");
     assert.equal(b.ledgerHasObservation, true, "the rendered ledger carries the observation");
-    assert.equal(b.recallVisible, true, "the toggled session is offered recall");
+    assert.equal(b.recallVisible, true, "the toggled session is offered memory.recall");
     assert.equal(b.messageCount, messageCount, "phase B sees the same messages");
 
     const slots = await slotAssignment();
@@ -284,10 +281,10 @@ async function phaseB(dir: string, sessionId: string, leafId: string): Promise<P
   const view = (await agent.commands.run("memory:session:view", {}, { session })) as { text: string };
   const messageCount = (await session.messages()).length;
 
-  // One more turn: the toggle survived, so `recall` is offered to the model for this session.
+  // One more turn: the toggle survived, so `memory.recall` is offered to the model for this session.
   await session.run("Continue the plan.");
   const mainRequest = recorder.requests.filter((request) => request.model.model === "main").at(-1);
-  const recallVisible = (mainRequest?.tools ?? []).some((tool) => tool.name === "recall");
+  const recallVisible = (mainRequest?.tools ?? []).some((tool) => tool.name === "memory.recall");
 
   await agent.dispose();
   return {
@@ -297,7 +294,6 @@ async function phaseB(dir: string, sessionId: string, leafId: string): Promise<P
     enabled: status.enabled,
     observer: String(status.stm),
     observations: status.observations.recorded,
-    wmItems: status.wmItems.recorded,
     messageCount,
     ledgerHasObservation: view.text.includes("OBSERVED-FACT"),
     recallVisible,

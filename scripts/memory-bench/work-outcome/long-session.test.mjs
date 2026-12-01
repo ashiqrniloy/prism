@@ -157,12 +157,15 @@ test("default_memory_arms_use_package_defaults", async () => {
   // `defaults: true` is the package-default call LOCA-Bench's adapter makes (external/loca-bench/adapter.mjs).
   const { armMemory } = await import("./long-session.mjs");
   const overrides = /triggerTokens|recentMessages|compactAt|messageTokens|"context"/;
-  for (const arm of ["WM", "STM-only"]) {
+  for (const arm of ["STM", "STM-only"]) {
     const [entry] = await armMemory(arm, { defaults: true, stmOverrides: { triggerTokens: 5 } });
     assert.equal(entry.definition.name, "@arnilo/prism-memory-system");
     assert.doesNotMatch(JSON.stringify(entry.config), overrides, `${arm} overrides a trigger`);
   }
   // Without `defaults` (the long-session and re-plan families) the short-session overrides stay.
-  const [short] = await armMemory("WM");
+  const [short] = await armMemory("STM-only");
   assert.match(JSON.stringify(short.config), /triggerTokens/);
+  // The product refuses `wm` (plan 218.4); no memory arm sets it, and the WM arm is refused by name.
+  for (const arm of ["STM", "STM-only"]) assert.ok(!("wm" in (await armMemory(arm))[0].config), arm);
+  await assert.rejects(armMemory("WM"), /SessionBenchArmRetired: WM/);
 });

@@ -6,10 +6,21 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createAgent, createDefaultRetryPolicy, resolveInputCap } from "@arnilo/prism";
-import { providerPackage, readBoundedResponseText, THINKING_LEVELS } from "@arnilo/prism/provider-kit";
+import { providerPackage, readBoundedResponseText } from "@arnilo/prism/provider-kit";
 import { parseEnvFile } from "../live-matrix.mjs";
 import { startWireProxy } from "../wire-proxy.mjs";
-import { canonicalArm, historicalVariants, memoryConfigs, resolvedMemoryConfigs, writeGeneration } from "./ablations.mjs";
+import {
+  canonicalArm,
+  FULL_R_REPLAY_VERSION,
+  fullRWorker,
+  historicalVariants,
+  isFullRConfig,
+  memoryConfigs,
+  RETIRED_XC_ARMS,
+  resolvedMemoryConfigs,
+  writeGeneration,
+  XC_RETIRED,
+} from "./ablations.mjs";
 import { fileFingerprint } from "./acceptance.mjs";
 import { rateLimitDisposition } from "./audit/zero-score.mjs";
 import {
@@ -117,6 +128,8 @@ export const PROVIDERS = {
 export function parseArgs(argv) {
   const options = {};
   const flags = new Set([
+    // Plan 219 Task 7: a comma-separated question id filter (gate M-3 finished a cohort's remainder on a second route).
+    "question-ids",
     "suite",
     "config",
     "provider",
@@ -157,6 +170,8 @@ export function parseArgs(argv) {
     "ontology-arm",
     "warmup",
     "ontology-settle-ms",
+    // Plan 219 Task 7: the `full-r` arm's STM/Rehearsal route (default: the answer model).
+    "worker",
   ]);
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--free-only") {
@@ -225,14 +240,11 @@ export function parseArgs(argv) {
     throw new Error("MemoryBenchArguments: concurrency must be 1-32");
   if (options.repeats !== undefined && (options.repeats < 1 || options.repeats > 8))
     throw new Error("MemoryBenchArguments: repeats must be 1-8");
-  // Plan 188.10 Task 5: the extractor's own budget, never the answer's.
-  if (options.writeOutputTokens !== undefined) {
-    options.writeOutputTokens = Number(options.writeOutputTokens);
-    if (!Number.isSafeInteger(options.writeOutputTokens) || options.writeOutputTokens < 256 || options.writeOutputTokens > 32_768)
-      throw new Error("MemoryBenchArguments: write-output-tokens must be an integer in [256,32768]");
-  }
-  if (options.writeThinking !== undefined && !THINKING_LEVELS.includes(options.writeThinking))
-    throw new Error(`MemoryBenchArguments: write-thinking must be one of ${THINKING_LEVELS.join(", ")}`);
+  // Plan 188.10 Task 5's extractor budget flags fed session consolidation, retired by plan 219 Task 3.
+  if (options.writeOutputTokens !== undefined || options.writeThinking !== undefined)
+    throw new Error(
+      "MemoryBenchArguments: --write-output-tokens and --write-thinking set the session-consolidation extractor's budget, retired by plan 219 Task 3",
+    );
   // "write" is the write-side job: build the store, snapshot it, answer nothing.
   if (options.phase !== undefined && !["answer", "judge", "all", "write"].includes(options.phase))
     throw new Error("MemoryBenchArguments: phase must be answer, judge, all or write");
@@ -809,17 +821,17 @@ export async function runBench(input = {}) {
     "fabric-agentic",
     "om+fabric",
     "fabric-x",
-    "fabric-xc",
-    "fabric-xc-agentic",
     "fabric-x-tools",
-    "fabric-xc-tools",
     // Comparators (plan 202 Task 3): no memory product, no memory tools, no OM.
     "lexical-topk",
     "full-truncated",
     "oracle",
     // Plan 210 Task 5: the memory-off arm. No history, no memory product, no tools: the question alone.
     "none",
+    // Plan 219 Task 7 (gate M-3, R6): `P`'s ingest and answer path with STM and Rehearsal, one episode per session.
+    "full-r",
   ];
+  if (RETIRED_XC_ARMS.includes(options.config)) throw new Error(`MemoryBenchArguments: ${XC_RETIRED}`);
   if (!validConfigs.includes(options.config)) throw new Error("MemoryBenchArguments: invalid config");
   if (options.config === "fabric-hybrid" && !options.embeddings) {
     throw new Error("MemoryBenchArguments: fabric-hybrid requires --embeddings provider/model");
@@ -829,8 +841,8 @@ export async function runBench(input = {}) {
     (!options.ontology || !Number.isSafeInteger(options.ontologySettleMs) || options.ontologySettleMs < 1)
   )
     throw new Error("MemoryBenchArguments: ontologySettleMs is a positive integer and needs --ontology");
-  if (options.ontology && !isProductIngest(options.config))
-    throw new Error("MemoryBenchArguments: --ontology needs a product-ingestion fabric arm (fabric-x, fabric-xc, -tools)");
+  if (options.ontology && (!isProductIngest(options.config) || isFullRConfig(options.config)))
+    throw new Error("MemoryBenchArguments: --ontology needs a product-ingestion fabric arm (fabric-x, fabric-x-tools)");
   if (options.warmup !== undefined && !options.ontology)
     throw new Error("MemoryBenchArguments: --warmup is the ontology series mode and needs --ontology");
   if (options.ontology && (options.phase === "write" || options.seedSnapshot || options.writeSnapshot))
@@ -873,8 +885,9 @@ export async function runBench(input = {}) {
   } else if (!options.offline && !coding && options.judge) panel = { refs: [options.judge], families: [] };
   if (options.judges && !panel) panel = resolveJudgePanel({ judges: options.judges.split(","), answerModel: null });
   options.memoryConfigs = memoryConfigs(options);
-  // The write side of a non-promoting arm is local: no extractor call, so no live provider.
-  const localWrite = phase === "write" && options.memoryConfigs.fabric !== null && options.memoryConfigs.fabric?.promote === undefined;
+  // The write side is local: no extractor call (plan 219 Task 3 retired it), so no live provider.
+  // `full-r`'s write side runs STM and Rehearsal, so it needs its live worker route.
+  const localWrite = phase === "write" && options.memoryConfigs.fabric !== null && !isFullRConfig(options.config);
   if (localWrite && options.seedSnapshot) throw new Error("MemoryBenchArguments: a local write side builds a store, so it cannot seed one");
   const report = {
     schemaVersion: 1,
@@ -913,13 +926,14 @@ export async function runBench(input = {}) {
     ...(["full", "full-truncated"].includes(options.config) ? { comparatorPolicyVersion: 1 } : {}),
     // Which write path built the store (plan 188.9 Task 9): the product commands, or 188.8's
     // direct upsert kept only for the baseline arm.
-    ingestion: options.config.includes("fabric")
-      ? isProductIngest(options.config)
-        ? options.suite === "memoryagentbench-cr"
-          ? FACT_INGEST
-          : PRODUCT_INGEST
-        : LEGACY_INGEST
-      : "none",
+    ingestion:
+      options.config.includes("fabric") || isFullRConfig(options.config)
+        ? isProductIngest(options.config)
+          ? options.suite === "memoryagentbench-cr"
+            ? FACT_INGEST
+            : PRODUCT_INGEST
+          : LEGACY_INGEST
+        : "none",
     embeddings: options.embeddings ?? null,
     provider: options.offline ? "mock" : options.provider,
     model: options.offline ? "synthetic" : options.model,
@@ -952,6 +966,8 @@ export async function runBench(input = {}) {
       ...(options.finalTurnAnswer && !coding ? { finalTurnAnswer: FINAL_TURN_ANSWER_VERSION } : {}),
       ...(options.stripSupersessionHints ? { stripSupersessionHints: STRIP_SUPERSESSION_VERSION } : {}),
       ...(options.maintainBeforeAnswer ? { maintainBeforeAnswer: 1 } : {}),
+      // Plan 219 Task 7: `full-r` only, so no other arm's protocol hash moves. The route is also in `memoryConfig`.
+      ...(isFullRConfig(options.config) ? { fullR: { version: FULL_R_REPLAY_VERSION, worker: fullRWorker(options) } } : {}),
     },
     memoryConfig: resolvedMemoryConfigs(options.memoryConfigs),
     inputTokens: 0,
@@ -1235,6 +1251,8 @@ export async function runBench(input = {}) {
       } else questions = selectQuestions(normalizeDataset(raw, options.suite), options.suite, options);
       const liveRefs = [{ provider: options.provider, model: options.model }];
       if (options.embeddings) liveRefs.push(refOf(options.embeddings));
+      const workerRoute = isFullRConfig(options.config) ? fullRWorker(options) : null;
+      if (workerRoute && workerRoute !== `${options.provider}/${options.model}`) liveRefs.push(refOf(workerRoute));
       live = await liveProviders(liveRefs, temp, {
         freeOnly: options.freeOnly || options.freeProductOnly,
         maxOutputTokens: options.maxOutputTokens,
@@ -1277,6 +1295,7 @@ export async function runBench(input = {}) {
       // providers, so pacing here spends the one free-route budget for every role (Task 5.4.3).
       providers = sharedFreePace ? live.providers.map((provider) => pacedProvider(provider, sharedFreePace)) : live.providers;
       options.modelConfig = live.models.get(`${options.provider}/${options.model}`);
+      if (workerRoute && workerRoute !== `${options.provider}/${options.model}`) options.workerModelConfig = live.models.get(workerRoute);
       // Plan 214 Task 5b guards 3 and 4 run before the first request: a pooled group that mixes
       // models (or the smoke group) cannot score, and held-out subsets need one pinned deployment.
       servedModelGuard(
@@ -1414,6 +1433,12 @@ export async function runBench(input = {}) {
     // Plan 208 Task 5: a round-robin by ability makes any prefix a balanced slice, so a quick first read covers every
     // ability. Order only: the question set and every answer key are unchanged, so the full run reuses the slice.
     if (options.interleaveAbilities && !options.warmup) questions = interleaveByAbility(questions);
+    if (options.questionIds) {
+      const wanted = new Set(String(options.questionIds).split(",").filter(Boolean));
+      const unknown = [...wanted].filter((id) => !questions.some((question) => question.id === id));
+      if (unknown.length) throw new Error(`MemoryBenchArguments: --question-ids names ${unknown.length} question(s) outside the selection`);
+      questions = questions.filter((question) => wanted.has(question.id));
+    }
     const selected = questions.slice(0, options.maxQuestions ?? questions.length);
     // A read-side arm refuses to run without its write side; it never re-ingests silently.
     if (options.seedSnapshot) {
@@ -1643,6 +1668,8 @@ export async function runBench(input = {}) {
             evidenceCounts: response.evidenceCounts ?? null,
             ingest: response.ingest ?? null,
             ...(response.ontology ? { ontology: response.ontology } : {}),
+            // Plan 219 Task 7 (`full-r` only): Rehearsal's tally and its source-cited evidence credit.
+            ...(response.rehearsal ? { rehearsal: response.rehearsal, rehearsalEvidence: response.rehearsalEvidence } : {}),
           });
           await account();
           if (options.output) await writeReport(summarize({ ...report, status: "running" }), options.output);

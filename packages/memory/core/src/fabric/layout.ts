@@ -120,6 +120,26 @@ export function provenanceActor(record: Pick<MemoryVectorRecord, "metadata">): s
   return typeof by === "string" && by.length > 0 ? by : undefined;
 }
 
+/** The episode fields under `metadata.fabric.episode`, when the record carries them. */
+function fabricEpisode(record: Pick<MemoryVectorRecord, "metadata">): Record<string, unknown> | undefined {
+  const raw = record.metadata?.fabric;
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const episode = (raw as { episode?: unknown }).episode;
+  return episode === null || typeof episode !== "object" || Array.isArray(episode) ? undefined : (episode as Record<string, unknown>);
+}
+
+/** An episode's `startedAt`, which files it under `episodes/<yyyy>/<mm>/` (plan 219 Task 1). */
+export function episodeStartedAt(record: Pick<MemoryVectorRecord, "metadata">): string | undefined {
+  const value = fabricEpisode(record)?.startedAt;
+  return typeof value === "string" && Number.isFinite(Date.parse(value)) ? value : undefined;
+}
+
+/** An episode's own title, which the OKF `title` shows in place of the narrative's first line. */
+export function episodeTitle(record: Pick<MemoryVectorRecord, "metadata">): string | undefined {
+  const value = fabricEpisode(record)?.title;
+  return typeof value === "string" && value.trim().length > 0 ? value : undefined;
+}
+
 /** Superseded, expired, archived, or invalidated notes file under `archive/<dir>`. */
 export function isArchived(record: Pick<MemoryVectorRecord, "metadata">, invalidated: boolean, nowMs: number): boolean {
   if (invalidated) return true;
@@ -137,11 +157,23 @@ export interface NotePathInput {
   readonly id: string;
   /** Full id used when the 8-char prefix is taken by a different note. */
   readonly fullId?: boolean;
+  /** An episode's start: the file goes under `episodes/<yyyy>/<mm>/` (UTC). Ignored for other kinds. */
+  readonly startedAt?: string;
 }
 
-/** `<tenant>/<resource-path>/<dir>/<slug>--<id8>.md` (relative to the store root). */
+/** `episodes/<yyyy>/<mm>` for an episode with a valid start, else the kind directory. */
+function kindPath(kind: string | undefined, startedAt: string | undefined): string {
+  const directory = directoryForKind(kind);
+  if (kind !== "episode" || startedAt === undefined) return directory;
+  const ms = Date.parse(startedAt);
+  if (!Number.isFinite(ms)) return directory;
+  const date = new Date(ms).toISOString();
+  return `${directory}/${date.slice(0, 4)}/${date.slice(5, 7)}`;
+}
+
+/** `<tenant>/<resource-path>/<dir>/<slug>--<id8>.md` (relative to the store root); episodes add `<yyyy>/<mm>/`. */
 export function noteRelPath(input: NotePathInput): string {
-  const directory = directoryForKind(input.kind);
+  const directory = kindPath(input.kind, input.startedAt);
   const dir = input.archived ? `${ARCHIVE_DIRECTORY}/${directory}` : directory;
   const suffix = input.fullId ? input.id : input.id.slice(0, 8);
   return `${scopeDirectory(input.tenantId, input.resourceId)}/${dir}/${slugify(noteTitle(input.text))}--${suffix}.md`;
@@ -159,6 +191,8 @@ export function isNoteRelPath(relPath: string): boolean {
   if (!file.endsWith(".md")) return false;
   if (file === INDEX_FILE || file === LOG_FILE || /^log-\d{4}\.md$/.test(file)) return false;
   const dir = parts.at(-2)!;
+  // An episode file sits two levels down: `episodes/<yyyy>/<mm>/`.
+  if (parts.length >= 5 && /^\d{2}$/.test(dir) && /^\d{4}$/.test(parts.at(-3)!) && parts.at(-4) === KIND_DIRECTORIES.episode) return true;
   return Object.values(KIND_DIRECTORIES).includes(dir) || dir === DEFAULT_DIRECTORY;
 }
 

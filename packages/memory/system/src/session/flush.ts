@@ -1,6 +1,7 @@
 /**
- * One memory pass over the session's branch: STM records events → WM gives verdicts on them → rehearsal drops, appending
- * each recorded batch to the ledger log.
+ * One memory pass over the session's branch: STM records events, then Rehearsal judges the STM surface when it passes
+ * the backstop (`rehearsal.triggerTokens`), appending each recorded batch to the ledger log. `rehearse()` runs a pass
+ * now: on an explicit episode end (STM first covers the whole tail), the command, the API, or dispose.
  *
  * The pass is bounded and idempotent enough to run on every turn: it reads the branch once, folds the
  * ledger already in memory, and only calls a model when a threshold is crossed. One pass runs per
@@ -10,61 +11,46 @@
  */
 import { type JsonValue, type ModelClient, redactSecrets, type SessionContext, type SessionEntry, type SessionLog } from "@arnilo/prism";
 import { resolveMemoryWorkerLimits, truncateWorkerText } from "@arnilo/prism-memory-system/core";
-import { isDurableOrUserStatement } from "./attribution.js";
+import type { LtmRehearsalPort } from "../ltm/rehearsal-write.js";
 import { type ResolvedMemorySystemConfig, type ResolvedWorkerSettings, resolveModelInputCap } from "./config.js";
 import {
   eligibleObservationSources,
   eligibleObservationTokenCount,
   isEligibleObservationSourceEntry,
-  observationTokensSinceEmptyWmAttempt,
   unscannedEntries,
-  wmBatch,
 } from "./coverage-helpers.js";
-import { activeObservations, activeWmItems, boundaryKey, type ObservationalMemoryRecord } from "./ledger.js";
-import { protectedRecords, protectedTokenCount } from "./protections.js";
-import { selectLookAheadRecords } from "./recall.js";
-import { salienceSignals } from "./salience.js";
-import {
-  type EpisodeScope,
-  isReleasableWmItem,
-  resolveScopeProgress,
-  SCOPE_SET,
-  SCOPE_STEP,
-  type ScopeStepData,
-  scopeHash,
-} from "./scope.js";
+import { activeObservations, boundaryKey, type ObservationalMemoryRecord } from "./ledger.js";
+import type { EpisodeScope } from "./scope.js";
 import { hasToolCalls, type SourceBatch, serializeSourceBatches } from "./serialize.js";
 import { ledgerOf, type ObservationalMemoryState } from "./state.js";
 
 import {
   BOUNDARY_RECORDED,
   type BoundaryRecordedData,
+  EPISODE_ENDED,
+  type EpisodeEndedData,
   type MemoryBoundary,
   type MemoryObservation,
+  type MemoryReleaseReason,
   type MemoryTaskState,
   OBSERVATIONS_DROPPED,
   OBSERVATIONS_RECORDED,
-  OBSERVATIONS_TOMBSTONED,
-  type ObservationsTombstonedData,
+  REHEARSAL_RECORDED,
+  type RehearsalReport,
+  type RehearsalTrigger,
   TASK_STATE_RECORDED,
-  WM_RECORDED,
-  type WmLookAhead,
-  type WmRecordedData,
-  type WmRejudge,
 } from "./types.js";
-import { dropObservationsToTarget, runDropper } from "./workers/dropper.js";
+import { MAX_RECONSOLIDATING_NOTES, MAX_REHEARSAL_NOTES, offerRehearsalNotes, runRehearsal } from "./workers/rehearsal.js";
 import { fallbackObservations, runStm } from "./workers/stm.js";
-import { deterministicWm, runWm, type WmRecordVerdict, wmTargetTokens } from "./workers/wm.js";
 
-export type ObservationalWorkerKind = "observer" | "wm" | "dropper";
+export type ObservationalWorkerKind = "observer" | "rehearsal";
 
 export interface ObservationalFlushResult {
   readonly observations: number;
-  /** WM items the pass recorded. */
-  readonly wmItems: number;
-  /** STM records that received a WM verdict (and were tombstoned). */
-  readonly processed: number;
+  /** Records Rehearsal released from the STM surface in this flush. */
   readonly dropped: number;
+  /** The report of the Rehearsal pass this flush ran, when the backstop fired. */
+  readonly rehearsal?: RehearsalReport;
   /** Boundary markers this pass recorded. Absent when none. */
   readonly boundaries?: number;
   /** Present when the pass did not run. A pass that ran and recorded nothing has no `skipped` value. */
@@ -83,7 +69,7 @@ export interface ObservationalFlushDeps {
   readonly config: ResolvedMemorySystemConfig;
   /** The per-session toggle and worker model refs. */
   readonly readState: (session: SessionContext) => ObservationalMemoryState;
-  /** The session's episode scope (plan 218 Task 1). Only the WM and Rehearsal requests receive it, never STM (I1). */
+  /** The session's episode scope (plan 218 Task 1). Only the Rehearsal request receives it, never STM (I1). */
   readonly scopeFor?: (session: SessionContext) => EpisodeScope | undefined;
   /** The worker model call for one kind, resolved from session state ← config ← the session model. */
   readonly clientFor: (session: SessionContext, kind: ObservationalWorkerKind) => ModelClient;
@@ -95,20 +81,33 @@ export interface ObservationalFlushDeps {
   readonly secretsFor?: (session: SessionContext) => readonly (string | undefined)[];
   /** `memory.session.status`, emitted on flush start, flush end, and flush failure. */
   readonly onStatus: (session: SessionContext, status: { inFlight: boolean; lastError?: string }) => void;
+  /** Long-term memory's write port, when `ltm` is on (plan 219 Task 2). Absent, Rehearsal's writes answer `ltm_off`. */
+  readonly writer?: () => LtmRehearsalPort | undefined;
+  /** Called after each Rehearsal pass with its report (`memory.rehearsal.completed`). */
+  readonly onRehearsal?: (session: SessionContext, report: RehearsalReport) => void;
 }
 
 export interface ObservationalFlush {
   flush(session: SessionContext, options?: ObservationalFlushOptions): Promise<ObservationalFlushResult>;
+  /**
+   * One Rehearsal pass now, after any pass in flight. `episodeEnd` first has STM cover the whole unscanned tail, then
+   * records `memory.session.episode.ended` after the pass.
+   */
+  rehearse(session: SessionContext, options: RehearseOptions): Promise<RehearsalReport>;
   status(sessionId: string): ObservationalFlushStatus;
 }
 
+export interface RehearseOptions {
+  readonly trigger: RehearsalTrigger;
+  readonly episodeEnd?: boolean;
+  readonly signal?: AbortSignal;
+}
+
 export interface ObservationalFlushOptions {
-  /** Run a WM pass over the STM surface even below `wm.triggerTokens` (`memory.system.rehearse({ only: "wm" })`). */
-  readonly forceWm?: boolean;
   readonly signal?: AbortSignal;
   /**
    * A cover-through pass (plan 218.3 Task 3), run by a compaction before it removes anything: STM processes every
-   * unscanned entry up to and including this entry id, below `stm.triggerTokens`, and nothing else runs (no WM, no
+   * unscanned entry up to and including this entry id, below `stm.triggerTokens`, and nothing else runs (no
    * Rehearsal). A pass in flight is awaited first instead of skipped. A batch that fails throws, leaving coverage at the
    * last batch recorded.
    */
@@ -127,13 +126,55 @@ export function createObservationalFlush(deps: ObservationalFlushDeps): Observat
   };
   return {
     status: (sessionId) => statuses.get(sessionId) ?? { inFlight: false },
+    async rehearse(session, options) {
+      // A pass in flight is awaited (its failure is its own), then this one runs alone.
+      for (let inFlight = running.get(session.id); inFlight; inFlight = running.get(session.id)) await inFlight.catch(() => undefined);
+      const done = (async () => {
+        set(session.id, { inFlight: true });
+        deps.onStatus(session, { inFlight: true });
+        try {
+          if (options.episodeEnd) {
+            const entries = await session.entries();
+            const unscanned = unscannedEntries(entries, ledgerOf(deps.log.entries(session)).latestObservationCoverageId);
+            const through = unscanned.slice(0, openToolRoundStart(unscanned)).at(-1)?.id;
+            if (through !== undefined) await pass(session, deps, limits, { coverThrough: through, ...signalOf(options.signal) });
+          }
+          const report = await rehearsalPass(session, deps, limits, options.trigger, options.episodeEnd === true, options.signal);
+          if (options.episodeEnd) {
+            const entries = await session.entries();
+            const scope = deps.scopeFor?.(session);
+            const ended: EpisodeEndedData = {
+              type: EPISODE_ENDED,
+              at: new Date().toISOString(),
+              ...(entries.at(-1) === undefined ? {} : { entryId: entries.at(-1)!.id }),
+              ...(scope ? { scopeHash: scope.hash } : {}),
+            };
+            await deps.log.append(session, asJson(ended));
+          }
+          set(session.id, { inFlight: false });
+          deps.onStatus(session, { inFlight: false });
+          return report;
+        } catch (error) {
+          const lastError = truncateWorkerText(error instanceof Error ? error.message : "Rehearsal pass failed", limits.maxErrorBytes);
+          set(session.id, { inFlight: false, lastError });
+          deps.onStatus(session, { inFlight: false, lastError });
+          throw error;
+        }
+      })();
+      running.set(session.id, done);
+      try {
+        return await done;
+      } finally {
+        if (running.get(session.id) === done) running.delete(session.id);
+      }
+    },
     async flush(session, options = {}) {
       if (options.coverThrough !== undefined) {
         // A compaction cannot skip: it waits for the pass in flight (its failure is that pass's), then covers the rest.
         for (let inFlight = running.get(session.id); inFlight; inFlight = running.get(session.id)) await inFlight.catch(() => undefined);
       } else if (statuses.get(session.id)?.inFlight) {
         requested.add(session.id);
-        return { observations: 0, wmItems: 0, processed: 0, dropped: 0, skipped: "in_flight" };
+        return { observations: 0, dropped: 0, skipped: "in_flight" };
       }
       const done = run(session, options);
       running.set(session.id, done);
@@ -155,7 +196,7 @@ export function createObservationalFlush(deps: ObservationalFlushDeps): Observat
       // cannot hold the flush forever (its next turn requests again). A cover-through pass leaves them to the next flush.
       for (let rerun = 0; !cover && rerun < MAX_FOLLOW_UP_PASSES && requested.has(session.id) && !options.signal?.aborted; rerun += 1) {
         requested.delete(session.id);
-        result = sumFlushResults(result, await pass(session, deps, limits, { ...options, forceWm: false }));
+        result = sumFlushResults(result, await pass(session, deps, limits, options));
       }
       if (!cover) requested.delete(session.id);
       set(session.id, { inFlight: false });
@@ -179,13 +220,103 @@ export const MAX_FOLLOW_UP_PASSES = 4;
 
 function sumFlushResults(a: ObservationalFlushResult, b: ObservationalFlushResult): ObservationalFlushResult {
   const boundaries = (a.boundaries ?? 0) + (b.boundaries ?? 0);
+  const rehearsal = b.rehearsal ?? a.rehearsal;
   return {
     observations: a.observations + b.observations,
-    wmItems: a.wmItems + b.wmItems,
-    processed: a.processed + b.processed,
     dropped: a.dropped + b.dropped,
     ...(boundaries ? { boundaries } : {}),
+    ...(rehearsal ? { rehearsal } : {}),
   };
+}
+
+const signalOf = (signal: AbortSignal | undefined): { signal?: AbortSignal } => (signal === undefined ? {} : { signal });
+
+/**
+ * One Rehearsal pass over the active STM surface: the worker judges every record, the releases are appended as
+ * `observations.dropped` records (one per reason, `by: "rehearsal"`), then the report. The only release writer.
+ */
+async function rehearsalPass(
+  session: SessionContext,
+  deps: ObservationalFlushDeps,
+  limits: ReturnType<typeof resolveMemoryWorkerLimits>,
+  trigger: RehearsalTrigger,
+  episodeEnd: boolean,
+  signal: AbortSignal | undefined,
+): Promise<RehearsalReport> {
+  const config = deps.config;
+  const entries = await session.entries();
+  const ledger = ledgerOf(deps.log.entries(session));
+  const active = activeObservations(ledger);
+  const endedAt = ledger.latestEpisodeEnd?.at;
+  const episodeTimes = active
+    .map((record) => record.observedAt ?? record.timestamp)
+    .filter((time) => endedAt === undefined || Date.parse(time) > Date.parse(endedAt))
+    .sort((left, right) => Date.parse(left) - Date.parse(right));
+  const writer = deps.writer?.();
+  const secrets = deps.secretsFor?.(session) ?? [];
+  const scope = deps.scopeFor?.(session);
+  const projectContext = writer?.projectContext(session.id);
+  // Long-term notes this session used, and (at an episode end) notes marked for reconsolidation (plan 219 Task 5).
+  const decided = ledger.noteDecisions ?? {};
+  const pending = (ledger.recalledNotes ?? []).filter((note) => decided[note.id] === undefined).map((note) => note.id);
+  const reconsolidating = episodeEnd ? MAX_RECONSOLIDATING_NOTES : 0;
+  const found =
+    writer?.notes !== undefined && (pending.length > 0 || reconsolidating > 0)
+      ? await writer.notes(pending.slice(0, MAX_REHEARSAL_NOTES * 4), { reconsolidating, ...signalOf(signal) })
+      : undefined;
+  const notes =
+    found === undefined
+      ? []
+      : offerRehearsalNotes({
+          recalled: ledger.recalledNotes ?? [],
+          views: found.notes,
+          reconsolidating: found.reconsolidating,
+          records: ledger.observations,
+          entries,
+          decided,
+        });
+  const { releases, report, noteVerdicts } = await runRehearsal({
+    records: active,
+    trigger,
+    episodeEnd,
+    policy: config.rehearsal.policy,
+    targetRatio: config.rehearsal.targetRatio,
+    episodes: config.rehearsal.episodes,
+    resolved: new Set(ledger.observations.flatMap((record) => record.resolves ?? [])),
+    ...(ledger.taskState ? { taskState: ledger.taskState } : {}),
+    ...(scope ? { scope } : {}),
+    ...(projectContext ? { projectContext } : {}),
+    entries,
+    ...(episodeTimes[0] === undefined ? {} : { episodeStartedAt: episodeTimes[0] }),
+    ...(writer ? { writer } : {}),
+    ...(notes.length ? { notes } : {}),
+    session: session.id,
+    ...(config.rehearsal.policy === "model" ? { client: deps.clientFor(session, "rehearsal") } : {}),
+    ...limits,
+    ...workerPrompt(config.rehearsal),
+    secrets,
+    sessionId: `memory.session:${session.id}`,
+    ...signalOf(signal),
+  });
+  const byReason = new Map<MemoryReleaseReason, string[]>();
+  for (const release of releases) byReason.set(release.reason, [...(byReason.get(release.reason) ?? []), release.id]);
+  for (const [reason, ids] of byReason)
+    await deps.log.append(
+      session,
+      asJson({
+        type: OBSERVATIONS_DROPPED,
+        observationIds: ids,
+        reason,
+        by: "rehearsal",
+        ...(ledger.latestObservationCoverageId === undefined ? {} : { coversUpToId: ledger.latestObservationCoverageId }),
+      }),
+    );
+  await deps.log.append(
+    session,
+    asJson({ type: REHEARSAL_RECORDED, at: new Date().toISOString(), report, ...(noteVerdicts.length ? { notes: noteVerdicts } : {}) }),
+  );
+  deps.onRehearsal?.(session, report);
+  return report;
 }
 
 async function pass(
@@ -212,8 +343,6 @@ async function pass(
   return passBody();
   async function passBody(): Promise<ObservationalFlushResult> {
     let observations = 0;
-    let wmItems = 0;
-    let processed = 0;
     let dropped = 0;
     let boundaries = 0;
     const seenBoundaries = new Set((ledger.boundaries ?? []).map(boundaryKey));
@@ -232,8 +361,7 @@ async function pass(
 
     const secrets = deps.secretsFor?.(session) ?? [];
     // Scope-blind (I1): the STM request carries the batch, the task state and an index of recent STM
-    // records — never the episode scope, a WM item or an LTM note. WM and Rehearsal read `scope`.
-    const scope = deps.scopeFor?.(session);
+    // records — never the episode scope or an LTM note. Rehearsal reads `scope`.
     const recentEvents = () => activeObservations(ledgerOf(deps.log.entries(session)));
 
     if (pending.length && lastScannedId) {
@@ -293,219 +421,25 @@ async function pass(
       }
     }
 
-    // A cover-through pass records and stops: WM and Rehearsal run in the background passes.
+    // A cover-through pass records and stops: Rehearsal runs in the background passes.
     if (cover !== undefined)
       return {
         observations,
-        wmItems: 0,
-        processed: 0,
         dropped: 0,
         ...(boundaries ? { boundaries } : {}),
         covered: { entries: eligibleSources.length, tokens: eligibleTokens },
       };
 
-    const afterObservations = ledgerOf(deps.log.entries(session));
-    const stmSurface = activeObservations(afterObservations);
-    // Plan 218.5 Task 3: a durable record or a user statement (a user message kept word for word included) is never in
-    // a batch, so no verdict tombstones it and it stays on the STM surface, under either policy. Task 7 tried batching
-    // finished task requests and reverted it: the user's rules ride inside them, and WM discarded them (D2/D2R loss).
-    // The trigger counts the records WM can judge: pressure it cannot relieve runs no pass.
-    const surface = stmSurface.filter((record) => !isDurableOrUserStatement(record));
-    const surfaceTokens = surface.reduce((sum, item) => sum + item.tokenCount, 0);
-    // After an attempt that did nothing, wait for a fresh trigger of new records instead of re-running every pass.
-    const sinceEmptyAttempt = observationTokensSinceEmptyWmAttempt(deps.log.entries(session));
-    const tokenTrigger =
-      surfaceTokens >= config.wm.triggerTokens && (sinceEmptyAttempt === undefined || sinceEmptyAttempt >= config.wm.triggerTokens);
-    // Re-judgment (plan 218 Task 4): the first model WM pass after a scope change is also sent the discarded records
-    // up to `wm.rejudgeTokens`, and may keep them back into WM. WM runs only when a host has set a scope (Task 1 decision 4).
-    const progress = scope ? resolveScopeProgress(scope, afterObservations.scopeSteps) : undefined;
-    const finishedSteps = new Set(progress?.finished.map((step) => step.step) ?? []);
-    const releasable = scope ? activeWmItems(afterObservations).filter((item) => isReleasableWmItem(item.neededLater, finishedSteps)) : [];
-    const scopeChange =
-      config.wm.enabled && scope && config.wm.policy === "model" && config.wm.rejudgeTokens > 0
-        ? pendingScopeChange(deps.log.entries(session))
-        : undefined;
-    if (config.wm.enabled && scope && (surface.length || scopeChange || releasable.length) && (options.forceWm === true || tokenTrigger)) {
-      // The batch: the oldest records up to `wm.batchTokens`; `judge` gives every verdict in one call (plan 218.2 Task 5),
-      // so no record limit tied to the call cap applies. The rest waits for the next pass.
-      let batch = wmBatch(surface, config.wm.batchTokens);
-      const record = (data: Omit<WmRecordedData, "type">) => deps.log.append(session, asJson({ type: WM_RECORDED, ...data }));
-      const rejudge = scopeChange ? rejudgeCandidates(afterObservations, config.wm.rejudgeTokens) : undefined;
-      // Protections (I5) and the target are code: the discard tool refuses a protected record, and a batch whose
-      // protected records alone exceed the target records `budget_unmet` instead of losing them.
-      // A link protection that lapsed (plan 218.2 Task 3) is recorded as `protection_lapsed` on the pass.
-      let lapsed = new Set<string>();
-      const protectionsFor = (records: readonly MemoryObservation[], signals: ReturnType<typeof salienceSignals>) => {
-        lapsed = new Set<string>();
-        return protectedRecords(afterObservations, records, {
-          salience: signals,
-          protectRequestTasks: config.wm.protectRequestTasks,
-          finishedSteps,
-          onLapse: (id) => lapsed.add(id),
-        });
-      };
-      let salience = salienceSignals(batch, entries);
-      let protections = protectionsFor(batch, salience);
-      let targetTokens = wmTargetTokens(
-        batch.reduce((sum, item) => sum + item.tokenCount, 0),
-        config.wm.targetRatio,
-      );
-      let protectedTokens = protectedTokenCount(batch, protections);
-      // Look-ahead (plan 218.3 Task 8): earlier records matching the remaining steps, bounded by `wm.lookAheadRecords`
-      // and `wm.lookAheadTokens`; selected from the ledger by code, so a pass with no remaining step costs what it did.
-      // Records still on the STM surface reach WM through its batches with every verdict, so only records already taken
-      // off it (tombstoned, dropped) are offered, never the re-judged ones twice.
-      const lookAhead =
-        config.wm.policy === "model" && progress?.remaining.length
-          ? selectLookAheadRecords(afterObservations, progress.remaining, {
-              maxRecords: config.wm.lookAheadRecords,
-              maxTokens: config.wm.lookAheadTokens,
-              exclude: new Set([...stmSurface, ...(rejudge?.records ?? [])].map((record) => record.id)),
-            })
-          : [];
-      let output: Awaited<ReturnType<typeof runWm>>;
-      for (let attempt = 0; ; attempt += 1) {
-        try {
-          output =
-            config.wm.policy === "deterministic"
-              ? deterministicWm({ records: batch, protections, salience, targetRatio: config.wm.targetRatio })
-              : await runWm({
-                  client: deps.clientFor(session, "wm"),
-                  records: batch,
-                  ledger: afterObservations,
-                  salience,
-                  protections,
-                  protectRequestTasks: config.wm.protectRequestTasks,
-                  targetRatio: config.wm.targetRatio,
-                  ...(rejudge?.records.length ? { rejudge: rejudge.records } : {}),
-                  ...(lookAhead.length ? { lookAhead } : {}),
-                  ...(scope ? { scope } : {}),
-                  ...(afterObservations.taskState ? { taskState: afterObservations.taskState } : {}),
-                  ...limits,
-                  ...workerPrompt(config.wm),
-                  secrets,
-                  sessionId: workerSessionId,
-                  signal: options.signal,
-                });
-        } catch (error) {
-          // A failed attempt is an empty one: it processes nothing, and the next attempt waits for new records.
-          if (!options.signal?.aborted) await record({ items: [] });
-          throw error;
-        }
-        // Plan 218 Task 6 (gate M-2): a model call that spent its output limit before giving any verdict retries once on
-        // the older half of its batch; the rest stays on the STM surface for the next pass.
-        if (attempt > 0 || !output.endedAtOutputCap || output.verdicts.size > 0 || batch.length < 2) break;
-        batch = batch.slice(0, Math.ceil(batch.length / 2));
-        salience = salienceSignals(batch, entries);
-        protections = protectionsFor(batch, salience);
-        targetTokens = wmTargetTokens(
-          batch.reduce((sum, item) => sum + item.tokenCount, 0),
-          config.wm.targetRatio,
-        );
-        protectedTokens = protectedTokenCount(batch, protections);
-      }
-      const byId = new Map(batch.map((item) => [item.id, item]));
-      // A re-judged record kept back is already tombstoned: it is not processed again, and its item is not compression.
-      const batchVerdicts = new Map([...output.verdicts].filter(([id]) => byId.has(id)));
-      const keptBack = [...output.verdicts].filter(([id]) => !byId.has(id));
-      const keptBackItemIds = new Set(keptBack.map(([, verdict]) => verdict.itemId));
-      const lookAheadIds = new Set(lookAhead.map(({ record }) => record.id));
-      const lookAheadKept = keptBack.filter(([id]) => lookAheadIds.has(id));
-      const processedIds = [...batchVerdicts.keys()];
-      const compression = {
-        processedTokens: processedIds.reduce((sum, id) => sum + (byId.get(id)?.tokenCount ?? 0), 0),
-        itemTokens: output.items.filter((item) => !keptBackItemIds.has(item.id)).reduce((sum, item) => sum + item.tokenCount, 0),
-        targetTokens,
-      };
-      await record({
-        items: output.items,
-        ...(output.supersededItemIds.length ? { supersededItemIds: output.supersededItemIds } : {}),
-        ...(processedIds.length ? { processedIds, compression } : {}),
-        ...(processedIds.length && protectedTokens > targetTokens ? { budgetUnmet: { protectedTokens, targetTokens } } : {}),
-        ...(lapsed.size ? { protectionLapsed: [...lapsed] } : {}),
-        ...(scopeChange && rejudge
-          ? {
-              rejudge: {
-                ...(scopeChange.hash ? { scopeHash: scopeChange.hash } : {}),
-                offered: rejudge.records.length,
-                kept: keptBack.filter(([id]) => !lookAheadIds.has(id)).map(([id]) => id),
-              } satisfies WmRejudge,
-            }
-          : {}),
-        ...(lookAhead.length
-          ? {
-              lookAhead: {
-                offered: lookAhead.length,
-                tokens: lookAhead.reduce((sum, { record }) => sum + record.tokenCount, 0),
-                kept: lookAheadKept.map(([id]) => id),
-              } satisfies WmLookAhead,
-            }
-          : {}),
-      });
-      // Every processed record leaves the STM surface with its verdict as the reason; recall still finds it (I2).
-      const at = new Date().toISOString();
-      for (const [reason, ids] of tombstoneGroups(batchVerdicts))
-        await deps.log.append(
-          session,
-          asJson({ type: OBSERVATIONS_TOMBSTONED, observationIds: ids, reason, at } satisfies ObservationsTombstonedData),
-        );
-      if (output.finishedSteps?.length && progress) {
-        const stepByOrdinal = new Map(progress.steps.map((step) => [step.step, step]));
-        for (const finished of output.finishedSteps) {
-          const stepObj = stepByOrdinal.get(finished.step);
-          if (!stepObj) continue;
-          await deps.log.append(
-            session,
-            asJson({
-              type: SCOPE_STEP,
-              step: finished.step,
-              status: "finished",
-              stepHash: scopeHash(stepObj.text),
-              evidenceIds: finished.evidenceIds,
-              source: "wm",
-              at,
-            } satisfies ScopeStepData),
-          );
-        }
-      }
-      wmItems = output.items.length;
-      processed = processedIds.length;
-    }
-
+    // The backstop (plan 219 Task 2): a mid-episode Rehearsal pass once the active STM surface reaches the trigger.
     const active = activeObservations(ledgerOf(deps.log.entries(session)));
     const activeTokens = active.reduce((sum, item) => sum + item.tokenCount, 0);
-    if (config.rehearsal.enabled && activeTokens > config.rehearsal.targetTokens) {
-      const ids =
-        config.rehearsal.policy === "lowest-relevance"
-          ? dropObservationsToTarget(active, config.rehearsal.targetTokens)
-          : await runDropper({
-              client: deps.clientFor(session, "dropper"),
-              observations: active,
-              targetTokens: config.rehearsal.targetTokens,
-              ...(scope ? { scope } : {}),
-              ...(afterObservations.taskState ? { taskState: afterObservations.taskState } : {}),
-              ...limits,
-              ...workerPrompt(config.rehearsal),
-              secrets,
-              sessionId: workerSessionId,
-              signal: options.signal,
-            });
-      if (ids.length) {
-        await deps.log.append(
-          session,
-          asJson({
-            type: OBSERVATIONS_DROPPED,
-            observationIds: ids,
-            ...(afterObservations.latestObservationCoverageId === undefined
-              ? {}
-              : { coversUpToId: afterObservations.latestObservationCoverageId }),
-          }),
-        );
-        dropped = ids.length;
-      }
+    let rehearsal: RehearsalReport | undefined;
+    if (config.rehearsal.enabled && activeTokens >= config.rehearsal.triggerTokens) {
+      rehearsal = await rehearsalPass(session, deps, limits, "backstop", false, options.signal);
+      dropped = rehearsal.released;
     }
 
-    return { observations, wmItems, processed, dropped, ...(boundaries ? { boundaries } : {}) };
+    return { observations, dropped, ...(boundaries ? { boundaries } : {}), ...(rehearsal ? { rehearsal } : {}) };
   }
 }
 
@@ -558,67 +492,6 @@ function recordedBoundaries(
     if (entryId) boundaries.push({ reason: "task_state", entryId, recordId: record.taskState.id, at });
   }
   return boundaries;
-}
-
-/**
- * The latest `scope.set` no WM pass has re-judged yet: one after the last `wm.recorded` carrying `rejudge`, whose hash
- * differs from the hash that pass answered. Setting the same scope again re-judges nothing.
- */
-export function pendingScopeChange(records: readonly JsonValue[]): { readonly hash?: string } | undefined {
-  for (let index = records.length - 1; index >= 0; index -= 1) {
-    const record = records[index];
-    if (typeof record !== "object" || record === null || Array.isArray(record)) continue;
-    if (record.type === WM_RECORDED && typeof record.rejudge === "object" && record.rejudge !== null) return undefined;
-    if (record.type !== SCOPE_SET) continue;
-    const hash = typeof record.hash === "string" ? record.hash : undefined;
-    const answered = lastRejudgedHash(records, index);
-    return answered !== undefined && answered === (hash ?? null) ? undefined : hash ? { hash } : {};
-  }
-  return undefined;
-}
-
-/** The scope hash the last re-judging WM pass before `end` answered: `null` after a clear, `undefined` when none ran. */
-function lastRejudgedHash(records: readonly JsonValue[], end: number): string | null | undefined {
-  for (let index = end - 1; index >= 0; index -= 1) {
-    const record = records[index];
-    if (typeof record !== "object" || record === null || Array.isArray(record) || record.type !== WM_RECORDED) continue;
-    const rejudge = record.rejudge;
-    if (typeof rejudge !== "object" || rejudge === null || Array.isArray(rejudge)) continue;
-    return typeof rejudge.scopeHash === "string" ? rejudge.scopeHash : null;
-  }
-  return undefined;
-}
-
-/**
- * Discarded STM records a re-judgment may offer, newest tombstone first, up to `maxTokens`. Their evidence is the
- * cited entries on the branch, so every discarded record is offerable (plan 218.3 Task 4: no chunk liveness gate).
- */
-function rejudgeCandidates(ledger: ReturnType<typeof ledgerOf>, maxTokens: number): { readonly records: readonly MemoryObservation[] } {
-  const tombstones = ledger.tombstones ?? {};
-  const byId = new Map(ledger.observations.map((record) => [record.id, record]));
-  const discarded = Object.entries(tombstones)
-    .filter(([id, tombstone]) => tombstone.reason.startsWith("wm discard") && byId.has(id))
-    .map(([id], index) => ({ record: byId.get(id)!, index }))
-    .sort((a, b) => b.index - a.index)
-    .map(({ record }) => record);
-  const records: MemoryObservation[] = [];
-  let tokens = 0;
-  for (const record of discarded) {
-    if (tokens + record.tokenCount > maxTokens) continue;
-    records.push(record);
-    tokens += record.tokenCount;
-  }
-  return { records };
-}
-
-/** Tombstone records for one WM pass, one per verdict reason: `wm keep <item>`, `wm summarize <item>`, `wm discard <reason>`. */
-function tombstoneGroups(verdicts: ReadonlyMap<string, WmRecordVerdict>): ReadonlyMap<string, readonly string[]> {
-  const groups = new Map<string, string[]>();
-  for (const [id, verdict] of verdicts) {
-    const reason = `wm ${verdict.verdict} ${verdict.verdict === "discard" ? verdict.reason : verdict.itemId}`;
-    groups.set(reason, [...(groups.get(reason) ?? []), id]);
-  }
-  return groups;
 }
 
 /** The configured instruction and thinking level a worker call carries, when set. */

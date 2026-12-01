@@ -532,10 +532,9 @@ assert.equal(effectRan, false);
 assert.ok(snap.interrupted || snap.cancelledCallIds.includes("c1") || snap.completedCallIds.length === 0);
 mark("VOICE OK");
 
-// --- R16 observational memory package + fabric reflection promotion ---
+// --- R16 observational memory package + fabric reads the session branch ---
 const scopeStore = createMemorySessionStore();
-// One worker provider serves both roles: the loop offers `record_event` to STM and `judge` to WM. STM's prompt lists
-// its entries as `[id]`; WM's lists its records as ordinals (`[r1]`).
+// The STM worker: the loop offers `record_event`, and STM's prompt lists its entries as `[id]`.
 const observerProvider = {
   id: "memory",
   async *generate(request) {
@@ -544,23 +543,13 @@ const observerProvider = {
     const text = prompt?.type === "text" ? prompt.text : "";
     const sourceEntryIds = [...text.matchAll(/\[([^\]]+)\]/g)].map((match) => match[1]);
     const toolNames = new Set((request.tools ?? []).map((tool) => tool.name));
-    if (!alreadyCalled && sourceEntryIds.length > 0) {
-      if (toolNames.has("judge")) {
-        const of = [...text.matchAll(/^- \[r([0-9]+)\] \d{4}-/gm)].map((match) => Number(match[1]));
-        yield providerToolCall({
-          type: "tool_call",
-          id: "c1",
-          name: "judge",
-          arguments: { summaries: [{ of, text: "Task one prefers the smallest retry budget.", relevance: "high" }] },
-        });
-      } else if (toolNames.has("record_event")) {
-        yield providerToolCall({
-          type: "tool_call",
-          id: "c1",
-          name: "record_event",
-          arguments: { kind: "action", description: "Journey turn observed.", relevance: "high", sourceEntryIds },
-        });
-      }
+    if (!alreadyCalled && sourceEntryIds.length > 0 && toolNames.has("record_event")) {
+      yield providerToolCall({
+        type: "tool_call",
+        id: "c1",
+        name: "record_event",
+        arguments: { kind: "action", description: "Journey turn observed.", relevance: "high", sourceEntryIds },
+      });
     }
     yield providerDone();
   },
@@ -572,8 +561,6 @@ const scopeAgent = await createAgent({
     providerPackage("memory", [observerProvider]),
     memorySystem({
       stm: { model: { provider: "memory", model: "worker" }, triggerTokens: 1 },
-      wm: { model: { provider: "memory", model: "worker" }, policy: "model", triggerTokens: 1 },
-      // WM runs only under a host-set scope (plan 218.3 Task 7); without one the session is STM-only.
       scope: { text: "Observational-memory journey: keep the retry budget small." },
       context: { compactAfterRun: { maxTokens: 999_999 } },
       worker: { maxTurns: 1 },
@@ -599,14 +586,9 @@ const omView = await scopeAgent.commands.run("memory:session:view", {}, { sessio
 assert.ok(typeof omView.text === "string" && omView.text.length > 0, "the ledger renders");
 
 // The fabric folds the branch the package wrote to: `state.log` records reach it as `package_state`
-// entries, so promotion needs no 0.12 attach surface and no host-side seeding.
-let ledger = foldObservationalMemoryLedger(await scopeSession.entries());
-for (let attempt = 0; attempt < 100 && ledger.wmItems.length === 0; attempt++) {
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  ledger = foldObservationalMemoryLedger(await scopeSession.entries());
-}
+// entries, so conversation search needs no 0.12 attach surface and no host-side seeding.
+const ledger = foldObservationalMemoryLedger(await scopeSession.entries());
 assert.ok(ledger.observations.length > 0, "the branch fold reads the package's observation records");
-assert.ok(ledger.wmItems.length > 0, "the branch fold reads the package's WM records");
 const promotionMemory = createMemory({
   tenantId: "t1",
   resourceId: "r1",
@@ -614,11 +596,10 @@ const promotionMemory = createMemory({
   embedder: createHashEmbedder({ dimensions: 2 }),
 });
 const fabric = createLongTermMemory({ memory: promotionMemory, observational: { session: scopeSession } });
-const promoted = await fabric.remember({ kind: "procedure", reflectionId: ledger.wmItems[0].id });
-assert.equal(promoted.content, "Task one prefers the smallest retry budget.");
-assert.deepEqual(promoted.promotedFrom, { reflectionId: ledger.wmItems[0].id });
-assert.equal((await fabric.recall("smallest retry budget", { kinds: ["procedure"] })).hits.length, 1);
-await assert.rejects(() => fabric.remember({ kind: "episode", id: ledger.observations[0].id }), { code: "episode_kind_not_available" });
+assert.ok((await fabric.searchConversation("observer", { limit: 2 })).hits.length > 0, "conversation search reads the branch");
+// Promotion from a working-memory item was retired with working memory (plan 218.4 Task 2).
+await assert.rejects(() => fabric.remember({ kind: "procedure", reflectionId: ledger.observations[0].id }), /"reflectionId" was retired/);
+await assert.rejects(() => fabric.remember({ kind: "episode", id: ledger.observations[0].id }), /requires the episode fields/);
 mark("R16 OK");
 
 // --- R17 attention compiler + host-programmable compaction trigger ---

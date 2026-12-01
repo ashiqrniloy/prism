@@ -4,7 +4,7 @@
   "task": 2,
   "file": "scripts/memory-bench/memory-model-criteria.json",
   "frozen": "2026-11-08",
-  "memoryModelCriteriaHash": "019cb2e9b1f7089a4f516aeea0c8e4dd61de894ab50816689960c2580c334804",
+  "memoryModelCriteriaHash": "ec6358497d3568bd1931fa7e52e3b60226b885b7795b65f0c099924d189d8e73",
   "pins": {
     "robustness-criteria.json": "dd1add49cd1d4f023c8ecf027145ac69d10d764137db87cb015166bd80e80ea7",
     "three-tier-criteria.json": "3d5a5c10fddda0931d00003aad8f2fccf5bdef2a829fa0b09bfac004b2bd263f",
@@ -102,6 +102,24 @@
       "kind": "owner-decision",
       "decision": "sessionBenchRows",
       "reason": "rows M6 (WM vs STM-only) and M7 (STM-only vs memory-off-llm) read Session-Bench dev under gate M-2; fixture session-bench hashed (v3, fbedb2ee...); S3's held-out reading is Session-Bench heldout-a; fixture long-horizon removed with its family; closed gate M-1 keeps 1a768299...; no threshold, test kind, partition or statistic changes"
+    },
+    {
+      "previousHash": "019cb2e9b1f7089a4f516aeea0c8e4dd61de894ab50816689960c2580c334804",
+      "hash": "44a21d6cae35f890fc24771d0ffc5f60bb164d2c2c1b40ab4870d5af08165cf0",
+      "plan": "218.4",
+      "task": 5,
+      "date": "2026-11-29",
+      "kind": "owner-decision",
+      "decision": "workingMemoryRemoved",
+      "reason": "rows M1-M7 and gate M-2 dropped (owner, 2026-11-21: working memory removed, plan 218.4), text kept; ownerDecisions.memoryModel amended (STM -> Rehearsal -> LTM, plus Sleep); arms WM, session and full-r note the removal; fixture worker-replay re-hashed (6d946ce4..., the WM set gone); no threshold, test kind, partition or statistic changes; confirmed by the owner 2026-11-29 (plan 218.4 Task 1 decision 9)"
+    },
+    {
+      "previousHash": "44a21d6cae35f890fc24771d0ffc5f60bb164d2c2c1b40ab4870d5af08165cf0",
+      "hash": "ec6358497d3568bd1931fa7e52e3b60226b885b7795b65f0c099924d189d8e73",
+      "plan": 219,
+      "task": 7,
+      "date": "2026-11-30",
+      "reason": "fixture hashes for multi-session-lifecycle and ama-bench (fixtures.rule; ama-bench adopted by the owner 2026-11-30); no row changes"
     }
   ],
   "rule": "An amendment adds an `amendments` entry with `previousHash` to the criteria file, then replaces memoryModelCriteriaHash here and appends {previousHash, hash, plan, task, date} to `amendments`. Amendments add hashes or fitted values and change no row, except by a recorded owner decision (`kind` owner-decision, `decision`), as amendment 6 does."

@@ -1,5 +1,6 @@
 /**
- * Plan 216 Task 6: the memory system's components (`stm`, `wm`, `rehearsal`, `ltm`, `sleep`), fail-closed composition,
+ * Plan 216 Task 6: the memory system's components (`stm`, `rehearsal`, `ltm`, `sleep`; working memory was removed by plan
+ * 218.4), fail-closed composition,
  * the partial-use profiles, the `memory.system` service, and "a component that is off loads and registers nothing".
  */
 import { describe, it } from "bun:test";
@@ -53,11 +54,8 @@ function serviceProbe() {
 describe("memory-system components", () => {
   it("component_dependencies_fail_closed_with_named_error", async () => {
     const cases: readonly [MemorySystemConfig, string, string][] = [
-      [{ stm: false, wm: {} }, "wm", "stm"],
-      [{ wm: false, rehearsal: {}, ltm: {} }, "rehearsal", "wm"],
-      [{ wm: {}, rehearsal: {} }, "rehearsal", "ltm"],
-      // Plan 240 Task 4: WM is off unless configured, so a bare rehearsal names wm first.
-      [{ rehearsal: {} }, "rehearsal", "wm"],
+      [{ stm: false, rehearsal: {}, ltm: {} }, "rehearsal", "stm"],
+      [{ rehearsal: {} }, "rehearsal", "ltm"],
       [{ sleep: {} }, "sleep", "ltm"],
     ];
     for (const [config, component, needs] of cases) {
@@ -71,16 +69,13 @@ describe("memory-system components", () => {
         (thrown: unknown) => thrown instanceof MemorySystemError && thrown.code === "memory_system_component_missing",
       );
     }
-    // Omitted components resolve instead of failing: rehearsal waits for wm and ltm. Plan 240 Task 4: wm is off unless
-    // configured (an experimental opt-in, its code kept), so the default is STM only.
-    assert.deepEqual(resolveMemorySystemComponents({}), { stm: true, wm: false, rehearsal: false, ltm: false, sleep: false });
-    assert.deepEqual(resolveMemorySystemComponents({ wm: {} }), { stm: true, wm: true, rehearsal: false, ltm: false, sleep: false });
-    assert.deepEqual(resolveMemorySystemComponents({ stm: false }), { stm: false, wm: false, rehearsal: false, ltm: false, sleep: false });
-    assert.deepEqual(resolveMemorySystemComponents({ ltm: {} }), { stm: true, wm: false, rehearsal: false, ltm: true, sleep: false });
-    assert.deepEqual(resolveMemorySystemComponents({ wm: {}, ltm: {} }), { stm: true, wm: true, rehearsal: true, ltm: true, sleep: false });
-    assert.deepEqual(resolveMemorySystemComponents({ ltm: {}, wm: false }), {
+    // Omitted components resolve instead of failing: rehearsal waits for stm and ltm (plan 218.4 Task 1 decision 7).
+    assert.deepEqual(resolveMemorySystemComponents({}), { stm: true, rehearsal: false, ltm: false, sleep: false });
+    assert.deepEqual(resolveMemorySystemComponents({ stm: false }), { stm: false, rehearsal: false, ltm: false, sleep: false });
+    assert.deepEqual(resolveMemorySystemComponents({ ltm: {} }), { stm: true, rehearsal: true, ltm: true, sleep: false });
+    assert.deepEqual(resolveMemorySystemComponents({ stm: false, ltm: {} }), { stm: false, rehearsal: false, ltm: true, sleep: false });
+    assert.deepEqual(resolveMemorySystemComponents({ ltm: {}, rehearsal: false }), {
       stm: true,
-      wm: false,
       rehearsal: false,
       ltm: true,
       sleep: false,
@@ -88,16 +83,18 @@ describe("memory-system components", () => {
   });
 
   it("component_config_accepts_false_and_keeps_named_key_errors", () => {
-    for (const component of ["stm", "wm", "rehearsal", "ltm", "sleep"])
+    for (const component of ["stm", "rehearsal", "ltm", "sleep"])
       assert.ok(validateJsonSchema(memorySystemConfigSchema, { [component]: false }).ok, `${component}: false`);
     // Omitted, a component stays null (resolved by the components rule), not materialised from its fields' defaults.
     const defaults = validateJsonSchema(memorySystemConfigSchema, {});
-    for (const component of ["stm", "wm", "rehearsal", "ltm", "sleep"])
+    for (const component of ["stm", "rehearsal", "ltm", "sleep"])
       assert.equal((defaults.value as Record<string, unknown>)[component], null);
     for (const [config, path] of [
       [{ stm: { bogus: 1 } }, "/stm"],
       [{ sleep: { maxModelCalls: 40 } }, "/sleep"],
       [{ ltm: { bogus: 1 } }, "/ltm"],
+      // Working memory was removed by plan 218.4: the key is unknown to the schema.
+      [{ wm: {} }, "/"],
     ] as const) {
       const result = validateJsonSchema(memorySystemConfigSchema, config);
       assert.equal(result.ok, false);
@@ -131,7 +128,7 @@ describe("memory-system components", () => {
       assert.deepEqual(inspection.packages.find((entry) => entry.name === PACKAGE)?.capabilities, []);
       await off.session({ id: "s", create: true });
       assert.equal(seen.ltm, undefined);
-      assert.deepEqual(seen.system?.status().components, { stm: false, wm: false, rehearsal: false, ltm: false, sleep: false });
+      assert.deepEqual(seen.system?.status().components, { stm: false, rehearsal: false, ltm: false, sleep: false });
     } finally {
       await off.dispose();
     }
@@ -145,7 +142,8 @@ describe("memory-system components", () => {
       await beside.dispose();
     }
 
-    // ltm: false: no memory.* tool and no memory.ltm service.
+    // ltm: false: no memory.* tool but the session tier's read-only memory.recall (plan 219 Task 4), and no memory.ltm
+    // service.
     const session = serviceProbe();
     const noLtm = await createAgent({ model: MODEL, packages: [memorySystem({ ltm: false }), session.probe] });
     try {
@@ -154,7 +152,7 @@ describe("memory-system components", () => {
           .inspect()
           .tools.filter((tool) => tool.name.startsWith("memory."))
           .map((tool) => tool.name),
-        [],
+        ["memory.recall"],
       );
       await noLtm.session({ id: "s", create: true });
       assert.equal(session.seen.ltm, undefined);
@@ -169,33 +167,26 @@ describe("memory-system components", () => {
     }
   });
 
-  it("service_methods_not_yet_available_answer_named_error", async () => {
+  it("sleep_not_yet_available_answers_named_error", async () => {
     const { probe, seen } = serviceProbe();
-    const agent = await createAgent({ model: MODEL, packages: [memorySystem({ wm: {}, ltm: {} }), probe] });
+    const agent = await createAgent({ model: MODEL, packages: [memorySystem({ ltm: {} }), probe] });
     try {
       await agent.session({ id: "s", create: true });
       const service = seen.system;
       assert.ok(service);
-      assert.deepEqual(service.status().components, { stm: true, wm: true, rehearsal: true, ltm: true, sleep: false });
-      // setScope answers since plan 218 Task 1 (session/__tests__/scope.test.ts).
-      for (const [method, plan] of [
-        ["endEpisode", 218],
-        ["rehearse", 219],
-        ["sleep", 221],
-      ] as const) {
-        await assert.rejects(
-          // `rehearse({ only: "wm" })` answers since plan 218 Task 2; any other call still waits for plan 219.
-          (service[method] as (...args: readonly unknown[]) => Promise<unknown>)(),
-          (error: unknown) =>
-            error instanceof MemorySystemError && error.code === "not_available_yet" && error.message.includes(`plan ${plan}`),
-        );
-      }
+      assert.deepEqual(service.status().components, { stm: true, rehearsal: true, ltm: true, sleep: false });
+      // setScope answers since plan 218 Task 1 (session/__tests__/scope.test.ts); endEpisode and rehearse since plan 219
+      // Task 2 (session/__tests__/rehearsal.test.ts). Only sleep waits for its plan.
+      await assert.rejects(
+        (service.sleep as (...args: readonly unknown[]) => Promise<unknown>)(),
+        (error: unknown) => error instanceof MemorySystemError && error.code === "not_available_yet" && error.message.includes("plan 221"),
+      );
     } finally {
       await agent.dispose();
     }
   });
 
-  it("four_profiles_run_end_to_end_on_mock_provider", () => {
+  it("three_profiles_run_end_to_end_on_mock_provider", () => {
     const result = spawnSync(process.execPath, ["examples/memory-system.ts", "--json"], {
       cwd: REPO_ROOT,
       encoding: "utf8",
@@ -206,12 +197,11 @@ describe("memory-system components", () => {
       profile: string;
       components: Record<string, boolean>;
       observations: number;
-      wmItems: number;
       dropped: number;
       facts: number;
       compactionOwner: string;
     }[];
-    assert.deepEqual(reports.map((report) => report.profile).sort(), ["full", "ltm", "session", "stm"]);
+    assert.deepEqual(reports.map((report) => report.profile).sort(), ["full", "ltm", "stm"]);
     const of = (profile: string) => {
       const report = reports.find((entry) => entry.profile === profile);
       assert.ok(report, profile);
@@ -222,16 +212,14 @@ describe("memory-system components", () => {
         .filter(([, on]) => on)
         .map(([name]) => name);
     assert.deepEqual(enabled("ltm"), ["ltm"]);
-    assert.deepEqual(enabled("session"), ["stm", "wm"]);
     assert.deepEqual(enabled("stm"), ["stm"]);
-    assert.deepEqual(enabled("full"), ["stm", "wm", "rehearsal", "ltm", "sleep"]);
+    assert.deepEqual(enabled("full"), ["stm", "rehearsal", "ltm", "sleep"]);
     // The example asserts each profile's surface itself; these are the outcomes that make each profile work.
-    const [ltm, session, stm, full] = ["ltm", "session", "stm", "full"].map(of);
+    const [ltm, stm, full] = ["ltm", "stm", "full"].map(of);
     assert.equal(ltm?.facts, 1);
     assert.equal(ltm?.observations, 0);
-    assert.ok(session && session.observations > 0 && session.wmItems > 0);
-    assert.ok(stm && stm.observations > 0 && stm.wmItems === 0);
-    assert.ok(full && full.wmItems > 0 && full.dropped > 0 && full.facts === 1);
+    assert.ok(stm && stm.observations > 0 && stm.dropped === 0);
+    assert.ok(full && full.observations > 0 && full.dropped > 0 && full.facts === 1);
   });
 });
 
@@ -269,7 +257,7 @@ describe("memory-system loads only listed components", () => {
   });
 
   it("stm_only_profile_loads_no_ltm_store_driver", () => {
-    const stmOnly = loadedModules({ stm: {}, wm: false });
+    const stmOnly = loadedModules({ stm: {} });
     assert.deepEqual(stmOnly.ltm, [], "no long-term memory setup or store driver module is loaded");
     assert.equal(stmOnly.pg, false);
     assert.ok(

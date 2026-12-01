@@ -15,8 +15,10 @@ async function temporary(run) {
     await rm(out, { recursive: true, force: true });
   }
 }
-function recorded() {
-  return synthLedgers({ personas: 1, projects: 1, sessions: 1 }).map((l) => ({
+// Plan 219 Task 3: recorded candidates are the transcript signals (user statements and corrections), about one per
+// synthetic session, so a pair test records more sessions.
+function recorded(sessions = 1) {
+  return synthLedgers({ personas: 1, projects: 1, sessions }).map((l) => ({
     ...l,
     manifest: { ...l.manifest, source: "recorded", consent: true, redactionVersion: "session+scan+identity-v1", labels: [] },
   }));
@@ -119,7 +121,7 @@ test("recorded_duplicate_pairs_use_panel_and_human_resolution", () =>
   temporary(async (out) => {
     let calls = 0;
     const options = {
-      ledgers: recorded(),
+      ledgers: recorded(3),
       out,
       judges: ["hyper/a", "opencode-go/b"],
       pairCount: 4,

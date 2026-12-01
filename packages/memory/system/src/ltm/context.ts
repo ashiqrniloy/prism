@@ -20,8 +20,9 @@ import {
 import { foldObservationalMemoryLedger } from "../session/ledger.js";
 import type { MemoryFabricInjectConfig } from "./config.js";
 import type { FabricDecisions } from "./decisions.js";
-import { ruleCandidateRows, type FabricRules } from "./delivery/rules.js";
 import type { FabricCueDuplicate, FabricCues } from "./delivery/cues.js";
+import type { FabricProbation } from "./delivery/probation.js";
+import { type FabricRules, ruleCandidateRows } from "./delivery/rules.js";
 import { type FabricDirectoryHandle, memoryRetractionVersion, renderFabricDirectory } from "./directory.js";
 import { fitInjection } from "./excerpt.js";
 import type { LessonNudges } from "./lessons.js";
@@ -39,6 +40,8 @@ export interface FabricCitationTracker {
   observe(sessionId: string, textChunk: string): void;
   /** Return all cited ids for the session (only ids previously shown count). */
   cited(sessionId: string): readonly string[];
+  /** Every id shown or received in the session so far (plan 219 Task 5: the notes Rehearsal may pair with outcomes). */
+  shown(sessionId: string): readonly string[];
   /** Record notes the model received by `memory.read`: they may be cited, but a read is not a retrieval count. */
   received(sessionId: string, noteIds: readonly string[]): void;
   /**
@@ -109,6 +112,10 @@ export function createFabricCitationTracker(): FabricCitationTracker {
       const state = sessions.get(sessionId);
       return state ? [...state.cited] : [];
     },
+    shown(sessionId: string): readonly string[] {
+      const state = sessions.get(sessionId);
+      return state ? [...state.shown] : [];
+    },
     takeRetrievals(sessionId: string): Readonly<Record<string, number>> {
       const state = sessions.get(sessionId);
       if (!state) return {};
@@ -129,7 +136,7 @@ export function createFabricCitationTracker(): FabricCitationTracker {
 /** `Memory.get` rejects more ids than this per call. */
 const MAX_REVALIDATE_IDS = 1000;
 
-const UNTRUSTED_ENVELOPE = { untrusted: true, inert: true, injectionCapable: true } as const;
+export const UNTRUSTED_ENVELOPE = { untrusted: true, inert: true, injectionCapable: true } as const;
 
 /** Resolve periods as UTC calendar intervals against the persisted message time. */
 export function recallPeriod(text: string, timestamp: string): { text: string; options: MemoryFabricRecallOptions } {
@@ -382,6 +389,11 @@ export function createFabricContext(
   decisions?: FabricDecisions,
   lessonNudges?: Pick<LessonNudges, "take" | "forget">,
   recallWindow: number = DEFAULT_RECALL_WINDOW,
+  probation?: {
+    readonly channel: FabricProbation;
+    /** Told once per session which candidates went out (STM's `probation` record). */
+    readonly delivered?: (session: SessionContext, ids: readonly string[]) => Promise<void>;
+  },
 ) {
   const cache = new Map<string, SessionTail>();
   const snapshots = new Map<string, { version: number; blocks: readonly ContextBlock[]; ids: readonly string[] }>();
@@ -397,6 +409,13 @@ export function createFabricContext(
     return { ...draft, messages: [...draft.messages, ...rendered] };
   };
   return {
+    /**
+     * The directory and standing-rules blocks last built for this session (Rehearsal's project context, plan 219
+     * Task 2): read from the pinned snapshot, never a new query. Empty before the session's first build.
+     */
+    prefixBlocks(sessionId: string): readonly ContextBlock[] {
+      return snapshots.get(sessionId)?.blocks ?? [];
+    },
     refresh(sessionId?: string): void {
       if (sessionId === undefined) snapshots.clear();
       else snapshots.delete(sessionId);
@@ -406,6 +425,7 @@ export function createFabricContext(
       snapshots.delete(sessionId);
       cache.delete(sessionId);
       lessonNudges?.forget(sessionId);
+      probation?.channel.forget(sessionId);
     },
     async build(draft: ContextDraft, context: HookContext): Promise<ContextDraft> {
       const sessionId = context.session?.id ?? context.sessionId;
@@ -435,6 +455,24 @@ export function createFabricContext(
       // once, and is pushed before any early return. Fixed text and an exchange id only, so it carries no envelope.
       const nudge = lessonNudges?.take(sessionId);
       if (nudge !== undefined) tailBlocks.push({ title: "Memory nudge", content: nudge, metadata: { source: "fabric-lesson-nudge" } });
+      // Probation (plan 219 Task 5): unverified candidates once per session at its first turn, in the tail only.
+      if (probation !== undefined && context.session !== undefined) {
+        const opening = [...(await context.session.entries())]
+          .reverse()
+          .find((entry) => entry.kind === "message" && entry.message?.role === "user");
+        if (opening !== undefined) {
+          const text = latestUserText(draft.messages) ?? contentToText(opening.message!.content);
+          const delivered = await probation.channel.block(context.session, opening.id, text, context.signal);
+          if (delivered !== undefined) {
+            tailBlocks.push(delivered.block);
+            if (delivered.fresh) {
+              const ids = (delivered.block.metadata?.itemIds ?? []) as readonly string[];
+              tracker.show(sessionId, ids);
+              await probation.delivered?.(context.session, ids);
+            }
+          }
+        }
+      }
       // Path cues are a delivery tier on their own: they run whether or not topic injection is on.
       if (!inject && cues === undefined) return withTail(prefix, tailBlocks);
       const entries = (await context.session?.entries()) ?? [];

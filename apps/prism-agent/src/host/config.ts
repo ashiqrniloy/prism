@@ -48,8 +48,8 @@ export interface HostConfig {
   readonly memory?: "conversational" | "coding";
   /**
    * The workers' compaction system; one runs per agent (plan 218.3 Task 2). `"session-memory"` (default since plan 240
-   * Task 6): session memory's STM records every session and is the only compaction, on its two triggers; working memory
-   * stays off, and `memory` adds long-term memory. `"llm"`: LLM compaction with tool-result folding; session memory loads
+   * Task 6): session memory's STM records every session and is the only compaction, on its two triggers, and `memory` adds
+   * long-term memory (rehearsal off). `"llm"`: LLM compaction with tool-result folding; session memory loads
    * only with `memory`, and then only records and recalls.
    */
   readonly compaction?: "llm" | "session-memory";

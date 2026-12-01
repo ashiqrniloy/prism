@@ -716,13 +716,13 @@ The historical AI SDK provider adapter adapted AI SDK `LanguageModelV4` streams 
 
 ### 0.0.5 Phase 7 verification (2026-07-15)
 
-Optional long-term memory in `@arnilo/prism-memory-system` (`ltm`) adds working memory and semantic recall without changing core session stores.
+Optional long-term memory in `@arnilo/prism-memory-system` (`ltm`) adds semantic recall without changing core session stores (its working memory was removed in 0.13.0, plan 216 Task 7).
 
 | Surface | Result |
 | --- | --- |
-| Contracts | package-owned `Embedder`, `VectorStore`, `WorkingMemoryStore`, `createMemory` |
+| Contracts | package-owned `Embedder`, `VectorStore`, `createMemory` (`WorkingMemoryStore` was removed in 0.13.0) |
 | Adapters | in-memory reference + PostgreSQL/pgvector production path |
-| Injection | existing `ContextProvider` seam; opt-in working-memory processor |
+| Injection | existing `ContextProvider` seam (the working-memory processor was removed in 0.13.0) |
 | Profile bundles | unchanged; memory remains opt-in until size/use review |
 | Publishable graph | 27 packages |
 | Network-free tests | 1,538 tests, 1,513 pass, 25 explicit live skips, 0 fail |

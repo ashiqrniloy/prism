@@ -27,7 +27,10 @@ export const MAX_LTM_READ_IDS = 32;
 export const MAX_LTM_PAGE = 500;
 const DEFAULT_LTM_PAGE = 200;
 
-/** The kinds the port shows: evidence only. `episode` is reserved until plan 219 stores it. */
+/**
+ * The kinds the port shows: evidence only. Stored episodes (plan 219 Task 1) stay out: they are events reached through
+ * `memory.recall`, and nothing has decided that the wiki binds them.
+ */
 const HIDDEN_KINDS: ReadonlySet<MemoryNoteKind> = new Set(["episode"]);
 
 /** One LTM note's metadata as the port shows it: ids, kinds and counters, never text. */

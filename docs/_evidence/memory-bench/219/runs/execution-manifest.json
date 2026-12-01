@@ -1,0 +1,407 @@
+{
+  "generatedAt": "2026-11-30T10:15:14.498Z",
+  "kind": "219-m3-gate-manifest",
+  "schemaVersion": 1,
+  "plan": 219,
+  "task": 7,
+  "gateId": "M-3",
+  "partition": "dev",
+  "status": "approved",
+  "executable": true,
+  "criteriaHash": "dd1add49cd1d4f023c8ecf027145ac69d10d764137db87cb015166bd80e80ea7",
+  "memoryModelCriteriaHash": "ec6358497d3568bd1931fa7e52e3b60226b885b7795b65f0c099924d189d8e73",
+  "rows": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6"
+  ],
+  "fixtures": {
+    "multi-session-lifecycle": "9600c271a97e92ae6891e685623564e528818998e3fc70d85a09d4e6e7222144",
+    "ama-bench": "ccb829261d959af3e5316846d92410bbbd97b09c583538ff2a3a2692c307cb8a"
+  },
+  "productHash": "8d486ac73afa8caef6087853abacc46429551124d642e48f42a33136f552e3d9",
+  "productPaths": [
+    "packages/memory/system/src",
+    "packages/memory/core/src",
+    "src"
+  ],
+  "harnessHash": "710e795b35603f78a17f26f0b109bd852e9ee804e30092374075b15445ca1484",
+  "harnessPaths": [
+    "scripts/memory-bench/rehearsal-gate.mjs",
+    "scripts/memory-bench/work-outcome/run.mjs",
+    "scripts/memory-bench/work-outcome/live.mjs",
+    "scripts/memory-bench/work-outcome/argv.mjs",
+    "scripts/memory-bench/work-outcome/memory-arms.mjs",
+    "scripts/memory-bench/multi-session.mjs",
+    "scripts/memory-bench/multi-session-live.mjs",
+    "scripts/memory-bench/ama-bench/run.mjs",
+    "scripts/memory-bench/ama-bench/draw.mjs",
+    "scripts/memory-bench/replay.mjs",
+    "scripts/memory-bench/run.mjs",
+    "scripts/memory-bench/datasets.mjs"
+  ],
+  "productRevision": {
+    "full-r": "rehearsal-8d486ac73afa8caef6087853abacc464",
+    "session": "rehearsal-8d486ac73afa8caef6087853abacc464",
+    "P": "rehearsal-8d486ac73afa8caef6087853abacc464",
+    "full-r-noprobation": "rehearsal-8d486ac73afa8caef6087853abacc464",
+    "full-r-nosteps": "rehearsal-8d486ac73afa8caef6087853abacc464",
+    "full-r-tiered": "rehearsal-8d486ac73afa8caef6087853abacc464",
+    "fold": "rehearsal-8d486ac73afa8caef6087853abacc464"
+  },
+  "provider": "opencode-go",
+  "model": "219-m3-panel",
+  "ceiling": 3000000000,
+  "journalPath": ".cache/memory-bench/219/journal.json",
+  "summaryPath": "docs/_evidence/memory-bench/219/runs/execution-run.json",
+  "models": {
+    "answer": "opencode-go/hy4-flash-free",
+    "worker": "opencode-go/hy4-flash-free",
+    "simulator": "opencode-go/hy4-flash-free",
+    "tieredRehearsal": "opencode-go/deepseek-v4.1-flash",
+    "judges": [
+      "opencode-go/muse-spark-1.3-contributor",
+      "opencode-go/deepseek-v4.1-flash"
+    ],
+    "judgesDoNotAnswer": true
+  },
+  "billing": {
+    "mode": "paid-allowance",
+    "provider": "opencode-go",
+    "plan": "OpenCode Go subscription: free hy4-flash-free routes plus the paid judges and the tiered Rehearsal route",
+    "cap": "none in dollars (owner, 2026-11-30: \"Go on till you hit quota limits\"); the usage limit halts the campaign",
+    "freeRoutes": [
+      "opencode-go/hy4-flash-free",
+      "opencode-go/hy4-flash-free",
+      "opencode-go/hy4-flash-free"
+    ],
+    "paidRoutes": [
+      "opencode-go/deepseek-v4.1-flash",
+      "opencode-go/muse-spark-1.3-contributor"
+    ]
+  },
+  "interruptions": "429s, daily free-model caps (waited out at UTC midnight), empty replies, timeouts and dropped sockets are re-run from the job's checkpoints after a cooldown and never count against its attempts; OpenCode Go's usage limit (GoUsageLimitError) halts the campaign, and the rows it did not reach read `missing`",
+  "caps": {
+    "maxInputTokens": {
+      "work-outcome": 80000000,
+      "multi-session-lifecycle": 200000000,
+      "locomo": 60000000,
+      "ama-bench": 120000000,
+      "f4.beam-100k": 80000000,
+      "f4.locomo": 30000000,
+      "f4.longmemeval-m": 60000000
+    },
+    "wallTimeCapHours": {
+      "work-outcome": 30,
+      "multi-session-lifecycle": 48,
+      "locomo": 24,
+      "ama-bench": 36,
+      "f4": 24
+    },
+    "concurrency": 2,
+    "judgeCalls": 600,
+    "journalCeiling": 3000000000
+  },
+  "sittings": [
+    {
+      "sitting": 1,
+      "rows": [
+        "R2",
+        "R3",
+        "R4"
+      ],
+      "jobs": [
+        "work-outcome.full-r",
+        "work-outcome.session",
+        "work-outcome.P"
+      ]
+    },
+    {
+      "sitting": 2,
+      "rows": [
+        "R1"
+      ],
+      "jobs": [
+        "multi-session-lifecycle.full-r"
+      ]
+    },
+    {
+      "sitting": 3,
+      "rows": [
+        "R6"
+      ],
+      "jobs": [
+        "locomo.full-r",
+        "locomo.P"
+      ]
+    },
+    {
+      "sitting": 4,
+      "rows": [
+        "R5 (beside)"
+      ],
+      "jobs": [
+        "ama-bench.full-r",
+        "ama-bench.P"
+      ]
+    },
+    {
+      "sitting": 5,
+      "rows": [
+        "leave-one-out"
+      ],
+      "jobs": [
+        "work-outcome.full-r-noprobation",
+        "work-outcome.full-r-nosteps",
+        "work-outcome.full-r-tiered",
+        "work-outcome.fold",
+        "multi-session-lifecycle.full-r-noprobation",
+        "multi-session-lifecycle.full-r-tiered"
+      ]
+    },
+    {
+      "sitting": 6,
+      "rows": [
+        "F4"
+      ],
+      "jobs": [
+        "f4.beam-100k.f4-readtime",
+        "f4.beam-100k.oracle",
+        "f4.locomo.f4-readtime",
+        "f4.locomo.oracle",
+        "f4.longmemeval-m.f4-readtime",
+        "f4.longmemeval-m.oracle"
+      ]
+    }
+  ],
+  "cohort": {
+    "work-outcome": {
+      "partition": "dev",
+      "families": [
+        "coding",
+        "assistant"
+      ],
+      "criteriaHash": "dd1add49cd1d4f023c8ecf027145ac69d10d764137db87cb015166bd80e80ea7"
+    },
+    "multi-session-lifecycle": {
+      "partition": "dev",
+      "seeds": 7,
+      "sessionsPerSeed": 24,
+      "fixtureHash": "9600c271a97e92ae6891e685623564e528818998e3fc70d85a09d4e6e7222144"
+    },
+    "locomo": {
+      "partition": "dev",
+      "ability": "temporal",
+      "questions": 12,
+      "idsHash": "f8462784b7acf89a4b82a40d68369c2abf35f3e69d69e39b4b2b118b4c714dbf"
+    },
+    "ama-bench": {
+      "partition": "dev",
+      "episodes": 12,
+      "fixtureHash": "ccb829261d959af3e5316846d92410bbbd97b09c583538ff2a3a2692c307cb8a"
+    }
+  },
+  "arms": {
+    "work-outcome": {
+      "arms": [
+        "full-r",
+        "session",
+        "P",
+        "full-r-noprobation",
+        "full-r-nosteps",
+        "full-r-tiered",
+        "fold"
+      ],
+      "comparator": "session"
+    },
+    "multi-session-lifecycle": {
+      "arms": [
+        "full-r",
+        "full-r-noprobation",
+        "full-r-tiered"
+      ],
+      "comparator": "full-r"
+    },
+    "locomo": {
+      "arms": [
+        "full-r",
+        "P"
+      ],
+      "comparator": "P"
+    },
+    "ama-bench": {
+      "arms": [
+        "full-r",
+        "P"
+      ],
+      "comparator": "P"
+    }
+  },
+  "pairing": "inside a suite every arm runs the same items (personas, seeds, question ids, episodes) with the same answer model, simulator, judges and flags; an item one arm did not finish is reported unpaired, never imputed",
+  "results": [],
+  "jobs": [
+    {
+      "id": "219-m3.hy4.work-outcome.full-r",
+      "family": "219-m3.hy4.work-outcome",
+      "role": "full-r",
+      "arm": "full-r",
+      "model_key": "hy4",
+      "suite": "work-outcome",
+      "subset": "dev",
+      "gate": "M-3",
+      "provider": "opencode-go",
+      "model": "hy4-flash-free",
+      "maxInputTokens": 80000000,
+      "wallTimeCapHours": 30,
+      "kind": "work-outcome",
+      "config": "full-r",
+      "simulator": "opencode-go/hy4-flash-free",
+      "judges": "opencode-go/muse-spark-1.3-contributor,opencode-go/deepseek-v4.1-flash",
+      "judgesPaid": true,
+      "concurrency": 2,
+      "judgeCalls": 600,
+      "worker": "opencode-go/hy4-flash-free",
+      "sitting": 1
+    },
+    {
+      "id": "219-m3.hy4.work-outcome.session",
+      "family": "219-m3.hy4.work-outcome",
+      "role": "session",
+      "arm": "session",
+      "model_key": "hy4",
+      "suite": "work-outcome",
+      "subset": "dev",
+      "gate": "M-3",
+      "provider": "opencode-go",
+      "model": "hy4-flash-free",
+      "maxInputTokens": 80000000,
+      "wallTimeCapHours": 30,
+      "kind": "work-outcome",
+      "config": "session",
+      "simulator": "opencode-go/hy4-flash-free",
+      "judges": "opencode-go/muse-spark-1.3-contributor,opencode-go/deepseek-v4.1-flash",
+      "judgesPaid": true,
+      "concurrency": 2,
+      "judgeCalls": 600,
+      "worker": "opencode-go/hy4-flash-free",
+      "sitting": 1
+    },
+    {
+      "id": "219-m3.hy4.work-outcome.P",
+      "family": "219-m3.hy4.work-outcome",
+      "role": "P",
+      "arm": "P",
+      "model_key": "hy4",
+      "suite": "work-outcome",
+      "subset": "dev",
+      "gate": "M-3",
+      "provider": "opencode-go",
+      "model": "hy4-flash-free",
+      "maxInputTokens": 80000000,
+      "wallTimeCapHours": 30,
+      "kind": "work-outcome",
+      "config": "P",
+      "simulator": "opencode-go/hy4-flash-free",
+      "judges": "opencode-go/muse-spark-1.3-contributor,opencode-go/deepseek-v4.1-flash",
+      "judgesPaid": true,
+      "concurrency": 2,
+      "judgeCalls": 600,
+      "sitting": 1
+    },
+    {
+      "id": "219-m3.hy4.multi-session-lifecycle.full-r",
+      "family": "219-m3.hy4.multi-session-lifecycle",
+      "role": "full-r",
+      "arm": "full-r",
+      "model_key": "hy4",
+      "suite": "multi-session-lifecycle",
+      "subset": "dev",
+      "gate": "M-3",
+      "provider": "opencode-go",
+      "model": "hy4-flash-free",
+      "maxInputTokens": 200000000,
+      "wallTimeCapHours": 48,
+      "kind": "m3-script",
+      "script": "scripts/memory-bench/multi-session-live.mjs",
+      "args": [
+        "--arm",
+        "full-r",
+        "--model",
+        "opencode-go/hy4-flash-free",
+        "--worker",
+        "opencode-go/hy4-flash-free",
+        "--partition",
+        "dev"
+      ],
+      "worker": "opencode-go/hy4-flash-free",
+      "sitting": 2
+    },
+    {
+      "id": "219-m3.hy4.locomo.full-r",
+      "family": "219-m3.hy4.locomo",
+      "role": "full-r",
+      "arm": "full-r",
+      "model_key": "hy4",
+      "suite": "locomo",
+      "subset": "dev",
+      "gate": "M-3",
+      "provider": "opencode-go",
+      "model": "hy4-flash-free",
+      "maxInputTokens": 60000000,
+      "wallTimeCapHours": 24,
+      "kind": "robustness",
+      "config": "full-r",
+      "ability": "temporal",
+      "judges": "opencode-go/muse-spark-1.3-contributor,opencode-go/deepseek-v4.1-flash",
+      "judgeText": true,
+      "labelInjections": "off",
+      "maxOutputTokens": 16384,
+      "concurrency": 2,
+      "finalTurnAnswer": true,
+      "interleaveAbilities": true,
+      "strictQuestions": true,
+      "answersDir": ".cache/memory-bench/219/locomo/full-r/answers",
+      "judgeCacheDir": ".cache/memory-bench/219/locomo/full-r/judge",
+      "worker": "opencode-go/hy4-flash-free",
+      "writeSnapshot": ".cache/memory-bench/219/full-r/locomo",
+      "sitting": 3
+    },
+    {
+      "id": "219-m3.hy4.locomo.P",
+      "family": "219-m3.hy4.locomo",
+      "role": "P",
+      "arm": "P",
+      "model_key": "hy4",
+      "suite": "locomo",
+      "subset": "dev",
+      "gate": "M-3",
+      "provider": "opencode-go",
+      "model": "hy4-flash-free",
+      "maxInputTokens": 60000000,
+      "wallTimeCapHours": 24,
+      "kind": "robustness",
+      "config": "fabric-x-tools",
+      "ability": "temporal",
+      "judges": "opencode-go/muse-spark-1.3-contributor,opencode-go/deepseek-v4.1-flash",
+      "judgeText": true,
+      "labelInjections": "off",
+      "maxOutputTokens": 16384,
+      "concurrency": 2,
+      "finalTurnAnswer": true,
+      "interleaveAbilities": true,
+      "strictQuestions": true,
+      "answersDir": ".cache/memory-bench/219/locomo/P/answers",
+      "judgeCacheDir": ".cache/memory-bench/219/locomo/P/judge",
+      "sitting": 3
+    }
+  ],
+  "manifestHash": "21fa4e2237cec3022896b63217f1c415dee71a982e13d8059a7033fc80d827ca",
+  "gate": {
+    "path": "docs/_evidence/memory-bench/219/gates/owner-gate-m3.json",
+    "manifestHash": "21fa4e2237cec3022896b63217f1c415dee71a982e13d8059a7033fc80d827ca",
+    "approvedAt": "2026-11-30T09:15:34.644Z"
+  }
+}

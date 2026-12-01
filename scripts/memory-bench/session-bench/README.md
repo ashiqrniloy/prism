@@ -121,8 +121,8 @@ With W = 32K, the frozen set (v3; v1's seed and ids) has these sizes:
 Each session's scope document is a numbered plan with one step per task. A step names its subject in words that a
 record would repeat, such as "triage the auth timeout_ms incident ticket". It never states a dependency's answer.
 
-Every arm gets the scope as its **first user message**. The STM + WM arm also gets it through `memory:scope`. That is how
-a host gives working memory its scope.
+Every arm gets the scope as its **first user message**. No arm sets it through `memory:scope`: the `STM+WM` arm that
+did left with working memory (plan 218.4).
 
 ### User
 
@@ -209,8 +209,8 @@ reference compactors and `arms/third-party.mjs` the third-party systems.
 | Arm | Memory configuration |
 | --- | --- |
 | `memory-off-llm` | The memory system is not listed. `@arnilo/prism-extensions/compaction` (Prism's LLM-driven compaction) runs at its default trigger, which is the kernel's: 80% of the input cap. Its kept tail is set to session memory's default rule: `keepRecentTokens` = 20% of the input cap. |
-| `STM-only` | `@arnilo/prism-memory-system` at its defaults (`stm`, `wm` on). No scope is set, so WM does not run. |
-| `STM+WM` | The same config. The scope is set through `memory:scope`, so WM runs its model policy, including the look-ahead. |
+| `STM-only` | `@arnilo/prism-memory-system` with STM on the worker model (`{ enabled: true, stm: { model } }`). Under the 218.3 rules it also listed `wm` (no scope was set, so WM never ran); that config is frozen in `arms/frozen-218.3.json`. |
+| `STM+WM` | Retired with working memory (plan 218.4): building it throws `SessionBenchArmRetired`. Under the 218.3 rules it was the same config with the scope set through `memory:scope`, so WM ran its model policy. |
 
 **Side arms** (reported beside the decision arms with the same statistic, `sideComparisons` in the report; each one
 differs from `memory-off-llm` in one named part):
@@ -401,7 +401,8 @@ The screen runs on the same runner as the test run, with its own rule (`SESSION_
   `pairedClusterPermutation`, 10,000 resamples, seed 7. The dependency metric is D1 to D4 pooled.
 - **STM is worth shipping** if `STM-only` beats `memory-off-llm` on dependency checks (95% interval lower bound > 0)
   and is not worse on control checks (lower bound of the `C` difference > −5 points).
-- **WM's model policy is the default under a host scope** only if `STM+WM` beats `STM-only` on dependency checks (lower
+- **WM's model policy is the default under a host scope** (rule `a1c6df8d`'s, frozen; working memory was then dropped,
+  plan 218.4) only if `STM+WM` beats `STM-only` on dependency checks (lower
   bound > 0) and its whole-run input tokens per passed task are at most 1.5× `STM-only`'s. Otherwise the deterministic
   policy is the default.
 - **Side arms.** Each decision arm is compared with each side arm using the same statistic. When a side arm's interval

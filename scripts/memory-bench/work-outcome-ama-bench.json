@@ -1,0 +1,105 @@
+{
+  "kind": "ama-bench-draw-v1",
+  "plan": 219,
+  "task": 7,
+  "seed": "prism-219-ama-bench",
+  "upstream": {
+    "code": "https://github.com/AMA-Bench/AMA-Hub",
+    "data": "https://huggingface.co/datasets/AMA-bench/AMA-bench",
+    "codeRevision": "ddfd319e0be33424288c13806f1eafc63e625b59",
+    "datasetRevision": "a5777378066f53229a94557a7b192435cd027909",
+    "sha256sums": "3878f6c90c5ae2523adc12933dc944cbb21a5f4a5e6be0dddabdbae854bfcb24",
+    "file": "test/open_end_qa_set.jsonl",
+    "fileSha256": "45c36052e1520d87ad9de4114f71c9df42d4aac9cf158c0c353e800b653d65ff",
+    "license": "MIT (dataset card README.md `license: mit`; code LICENSE MIT)"
+  },
+  "draw": "episodes with total_tokens <= 100000; per domain, ascending SHA-256(\"prism-219-ama-bench:\" + episode_id), dealt 2 each to dev, heldout-a, heldout-b; only episode_id, domain and total_tokens are read",
+  "eligible": {
+    "EMBODIED_AI": 30,
+    "Game": 30,
+    "OPENWORLD_QA": 7,
+    "SOFTWARE": 36,
+    "TEXT2SQL": 51,
+    "WEB": 30
+  },
+  "abilities": {
+    "dev": {
+      "EMBODIED_AI": [
+        "41",
+        "32"
+      ],
+      "Game": [
+        "7",
+        "3"
+      ],
+      "OPENWORLD_QA": [
+        "75",
+        "72"
+      ],
+      "SOFTWARE": [
+        "162",
+        "147"
+      ],
+      "TEXT2SQL": [
+        "97",
+        "103"
+      ],
+      "WEB": [
+        "197",
+        "202"
+      ]
+    },
+    "heldout-a": {
+      "EMBODIED_AI": [
+        "35",
+        "38"
+      ],
+      "Game": [
+        "11",
+        "18"
+      ],
+      "OPENWORLD_QA": [
+        "84",
+        "83"
+      ],
+      "SOFTWARE": [
+        "148",
+        "170"
+      ],
+      "TEXT2SQL": [
+        "111",
+        "95"
+      ],
+      "WEB": [
+        "192",
+        "178"
+      ]
+    },
+    "heldout-b": {
+      "EMBODIED_AI": [
+        "57",
+        "51"
+      ],
+      "Game": [
+        "1",
+        "16"
+      ],
+      "OPENWORLD_QA": [
+        "64",
+        "60"
+      ],
+      "SOFTWARE": [
+        "171",
+        "151"
+      ],
+      "TEXT2SQL": [
+        "114",
+        "107"
+      ],
+      "WEB": [
+        "201",
+        "179"
+      ]
+    }
+  }
+}

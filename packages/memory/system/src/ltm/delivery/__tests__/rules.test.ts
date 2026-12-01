@@ -7,18 +7,19 @@ import assert from "node:assert/strict";
 import type { SessionEntry } from "@arnilo/prism";
 import { createScriptedHostUi } from "@arnilo/prism/testing";
 import { createMemoryVectorStore, type VectorStore } from "@arnilo/prism-memory-system/core";
+import { createLongTermMemory, createMemory } from "../../../index.js";
 import { resolveMemoryFabricConfig } from "../../config.js";
-import { createMemory, createLongTermMemory } from "../../../index.js";
 import { createFabricLifecycle } from "../../lifecycle/index.js";
 import { parseMemoryNoteMetadata } from "../../types.js";
-import { createFabricRules, resolveFabricRulesOptions } from "../rules.js";
 import { createFabricCues, type FabricCueSessionState, resolveFabricCuesOptions } from "../cues.js";
 import {
   captureAndConfirmRule,
   captureRule,
   confirmRuleProposals,
+  createFabricRules,
   findCorrectedRule,
   isDecisionDeliverable,
+  resolveFabricRulesOptions,
   ruleNoteId,
 } from "../rules.js";
 
@@ -207,7 +208,6 @@ describe("coding decisions (plan 202 Task 11)", () => {
     const config = resolveMemoryFabricConfig({ preset: "coding" });
     assert.equal(config.preset?.name, "coding");
     assert.equal(config.preset?.revision, 2);
-    assert.equal(config.promote.enabled, false);
     assert.deepEqual(config.rules, {
       maxTokens: 2_000,
       scopes: ["user", "project"],

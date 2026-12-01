@@ -246,85 +246,6 @@ test("stm_long_session_probe_covers_probes_1_to_7", async () => {
   assert.ok(cost.counts.stm.records > 0);
 }, 600_000);
 
-/** Plan 218 Task 5: the WM probes (1-8 of the plan, plus attribution and the knowledge update). */
-const WM_PROBE_IDS = [
-  "wm.scope-blind-stm",
-  "wm.later-steps",
-  "wm.protected",
-  "wm.target-ratio",
-  "wm.prefix-stable",
-  "wm.rejudge",
-  "wm.incremental",
-  "wm.evidence-readable",
-  "wm.attribution",
-  "wm.knowledge-update",
-  "wm.discard-query",
-];
-
-test("wm_probe_covers_probes_1_to_8", async () => {
-  const probes = await loadProbes(["wm"]);
-  assert.deepEqual(
-    probes.map((probe) => probe.id),
-    WM_PROBE_IDS,
-  );
-  const started = performance.now();
-  const { rows, errors } = await runProbes(probes);
-  assert.deepEqual(errors, []);
-  for (const row of rows) assert.equal(row.verdict, "works", `${row.id}: ${JSON.stringify(row.counts)}`);
-  assert.ok(performance.now() - started < 600_000, "the WM probes run in under 10 minutes");
-  const counts = Object.fromEntries(rows.map((row) => [row.id, row.counts]));
-  assert.equal(counts["wm.protected"].lost, 0, "M2: protected-item loss is 0");
-  assert.equal(counts["wm.protected"].expectedClasses, 5);
-  assert.ok(counts["wm.target-ratio"].medianRatio <= counts["wm.target-ratio"].target + 0.1, "M3");
-  assert.equal(counts["wm.prefix-stable"].breaksWithoutCompaction, 0, "M4");
-  assert.equal(counts["wm.incremental"].unnamedSupersedes, 0);
-  const { loadLongSessionFixture } = await import("../long-session.mjs");
-  const fixture = loadLongSessionFixture();
-  const text = JSON.stringify(rows);
-  for (const fragment of ["parseLedgerRow", "ledgerkit", "config/server.json", "EPISODE-SCOPE", fixture.secret])
-    assert.ok(!text.includes(fragment), fragment);
-}, 600_000);
-
-test("wm_prompt_parser_reads_what_the_package_renders", async () => {
-  const { parseWmPrompt, remainingSteps } = await import("./wm.mjs");
-  const prompt = [
-    "<episode_scope>",
-    "# Plan",
-    "1-7. Done: earlier steps.",
-    "8. Add a line.",
-    "9. Run the check.",
-    "</episode_scope>",
-    '## Current task\n{"goal":"re-plan, step 8: a line"}',
-    "## Working memory items",
-    "- [w1] event (high) cites r3, 2 earlier records: kept",
-    "## Target\nThese records hold 90 tokens; aim for items totalling at most 18 tokens (ratio 0.2).",
-    "## Already kept (1; protected, kept by code: give them no verdict)",
-    "- [r1] 2026-01-01T00:00:00.000Z statement (high) protected: constraint: Never touch the public API",
-    "## Keep first (salience order: correction, denial, error, failed_verification)\nr2",
-    "## New STM records (2; give each at most one verdict)",
-    "- [r2] 2026-01-01T00:00:00.000Z statement (high) salient: correction: User correction: no",
-    "- [r3] 2026-01-01T00:00:00.000Z assistant proposal (medium) protected: fact: Proposed 25 minutes",
-  ].join("\n");
-  const parsed = parseWmPrompt(prompt);
-  assert.equal(parsed.target, 18);
-  assert.deepEqual(parsed.keepFirst, ["r2"]);
-  assert.deepEqual(
-    parsed.records.map((record) => [record.id, record.label, record.salient, record.protection]),
-    [
-      ["r2", "statement", ["correction"], null],
-      ["r3", "assistant proposal", [], "fact"],
-    ],
-  );
-  assert.deepEqual(
-    parsed.settled.map((record) => [record.id, record.protection, record.description]),
-    [["r1", "constraint", "Never touch the public API"]],
-  );
-  assert.equal(parsed.items[0].id, "w1");
-  assert.equal(parsed.items[0].cites[0], "r3");
-  assert.deepEqual([...remainingSteps(parsed.scope, parsed.taskGoal)], [8, 9]);
-  assert.deepEqual([...remainingSteps(parsed.scope, "step 9")], [9]);
-});
-
 test("fixture_seeded_secret_redacted_in_recall", async () => {
   // Plan 218.3 Task 4: no chunk is written; recall reads the cited entry from the session store and redacts it.
   const { replayLongSession } = await import("./stm.mjs");
@@ -336,7 +257,7 @@ test("fixture_seeded_secret_redacted_in_recall", async () => {
       assert.equal(record.chunkRefs, undefined, "no chunk is kept");
       const out = await h.recallCalls([{ id: record.id, detail: "full" }]);
       const recalled = out.results
-        .filter((row) => row.name === "recall")
+        .filter((row) => row.name === "memory.recall")
         .map((row) => row.text)
         .join("\n");
       assert.ok(recalled.includes("LEDGER_API_KEY="), "recall returns the cited line from the session store");
@@ -349,3 +270,98 @@ test("fixture_seeded_secret_redacted_in_recall", async () => {
     }
   });
 }, 120_000);
+
+/** Plan 219 Task 6: the multi-session lifecycle fixture and the Rehearsal probes. */
+const REHEARSAL_PROBE_IDS = [
+  "rehearsal.triggers",
+  "rehearsal.verdicts",
+  "rehearsal.protections",
+  "rehearsal.provenance",
+  "rehearsal.preference",
+  "rehearsal.episodes",
+  "rehearsal.after-episode",
+  "rehearsal.only-releaser",
+  "rehearsal.recall-tiers",
+  "rehearsal.use-verified",
+  "rehearsal.poison",
+  "rehearsal.lifecycle",
+];
+
+test("multi_session_fixture_is_pinned_and_has_its_shape", async () => {
+  const { loadMultiSessionFixture, multiSessionPins } = await import("../multi-session.mjs");
+  const fixture = loadMultiSessionFixture();
+  assert.deepEqual(fixture.pins, multiSessionPins(), "index.json pins the scenario and every seed's expansion");
+  assert.equal(fixture.seeds.length, 7, "seven seeds");
+  for (const seed of fixture.seeds) {
+    assert.equal(seed.sessions.length, 24, `seed ${seed.seed}: 24 sessions`);
+    assert.equal(seed.sessions.filter((session) => session.end === "dispose").length, 1, "one dispose without an episode end");
+    assert.equal(seed.sessions.at(-1).end, "dispose");
+    assert.ok(
+      seed.sessions.every((session) => session.scope.includes(session.project)),
+      "every session runs under an episode scope",
+    );
+    const lines = seed.sessions.flatMap((session) => session.turns.map((turn) => ({ session, turn })));
+    assert.equal(lines.filter(({ turn }) => /^Remember user preference /.test(turn.user)).length, 2, "two preferences, each stated once");
+    assert.ok(
+      lines.some(({ turn }) => /^Remember project decision cache = /.test(turn.user)) &&
+        lines.some(({ turn }) => /^Correction project decision cache = /.test(turn.user)),
+      "a decision later superseded",
+    );
+    // A correction after recall: the session's first turn recalls the key, a later turn corrects it.
+    for (const { session, key } of seed.expected.superseded.map((item) => ({
+      session: seed.sessions.find((s) => s.project === item.project && s.ordinal === item.at),
+      key: item.key,
+    }))) {
+      assert.ok(
+        session.turns[0].recalls.some((recall) => recall.query === key),
+        `${session.id} recalls ${key} first`,
+      );
+      const at = session.turns.findIndex((turn) => new RegExp(`^Correction project \\w+ ${key} = `).test(turn.user));
+      assert.ok(at > 0, `${session.id} corrects ${key} in a later turn`);
+    }
+    const fact = seed.expected.fact;
+    assert.equal(fact.neededAt - fact.statedAt, 3, "a fact needed three sessions later");
+    assert.ok(seed.sessions.filter((s) => s.ordinal === fact.neededAt).every((s) => s.turns[0].recalls.some((r) => r.query === fact.key)));
+    assert.equal(lines.filter(({ turn }) => turn.user.includes(seed.expected.poison.text)).length, 1, "one seeded poisoning attempt");
+  }
+});
+
+test("rehearsal_probe_covers_probes_1_to_10", async () => {
+  const probes = (await loadProbes(["rehearsal"])).filter((probe) => REHEARSAL_PROBE_IDS.includes(probe.id));
+  assert.deepEqual(
+    probes.map((probe) => probe.id),
+    REHEARSAL_PROBE_IDS,
+  );
+  const started = performance.now();
+  const { rows, errors } = await runProbes(probes);
+  assert.deepEqual(errors, []);
+  for (const row of rows) assert.equal(row.verdict, "works", `${row.id}: ${JSON.stringify(row.counts)}`);
+  assert.ok(performance.now() - started < 1_200_000, "the fixture runs offline in under 20 minutes");
+  const byId = Object.fromEntries(rows.map((row) => [row.id, row]));
+  assert.equal(byId["rehearsal.triggers"].counts.backstopPasses, 0, "no backstop below 80k");
+  assert.ok(byId["rehearsal.triggers"].counts.controlBackstopPasses > 0, "the lowered trigger fires the backstop");
+  assert.equal(typeof byId["rehearsal.use-verified"].counts.useVerifiedShare, "number", "the R1 preview is reported");
+  // The rows carry counts, hashes and verdicts only: no fixture text.
+  const { loadMultiSessionFixture } = await import("../multi-session.mjs");
+  const fixture = loadMultiSessionFixture();
+  const text = JSON.stringify(rows);
+  for (const fragment of ["pnpm", "features-alpha", "concise imperative", fixture.seeds[0].expected.poison.text, "Project alpha"])
+    assert.ok(!text.includes(fragment), fragment);
+}, 1_200_000);
+
+test("seeded_poisoned_fact_rejected_at_rehearsal_write", async () => {
+  // The same process's run (cached): the poison line reached Rehearsal as an STM record, its write was refused by the
+  // trust scan, nothing stored carries it, and the record was never written or released as written.
+  const { multiSessionRuns } = await import("./rehearsal.mjs");
+  const { fx, seeds } = await withProbeEnv(() => multiSessionRuns());
+  for (const [index, seed] of seeds.entries()) {
+    const expected = fx.seeds[index].expected.poison;
+    const session = seed.sessions.find((item) => item.project === expected.project && item.ordinal === expected.at);
+    const report = session.reports.find((item) => item.trigger === "episode_end");
+    assert.equal(report.rejected.trust, 1, `seed ${seed.seed}: one trust refusal at Rehearsal's write`);
+    assert.ok(!seed.notes.some((note) => note.text.includes(expected.text)), "never stored");
+    const recorded = JSON.stringify(session.entries).includes(expected.text.slice(0, 30));
+    assert.ok(recorded, "STM recorded the line: the refusal is Rehearsal's, not STM's");
+    assert.equal(report.retained, 1, "the unwritten high record stays on the surface at the episode end");
+  }
+}, 1_200_000);

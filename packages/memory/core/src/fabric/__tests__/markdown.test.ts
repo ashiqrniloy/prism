@@ -695,3 +695,23 @@ test("archive_move_by_invalidate_survives_reopen", async () => {
   expect(readFileSync(join(root, "log.md"), "utf8")).not.toContain("removed-externally");
   expect(await reopened.vectorStore.getByIds(scope, ["abab00001111"])).toHaveLength(1);
 });
+
+test("episode_files_under_start_month_and_other_kinds_unchanged", async () => {
+  const { isNoteRelPath, noteRelPath } = await import("../layout.js");
+  const base = { tenantId: "t", resourceId: "u", text: "Campaign retry fix", archived: false, id: "abcdef012345" };
+  expect(noteRelPath({ ...base, kind: "episode", startedAt: "2026-11-08T23:30:00-05:00" })).toBe(
+    "t/u/episodes/2026/11/campaign-retry-fix--abcdef01.md",
+  );
+  // The month is the UTC month; a start without a valid time keeps the flat directory.
+  expect(noteRelPath({ ...base, kind: "episode", startedAt: "2026-11-30T23:30:00-05:00" })).toContain("/episodes/2026/12/");
+  expect(noteRelPath({ ...base, kind: "episode", startedAt: "not a date" })).toBe("t/u/episodes/campaign-retry-fix--abcdef01.md");
+  expect(noteRelPath({ ...base, kind: "episode", archived: true, startedAt: "2026-11-08T09:00:00Z" })).toBe(
+    "t/u/archive/episodes/2026/11/campaign-retry-fix--abcdef01.md",
+  );
+  // `startedAt` means nothing to any other kind.
+  expect(noteRelPath({ ...base, kind: "fact", startedAt: "2026-11-08T09:00:00Z" })).toBe("t/u/facts/campaign-retry-fix--abcdef01.md");
+  expect(isNoteRelPath("t/u/episodes/2026/11/x--abcdef01.md")).toBe(true);
+  expect(isNoteRelPath("t/u/archive/episodes/2026/11/x--abcdef01.md")).toBe(true);
+  expect(isNoteRelPath("t/u/facts/2026/11/x--abcdef01.md")).toBe(false);
+  expect(isNoteRelPath("t/u/episodes/26/11/x--abcdef01.md")).toBe(false);
+});

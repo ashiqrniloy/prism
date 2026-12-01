@@ -85,6 +85,20 @@ export function lexicalKeys(record: Pick<MemoryVectorRecord, "metadata">): strin
     if (Array.isArray(value)) for (const item of value) if (typeof item === "string") parts.push(item);
   }
   for (const key of ["context", "path"] as const) if (typeof fields[key] === "string") parts.push(fields[key] as string);
+  // An episode is found by its title and the files it changed (plan 219 Task 1).
+  const episode = fields.episode;
+  if (episode !== null && typeof episode === "object" && !Array.isArray(episode)) {
+    if (typeof episode.title === "string") parts.push(episode.title);
+    if (Array.isArray(episode.files)) for (const file of episode.files) if (typeof file === "string") parts.push(file);
+  }
+  // Retrieval cues (plan 219 Task 2): the entities, participants and questions a note's writer named.
+  const cues = fields.cues;
+  if (cues !== null && typeof cues === "object" && !Array.isArray(cues)) {
+    for (const key of ["entities", "participants", "questions"] as const) {
+      const value = cues[key];
+      if (Array.isArray(value)) for (const item of value) if (typeof item === "string") parts.push(item);
+    }
+  }
   return parts.join("\n");
 }
 

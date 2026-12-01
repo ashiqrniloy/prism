@@ -7,6 +7,7 @@ export {
   CONVERSATIONAL_PRESET_REVISION,
   type MemoryFabricConfig,
   type MemoryFabricCuesConfig,
+  type MemoryFabricProbationConfig,
   type MemoryFabricExchangesConfig,
   type MemoryFabricInjectConfig,
   type MemoryFabricLifecycleConfig,

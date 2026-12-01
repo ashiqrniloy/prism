@@ -13,7 +13,8 @@
  * The budget B is the model's context window (`limits.contextWindow`), with LOCA's output reservation
  * (`maxOutputTokens`) taken from it as LOCA's ReAct loop does with `--max-context-size` and `--max-tokens`; compaction
  * then fires from the arm's own trigger (the kernel's at 80% of the input cap for memory-off and fold, the memory
- * system's `compactAt` ratio for STM-only and WM, `SHIPPED_COMPACT_AT_RATIO` for llm-summary).
+ * system's `compactAt` ratio for STM-only, `SHIPPED_COMPACT_AT_RATIO` for llm-summary). Gate M-2's `WM` arm left with
+ * working memory (plan 218.4 Task 5); the frozen pilot rule still names it, and `pilot.mjs --live` refuses that rule.
  *
  * `loca-react` is the calibration arm: upstream's own ReAct loop (`seam.py react`), unmodified, on the same model.
  *
@@ -25,7 +26,12 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { createAgent, createMemorySessionStore, providerDone, providerTextDelta, providerToolCall, toolCallContent } from "@arnilo/prism";
 import { providerPackage } from "@arnilo/prism/provider-kit";
-import { armMemory, longSessionWmStats, meteredLongSessionProviders } from "../../work-outcome/long-session.mjs";
+import {
+  armMemory,
+  assertLongSessionArm,
+  longSessionCompactionStats,
+  meteredLongSessionProviders,
+} from "../../work-outcome/long-session.mjs";
 
 export const SEAM_PATH = new URL("./seam.py", import.meta.url).pathname;
 /** LOCA-Bench's environment-length presets (`task-configs/final_<preset>_set_config.json`). */
@@ -33,8 +39,8 @@ export const LOCA_PRESETS = Object.freeze(["8k", "16k", "32k", "64k", "96k", "12
 /** The five seeds every preset repeats per task, in config order; a seed's ordinal (1–5) names the partition. */
 export const LOCA_SEEDS = Object.freeze([42, 123, 456, 789, 2024]);
 export const LOCA_TASK_COUNT = 15;
-/** The Prism arms (Task 5 runs all five; the pilot runs memory-off and WM). */
-export const LOCA_PRISM_ARMS = Object.freeze(["memory-off", "fold", "llm-summary", "STM-only", "WM"]);
+/** The Prism arms (the frozen 218.1 pilot ran memory-off and WM; WM left with working memory, plan 218.4). */
+export const LOCA_PRISM_ARMS = Object.freeze(["memory-off", "fold", "llm-summary", "STM-only"]);
 export const LOCA_CALIBRATION_ARM = "loca-react";
 export const LOCA_ARMS = Object.freeze([LOCA_CALIBRATION_ARM, ...LOCA_PRISM_ARMS]);
 /**
@@ -64,6 +70,7 @@ export const LOCA_ROW_KEYS = Object.freeze([
   "peakInputTokens",
   "main",
   "worker",
+  // The frozen 218.1 pilot's rows carry these (its WM arm); a row written since plan 218.4 has neither.
   "wmPasses",
   "wmItems",
   "compactions",
@@ -202,7 +209,7 @@ export function peakTracked(providers, peak) {
   return providers.map((provider) => ({
     ...provider,
     async *generate(request) {
-      const worker = (request.tools ?? []).some((tool) => ["record_event", "judge"].includes(tool.name));
+      const worker = (request.tools ?? []).some((tool) => tool.name === "record_event");
       let usage;
       try {
         for await (const chunk of provider.generate(request)) {
@@ -271,6 +278,7 @@ export async function runLocaInstance({
   store = createMemorySessionStore(),
   maxWallTimeMs = 4 * 3_600_000,
 }) {
+  assertLongSessionArm(arm);
   if (!LOCA_PRISM_ARMS.includes(arm)) throw new Error(`LocaBench: ${arm} is not a Prism arm`);
   const started = Date.now();
   const seam = await open({ paths, configFile, index: instance.index, workspace });
@@ -281,7 +289,6 @@ export async function runLocaInstance({
   const meter = {
     worker: { calls: 0, inputTokens: 0, outputTokens: 0 },
     main: { calls: 0, inputTokens: 0, outputTokens: 0 },
-    ...(arm === "WM" || arm === "STM-only" ? { wm: { calls: 0, items: 0, capStops: 0, capNoItem: 0, stopReasons: {} } } : {}),
   };
   const agent = await createAgent({
     model: locaModel(model, { budget, maxOutputTokens }),
@@ -316,7 +323,7 @@ export async function runLocaInstance({
   let status = "unknown";
   let code;
   let finished;
-  let stats = { compactions: 0, passes: 0, items: [] };
+  let stats = { compactions: 0 };
   try {
     const session = await agent.session({ id: `${instance.id}-${arm}`.replace(/[^A-Za-z0-9._-]/g, "-"), create: true });
     let result;
@@ -332,7 +339,7 @@ export async function runLocaInstance({
       if (!claimed) code = error?.code ?? error?.name ?? "error";
     }
     if (!claimed && status === "failed" && isProviderFault(String(code ?? ""))) throw new LocaProviderFault(`provider fault ${code}`);
-    if (typeof session.entries === "function") stats = longSessionWmStats(await session.entries());
+    if (typeof session.entries === "function") stats = longSessionCompactionStats(await session.entries());
     finished = await seam.finish(claimed ? "" : String(result?.text ?? ""));
     await session.close().catch(() => {});
   } finally {
@@ -362,8 +369,6 @@ export async function runLocaInstance({
       cacheReadTokens: meter.main.cacheReadTokens ?? 0,
     },
     worker: { calls: meter.worker.calls, inputTokens: meter.worker.inputTokens, outputTokens: meter.worker.outputTokens },
-    wmPasses: stats.passes,
-    wmItems: stats.items.reduce((sum, items) => sum + items, 0),
     compactions: stats.compactions,
     wallMs: Date.now() - started,
   });
@@ -431,8 +436,8 @@ export async function runLocaReact({ instance, preset, budget, maxOutputTokens, 
 }
 
 /** Tools the scripted offline agent may call: no required argument, and a name that reads rather than writes. */
-/** Tools Prism's packages add to an arm (memory recall, tool search): never part of LOCA's environment. */
-const PRISM_TOOLS = new Set(["recall", "search_tools"]);
+/** Tools Prism's packages add to an arm (memory recall, tool search): never part of LOCA's environment. `recall` is the retired session tool (plan 219 Task 4), kept so older transcripts still classify. */
+const PRISM_TOOLS = new Set(["memory.recall", "recall", "search_tools"]);
 const WRITES =
   /create|delete|update|send|write|move|edit|submit|publish|enroll|logout|login|import|forward|reply|mark|post|save|start|add|remove|claim|execute|run|upload|insert|drop|cancel|set_|reset|clear|download|export/;
 export function locaReadTools(tools) {

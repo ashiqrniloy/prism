@@ -112,7 +112,7 @@ async function runPrefixProbe() {
   };
   const temp = await mkdtemp(join(tmpdir(), "prism-prefix-probe-"));
   try {
-    const { createAgent, definePackage } = await import("@arnilo/prism");
+    const { createAgent } = await import("@arnilo/prism");
     const { mockProvider, providerDone, providerTextDelta, providerToolCall, toolCallContent } = await import("@arnilo/prism/testing");
     const {
       default: memorySystem,
@@ -122,7 +122,6 @@ async function runPrefixProbe() {
     } = await import("@arnilo/prism-memory-system");
     const { createSqliteMemoryStores } = await import("@arnilo/prism-memory-system/core/sqlite");
     const { storageStrength } = await import("../../packages/memory/system/src/ltm/lifecycle/strength.ts");
-    const extractorRequests = [];
     const scenarios = [];
     const strengths = [];
     const quiet = () => [providerTextDelta("ok"), providerDone()];
@@ -132,7 +131,7 @@ async function runPrefixProbe() {
     let tailsBeforeLatestUser = true;
     let tailsAfterPriorTranscript = true;
 
-    async function harness(name, { preset, promote = false, core, script = [quiet()] } = {}) {
+    async function harness(name, { preset, core, script = [quiet()] } = {}) {
       const dir = join(temp, name);
       await mkdir(dir);
       const path = join(dir, "memory.sqlite");
@@ -166,63 +165,6 @@ async function runPrefixProbe() {
               });
             },
           }),
-          mockProvider(
-            [
-              toolStep(
-                "record_notes",
-                {
-                  notes: [
-                    {
-                      text: SECOND,
-                      kind: "fact",
-                      scope: "project",
-                      keywords: ["orchard"],
-                      aliases: [],
-                      evidence: ["c1"],
-                      explicit: true,
-                      correction: false,
-                      generality: 1,
-                      ephemerality: 0,
-                      derivable: false,
-                    },
-                  ],
-                },
-                "extract-1",
-              ),
-              toolStep(
-                "record_notes",
-                {
-                  notes: [
-                    {
-                      text: "retry budget stays small",
-                      kind: "fact",
-                      scope: "project",
-                      keywords: ["retry"],
-                      aliases: [],
-                      evidence: ["c1"],
-                      explicit: true,
-                      correction: false,
-                      generality: 1,
-                      ephemerality: 0,
-                      derivable: false,
-                    },
-                  ],
-                },
-                "extract-2",
-              ),
-            ],
-            {
-              id: "extractor",
-              onRequest: (request) =>
-                extractorRequests.push(
-                  structuredClone({
-                    system: request.system,
-                    tools: request.tools?.map(({ name, description, parameters }) => ({ name, description, parameters })),
-                    messages: request.messages,
-                  }),
-                ),
-            },
-          ),
           memorySystem({
             ltm: {
               ...(preset ? { preset } : {}),
@@ -230,44 +172,8 @@ async function runPrefixProbe() {
               tools: { root: dir },
               store: { sqlite: { path } },
               scopes: { tenantId: scope.tenantId, project: { id: "probe--01234567", root: dir }, agent: false, user: false },
-              ...(promote ? { promote: { model: "extractor/main", minTurnsBetween: 1, derivableFrom: [], minScore: 0 } } : {}),
             },
           }),
-          // The package's normal trigger needs fresh OM material. Supply fixture observations via a
-          // host package; the real fabric schedules and executes the background consolidation.
-          definePackage({
-            name: "@probe/observations",
-            version: "0.0.0",
-            requires: { api: 2 },
-            capabilities: ["session-state"],
-            setup(prism) {
-              const log = prism.state.log("ledger");
-              if (promote)
-                prism.hooks.on(
-                  "turn.completed",
-                  async (_event, context) => {
-                    if (turn !== 5 && turn !== 8) return;
-                    // WM items (plan 218 Task 2 replaced reflections); each cites one STM record id.
-                    const wmItem = (id, text, tokenCount) => ({
-                      id,
-                      kind: "summary",
-                      text,
-                      relevance: "medium",
-                      citedIds: ["aaaaaaaaaaaa"],
-                      tokenCount,
-                    });
-                    await log.append(context.session, {
-                      type: "memory.session.wm.recorded",
-                      items: [
-                        wmItem(turn === 5 ? "cccccccccccc" : "dddddddddddd", turn === 5 ? SECOND : "retry budget stays small", 8),
-                        ...(turn === 8 ? [wmItem("eeeeeeeeeeee", "orchard keys stay in storage", 7)] : []),
-                      ],
-                    });
-                  },
-                  { priority: 100 },
-                );
-            },
-          })(),
         ],
       });
       const stream = agent.subscribe();
@@ -319,7 +225,9 @@ async function runPrefixProbe() {
       };
     }
 
-    const names = ["exchange-archive", "cited-core", "insert", "background-promote", "forget", "second-instance"];
+    // Plan 219 Task 3 retired session consolidation, and with it the `background-promote` scenario and its extractor
+    // accounting: Rehearsal (the session tiers) is the only background writer into long-term memory.
+    const names = ["exchange-archive", "cited-core", "insert", "forget", "second-instance"];
     for (const name of names) {
       const script = [];
       for (let turn = 1; turn <= 10; turn++) {
@@ -331,7 +239,6 @@ async function runPrefixProbe() {
       }
       const h = await harness(name, {
         preset: name === "exchange-archive" ? "conversational" : undefined,
-        promote: name === "background-promote",
         script,
       });
       try {
@@ -367,7 +274,6 @@ async function runPrefixProbe() {
           ...summary,
           storedNotes: rows.length,
           archivedExchanges: rows.filter((row) => parseMemoryNoteMetadata(row.metadata)?.kind === "exchange").length,
-          consolidationPasses: h.completed.filter((task) => task === "fabric.consolidate").length,
           ...(name === "cited-core" ? { strengthBefore: before, strengthAfterEachTurn: strengths, recallStartsAtTurn: 2 } : {}),
           ...(["forget", "second-instance"].includes(name)
             ? { forgottenNoteVisibleOnLastRequest: showsForgotten, forgottenNoteReadable: (await h.memory.getEntry(seedId)) !== undefined }
@@ -403,55 +309,6 @@ async function runPrefixProbe() {
       await tailHarness.close();
     }
 
-    const tokenInputs = [];
-    const extractor = extractorRequests.map((request) => {
-      const tools = request.tools ?? [];
-      const without = structuredClone(tools);
-      for (const tool of without) {
-        const properties = tool.parameters.properties.notes.items.properties;
-        delete properties.evidence.items.enum;
-        if (properties.contradicts) delete properties.contradicts.enum;
-        if (properties.segment) delete properties.segment.enum;
-      }
-      const system = request.system ?? request.messages.filter((message) => message.role === "system");
-      const encoded = JSON.stringify({ system, tools });
-      const stripped = JSON.stringify({ system, tools: without });
-      tokenInputs.push(encoded, stripped);
-      return {
-        systemSha256: sha256(system),
-        toolsSha256: sha256(tools),
-        withoutIdEnumsSha256: sha256(without),
-        encodedBytes: Buffer.byteLength(encoded),
-        withoutIdEnumsBytes: Buffer.byteLength(stripped),
-        estimatedTokens: Math.ceil(encoded.length / 4),
-        withoutIdEnumsEstimatedTokens: Math.ceil(stripped.length / 4),
-        encodedTokens: null,
-      };
-    });
-    assert.equal(extractor.length, 2, "both real background extractions must run");
-    let tokenizer = null;
-    const tokenizerPath = process.env.PRISM_PREFIX_PROBE_TOKENIZER;
-    if (tokenizerPath) {
-      const python = process.env.PRISM_PREFIX_PROBE_PYTHON;
-      assert.ok(python, "PRISM_PREFIX_PROBE_PYTHON is required with a local tokenizer");
-      const result = JSON.parse(
-        execFileSync(
-          python,
-          [
-            "-c",
-            "import json,sys,importlib.metadata; from tokenizers import Tokenizer; t=Tokenizer.from_file(sys.argv[1]); print(json.dumps({'counts':[len(t.encode(s,add_special_tokens=False).ids) for s in json.load(sys.stdin)],'version':importlib.metadata.version('tokenizers')}))",
-            tokenizerPath,
-          ],
-          { input: JSON.stringify(tokenInputs), encoding: "utf8", timeout: 10_000 },
-        ),
-      );
-      assert.equal(result.counts.length, tokenInputs.length);
-      tokenizer = { sha256: sha256(await readFile(tokenizerPath, "utf8")), libraryVersion: result.version };
-      for (const [index, sample] of extractor.entries()) {
-        sample.encodedTokens = result.counts[index * 2];
-        sample.withoutIdEnumsEncodedTokens = result.counts[index * 2 + 1];
-      }
-    }
     const report = {
       schema: "memory-prefix-probe-v1",
       fixture: 1,
@@ -472,14 +329,6 @@ async function runPrefixProbe() {
           afterTranscript: tailRequests > 0 && tailsAfterTranscript,
           beforeLatestUser: tailRequests > 0 && tailsBeforeLatestUser,
           afterPriorTranscript: tailRequests > 0 && tailsAfterPriorTranscript,
-        },
-        extractor: {
-          calls: extractor.length,
-          systemIdentical: new Set(extractor.map((row) => row.systemSha256)).size === 1,
-          toolsIdentical: new Set(extractor.map((row) => row.toolsSha256)).size === 1,
-          samples: extractor,
-          tokenCountsMeasured: tokenizer !== null,
-          tokenizer,
         },
       },
       tailCache,

@@ -383,7 +383,6 @@ export function writeSideKey({
   extractorModel,
   generation,
   writeGeneration = EXTRACTOR_GENERATION,
-  promptTemplateHash,
   ingestHash,
 }) {
   for (const [name, value] of Object.entries({
@@ -393,28 +392,27 @@ export function writeSideKey({
     extractorModel,
     generation,
     writeGeneration,
-    promptTemplateHash,
     ingestHash,
   }))
     if (typeof value !== "string" || !value) throw new Error(`MemoryBenchWriteSideKey: ${name} is required`);
-  // `config` is in the key because `fabric-x` archives exchanges and `fabric-xc` also extracts facts;
-  // `writeGeneration` (plan 188.10 Task 5) because two extractor budgets never share one snapshot.
+  // `config` is in the key because two arms never share one store; `writeGeneration` (plan 188.10 Task 5) because two
+  // write budgets never share one snapshot. v4 (plan 219 Task 3): the consolidation extractor and its prompt template
+  // (`promptTemplateHash`) were retired, so the key no longer names them.
   return hash({
-    kind: "write-side-v3",
+    kind: "write-side-v4",
     config,
     dataset,
     productHash,
     extractorModel,
     generation,
     writeGeneration,
-    promptTemplateHash,
     ingestHash,
   });
 }
 
 /** Resolve the cache directory from the current trees; null when the product tree is unreadable. */
 export async function writeSideCacheDir({
-  config = "fabric-xc",
+  config = "fabric-x",
   dataset = WRITE_SIDE_DATASET,
   root = ".",
   writeGeneration = EXTRACTOR_GENERATION,
@@ -426,7 +424,6 @@ export async function writeSideCacheDir({
     extractorModel: EXTRACTOR_MODEL,
     generation: EXTRACTOR_GENERATION,
     writeGeneration,
-    promptTemplateHash: await fileFingerprint(["packages/memory/system/src/ltm/consolidation/prompts.ts"], root),
     ingestHash: await fileFingerprint(INGEST_PATHS, root),
   });
 }

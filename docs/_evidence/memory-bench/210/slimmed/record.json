@@ -267,7 +267,7 @@
   ],
   "byteIdenticalTest": {
     "file": "packages/memory/fabric/src/__tests__/fixtures/removal-byte-identical.json",
-    "sha256": "0a02d4e44221c0866ae6d44bd738129dd4c7de88396cc3178c1055a60955981c",
+    "sha256": "061097c996add41344a4845b80f1e5b8e42f3ac1d39ba75d5928d39744fc68ee",
     "repinned": [
       {
         "by": "plan 216 Task 3 (2026-11-08)",
@@ -278,6 +278,16 @@
         "by": "plan 216 Task 7 (2026-11-09)",
         "previousSha256": "6ee12dbd48ebe5c14b5c7a5d420d53109aa965e4e91cfac869177f39c316456b",
         "reason": "working memory, the episode view and episode merge left long-term memory: memory.insert, memory.replace and memory.forget lose the `block` parameter, memory.recall loses the `working` kind, and four descriptions no longer name working blocks; all 12 tool-schema hashes per preset and the tool catalogue in the system message changed, context blocks unchanged (digest 5aec1a4e…). The golden also gained a per-request `messages` hash, pinned on the pre-removal product first. With only the old tool-schema text restored, the post-removal replay matched the pre-removal golden byte for byte (requests, tools, context, messages)."
+      },
+      {
+        "by": "plan 219 Task 1 (2026-11-29)",
+        "previousSha256": "0a02d4e44221c0866ae6d44bd738129dd4c7de88396cc3178c1055a60955981c",
+        "reason": "stored episodes (plan 219 Task 1): memory.recall gains episode-only `from` and `to` parameters and shows episode lines; all 12 tool-schema hashes per preset (and so every request hash) changed; context and messages hashes unchanged"
+      },
+      {
+        "by": "plan 219 Task 4 (2026-11-30)",
+        "previousSha256": "4e3a74c7db5efd92fb55197a62a9f0c9d510c14d4773e21e27f73e3dc2943696",
+        "reason": "one recall surface (plan 219 Task 4): the replay lists the session tiers (off), so long-term memory's memory.recall gains the session arguments (ids, tier, cursor, entry, offset, limit, direction, detail); all 12 tool-schema hashes per preset (and so every request hash) changed; context and messages hashes unchanged"
       }
     ]
   },

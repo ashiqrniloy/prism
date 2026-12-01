@@ -815,6 +815,8 @@ export const C1_RETIRED_ABLATIONS = Object.freeze({
   "fabric.timeline": { feature: "timeline", removedBy: "plan 210 Task 7" },
   // The concept kind prior in recall went with the ontology; the wiki has no recall prior to ablate.
   "fabric.ontology.conceptPrior": { feature: "ontology.concept-prior", removedBy: "plan 216 Task 3" },
+  // The reflector became working memory, which plan 218.4 removed; its leave-one-out has nothing to switch off.
+  "om.reflector": { feature: "om.reflector", removedBy: "plan 218.4 Task 5" },
 });
 
 /**

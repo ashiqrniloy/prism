@@ -1,23 +1,33 @@
 import { createHash } from "node:crypto";
 import { relative } from "node:path";
-import type { JsonObject, ToolDefinition, ToolExecutionContext, ToolResult } from "@arnilo/prism";
+import type { JsonObject, SessionContext, ToolDefinition, ToolExecutionContext, ToolResult } from "@arnilo/prism";
 import type { Memory, MemoryVectorRecord } from "@arnilo/prism-memory-system/core";
-import { lexicalMatches, lexicalTerms, MemoryValidationError } from "@arnilo/prism-memory-system/core";
+import { lexicalMatches, lexicalTerms, MemoryValidationError, scanScopedMemoryContent } from "@arnilo/prism-memory-system/core";
 import { noteRelPath } from "@arnilo/prism-memory-system/core/fabric";
+import {
+  MAX_RECALL_IDS,
+  readRecallIds,
+  renderSessionQuerySection,
+  SESSION_QUERY_SECTION_LIMIT,
+  SESSION_RECALL_PARAMETERS,
+  type SessionIdRecall,
+  type SessionRecall,
+  sessionPageMode,
+} from "../recall-surface.js";
 import type { FabricCitationTracker } from "./context.js";
 import type { FabricDecisions } from "./decisions.js";
 import { type FabricDirectoryHandle, pageFabricDirectory, renderFabricDirectory } from "./directory.js";
 import { queryExcerpt } from "./excerpt.js";
 import { createFabricFileJail, type FabricFileJail } from "./files.js";
 import { EvidenceNotFoundError, LessonRequiresEvidenceError } from "./lessons.js";
-import { DEFAULT_RECALL_WINDOW, groupRecallHits, noteTime, parseRecallKinds } from "./recall.js";
+import { DEFAULT_RECALL_WINDOW, groupRecallHits, hitConfidence, noteTime, parseRecallKinds, RECALL_NO_MATCH_CONFIDENCE } from "./recall.js";
 import { selectWithScopeReserve } from "./scope/recall.js";
-import { scanScopedMemoryContent } from "@arnilo/prism-memory-system/core";
 import {
   estimateNoteTokens,
   type FabricScopeLevel,
   MEMORY_NOTE_KINDS,
   MEMORY_NOTE_METADATA_KEY,
+  type MemoryEpisode,
   type MemoryFabric,
   type MemoryFabricForgetInput,
   type MemoryFabricToolsOptions,
@@ -72,14 +82,20 @@ export interface MemoryFabricToolDeps {
   readonly scopeLevels?: readonly FabricScopeLevel[];
   /** Opt-in P5 sufficiency gate; only a clear "not sufficient" changes the tool's abstention. */
   readonly decisions?: FabricDecisions;
+  /**
+   * The session tier (plan 219 Task 4: one recall surface). With it, `memory.recall` resolves STM ids, shows this
+   * session's matching STM records in a section of their own, takes `tier`, and pages the branch; `memory.read`
+   * resolves STM ids too. Session lines never enter long-term ranking, fusion or confidence.
+   */
+  readonly session?: SessionRecall;
+  /** Whether long-term memory is on for the session; off, `memory.recall` answers from the session tier only. */
+  readonly ltmActive?: (session: SessionContext) => boolean;
 }
 
 /** Characters of a recalled note the tool shows; the densest matched window when the note is longer. */
 const SNIPPET_CHARS = 600;
 /** The default hits per recall page when the caller does not pass `topK`. */
 const RECALL_PAGE_SIZE = 5;
-/** Below this best confidence a recall is treated as no match, so the agent abstains instead of guessing. */
-const RECALL_NO_MATCH_CONFIDENCE = 0.34;
 /** The grouped summary is held under this many characters (about 200 tokens including its session line). */
 const RECALL_SUMMARY_MAX_CHARS = 780;
 /** The tool default: every stored kind. */
@@ -143,6 +159,15 @@ interface ReadNote {
   readonly path: string;
   readonly tokenCount: number;
   readonly content: string;
+  /** The episode fields, `kind: "episode"` only. */
+  readonly episode?: MemoryEpisode;
+}
+
+/** The episode header a recall or read line shows: when, outcome, the corrected episode and the files. */
+function episodeLabel(episode: MemoryEpisode | undefined): string {
+  if (episode === undefined) return "";
+  const files = episode.files?.length ? ` files=${episode.files.slice(0, 8).join(",")}${episode.files.length > 8 ? ",…" : ""}` : "";
+  return ` "${episode.title}" when=${episode.startedAt}..${episode.endedAt} outcome=${episode.outcome}${episode.corrects ? ` corrects=${episode.corrects}` : ""}${files}`;
 }
 
 /** A note's relative path: a file note names its file, every other note its file under the memory store. */
@@ -153,6 +178,7 @@ function notePathOf(note: {
   readonly content: string;
   readonly status?: MemoryNoteHit["status"];
   readonly scope?: MemoryNoteHit["scope"];
+  readonly episode?: MemoryEpisode;
 }): string {
   if (note.path !== undefined) return note.path;
   if (note.scope === undefined) return `entries/${note.id.slice(0, 8)}.md`;
@@ -163,12 +189,8 @@ function notePathOf(note: {
     text: note.content,
     archived: note.status === "archived",
     id: note.id,
+    ...(note.episode === undefined ? {} : { startedAt: note.episode.startedAt }),
   });
-}
-
-/** Confidence the tool uses for the abstention floor: active mode similarity, else coverage/score. */
-function hitConfidence(hit: MemoryNoteHit): number {
-  return hit.coverage ?? hit.similarity ?? hit.score ?? 0;
 }
 
 /** The active scope names shown in an abstention line, without duplicates. */
@@ -292,6 +314,150 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
       return { files: jail };
     };
 
+    /** Long-term notes by id, rendered as `memory.read` shows them; ids no scope holds come back `missing`. */
+    const readById = async (
+      wanted: readonly string[],
+      context: ToolExecutionContext,
+    ): Promise<{ readonly notes: readonly ReadNote[]; readonly missing: readonly string[]; readonly lines: readonly string[] }> => {
+      const readOptions = context.signal === undefined ? {} : { signal: context.signal };
+      const records =
+        deps.readNotes === undefined ? await deps.memory.get(wanted, readOptions) : await deps.readNotes(wanted, context.signal);
+      const byId = new Map(records.map((record) => [record.id, record]));
+      const notes: ReadNote[] = [];
+      const missing: string[] = [];
+      for (const id of wanted) {
+        const record = byId.get(id);
+        const metadata = record === undefined ? undefined : parseMemoryNoteMetadata(record.metadata);
+        if (record === undefined || metadata === undefined) {
+          missing.push(id);
+          continue;
+        }
+        const fields = noteFields(metadata);
+        const content = record.text;
+        const source = {
+          id,
+          kind: metadata.kind,
+          content: record.text,
+          ...(fields.path === undefined ? {} : { path: fields.path }),
+          ...(fields.status === undefined ? {} : { status: fields.status }),
+          ...(metadata.episode === undefined ? {} : { episode: metadata.episode }),
+          scope: { tenantId: record.tenantId, resourceId: record.resourceId, threadId: record.threadId },
+        };
+        notes.push({
+          id,
+          kind: metadata.kind,
+          ...(fields.level === undefined ? {} : { level: fields.level }),
+          ...(fields.status === undefined ? {} : { status: fields.status }),
+          ...(fields.session === undefined ? {} : { session: fields.session }),
+          ...(fields.tRef === undefined ? {} : { tRef: fields.tRef }),
+          ...(metadata.subject === undefined ? {} : { subject: metadata.subject }),
+          ...(metadata.episode === undefined ? {} : { episode: metadata.episode }),
+          ingestedAt: record.createdAt,
+          content,
+          tokenCount: estimateNoteTokens(content),
+          path: notePathOf(source),
+        });
+      }
+      const lines = notes.map(
+        (note) =>
+          `${note.id} ${note.level ?? "project"} [${note.kind}]${episodeLabel(note.episode)} date=${(note.tRef ?? note.ingestedAt).slice(0, 10)}${note.session ? ` session=${note.session}` : ""} path=${note.path}\n${note.content}${(
+            note.episode?.excerpts ?? []
+          )
+            .map((excerpt) => `\n\n[excerpt ${excerpt.sourceId}]\n${excerpt.text}`)
+            .join("")}`,
+      );
+      // A note the model read may be cited; a read is not a retrieval, so it only joins the shown set.
+      if (context.sessionId && notes.length > 0) {
+        deps.tracker?.received(
+          context.sessionId,
+          notes.map((note) => note.id),
+        );
+      }
+      return { notes, missing, lines };
+    };
+
+    /** The `session` field an answer carries when the session tier resolved any id. */
+    const sessionValue = (session: { readonly records: readonly SessionIdRecall[] }) =>
+      session.records.length === 0 ? {} : { sessionRecords: session.records };
+
+    /** The session tier's answer for `ids` (plan 219 Task 4); everything is unknown without an enabled session tier. */
+    const sessionIds = async (
+      ids: readonly string[],
+      context: ToolExecutionContext,
+      detail: "summary" | "full",
+    ): Promise<{ readonly records: readonly SessionIdRecall[]; readonly unknown: readonly string[] }> => {
+      const session = context.session;
+      if (ids.length === 0 || deps.session === undefined || session === undefined || !deps.session.enabled(session))
+        return { records: [], unknown: [...ids] };
+      return deps.session.ids(session, ids, detail);
+    };
+
+    /** The enabled session tier of the executing session, or `undefined`. */
+    const activeSession = (
+      context: ToolExecutionContext,
+    ): { readonly tier: SessionRecall; readonly session: SessionContext } | undefined => {
+      const session = context.session;
+      if (deps.session === undefined || session === undefined || !deps.session.enabled(session)) return undefined;
+      return { tier: deps.session, session };
+    };
+
+    /** Up to {@link SESSION_QUERY_SECTION_LIMIT} of this session's records matching the queries; `undefined` for none. */
+    const sessionSection = async (queries: readonly string[], context: ToolExecutionContext) => {
+      const active = activeSession(context);
+      if (active === undefined) return undefined;
+      const result = await active.tier.query(active.session, queries.join(" "), SESSION_QUERY_SECTION_LIMIT);
+      const lines = renderSessionQuerySection(result);
+      return lines.length === 0 ? undefined : { lines, hits: result.hits };
+    };
+
+    /**
+     * The calls the session tier answers (plan 219 Task 4): `ids`, `cursor`, `entry`, `tier: "session"`, and any query
+     * while long-term memory is off for the session. `undefined` hands the call to long-term recall.
+     */
+    const sessionRecallMode = async (args: JsonObject, context: ToolExecutionContext): Promise<ToolResult | undefined> => {
+      const hasQuery = args.query !== undefined || args.queries !== undefined;
+      const page = sessionPageMode(args);
+      const modes = [hasQuery, args.ids !== undefined, page !== undefined].filter(Boolean).length;
+      if (modes !== 1) throw new MemoryValidationError("recall accepts exactly one of query (or queries), ids, cursor or entry");
+      if (args.tier !== undefined && args.tier !== "ltm" && args.tier !== "session")
+        throw new MemoryValidationError('tier must be "ltm" or "session"');
+      const ltmOn = context.session === undefined || (deps.ltmActive?.(context.session) ?? true);
+      const active = activeSession(context);
+      const off = (tier: string) =>
+        fail(recallName, context, `${tier}_memory_off`, `${tier === "session" ? "Session" : "Long-term"} memory is off for this session.`);
+      if (args.ids !== undefined) {
+        const ids = readRecallIds(args) ?? [];
+        // Session ids first: an in-memory fold of this session's branch, no store query. The rest are long-term notes.
+        const session = await sessionIds(ids, context, args.detail === "full" ? "full" : "summary");
+        const ltm = ltmOn && indexedNotesAvailable() && session.unknown.length > 0 ? await readById(session.unknown, context) : undefined;
+        const unknown = ltm?.missing ?? session.unknown;
+        const lines = [
+          ...session.records.map((record) => record.text),
+          ...(ltm?.lines ?? []),
+          ...unknown.map((id) => `${id} unknown: no record or note with this id`),
+        ];
+        return ok(
+          recallName,
+          context,
+          { found: session.records.length > 0 || (ltm?.notes.length ?? 0) > 0, notes: ltm?.notes ?? [], unknown, ...sessionValue(session) },
+          lines.join("\n\n"),
+        );
+      }
+      if (page !== undefined || args.tier === "session" || !ltmOn) {
+        if (args.tier === "ltm") return off("ltm");
+        if (active === undefined) return off("session");
+        if (page !== undefined) {
+          const value = await active.tier.page(active.session, args);
+          return ok(recallName, context, value, value.text);
+        }
+        const queries = readQueries(args);
+        const limit = typeof args.limit === "number" ? args.limit : undefined;
+        const value = await active.tier.query(active.session, queries.join(" "), limit);
+        return ok(recallName, context, value, value.text);
+      }
+      return undefined;
+    };
+
     return [
       {
         name: viewName,
@@ -411,56 +577,15 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
             if (wanted.length === 0) throw new MemoryValidationError("read requires at least one note id");
             if (wanted.length > MAX_READ_IDS) throw new MemoryValidationError(`read accepts at most ${MAX_READ_IDS} note ids`);
             if (!indexedNotesAvailable()) return indexedNotesUnavailable(readName, context);
-            const readOptions = context.signal === undefined ? {} : { signal: context.signal };
-            const records =
-              deps.readNotes === undefined ? await deps.memory.get(wanted, readOptions) : await deps.readNotes(wanted, context.signal);
-            const byId = new Map(records.map((record) => [record.id, record]));
-            const notes: ReadNote[] = [];
-            const missing: string[] = [];
-            for (const id of wanted) {
-              const record = byId.get(id);
-              const metadata = record === undefined ? undefined : parseMemoryNoteMetadata(record.metadata);
-              if (record === undefined || metadata === undefined) {
-                missing.push(id);
-                continue;
-              }
-              const fields = noteFields(metadata);
-              const content = record.text;
-              const source = {
-                id,
-                kind: metadata.kind,
-                content: record.text,
-                ...(fields.path === undefined ? {} : { path: fields.path }),
-                ...(fields.status === undefined ? {} : { status: fields.status }),
-                scope: { tenantId: record.tenantId, resourceId: record.resourceId, threadId: record.threadId },
-              };
-              notes.push({
-                id,
-                kind: metadata.kind,
-                ...(fields.level === undefined ? {} : { level: fields.level }),
-                ...(fields.status === undefined ? {} : { status: fields.status }),
-                ...(fields.session === undefined ? {} : { session: fields.session }),
-                ...(fields.tRef === undefined ? {} : { tRef: fields.tRef }),
-                ...(metadata.subject === undefined ? {} : { subject: metadata.subject }),
-                ingestedAt: record.createdAt,
-                content,
-                tokenCount: estimateNoteTokens(content),
-                path: notePathOf(source),
-              });
-            }
-            const lines = notes.map(
-              (note) =>
-                `${note.id} ${note.level ?? "project"} [${note.kind}] date=${(note.tRef ?? note.ingestedAt).slice(0, 10)}${note.session ? ` session=${note.session}` : ""} path=${note.path}\n${note.content}`,
+            const { notes, missing, lines } = await readById(wanted, context);
+            // One recall surface (plan 219 Task 4): an id long-term memory does not hold may be this session's record.
+            const session = await sessionIds(missing, context, "summary");
+            return ok(
+              readName,
+              context,
+              { found: notes.length > 0 || session.records.length > 0, notes, missing: session.unknown, ...sessionValue(session) },
+              [...lines, ...session.records.map((record) => record.text), ...session.unknown.map((id) => `${id} not_found`)].join("\n\n"),
             );
-            for (const id of missing) lines.push(`${id} not_found`);
-            // A note the model read may be cited; a read is not a retrieval, so it only joins the shown set.
-            if (context.sessionId && notes.length > 0) {
-              deps.tracker?.received(
-                context.sessionId,
-                notes.map((note) => note.id),
-              );
-            }
-            return ok(readName, context, { found: notes.length > 0, notes, missing }, lines.join("\n\n"));
           }
           const access = gateFiles(readName, context);
           if ("denied" in access) return access.denied;
@@ -656,6 +781,13 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
                 "unreadable",
                 "This note was written by a newer version of memory and cannot be edited here.",
               );
+            if (entry !== undefined && parseMemoryNoteMetadata(entry.metadata)?.kind === "episode")
+              return fail(
+                replaceName,
+                context,
+                "episode_immutable",
+                `Episode ${args.id} is immutable: it can be archived or forgotten, never edited. Record a correction as a new episode that names it in episode.corrects.`,
+              );
             content = entry?.text;
           } else throw new MemoryValidationError("target must be a string");
           const index = content?.indexOf(args.old) ?? -1;
@@ -719,11 +851,40 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
               description: "Zero-based page over the ranked window (page size topK, default 5); defaults to 0.",
             },
             asOf: { type: "string", description: "ISO timestamp used for the validity window; defaults to now." },
+            from: {
+              type: "string",
+              description: 'Episodes only (kinds: ["episode"]): keep episodes that ended at or after this ISO date or time.',
+            },
+            to: {
+              type: "string",
+              description: 'Episodes only (kinds: ["episode"]): keep episodes that started at or before this ISO date or time.',
+            },
             budget: { type: "integer", description: "Ceiling on the summed tokens of the rendered snippet lines; default 1200." },
             includeArchived: {
               type: "boolean",
               description: "Also search archived notes, appended after the active hits and marked [archived].",
             },
+            // One recall surface (plan 219 Task 4): with the session tier, ids resolve in either tier, `tier` narrows a
+            // query, and the branch pages through `cursor` and `entry`.
+            ...(deps.session === undefined
+              ? {}
+              : {
+                  ids: {
+                    type: "array",
+                    items: { type: "string" },
+                    minItems: 1,
+                    maxItems: MAX_RECALL_IDS,
+                    description:
+                      "Ids to resolve in whichever tier holds them: this session's records (from the memory block or a citation, released ones included) and long-term notes.",
+                  },
+                  tier: {
+                    type: "string",
+                    enum: ["ltm", "session"],
+                    description:
+                      "With query: search one tier only. Omitted, long-term hits come first, then up to 3 matching records from this session in their own section.",
+                  },
+                  ...SESSION_RECALL_PARAMETERS,
+                }),
             ...(deps.gather === true
               ? {
                   gather: {
@@ -735,10 +896,19 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
           },
         } as JsonObject,
         async execute(args, context) {
+          const sessionTier = deps.session === undefined ? undefined : await sessionRecallMode(args, context);
+          if (sessionTier !== undefined) return sessionTier;
           if (!indexedNotesAvailable()) return indexedNotesUnavailable(recallName, context);
           const queries = readQueries(args);
           const parsedKinds = readKinds(args.kinds);
           const kinds = parsedKinds ?? RECALL_TOOL_KINDS;
+          // The episode window reads the episode's own startedAt/endedAt (plan 219 Task 1); no other kind takes one.
+          for (const bound of ["from", "to"] as const) {
+            if (args[bound] === undefined) continue;
+            if (typeof args[bound] !== "string") throw new MemoryValidationError(`${bound} must be an ISO date or timestamp`);
+            if (kinds.length !== 1 || kinds[0] !== "episode")
+              throw new MemoryValidationError(`${bound} filters episodes only; set kinds to ["episode"] with it`);
+          }
           const page = typeof args.page === "number" ? args.page : 0;
           if (!Number.isSafeInteger(page) || page < 0) throw new MemoryValidationError("page must be a non-negative safe integer");
           const gather = deps.gather === true && args.gather === true;
@@ -753,6 +923,8 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
             kinds,
             topK: recallWindow,
             ...(typeof args.asOf === "string" ? { asOf: args.asOf } : {}),
+            ...(typeof args.from === "string" ? { from: args.from } : {}),
+            ...(typeof args.to === "string" ? { to: args.to } : {}),
             ...(gather ? { order: "time" as const } : {}),
             ...(args.includeArchived === true ? { includeArchived: true } : {}),
             ...(context.signal === undefined ? {} : { signal: context.signal }),
@@ -792,7 +964,7 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
               const dates = hit.dates?.length
                 ? ` dates=${hit.dates.map((date) => `${date.resolved.slice(0, 10)}/${date.precision}`).join(",")}`
                 : "";
-              const line = `${hit.id} ${hit.level ?? "project"} [${hit.kind}]${lifecycle}${flagged}${superseded} path=${notePathOf(hit)} date=${hit.ingestedAt.slice(0, 10)}${dates}${hit.session ? ` session=${hit.session}` : ""} matched=[${matched.join(", ")}] ${queryExcerpt(hit.content, queryTerms, SNIPPET_CHARS)}`;
+              const line = `${hit.id} ${hit.level ?? "project"} [${hit.kind}]${episodeLabel(hit.episode)}${lifecycle}${flagged}${superseded} path=${notePathOf(hit)} date=${hit.ingestedAt.slice(0, 10)}${dates}${hit.session ? ` session=${hit.session}` : ""} matched=[${matched.join(", ")}] ${queryExcerpt(hit.content, queryTerms, SNIPPET_CHARS)}`;
               return [hit.id, line] as const;
             }),
           );
@@ -855,6 +1027,10 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
           const unmatchedTerms = [...queryTerms].filter((term) => !matchedTerms.has(term));
           if (unmatchedTerms.length && hits.length > 0)
             lines.push(`Unmatched terms in returned notes: ${unmatchedTerms.join(", ")}. Try another phrasing.`);
+          // This session's matching records, in their own section after the ranked notes: never fused, ranked or counted
+          // toward confidence (plan 219 Task 4). `tier: "ltm"` leaves the section out.
+          const session = args.tier === "ltm" ? undefined : await sessionSection(queries, context);
+          if (session !== undefined) lines.push("", ...session.lines);
           return ok(
             recallName,
             context,
@@ -865,6 +1041,7 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
               page,
               total: ranked.length,
               ...(summaryLines.length === 0 ? {} : { summary: summaryLines.join("\n") }),
+              ...(session === undefined ? {} : { session: session.hits }),
             },
             lines.join("\n"),
           );

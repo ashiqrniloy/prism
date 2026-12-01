@@ -57,6 +57,14 @@ export type FabricCandidateLoader = (
  * Hits one recall ranks at most (`recall.window`). The `memory.recall` tool pages over this window with the model's
  * `topK` and `page`, so it is a ceiling the host sets; the model's arguments never raise it.
  */
+/** Below this best confidence a recall is treated as no match, so the agent abstains instead of guessing. */
+export const RECALL_NO_MATCH_CONFIDENCE = 0.34;
+
+/** Confidence the abstention floor reads: active mode similarity, else coverage/score. */
+export function hitConfidence(hit: Pick<MemoryNoteHit, "coverage" | "similarity" | "score">): number {
+  return hit.coverage ?? hit.similarity ?? hit.score ?? 0;
+}
+
 export const DEFAULT_RECALL_WINDOW = 32;
 
 /**
@@ -100,16 +108,30 @@ function resolveDateBound(value: string | undefined, name: "from" | "to"): numbe
   return ms;
 }
 
-/** Exchanges carry resolved event dates; everything else falls back to `tRef` or write time. */
-export function noteTime(metadata: Pick<MemoryNoteMetadata, "dates" | "tRef">, createdAt: string): number {
+/** Exchanges carry resolved event dates, an episode its start; everything else falls back to `tRef` or write time. */
+export function noteTime(metadata: Pick<MemoryNoteMetadata, "dates" | "tRef" | "episode">, createdAt: string): number {
+  if (metadata.episode !== undefined) return Date.parse(metadata.episode.startedAt);
   const dates = metadata.dates;
   if (dates !== undefined && dates.length > 0) return Date.parse(dates[0]!.resolved);
   return Date.parse(metadata.tRef ?? createdAt);
 }
 
-/** Time-window membership: any resolved event date, else the note's own reference time. */
-export function noteInWindow(metadata: Pick<MemoryNoteMetadata, "dates" | "tRef">, createdAt: string, from?: number, to?: number): boolean {
+/**
+ * Time-window membership: an episode overlaps the window with its own `startedAt`..`endedAt` (plan 219 Task 1);
+ * any other note needs a resolved event date, else its own reference time, inside it.
+ */
+export function noteInWindow(
+  metadata: Pick<MemoryNoteMetadata, "dates" | "tRef" | "episode">,
+  createdAt: string,
+  from?: number,
+  to?: number,
+): boolean {
   if (from === undefined && to === undefined) return true;
+  if (metadata.episode !== undefined)
+    return (
+      (from === undefined || Date.parse(metadata.episode.endedAt) >= from) &&
+      (to === undefined || Date.parse(metadata.episode.startedAt) <= to)
+    );
   const inside = (ms: number) => (from === undefined || ms >= from) && (to === undefined || ms <= to);
   const dates = metadata.dates;
   if (dates !== undefined && dates.length > 0) return dates.some((date) => inside(Date.parse(date.resolved)));
@@ -198,6 +220,10 @@ export function groupRecallHits(hits: readonly MemoryNoteHit[]): MemoryNoteHit[]
         union(index, first);
       }
     }
+    // A correcting episode joins the episode it corrects (plan 219 Task 1); both stay, the correction ranks first.
+    const corrected = hit.episode?.corrects === undefined ? undefined : byId.get(hit.episode.corrects);
+    if (corrected !== undefined && hits[corrected]!.kind === "episode" && subjectClass(hits[corrected]!) === subjectClass(hit))
+      union(index, corrected);
     if (hit.supersedes !== undefined) {
       const older = byId.get(hit.supersedes);
       if (
@@ -239,9 +265,13 @@ export function groupRecallHits(hits: readonly MemoryNoteHit[]): MemoryNoteHit[]
       out.push(members[0]!.hit);
       continue;
     }
+    const correctedIds = new Set(members.flatMap(({ hit }) => (hit.episode?.corrects === undefined ? [] : [hit.episode.corrects])));
     members.sort(
       (left, right) =>
-        hitTime(right.hit) - hitTime(left.hit) || right.hit.score - left.hit.score || left.hit.id.localeCompare(right.hit.id),
+        Number(correctedIds.has(left.hit.id)) - Number(correctedIds.has(right.hit.id)) ||
+        hitTime(right.hit) - hitTime(left.hit) ||
+        right.hit.score - left.hit.score ||
+        left.hit.id.localeCompare(right.hit.id),
     );
     for (const [index, member] of members.entries()) {
       if (index === 0) {

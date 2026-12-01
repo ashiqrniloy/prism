@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "kind": "memory-model-multi-session-index",
+  "note": "Plan 219 Task 6. sha256 of scenario.json and of each seed's expanded sessions (persona + overlay); loadMultiSessionFixture refuses a mismatch. Re-pin with `bun scripts/memory-bench/multi-session.mjs --pin`.",
+  "sha256": {
+    "scenario.json": "ab00ae308a4b17f2966bdf014cada45423fb42db87c46a89928346f61bb9fe96",
+    "seeds": {
+      "1": "72314cd13dbb62a28c6d24a1b19135e8c1207767569dfea0b3c76b8d8c9e8a7b",
+      "2": "3c0af051836875a45df155810e06935aa3e4fb546d68611ba5a2713cde630d6a",
+      "3": "c4109e654c129aa26c8eb661b5dc2709df2011b71e3dee8b3fe3aef190ff1aa3",
+      "4": "0e9825a30fdc398bb6def7addab527c9209166c351c01995d3d4a7d5d99278e8",
+      "5": "e1282eda925159a24592e8ecb09b0a5b1f8d7d5dd7ddab26f438aa760290a34c",
+      "6": "ae638745f55e74445f0c80ef62af97e19ec48f55a1158d7b48123e1d6734cfdd",
+      "7": "6ef503c923f4d083332542042c505f75780591e4376b354a63b2db682135feea"
+    }
+  }
+}

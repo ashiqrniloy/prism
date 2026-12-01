@@ -27,9 +27,9 @@ import { activeObservations, foldObservationalMemoryLedger } from "../ledger.js"
 import { DEFAULT_RECALL_PAGE_BYTES } from "../limits.js";
 import { originalEntryText } from "../original.js";
 import { recallObservationalMemory } from "../recall.js";
-import { createObservationalRecallTool } from "../recall-tool.js";
 import { ledgerOf, SESSION_LEDGER_KEY } from "../state.js";
-import { type MemoryObservation, OBSERVATIONS_RECORDED, OBSERVATIONS_TOMBSTONED } from "../types.js";
+import { type MemoryObservation, OBSERVATIONS_RECORDED } from "../types.js";
+import { sessionRecallTool } from "./helpers.js";
 
 /** The large tool result; the padding pushes it well past a summary. */
 const BUILD_OUTPUT = `BUILD-OK 35 tests across 3 files\n0 fail\n${"log line ".repeat(400)}`;
@@ -113,7 +113,7 @@ async function liveAgent(store: SessionStore = createMemorySessionStore()) {
         yield providerToolCall(toolCallContent("d1", "run_deploy", {}));
       } else if (!answered && last.includes("what did the build print")) {
         const id = text(request).match(/- \[([a-f0-9]{12})\][^"\\]*?result: Build passed/)?.[1];
-        if (id) yield providerToolCall(toolCallContent("r1", "recall", { id, detail: "full" }));
+        if (id) yield providerToolCall(toolCallContent("r1", "memory.recall", { ids: [id], detail: "full" }));
         else yield providerTextDelta("no memory");
       } else {
         yield providerTextDelta("ok");
@@ -156,7 +156,6 @@ async function liveAgent(store: SessionStore = createMemorySessionStore()) {
       memorySystem({
         enabled: true,
         stm: { model: "scripted/stm", triggerTokens: 1 },
-        wm: false,
         context: { compactAfterRun: { maxTokens: 999_999 } },
         worker: { maxTurns: 2 },
       }),
@@ -172,7 +171,7 @@ async function recallAs(
   args: Record<string, unknown>,
   options: { readonly pageBytes?: number } = {},
 ) {
-  const result = await createObservationalRecallTool(options).execute(
+  const result = await sessionRecallTool(options).execute(
     args as never,
     {
       toolCallId: "t",
@@ -207,8 +206,8 @@ describe("recall returns the original content from the session store (plan 218.3
       const mainCalls = live.toolCalls.slice(before).filter((call) => call.sessionId === session.id);
       assert.deepEqual(
         mainCalls.map((call) => call.name),
-        ["recall"],
-        "no tool other than recall ran",
+        ["memory.recall"],
+        "no tool other than memory.recall ran",
       );
       assert.equal(live.builds(), 1, "the build ran once, in the first turn");
       assert.ok(text(live.mainRequests.at(-1)!).includes("BUILD-OK 35 tests across 3 files"), "the model received the output");
@@ -256,7 +255,7 @@ describe("recall returns the original content from the session store (plan 218.3
       await recallAs(session, { cursor: "e47", detail: "full" }),
     ]) {
       assert.ok(Buffer.byteLength(value.text, "utf8") <= DEFAULT_RECALL_PAGE_BYTES, "bounded");
-      assert.match(value.text, /continue with recall \{ entry: "e47", offset: \d+ \}/);
+      assert.match(value.text, /continue with memory\.recall \{ entry: "e47", offset: \d+ \}/);
       assert.ok(Buffer.byteLength(JSON.stringify(value), "utf8") < 3 * DEFAULT_RECALL_PAGE_BYTES, "the value carries no whole entry");
     }
 
@@ -391,34 +390,27 @@ describe("recall returns the original content from the session store (plan 218.3
     }
   });
 
-  it("tombstoned_record_found_by_id", () => {
+  // Plan 218.4 Task 3 (decision 2): an old ledger's tombstone is ignored; the record is on the surface and recall reads it.
+  it("old_ledger_tombstoned_record_is_on_the_surface_and_found_by_id", () => {
     const entries = [
       toolEntry("e47", BUILD_OUTPUT),
       custom("o", { type: OBSERVATIONS_RECORDED, observations: [observation] }),
       custom("t", {
-        type: OBSERVATIONS_TOMBSTONED,
+        type: "memory.session.observations.tombstoned",
         observationIds: [observation.id],
         reason: "folded into WM item",
         at: "2026-11-09T11:00:00.000Z",
       }),
     ];
     const ledger = foldObservationalMemoryLedger(entries);
-    assert.deepEqual(ledger.tombstones?.[observation.id], { reason: "folded into WM item", at: "2026-11-09T11:00:00.000Z" });
-    assert.deepEqual(activeObservations(ledger), [], "the surface no longer shows it");
+    assert.deepEqual(activeObservations(ledger), [observation], "the surface shows it again");
 
     const value = recallObservationalMemory(entries, observation.id);
     assert.equal(value.found, true);
-    assert.equal(value.state, "tombstoned");
-    assert.equal(value.tombstone?.reason, "folded into WM item");
-    assert.match(value.text, /\(tombstoned: folded into WM item\)/);
+    assert.equal(value.state, "active");
+    assert.doesNotMatch(value.text, /tombstoned/);
     assert.ok(!value.text.includes("log line"), "summary detail leaves the original out");
     assert.ok(recallObservationalMemory(entries, observation.id, [], { detail: "full" }).text.includes(BUILD_OUTPUT), "full adds it");
-
-    const malformed = [
-      ...entries.slice(0, 2),
-      custom("t", { type: OBSERVATIONS_TOMBSTONED, observationIds: [observation.id], reason: "" }),
-    ];
-    assert.equal(recallObservationalMemory(malformed, observation.id).state, "active");
   });
 
   it("older_records_with_chunk_refs_are_read_without_them", () => {

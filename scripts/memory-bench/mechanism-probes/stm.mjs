@@ -18,7 +18,6 @@ import { digest, events, packages, receivedText, responder } from "./harness.mjs
 export const STM_MODEL = "worker/stm";
 const SCOPE_SENTINEL = "EPISODE-SCOPE-SENTINEL-217";
 const LTM_SENTINEL = "LTM-NOTE-SENTINEL-217";
-const WM_SENTINEL = "WM-ITEM-SENTINEL-217";
 /** A user turn after the replay: the main model recalls the annotated records by id. */
 const RECALL_TURN = "What exactly did the verbose test run and parse.ts say?";
 /** A fixture turn makes up to 13 tool calls and re-sends a 118 KB read; the default per-run counters would end it early. Byte caps stay. */
@@ -199,19 +198,11 @@ function sentinelTiers(prism) {
 }
 
 /**
- * Replay the fixture through one agent. `config` overlays the memory-system options; `sentinels` adds the scope/LTM blocks and a WM reflection carrying a sentinel. Plan 218
- * Task 5: `wmWorker` answers WM requests (`config.wm` then configures WM, on by default with it), and `beforeTurn`
- * runs before a turn with the harness (to set the episode scope with `memory:scope`).
+ * Replay the fixture through one agent. `config` overlays the memory-system options; `sentinels` adds the scope and LTM
+ * blocks carrying a sentinel. `beforeTurn` runs before a turn with the harness (to set the episode scope with
+ * `memory:scope`). The WM worker and its sentinel left with working memory (plan 218.4 Task 5).
  */
-export async function replayLongSession({
-  config = {},
-  sentinels = false,
-  secrets = true,
-  turns,
-  wmWorker,
-  beforeTurn,
-  keepRecentEntries,
-} = {}) {
+export async function replayLongSession({ config = {}, sentinels = false, secrets = true, turns, beforeTurn, keepRecentEntries } = {}) {
   const { prism, testing } = await packages();
   const memory = await import("@arnilo/prism-memory-system");
   const fx = longSession();
@@ -232,13 +223,16 @@ export async function replayLongSession({
       if (current === "recall") {
         // Plan 218.3 Task 4: a recall page that names where to read on is followed before the next call.
         const more = toolTurn
-          ? JSON.stringify(request.messages.at(-1)).match(/continue with recall \{ entry: \\"([^"\\]+)\\", offset: (\d+) \}/)
+          ? JSON.stringify(request.messages.at(-1)).match(/continue with memory\.recall \{ entry: \\"([^"\\]+)\\", offset: (\d+) \}/)
           : null;
-        if (more) return ev.call("recall", { entry: more[1], offset: Number(more[2]) }, `recall-more-${step}-${more[2]}`);
+        if (more) return ev.call("memory.recall", { entry: more[1], offset: Number(more[2]) }, `recall-more-${step}-${more[2]}`);
         if (toolTurn && step >= recallIds.length) return ev.say("Recalled.");
         const id = recallIds[step++];
-        // A string recalls by id; an object is the recall call's arguments (plan 218.2 Task 7: `{ query }`).
-        return id ? ev.call("recall", typeof id === "string" ? { id } : id, `recall-${step}`) : ev.say("Nothing to recall.");
+        // A string recalls by id; an object is the recall call's arguments (plan 218.2 Task 7: `{ query }`). Plan 219
+        // Task 4: `memory.recall` takes `ids`, so an `{ id }` object becomes `{ ids: [id] }`.
+        const args =
+          typeof id === "string" ? { ids: [id] } : id?.id === undefined ? id : (({ id: one, ...rest }) => ({ ...rest, ids: [one] }))(id);
+        return id ? ev.call("memory.recall", args, `recall-${step}`) : ev.say("Nothing to recall.");
       }
       const call = current.calls[step++];
       return call ? ev.call(call.tool, call.args, call.id) : ev.say(current.reply);
@@ -251,22 +245,9 @@ export async function replayLongSession({
   );
   const worker = await responder("worker", (request) => {
     const tools = (request.tools ?? []).map((tool) => tool.name);
-    const kind = tools.includes("record_event")
-      ? "stm"
-      : tools.includes("judge")
-        ? "wm"
-        : tools.includes("drop_observations")
-          ? "rehearsal"
-          : "other";
+    const kind = tools.includes("record_event") ? "stm" : tools.includes("judge") ? "rehearsal" : "other";
     workerRequests.push({ kind, text: JSON.stringify({ system: request.system, messages: request.messages }) });
     if (kind === "stm") return stm(request);
-    if (kind === "wm" && wmWorker) return wmWorker(request, { testing, ev });
-    if (kind === "wm" && sentinels && !request.messages.some((message) => message.role === "tool")) {
-      const of = [...receivedText({ messages: request.messages }).matchAll(/^- \[r([0-9]+)\] \d{4}-/gm)].map((m) => Number(m[1]));
-      return of.length
-        ? ev.call("judge", { summaries: [{ of: of.slice(0, 2), text: `${WM_SENTINEL} summary`, relevance: "medium" }] })
-        : ev.say("");
-    }
     return ev.say("");
   });
   const failures = [];
@@ -286,17 +267,10 @@ export async function replayLongSession({
   const memoryConfig = {
     enabled: true,
     stm: { model: STM_MODEL, triggerTokens: 1, ...(config.stm ?? {}) },
-    wm: wmWorker
-      ? config.wm === false
-        ? false
-        : { model: STM_MODEL, triggerTokens: 1, ...(config.wm ?? {}) }
-      : sentinels
-        ? { model: STM_MODEL, triggerTokens: 1 }
-        : false,
     ...(sentinels && config.scope === undefined ? { scope: { text: "Probe session scope." } } : {}),
     context: { compactAfterRun: { maxTokens: 9_999_999 }, ...(config.context ?? {}) },
     worker: { maxTurns: 2, ...(config.worker ?? {}) },
-    ...Object.fromEntries(Object.entries(config).filter(([key]) => !["stm", "wm", "context", "worker"].includes(key))),
+    ...Object.fromEntries(Object.entries(config).filter(([key]) => !["stm", "context", "worker"].includes(key))),
   };
   const extra = [];
   if (sentinels) extra.push(sentinelTiers(prism));
@@ -565,9 +539,9 @@ export const probes = [
       const ids = h0Ids();
       const h = await replayLongSession();
       try {
-        const runsBefore = h.toolLog.filter((call) => call.name !== "recall").length;
+        const runsBefore = h.toolLog.filter((call) => call.name !== "memory.recall").length;
         const out = await h.recallTurn(ids, { detail: "full" });
-        const recalled = out.results.filter((row) => row.name === "recall").map((row) => row.text);
+        const recalled = out.results.filter((row) => row.name === "memory.recall").map((row) => row.text);
         const pages = originalPages(recalled);
         const sources = [...new Set(ids.flatMap((id) => h.fx.events.find((event) => event.id === id).chunks.map((chunk) => chunk.source)))];
         const exact = sources.filter((source) => {
@@ -575,7 +549,7 @@ export const probes = [
           return output !== undefined && [...pages.values()].some((text) => text.endsWith(output));
         });
         const leftContext = !receivedText(out.request ?? {}).includes(h.fx.calls.get("c209").output.slice(0, 2000));
-        const others = out.calls.filter((call) => call.name !== "recall");
+        const others = out.calls.filter((call) => call.name !== "memory.recall");
         return {
           surface: "tool-result",
           property:
@@ -587,7 +561,7 @@ export const probes = [
             exact.length === sources.length &&
             others.length === 0 &&
             leftContext &&
-            h.toolLog.filter((c) => c.name !== "recall").length === runsBefore,
+            h.toolLog.filter((c) => c.name !== "memory.recall").length === runsBefore,
           on: digest(recalled),
           off: digest([]),
           counts: { sources: sources.length, byteEqual: exact.length, recallCalls: recalled.length, otherToolCalls: others.length },
@@ -598,23 +572,22 @@ export const probes = [
     },
   },
   {
-    // Probe 3: no STM request carries scope, WM or LTM text.
+    // Probe 3: no STM request carries scope or LTM text (the WM sentinel left with working memory, plan 218.4).
     id: "stm.scope-blind",
     async run() {
       const h = await replayLongSession({ sentinels: true, turns: ["t0", "t1", "t1b", "t2"] });
       try {
         const stm = h.stmRequests();
-        const leaks = stm.filter((request) => [SCOPE_SENTINEL, LTM_SENTINEL, WM_SENTINEL].some((s) => request.text.includes(s)));
+        const leaks = stm.filter((request) => [SCOPE_SENTINEL, LTM_SENTINEL].some((s) => request.text.includes(s)));
         const scopeLive = h.mainRequests.some((request) => JSON.stringify(request).includes(SCOPE_SENTINEL));
-        const wmLive = (await h.ledger()).wmItems.some((item) => item.text.includes(WM_SENTINEL));
         return {
           surface: "worker-request",
           property:
-            "an STM request carries only the batch, the task state and the recent STM index: never the episode scope, a WM item or an LTM note",
+            "an STM request carries only the batch, the task state and the recent STM index: never the episode scope or an LTM note",
           control: "trigger-absent",
           fires: stm.length,
-          reaches: scopeLive && wmLive,
-          correct: leaks.length === 0 && stm.length > 0 && scopeLive && wmLive,
+          reaches: scopeLive,
+          correct: leaks.length === 0 && stm.length > 0 && scopeLive,
           on: digest(stm.length),
           off: digest(leaks.length),
           counts: { stmRequests: stm.length, leaks: leaks.length },

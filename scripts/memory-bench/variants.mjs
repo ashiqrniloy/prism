@@ -6,7 +6,6 @@ import { relative, resolve } from "node:path";
 const root = resolve(import.meta.dir, "../..");
 const om = "packages/memory/system/src/session/";
 const fabric = "packages/memory/system/src/ltm/";
-const signals = ["explicit", "correction", "outcome", "recurrence", "generality", "ephemerality", "derivability"];
 // Process-local historical experiments. Package files and public config stay unchanged.
 export const VARIANT_PATHS = {
   "fabric.stem=off": ["packages/memory/core/src/lexical.ts"],
@@ -16,17 +15,17 @@ export const VARIANT_PATHS = {
   // baseline reproduces 188.8 post-fix instead of the 4000/12/0.2 delivery 188.9 Task 5 shipped.
   "fabric.delivery=188.8": [`${fabric}config.ts`, `${fabric}context.ts`],
   "fabric.keyWeight=off": ["packages/memory/core/src/sqlite/index.ts"],
-  "om.dates=off": [`${om}serialize.ts`, `${om}render.ts`, `${om}workers/wm.ts`],
+  // Plan 218.4 Task 3 removed `workers/wm.ts` with working memory; the dates live in the serializer and the render.
+  "om.dates=off": [`${om}serialize.ts`, `${om}render.ts`],
   "om.taskState=off": [`${om}workers/stm.ts`, `${om}render.ts`],
   "om.replaceOnReflect=off": [`${om}flush.ts`],
   "fabric.crossSourceDedup=off": [`${fabric}context.ts`],
   "lifecycle.verification=retrieval": [`${fabric}context.ts`],
-  "lifecycle.promotion=every-reflection": [`${fabric}create.ts`],
   "lifecycle.capacity=off": [`${fabric}lifecycle/maintain.ts`],
   "lifecycle.merge=off": [`${fabric}lifecycle/maintain.ts`],
   "lifecycle.clock=calendar": [`${fabric}lifecycle/clock.ts`, `${fabric}lifecycle/maintain.ts`, `${fabric}index.ts`],
   "lifecycle.decayMode=exponential": [`${fabric}lifecycle/strength.ts`],
-  ...Object.fromEntries(signals.map((name) => [`promote.signal.${name}=off`, [`${fabric}consolidation/score.ts`]])),
+  // Plan 219 Task 3 retired session consolidation, and with it the `promote.signal.<name>=off` score variants.
   // Plan 210 Task 5: test-only switches for the candidates that have no config field (never a product field).
   "fabric.unmatchedTerms=off": [`${fabric}tools.ts`],
   "fabric.navigation=off": [`${fabric}tools.ts`],
@@ -34,7 +33,6 @@ export const VARIANT_PATHS = {
   "fabric.aggregation=off": [`${fabric}tools.ts`],
   // Plan 216 Task 3: the passive concept pointer moved into the wiki's own context block.
   "ontology.pointer=off": ["packages/knowledge/wiki/src/context.ts"],
-  "om.reflector=off": [`${om}flush.ts`],
   "lifecycle.exchangeExempt=on": [`${fabric}lifecycle/maintain.ts`],
 };
 
@@ -62,7 +60,6 @@ export function parseVariantSpecs(value = []) {
         ...(path === "lifecycle.decayMode" ? ["power-law"] : []),
         ...(path === "lifecycle.clock" ? ["scope-session"] : []),
         ...(path === "lifecycle.verification" ? ["use"] : []),
-        ...(path === "lifecycle.promotion" ? ["gated"] : []),
       ].includes(setting)
     )
       throw new Error("MemoryBenchVariant: unsupported setting");
@@ -131,7 +128,11 @@ export function transformVariantSource(path, source, input = []) {
       );
     } else {
       replace("minSimilarity: inject.minSimilarity ?? 0.2,", "minSimilarity: inject.minSimilarity ?? 0.35,");
-      replace("inject.budgetTokens ?? 4000,", "inject.budgetTokens ?? 600,");
+      // Plan 218.3 (6c625ae9) named the default `DEFAULT_INJECT_BUDGET_TOKENS`; older revisions carry the literal.
+      replaceEither(
+        ["inject.budgetTokens ?? 4000,", "inject.budgetTokens ?? DEFAULT_INJECT_BUDGET_TOKENS,"],
+        "inject.budgetTokens ?? 600,",
+      );
       replace("inject.topK ?? 12,", "inject.topK ?? 3,");
       replace(
         `          const { hits, lines: semanticLines } = fitInjection(
@@ -172,34 +173,22 @@ export function transformVariantSource(path, source, input = []) {
         source.includes("if (elapsed < 600_000) return undefined;") ? "return undefined;" : "if (false && elapsed >= 600_000) {",
       );
     } else if (path === `${om}render.ts`) {
-      // Plan 218 Task 2 moved the WM item span into `renderWmItem`.
-      replaceEither(
-        [
-          'const span = item.observedFrom && item.observedTo ? `(${item.observedFrom} – ${item.observedTo}) ` : "";',
-          '${item.observedFrom && item.observedTo ? `(${item.observedFrom} – ${item.observedTo}) ` : ""}',
-        ],
-        source.includes("const span = item.observedFrom") ? 'const span = "";' : "",
-      );
+      // Plan 218 Task 2 moved the WM item span into `renderWmItem`; plan 218.4 Task 3 removed WM items from the render.
+      if (source.includes("item.observedFrom && item.observedTo"))
+        replaceEither(
+          [
+            'const span = item.observedFrom && item.observedTo ? `(${item.observedFrom} – ${item.observedTo}) ` : "";',
+            '${item.observedFrom && item.observedTo ? `(${item.observedFrom} – ${item.observedTo}) ` : ""}',
+          ],
+          source.includes("const span = item.observedFrom") ? 'const span = "";' : "",
+        );
       replace(
         "if (date.slice(0, 10) !== previousDate) lines.push(`### ${date.slice(0, 10)}`);",
         "if (false) lines.push(`### ${date.slice(0, 10)}`);",
       );
       replace("${date.slice(11, 16)} (${item.relevance})", "(${item.relevance})");
       replace('${item.referencedAt ? ` (refers to ${item.referencedAt})` : ""}', "");
-    } else
-      replaceEither(
-        [
-          "${record.observedAt ?? record.timestamp} ${attributionLabel(record.kind, record.attribution, isAssistantProposal(record))}${count}",
-          "${record.observedAt ?? record.timestamp} ${record.kind}${count}",
-          "${item.observedAt ?? item.timestamp} ${item.kind}: ${item.description}",
-        ],
-        // Plan 218 Task 4.1 added the speaker mark to the WM record line.
-        source.includes("${attributionLabel(record.kind, record.attribution, isAssistantProposal(record))}${count}")
-          ? "${attributionLabel(record.kind, record.attribution, isAssistantProposal(record))}${count}"
-          : source.includes("${record.observedAt ?? record.timestamp} ${record.kind}${count}")
-            ? "${record.kind}${count}"
-            : "${item.kind}: ${item.description}",
-      );
+    }
   }
   if (active("om.taskState=off")) {
     if (path === `${om}render.ts`) replace("const task = options.taskState;", "const task = undefined;");
@@ -217,45 +206,6 @@ export function transformVariantSource(path, source, input = []) {
   }
   if (active("fabric.crossSourceDedup=off")) replace("const duplicate = visibleMemory(draft, entries);", "const duplicate = () => false;");
   if (active("lifecycle.verification=retrieval")) replace("return state ? [...state.cited] : [];", "return state ? [...state.shown] : [];");
-  if (active("lifecycle.promotion=every-reflection")) {
-    // The current source already imports the trust scan (from memory-core since plan 216 Task 3); only historical
-    // sources need the line.
-    if (!source.includes('import { scanScopedMemoryContent } from "./scoped/trust.js";') && !source.includes("scanScopedMemoryContent")) {
-      replace(
-        'import { randomUUID } from "node:crypto";',
-        'import { randomUUID } from "node:crypto";\nimport { scanScopedMemoryContent } from "./scoped/trust.js";',
-      );
-    }
-    replace(
-      "    consolidate,\n    recall,",
-      `    consolidate: async (session, consolidateOptions = {}) => {
-      if (promotion === undefined) return {ran: false, reason: "disabled"};
-      if (!consolidationLease.enter(session.id)) return {ran: false, reason: "busy"};
-      try {
-        const entries = await session.entries();
-        const ledger = foldObservationalMemoryLedger(entries);
-        const writer = createLongTermMemory({...options, observational: {session}});
-        // Plan 218 Task 2 renamed reflections to WM items (\`wmItems\`, \`text\`); a pinned older revision keeps the old names.
-        const items = ledger.wmItems ?? ledger.reflections;
-        const report = {pass: randomUUID(), at: new Date().toISOString(), candidates: items.length, extracted: items.length, accepted: 0,
-          rejected: {score: 0, ephemeral: 0, derivable: 0, trust: 0, secret: 0}, written: 0, updated: 0, exceptions: 0, retired: 0, modelCalls: 0};
-        for (const reflection of items) {
-          consolidateOptions.signal?.throwIfAborted();
-          const content = reflection.text ?? reflection.content;
-          if (!scanScopedMemoryContent(content).ok) {report.rejected.trust++; continue;}
-          if (redactor !== undefined && redactor.redact(content) !== content) {report.rejected.secret++; continue;}
-          const id = createMemoryId(content, [session.id, reflection.id]);
-          if (await memory.getEntry(id, consolidateOptions.signal === undefined ? {} : {signal: consolidateOptions.signal})) continue;
-          await writer.remember({kind: "fact", id, reflectionId: reflection.id}, {generatedBy: "promotion", sessionId: session.id, ...(consolidateOptions.signal === undefined ? {} : {signal: consolidateOptions.signal})});
-          report.accepted++;
-          report.written++;
-        }
-        return {ran: report.written > 0, ...(report.written ? {} : {reason: "empty"}), ...(entries.at(-1)?.id === undefined ? {} : {cursor: entries.at(-1).id}), report};
-      } finally {consolidationLease.exit(session.id);}
-    },
-    recall,`,
-    );
-  }
   if (active("lifecycle.capacity=off"))
     replace(
       "if (overCapacity(usage, limits)) {\n      const result = await enforceCapacity",
@@ -320,10 +270,6 @@ export function benchmarkCalendarClock(): number {
       "Math.exp(-decay * (Math.max(1, Math.floor(clock) - (metadata.created ?? 0) + 1) - 1))",
     );
   }
-  for (const name of signals) {
-    if (active(`promote.signal.${name}=off`))
-      replace("  const score = (Object.keys(signals)", `  signals.${name} = 0;\n  const score = (Object.keys(signals)`);
-  }
   // Plan 210 Task 5 leave-one-out switches. Each removes one feature's effect and nothing else.
   if (active("fabric.unmatchedTerms=off")) {
     replace(
@@ -367,25 +313,6 @@ export function benchmarkCalendarClock(): number {
     replace("          if (top < RECALL_NO_MATCH_CONFIDENCE) {", "          if (hits.length < 0) {");
   }
   if (active("ontology.pointer=off")) replace("            if (!conceptInPlay(record, terms, touched)) continue;", "            continue;");
-  // Plan 218 Task 4: the WM pass also runs for a pending scope-change re-judgment.
-  if (active("om.reflector=off") && source.includes("if (config.wm.enabled && (surface.length || scopeChange) && "))
-    replace("if (config.wm.enabled && (surface.length || scopeChange) && ", "if (surface.length < 0 && ");
-  // Plan 218 Task 2: the WM pass gates on the STM surface (records without a verdict).
-  else if (active("om.reflector=off") && source.includes("if (config.wm.enabled && surface.length && "))
-    replace("if (config.wm.enabled && surface.length && ", "if (surface.length < 0 && ");
-  // Plan 217 Task 6 split the WM condition over lines (the backoff after an empty attempt).
-  else if (active("om.reflector=off") && source.includes("      config.wm.enabled &&\n      uncovered.length &&\n"))
-    replace("      config.wm.enabled &&\n      uncovered.length &&\n", "      uncovered.length < 0 &&\n");
-  else if (active("om.reflector=off"))
-    replaceEither(
-      [
-        // Plan 216 Task 6 gated the pass on the `wm` component; the older anchors keep historical revisions building.
-        "if (config.wm.enabled && uncovered.length && uncoveredTokens >= config.wm.observationTokens) {",
-        "if (uncovered.length && uncoveredTokens >= config.wm.observationTokens) {",
-        "if (uncovered.length && uncoveredTokens >= config.reflector.observationTokens) {",
-      ],
-      "if (uncovered.length < 0) {",
-    );
   if (active("lifecycle.exchangeExempt=on"))
     replace(
       "        shouldArchive(row.metadata, clock, decision) &&",

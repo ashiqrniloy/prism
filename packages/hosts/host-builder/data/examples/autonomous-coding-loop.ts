@@ -148,12 +148,11 @@ async function buildRuntime(store: SessionStore) {
       mockProvider([[providerTextDelta("ack"), providerDone()]]),
       // The observer's model resolves through the agent's own providers, like any other model call.
       providerPackage("memory", [memoryWorkerProvider()]),
-      // Roadmap §2.11: the package owns the toggle, the ledger, the context block, the recall tool,
+      // Roadmap §2.11: the package owns the toggle, the ledger, the context block, memory.recall,
       // the om* commands, and the `compaction` slot. It is off until `om` turns it on for a session.
       memorySystem({
         stm: { model: { provider: "memory", model: "worker" }, triggerTokens: 1 },
-        // This demo records session events only; WM and rehearsal need no work here.
-        wm: false,
+        // This demo records session events only; rehearsal needs no work here.
         rehearsal: false,
         context: { compactAfterRun: { maxTokens: 999_999 } },
         worker: { maxTurns: 1 },

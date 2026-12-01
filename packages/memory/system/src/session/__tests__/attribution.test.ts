@@ -6,7 +6,6 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import {
-  type ModelClient,
   type ModelProvider,
   type ProviderRequest,
   providerDone,
@@ -19,7 +18,6 @@ import { renderObservationalMemory } from "../render.js";
 import { serializeSessionEntry, serializeSourceEntries } from "../serialize.js";
 import { type MemoryObservation, OBSERVATIONS_RECORDED } from "../types.js";
 import { DEFAULT_STM_INSTRUCTION, runStm } from "../workers/stm.js";
-import { runWm } from "../workers/wm.js";
 import { clientFor } from "./helpers.js";
 
 const at = "2026-11-12T12:45:00.000Z";
@@ -91,7 +89,6 @@ describe("speaker attribution (plan 218 Task 4.1)", () => {
 
   it("render_marks_assistant_proposals_and_mixed_events", () => {
     const text = renderObservationalMemory(
-      [],
       [
         observation("aaaaaaaaaaaa", "statement", { attribution: "assistant", description: "SaveMart weekly plan totaled $55.39" }),
         observation("bbbbbbbbbbbb", "decision", { attribution: "assistant" }),
@@ -131,50 +128,5 @@ describe("speaker attribution (plan 218 Task 4.1)", () => {
     assert.match(DEFAULT_STM_INSTRUCTION, /a change sets corrects and supersedes the earlier record/);
     assert.match(DEFAULT_STM_INSTRUCTION, /An assistant's plan or estimate is a proposal/);
     assert.ok(DEFAULT_STM_INSTRUCTION.length <= 2_100, `${DEFAULT_STM_INSTRUCTION.length} characters`);
-  });
-
-  it("wm_item_keeps_assistant_attribution", async () => {
-    const proposal = observation("aaaaaaaaaaaa", "statement", { attribution: "assistant" });
-    const decision = observation("bbbbbbbbbbbb", "decision", { attribution: "assistant" });
-    const fact = observation("cccccccccccc", "statement", { attribution: "user" });
-    const action = observation("dddddddddddd", "action", { attribution: "assistant" });
-    const legacy = observation("eeeeeeeeeeee", "statement");
-    const records = [proposal, decision, fact, action, legacy];
-    // Ordinals follow `records`: r1 proposal, r2 decision, r3 fact, r4 action, r5 legacy.
-    const calls: [string, Record<string, unknown>][] = [
-      [
-        "judge",
-        {
-          keep: [
-            { r: 1, reason: "plan" },
-            { r: 4, reason: "x" },
-            { r: 5, reason: "x" },
-          ],
-          summaries: [{ of: [2, 3], text: "User spent $75; assistant decided on a cheaper plan", relevance: "high" }],
-        },
-      ],
-    ];
-    const client: ModelClient = {
-      model: { provider: "mock", model: "m", limits: { contextWindow: 64_000, maxOutputTokens: 0 } },
-      async *generate(request) {
-        if (!request.messages.some((entry) => entry.role === "tool"))
-          for (const [index, [name, args]] of calls.entries()) yield providerToolCall(toolCallContent(`c${index}`, name, args as never));
-        yield providerDone();
-      },
-    };
-    const { items } = await runWm({
-      records,
-      ledger: foldObservationalMemoryLedger([{ type: OBSERVATIONS_RECORDED, observations: records }]),
-      client,
-      maxTurns: 1,
-    });
-    const byCited = new Map(items.map((wmItem) => [wmItem.citedIds[0], wmItem]));
-    assert.equal(byCited.get(proposal.id)?.attribution, "assistant");
-    assert.equal(byCited.get(decision.id)?.attribution, "mixed");
-    assert.equal(byCited.get(action.id)?.attribution, undefined, "an assistant action is not a proposal");
-    assert.equal(byCited.get(legacy.id)?.attribution, undefined, "a source without attribution leaves the item without one");
-    const text = renderObservationalMemory(items, [], { advertiseRecall: false });
-    assert.match(text, new RegExp(`\\[${byCited.get(proposal.id)?.id}\\] .*event \\(assistant proposal\\): `));
-    assert.match(text, new RegExp(`\\[${byCited.get(decision.id)?.id}\\] .*summary \\(user \\+ assistant\\): `));
   });
 });

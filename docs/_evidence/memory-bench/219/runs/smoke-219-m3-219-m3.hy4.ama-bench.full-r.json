@@ -1,0 +1,324 @@
+{
+  "kind": "219-ama-bench-job",
+  "plan": 219,
+  "task": 7,
+  "jobId": "219-m3.hy4.ama-bench.full-r",
+  "attemptId": "219-m3.hy4.ama-bench.full-r@1",
+  "arm": "full-r",
+  "partition": "dev",
+  "maxInputTokens": 120000000,
+  "usageSource": "wire-proxy",
+  "protocol": "ba10f2b26f6eb2e5686b291e6d7ec9035f49fe7e1a74fd22506f56296cd2a644",
+  "status": "completed",
+  "usage": {
+    "inputTokens": 0,
+    "cacheReadTokens": 0,
+    "outputTokens": 0,
+    "usageComplete": true,
+    "usageMissingExchanges": 0,
+    "byRoute": {
+      "answer": {
+        "inputTokens": 0,
+        "cacheReadTokens": 0,
+        "outputTokens": 0,
+        "exchanges": 0,
+        "usageMissingExchanges": 0
+      },
+      "judges": {
+        "inputTokens": 0,
+        "cacheReadTokens": 0,
+        "outputTokens": 0,
+        "exchanges": 0,
+        "usageMissingExchanges": 0
+      }
+    }
+  },
+  "episodes": [
+    {
+      "episode_id": "97",
+      "domain": "TEXT2SQL",
+      "ingest": {
+        "steps": 27,
+        "chunks": 2,
+        "calls": 2,
+        "inputTokens": 51130,
+        "outputTokens": 3638
+      },
+      "rehearsal": {
+        "passes": 1,
+        "writes": 2,
+        "writtenByKind": {
+          "decision": 1,
+          "episode": 1
+        },
+        "released": 1,
+        "rejected": 0,
+        "rejectedByReason": {},
+        "modelCalls": 5
+      },
+      "store": {
+        "sqliteSha256": null
+      },
+      "questions": [
+        {
+          "question_uuid": "ee0bf1d3-c797-49f8-adac-34e37abd524b",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "opencode-go/muse-spark-1.3-contributor",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "opencode-go/deepseek-v4.1-flash",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 26203
+        },
+        {
+          "question_uuid": "0b3e54ff-aca5-45f3-b394-b531ed40f290",
+          "type": "A",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "opencode-go/muse-spark-1.3-contributor",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "opencode-go/deepseek-v4.1-flash",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 18996
+        },
+        {
+          "question_uuid": "2e8d5a51-f402-46b8-b736-1c9a815a2b7e",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "opencode-go/muse-spark-1.3-contributor",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "opencode-go/deepseek-v4.1-flash",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 27924
+        },
+        {
+          "question_uuid": "adef77bf-708a-450f-bd51-fb55ff3d036d",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "opencode-go/muse-spark-1.3-contributor",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "opencode-go/deepseek-v4.1-flash",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 24035
+        },
+        {
+          "question_uuid": "ecbd4b94-442b-4af6-8d23-a18279ac5059",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "opencode-go/muse-spark-1.3-contributor",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "opencode-go/deepseek-v4.1-flash",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 18837
+        },
+        {
+          "question_uuid": "15c3a6ed-4629-44f0-926f-985833d84391",
+          "type": "B",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "opencode-go/muse-spark-1.3-contributor",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "opencode-go/deepseek-v4.1-flash",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 59714
+        },
+        {
+          "question_uuid": "760c7b41-a6c3-4abd-95a0-e4c5b36580ca",
+          "type": "B",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "opencode-go/muse-spark-1.3-contributor",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "opencode-go/deepseek-v4.1-flash",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 28355
+        },
+        {
+          "question_uuid": "7154a7e2-d0a5-4ab1-9dd6-722f46cb315e",
+          "type": "B",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "opencode-go/muse-spark-1.3-contributor",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "opencode-go/deepseek-v4.1-flash",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 51754
+        },
+        {
+          "question_uuid": "bf9595c7-29b2-46e2-9884-d5c7204c6441",
+          "type": "C",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "opencode-go/muse-spark-1.3-contributor",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "opencode-go/deepseek-v4.1-flash",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 44146
+        },
+        {
+          "question_uuid": "f288487e-90cd-4dc4-b7a2-d4bf237b40ea",
+          "type": "C",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "opencode-go/muse-spark-1.3-contributor",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "opencode-go/deepseek-v4.1-flash",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 27691
+        },
+        {
+          "question_uuid": "db6f3c5a-d7e1-4acc-b2e0-9fbc319ebedd",
+          "type": "D",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "opencode-go/muse-spark-1.3-contributor",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "opencode-go/deepseek-v4.1-flash",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 30416
+        },
+        {
+          "question_uuid": "5dfdc827-85f9-4d8e-9b96-330681cb4477",
+          "type": "D",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "opencode-go/muse-spark-1.3-contributor",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "opencode-go/deepseek-v4.1-flash",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 19553
+        }
+      ]
+    }
+  ],
+  "summary": {
+    "accuracy": 0.791667,
+    "byType": {
+      "A": {
+        "n": 5,
+        "accuracy": 0.8
+      },
+      "B": {
+        "n": 3,
+        "accuracy": 0.5
+      },
+      "C": {
+        "n": 2,
+        "accuracy": 1
+      },
+      "D": {
+        "n": 2,
+        "accuracy": 1
+      }
+    },
+    "byDomain": {
+      "TEXT2SQL": {
+        "n": 12,
+        "accuracy": 0.791667
+      }
+    },
+    "judgeAgreement": 0.916667,
+    "questions": 12,
+    "episodes": 1
+  }
+}

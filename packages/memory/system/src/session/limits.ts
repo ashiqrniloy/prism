@@ -1,5 +1,5 @@
 export const DEFAULT_RECALL_PAGE_LIMIT = 20;
-/** Hits a `recall { query }` returns when the call carries no limit (plan 218.2 Task 7). */
+/** Hits a `memory.recall { query }` returns when the call carries no limit (plan 218.2 Task 7). */
 export const DEFAULT_RECALL_QUERY_LIMIT = 8;
 /**
  * The most hits or messages one `recall` call may ask for. The model picks `limit`; the host sets this ceiling
@@ -17,7 +17,7 @@ export function resolveRecallPageLimit(limit?: number, max: number = DEFAULT_MAX
 
 /**
  * Bytes one recall answer may carry (plan 218.3 Task 4): a page of one original entry, a record's source evidence, or a
- * `detail: "full"` cursor page, header included. An entry larger than a page is read in pieces with `recall { entry,
+ * `detail: "full"` cursor page, header included. An entry larger than a page is read in pieces with `memory.recall { entry,
  * offset }`.
  */
 export const DEFAULT_RECALL_PAGE_BYTES = 16_384;

@@ -1,5 +1,37 @@
 # Migration guide
 
+## 0.14.x → next memory release: working memory removed
+
+`@arnilo/prism-memory-system` no longer has working memory (WM). Session memory is STM → Rehearsal → LTM, and no
+alias is kept. WM was experimental and off by default since 0.14.0, so a host that never set `wm` changes nothing.
+- **Config.** A `wm` key (or `components.wm`) fails closed: the package schema refuses it as an unknown key, and
+  `resolveMemorySystemConfig` throws `"wm" was retired (plan 218.4); session memory is STM-only`. Delete `wm` and
+  every `wm.*` setting. The retired `reflector` key now names `stm` as its successor.
+- **Rehearsal (plan 219 Task 2).** An omitted `rehearsal` is on when `stm` and `ltm` are both on. It no longer trims
+  the pool to a token target: it runs at `memory:episode:end` / `memory.system.endEpisode(session)`, on
+  `memory:rehearse` / `rehearse(session)`, once on dispose, and mid-episode only when the active STM surface reaches
+  `rehearsal.triggerTokens` (80,000). It writes LTM candidates (`generated.by: "rehearsal"`) and releases what it judged
+  done toward `rehearsal.targetRatio` (0.2). `rehearsal.targetTokens` fails naming `rehearsal.triggerTokens` and
+  `rehearsal.targetRatio`; `memory:session:status`'s `thresholds.targetTokens` is now `rehearsalTriggerTokens` and
+  `rehearsalTargetRatio`. Set `rehearsal: false` to keep STM + LTM with no Rehearsal call.
+- **Commands and status.** `memory:session:model` takes `{ stm? }`; `memory:session:status` and `memory:session:view`
+  drop every `wm*` field; `memory:scope` takes `{ text }`, `{ path }` or `{ clear: true }` (no `finished`).
+  `memory.system.rehearse` and `endEpisode` take the session and answer Rehearsal's report (plan 219 Task 2).
+- **Long-term memory.** `remember({ reflectionId })` fails with `MemoryValidationError`.
+- **Session consolidation retired (plan 219 Task 3).** `ltm.promote` (any value) fails with `promote_retired`;
+  `memory:consolidate` and `fabric.consolidate` are gone, and so are the `turn.completed` / `session.opened`
+  consolidation triggers and `memory:status`'s `refused` / `last` fields. Rehearsal writes from sessions instead:
+  end episodes with `memory:episode:end` or `memory.system.endEpisode(session)`. The rows are in
+  [migrate-to-0.13.md](migrate-to-0.13.md#long-term-memory-session-consolidation-retired-plan-219-task-3).
+- **Session `recall` tool retired (plan 219 Task 4).** `memory.recall` is the one recall surface: `{ ids }` replaces
+  `recall { id }`, and `query`, `cursor` and `entry` carry over (`tier: "session"` for the session tier alone). A config
+  that sets `recall` fails with `option_retired`. The rows are in
+  [migrate-to-0.13.md](migrate-to-0.13.md#session-recall-tool-retired-one-recall-surface-plan-219-task-4).
+- **Removed exports.** `WM_RECORDED`, `OBSERVATIONS_TOMBSTONED`, `SCOPE_STEP`, `activeWmItems`, `MemoryWmItem` and
+  the other WM, tombstone and scope-step types; the full list is in the package changelog.
+- **Old sessions.** A ledger's WM, tombstone and scope-step records are ignored, so a record WM had tombstoned is
+  back on the STM surface.
+
 ## 0.13.x → 0.14.0: a breaking release
 
 0.14.0 is a breaking release. Before 1.0.0, Prism follows semver for 0.x: a `0.Y.0` release may break, and a
@@ -11,14 +43,13 @@
 - The kernel's API level is now 2. A package declaring `requires: { api: 1 }` fails to load with `kernel_api`, so
   set `requires: { api: 2 }` in your own packages after checking the removals below.
 
-**Session memory is the compaction system; working memory is off.** `@arnilo/prism-memory-system` left the
+**Session memory is the compaction system.** `@arnilo/prism-memory-system` left the
 experimental line: install it from `latest` (`bun add @arnilo/prism-memory-system`).
 - **It still installs off.** Set `enabled: true` to make STM the agent's compaction, or let a session run
   `memory:session`.
-- **WM is off unless configured.** An omitted `wm` component is now off (it followed `stm`). Set `wm: {}` to keep
-  working memory; it still runs only under a host scope.
-- **WM's default policy is deterministic.** `wm.policy` defaults to `"deterministic"`; set `"model"` for model verdicts.
-- **Experimental config.** `wm.*`, `rehearsal.*`, `scope.*`, `ltm.*` and `sleep.*` are marked experimental in the
+- **WM is off unless configured.** An omitted `wm` component is now off (it followed `stm`). WM was later removed
+  (see the section above).
+- **Experimental config.** `rehearsal.*`, `scope.*`, `ltm.*` and `sleep.*` are marked experimental in the
   package's config stability table.
 - **Verbatim user messages.** STM keeps each user message of up to `stm.verbatimUserChars` characters (2,000)
   word for word, as one `request` record marked `verbatim`. Set `stm.verbatimUserChars: 0` for the old behaviour.

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { createAgent } from "@arnilo/prism";
 import { providerPackage } from "@arnilo/prism/provider-kit";
 import { lexicalDice, lexicalTerms } from "@arnilo/prism-memory-system/core";
-import { gatherConsolidationCandidates } from "../../../packages/memory/system/src/ltm/consolidation/gather.ts";
+import { transcriptSignals } from "../../../packages/memory/system/src/ltm/transcript-signals.ts";
 import { scanSecrets } from "../../scan-secrets.mjs";
 import { judgeLifecycle } from "../judge.mjs";
 import prompts from "../judge-prompts.json" with { type: "json" };
@@ -102,14 +102,16 @@ function candidatesFrom(ledgers) {
         });
       }
     } else {
-      for (const c of gatherConsolidationCandidates(ledger.entries, { maxCandidates: 10000 })) {
+      // Plan 219 Task 3: the user's explicit statements and corrections (the transcript signals the retired
+      // consolidation gatherer also read); its task-state decision and observation candidates left with it.
+      for (const c of transcriptSignals(ledger.entries).signals) {
         const contentHash = hash(c.text);
         candidates.push({
-          id: hash([m.persona, m.project, m.session, c.evidenceIds, contentHash]),
+          id: hash([m.persona, m.project, m.session, c.entryIds, contentHash]),
           persona: m.persona,
           project: m.project,
           session: m.session,
-          entryIds: c.evidenceIds,
+          entryIds: c.entryIds,
           source: c.source,
           contentHash,
           text: c.text,

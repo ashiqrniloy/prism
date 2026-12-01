@@ -20,30 +20,42 @@
  *
  * `OM-before` runs from gate M-2's pre-216 worktree (`--arm OM-before` with that worktree as the working directory).
  * S text stays in the bench cache; the evidence carries ids, counts, scores and hashes only.
+ *
+ * Frozen (plan 218.4 Task 5): the screen ran once, on Branch A (rule 697cb31d, `compact-bench-screen.json`), and its
+ * candidate was WM, which left the product. `SCREEN_RULE`, `assertScreenGate`, `screenVerdict` and `screenM5` stay so
+ * the gate's hash and the recorded verdict still read; the probe that picked the branch (`wm-probe.mjs`) is deleted,
+ * and the entry point refuses every run (`CompactBenchScreenFrozen`).
  */
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stableHash } from "../../journal.mjs";
 import { pairedClusterPermutation } from "../../stats.mjs";
-import { compactBenchWorkerMock, loadDrawnHistories, renderView, scoreRetention, summarizeHistory, transcriptView } from "./adapter.mjs";
-import { COMPACT_BENCH_DRAW_FILE } from "./draw.mjs";
-import { COMPACT_BENCH_PIN, compactBenchPaths, verifyCompactBenchCode } from "./fetch.mjs";
-import { WM_PROBE_EVIDENCE, WM_PROBE_GATE, WM_PROBE_RULE, wmProbeScreenBranch } from "./wm-probe.mjs";
+import { renderView, scoreRetention, summarizeHistory, transcriptView } from "./adapter.mjs";
+import { COMPACT_BENCH_PIN } from "./fetch.mjs";
 
 export const SCREEN_EVIDENCE = "docs/_evidence/memory-bench/218/compact-bench-screen.json";
 export const SCREEN_REFERENCES = Object.freeze(["claude-code", "codex", "anchor_index", "mask-tail"]);
-/** A Prism arm id → the adapter arm it runs. `session` is the shipped profile, which is the adapter's `WM` arm. */
+/**
+ * A Prism arm id → the adapter arm it runs. The rule's `WM` and `session` (the shipped STM + WM profile) arms left with
+ * working memory (plan 218.4 Task 5); `runScreenArm` refuses them.
+ */
 export const SCREEN_ADAPTER_ARM = Object.freeze({
   "memory-off": "memory-off",
   "OM-before": "OM-before",
   "STM-only": "STM-only",
-  WM: "WM",
-  session: "WM",
 });
+
+export class CompactBenchScreenFrozen extends Error {
+  constructor(what) {
+    super(
+      `CompactBenchScreenFrozen: ${what}; the 218.1 screen (rule 697cb31d) ran Branch A with WM, which left with working memory (plan 218.4). Its rule, gate and evidence read; it never runs again`,
+    );
+    this.name = "CompactBenchScreenFrozen";
+  }
+}
 
 /** The pre-registered rule. Changing any field changes its hash, which the gate record pins. */
 export const SCREEN_RULE = Object.freeze({
@@ -98,8 +110,8 @@ export const SCREEN_RULE = Object.freeze({
 export const screenRuleHash = (rule = SCREEN_RULE) => stableHash(rule);
 
 /**
- * The gate record must approve this rule for the branch the post-218.2 probe selected on the current product. The probe
- * reading is checked by `wmProbeScreenBranch`; the screen approval is its own section (`compactBenchScreen`).
+ * The gate record must approve this rule for the branch the post-218.2 probe selected (recorded in the gate's
+ * `compactBenchScreen.probe`); the screen approval is its own section (`compactBenchScreen`).
  */
 export function assertScreenGate(gate, { probeBranch, rule = SCREEN_RULE }) {
   const screen = gate?.compactBenchScreen;
@@ -199,10 +211,9 @@ export function screenM5(scores, rule = SCREEN_RULE) {
   return { model: "muse", ...all, engagedOnly: engaged.length ? screenPair(engaged, stm, rule) : { n: 0 } };
 }
 
-const sha256 = (text) => createHash("sha256").update(text).digest("hex");
-
 /** One Prism arm over the histories; S text goes to `dir` (the bench cache), counts and worker usage come back. */
 export async function runScreenArm({ arm, histories, dir, workerProviders, workerModel, usageNow, settleMs, log = () => {} }) {
+  if (!SCREEN_ADAPTER_ARM[arm]) throw new CompactBenchScreenFrozen(`arm ${arm} is retired`);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const rows = [];
   for (const { id, H } of histories) {
@@ -228,14 +239,12 @@ export async function runScreenArm({ arm, histories, dir, workerProviders, worke
       sChars: result.counts.sChars,
       blockChars: result.counts.blockChars,
       keptMessages: result.counts.keptMessages,
-      engaged: result.counts.wmEngaged ?? false,
-      wmPasses: result.counts.wm?.passes ?? 0,
       stmEvents: result.counts.stm?.events ?? 0,
       worker: { inputTokens: after.inputTokens - before.inputTokens, outputTokens: after.outputTokens - before.outputTokens },
     };
     await writeFile(file, JSON.stringify({ row, S: result.S, block: result.block }), { mode: 0o600 });
     rows.push(row);
-    log(`${arm} ${id}: sChars=${row.sChars} engaged=${row.engaged} in=${row.worker.inputTokens}`);
+    log(`${arm} ${id}: sChars=${row.sChars} in=${row.worker.inputTokens}`);
   }
   return rows;
 }
@@ -407,142 +416,8 @@ export function readReferenceRows(file) {
 }
 
 if (import.meta.main) {
-  const args = process.argv.slice(2);
-  const flag = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
-  const paths = compactBenchPaths(COMPACT_BENCH_PIN);
-  verifyCompactBenchCode({ dir: paths.code });
-  const drawText = readFileSync(COMPACT_BENCH_DRAW_FILE, "utf8");
-  const draw = JSON.parse(drawText);
-  const limit = Number(flag("--limit") ?? 0);
-  const histories = loadDrawnHistories({ track: "retention", draw, dataDir: paths.data, limit });
-  // The fingerprints come from the main tree: OM-before runs from the pre-216 worktree, which predates wm-gate.mjs.
-  const { m2MemoryFingerprint, m2ProductFingerprint } = await import(
-    join(resolve(flag("--main-root") ?? "."), "scripts/memory-bench/wm-gate.mjs")
-  );
-  const offline = args.includes("--offline");
-  let branch;
-  let root;
-  let meta;
-  if (offline) {
-    branch = flag("--branch") ?? "A";
-    root = join(paths.root, "screen", "offline", new Date().toISOString().replace(/[:.]/g, "-"));
-    meta = { offline: true };
-  } else {
-    // Live: the post-218.2 probe reading on this product selects the branch, and the owner approved the screen for it.
-    // OM-before runs from the pre-216 worktree, so its product is that tree's; it reads the main tree's records.
-    const mainRoot = flag("--main-root") ?? ".";
-    const gate = JSON.parse(readFileSync(join(mainRoot, WM_PROBE_GATE), "utf8"));
-    const productHash = await m2ProductFingerprint(mainRoot);
-    const memoryHash = await m2MemoryFingerprint(mainRoot);
-    const probeBranch = wmProbeScreenBranch(JSON.parse(readFileSync(join(mainRoot, WM_PROBE_EVIDENCE), "utf8")), {
-      productHash,
-      memoryHash,
-      rule: WM_PROBE_RULE,
-      rebinds: gate.compactBenchWmProbe?.reprobe?.rebinds ?? [],
-    });
-    const screen = assertScreenGate(gate, { probeBranch });
-    branch = screen.branch;
-    // Keyed by the memory packages, not the whole product: kernel edits the owner waived (`reprobe.rebinds`) must not
-    // split the arms across state directories mid-screen. Each arm records the product it ran on.
-    root = join(paths.root, "screen", `${screenRuleHash().slice(0, 16)}-${memoryHash.slice(0, 16)}`);
-    meta = { productHash, memoryHash, probe: probeBranch, drawSha256: sha256(drawText), approvedAt: screen.approvedAt };
-  }
-  const spec = SCREEN_RULE.branches[branch];
-  const armDirs = Object.fromEntries(spec.arms.map((arm) => [arm, join(root, "arms", arm)]));
-  const referenceFile = join(root, "references.jsonl");
-  const { liveProviders, loadEnv, refOf } = await import("../../run.mjs");
-  if (offline) {
-    // OM-before needs the pre-216 worktree (Task 2 ran it there); offline in this tree it is left out unless asked.
-    const offlineArms = flag("--arms")?.split(",") ?? spec.arms.filter((arm) => arm !== "OM-before");
-    for (const arm of offlineArms)
-      await runScreenArm({
-        arm,
-        histories,
-        dir: armDirs[arm],
-        workerProviders: [compactBenchWorkerMock()],
-        workerModel: "cb-worker/mock",
-        usageNow: async () => ({ inputTokens: 0, outputTokens: 0 }),
-        log: (line) => process.stderr.write(`${line}\n`),
-      });
-    await runReferences({
-      ids: histories.map((h) => h.id),
-      references: ["anchor_index"],
-      out: referenceFile,
-      codeDir: paths.code,
-      dataDir: paths.data,
-    });
-  } else if (flag("--arm")) {
-    const arm = flag("--arm");
-    if (!spec.arms.includes(arm)) throw new Error(`Screen: Branch ${branch} runs ${spec.arms.join(", ")}, not ${arm}`);
-    loadEnv();
-    const wire = join(root, "wire", arm);
-    const live = arm === "memory-off" ? null : await liveProviders([refOf(SCREEN_RULE.worker)], wire, { maxOutputTokens: 8192 });
-    mkdirSync(join(root, "runs"), { recursive: true, mode: 0o700 });
-    writeFileSync(
-      join(root, "runs", `${arm}-${new Date().toISOString().replace(/[:.]/g, "-")}.json`),
-      `${JSON.stringify({ arm, ...meta, startedAt: new Date().toISOString() }, null, 2)}\n`,
-    );
-    // The branch ceiling covers the whole screen: every arm's and the references' usage logs under `wire/`.
-    const usageNow = async () => {
-      for (const { proxy } of live?.proxies ?? []) await proxy.drain();
-      const totals = screenUsage(join(root, "wire"));
-      if (totals.inputTokens >= SCREEN_RULE.maxInputTokens[branch]) throw new Error("ScreenTokenCeiling");
-      return totals;
-    };
-    try {
-      await runScreenArm({
-        arm,
-        histories,
-        dir: armDirs[arm],
-        workerProviders: live?.providers ?? [],
-        workerModel: SCREEN_RULE.worker,
-        usageNow,
-        settleMs: 2_700_000,
-        log: (line) => process.stderr.write(`${line}\n`),
-      });
-    } finally {
-      for (const { proxy } of live?.proxies ?? []) proxy.stop();
-    }
-  } else if (args.includes("--references")) {
-    loadEnv();
-    const { startPassthrough } = await import("./passthrough.mjs");
-    mkdirSync(join(root, "wire", "references"), { recursive: true, mode: 0o700 });
-    const pass = await startPassthrough({
-      record: join(root, "wire", "references", "exchanges"),
-      usageLog: join(root, "wire", "references", "usage.jsonl"),
-    });
-    try {
-      await runReferences({
-        ids: histories.map((h) => h.id),
-        references: SCREEN_REFERENCES.filter((name) => name !== "mask-tail"),
-        out: referenceFile,
-        codeDir: paths.code,
-        dataDir: paths.data,
-        model: SCREEN_RULE.worker.split("/")[1],
-        env: pass.upstreamEnv,
-      });
-    } finally {
-      pass.stop();
-    }
-  }
-  if (offline || args.includes("--score")) {
-    const workDir = join(root, "score");
-    mkdirSync(workDir, { recursive: true, mode: 0o700 });
-    const evidence = screenEvidence({
-      branch,
-      histories,
-      armDirs,
-      referenceRows: readReferenceRows(referenceFile),
-      codeDir: paths.code,
-      dataDir: paths.data,
-      workDir,
-      meta: { ...meta, finishedAt: new Date().toISOString() },
-    });
-    if (!offline && !limit) await writeFile(SCREEN_EVIDENCE, `${JSON.stringify(evidence, null, 2)}\n`);
-    process.stdout.write(
-      `${JSON.stringify({ branch, verdict: evidence.verdict, meanRetentionPoints: evidence.meanRetentionPoints }, null, 2)}\n`,
-    );
-  }
+  process.stderr.write(`${new CompactBenchScreenFrozen("screen.mjs runs nothing").message}\n`);
+  process.exit(2);
 }
 
 export { renderView };

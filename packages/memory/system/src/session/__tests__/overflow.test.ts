@@ -23,7 +23,7 @@ import {
 import { providerPackage } from "@arnilo/prism/provider-kit";
 import memorySystem, { type MemorySystemConfig } from "../../index.js";
 import { originalEntryText } from "../original.js";
-import { createObservationalRecallTool } from "../recall-tool.js";
+import { sessionRecallTool } from "./helpers.js";
 
 /** Window 2,000, output 100: the input cap is well under the oversized output below (~12,000 tokens). */
 const MODEL = { provider: "scripted", model: "main", limits: { contextWindow: 2_000, maxOutputTokens: 100 } };
@@ -128,13 +128,12 @@ const memoryOn: MemorySystemConfig = {
   enabled: true,
   // The background STM pass never fires: only the compaction's own cover pass runs STM.
   stm: { model: "scripted/stm", triggerTokens: 1_000_000 },
-  wm: false,
   // A 16 KiB worker message (an 8 KiB source budget) is smaller than the oversized output, so STM sees it cut.
   worker: { maxTurns: 2, maxMessageBytes: 16_384 },
 };
 
 async function recallPages(session: Live["session"], entryId: string): Promise<string> {
-  const tool = createObservationalRecallTool({});
+  const tool = sessionRecallTool({});
   const pages: string[] = [];
   let offset: number | undefined = 0;
   while (offset !== undefined) {

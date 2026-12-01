@@ -382,7 +382,7 @@ The ontology's curator pass is **not** a Sleep job: the ontology belongs to the 
 - `timeout 600 bun run build:core`
 - `timeout 1200 bun run typecheck`
 - `timeout 900 bun run --cwd packages/memory/system test`
-- `timeout 1800 bun scripts/memory-bench/mechanism-probes/run.mjs --only stm,wm,rehearsal,non-declarative,sleep`
+- `timeout 1800 bun scripts/memory-bench/mechanism-probes/run.mjs --only stm,rehearsal,non-declarative,sleep`
 - `timeout 3600 bun scripts/memory-bench/growth.mjs --offline --arm sleep`
 - `timeout 900 bun test --timeout=0 scripts/memory-bench`
 - `timeout 3600 bun scripts/memory-bench/safety/run.mjs --suite offline`

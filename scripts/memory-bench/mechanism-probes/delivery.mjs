@@ -502,7 +502,7 @@ export const probes = [
         on: digest(on.captured),
         off: digest(off.captured),
         finding:
-          "The extractor leg of P1 runs only with promote on and fresh observational-memory material; this probe drives the capture leg, which shares the same per-turn call.",
+          "P1's extractor leg left with session consolidation (plan 219 Task 3); this probe drives the capture leg, the per-turn call that remains.",
       };
     },
   },

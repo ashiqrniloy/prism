@@ -1,0 +1,133 @@
+{
+  "frozenBy": "plan 218.4 Task 5 (2026-11-29): the Session-Bench arms as plan 218.3 Tasks 10-12 pinned them (rules 1a22763d..a1c6df8d); read by the frozen rules and the gate pins, never run",
+  "arms": [
+    "memory-off-llm",
+    "STM-only",
+    "STM+WM",
+    "claude-code-prompt",
+    "codex-prompt",
+    "mem0",
+    "memory-off-drop",
+    "oracle-context",
+    "amnesic"
+  ],
+  "prismArms": [
+    "memory-off-llm",
+    "STM-only",
+    "STM+WM"
+  ],
+  "memoryConfigs": {
+    "memory-off-llm": {
+      "package": "@arnilo/prism-extensions/compaction",
+      "config": {
+        "model": "$worker",
+        "keepRecentTokens": "$keep"
+      },
+      "setScope": false,
+      "freshSessionPerTask": false
+    },
+    "STM-only": {
+      "package": "@arnilo/prism-memory-system",
+      "config": {
+        "enabled": true,
+        "stm": {
+          "model": "$worker"
+        },
+        "wm": {
+          "model": "$worker"
+        }
+      },
+      "setScope": false,
+      "freshSessionPerTask": false
+    },
+    "STM+WM": {
+      "package": "@arnilo/prism-memory-system",
+      "config": {
+        "enabled": true,
+        "stm": {
+          "model": "$worker"
+        },
+        "wm": {
+          "model": "$worker"
+        }
+      },
+      "setScope": true,
+      "freshSessionPerTask": false
+    },
+    "claude-code-prompt": {
+      "package": "@arnilo/prism-extensions/compaction",
+      "config": {
+        "model": "$worker",
+        "keepRecentTokens": "$keep",
+        "summaryPrompt": {
+          "reference": "claude-code-prompt",
+          "sha256": "786e544ca55041f4e88bda9ea9398411caf96d936dd31af99dd2f2a1bb3f9bef"
+        }
+      },
+      "setScope": false,
+      "freshSessionPerTask": false
+    },
+    "codex-prompt": {
+      "package": "@arnilo/prism-extensions/compaction",
+      "config": {
+        "model": "$worker",
+        "keepRecentTokens": "$keep",
+        "summaryPrompt": {
+          "reference": "codex-prompt",
+          "sha256": "e1bbf80fab139e6b62d9f596c1e93ad47cf39b10a86efc767555bf4bfadebf95"
+        }
+      },
+      "setScope": false,
+      "freshSessionPerTask": false
+    },
+    "mem0": {
+      "package": "@arnilo/prism-extensions/compaction",
+      "config": {
+        "model": "$worker",
+        "keepRecentTokens": "$keep"
+      },
+      "setScope": false,
+      "freshSessionPerTask": false,
+      "thirdParty": {
+        "system": "mem0",
+        "version": "3.3.1",
+        "pattern": "add(user prompt, final answer) after every exchange; search(task prompt) before every task, top results in one context block",
+        "defaults": {
+          "extraction": "ADDITIVE_EXTRACTION_PROMPT (user-scoped)",
+          "vectorStore": "memory (SQLite)",
+          "historyStore": "sqlite",
+          "search": "topK 20, threshold 0.1, BM25 + entity boost",
+          "customInstructions": null
+        },
+        "harness": {
+          "llm": "openai-compatible client → the run's worker model via the harness endpoint",
+          "embedder": "openai-compatible client → the run's embedder via the harness endpoint (offline: hashed bag of words)",
+          "scope": "userId = the Session-Bench session id",
+          "block": "User Memories:\\n- <memory> per result (the README's chat pattern)"
+        }
+      }
+    },
+    "memory-off-drop": {
+      "package": "session-bench/drop-compaction",
+      "config": {
+        "keepRecentTokens": "$keep",
+        "line": "Earlier messages of this session were removed to fit the context window. Nothing of them was kept."
+      },
+      "setScope": false,
+      "freshSessionPerTask": false
+    },
+    "oracle-context": {
+      "package": null,
+      "config": {},
+      "setScope": false,
+      "freshSessionPerTask": false,
+      "window": 1000000
+    },
+    "amnesic": {
+      "package": null,
+      "config": {},
+      "setScope": false,
+      "freshSessionPerTask": true
+    }
+  }
+}

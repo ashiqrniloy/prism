@@ -8,6 +8,8 @@
 
 > **Amended 2026-11-17 (owner, benchmark decision; [plan 218.1](218.1-Phase-11-Part-O19.1-Memory-Benchmarks-External-Outcome-Suites-Replace-BEAM-And-LongMemEval.md) Tasks 4–6):** the session tiers are judged on LOCA-Bench (task success while the environment outgrows the context budget) and on τ-bench policy survival; long-term memory on MemoryArena and AMA-Bench. Their `heldout-a` partitions join Task 2's held-out suites. **If gate A passes, the owner intends a research paper** on the memory model: the claims in Task 3 then carry the protocol a paper needs (same-model baselines, intervals, the held-out read, ablations by tier), and a write-up task is planned after this plan, not inside it.
 
+> **Amended 2026-11-29 (owner 2026-11-27, working memory dropped; [plan 218.4](218.4-Phase-11-Part-O19.4-Memory-System-Remove-Working-Memory.md) Task 6):** the memory model is STM → Rehearsal → LTM, plus Sleep. The full product, the probes, the bisection order, the component interaction and the claims below are re-cut without WM. Gate M-2 is dropped (criteria amendment 12), so its WM default row is replaced by the session-tier default: STM-only, shipped since 0.14.0 and supported by plan 218.5's held-out rule `1651acc7` (STM-only beats LLM compaction and mem0), which gate A confirms or reverses.
+
 ## Objectives
 
 - Accept the rebuilt memory system and the wiki **once**, on held-out partitions, and set what ships from the verdicts. This is the work plan 210 Tasks 8 (the freeze), 9, 10 and 11 carried until 2026-11-08, re-pointed at the final product.
@@ -31,21 +33,21 @@ This implements the acceptance and graduation step of roadmap Phase 11 "Memory m
 
 - [ ] Task 1: Combined development check and product freeze (from plan 210 Task 8, dropped there 2026-11-08)
   - Amended 2026-11-13 (owner, memory evaluation; design §14); this criterion adds to the ones below:
-    - The bisection also covers plan 218.2's product changes (the STM fields, content protections, automatic chunks, the WM verdict format, the session query) and plan 219 Task 5's probation channel, each as one step.
+    - The bisection also covers plan 218.2's product changes (the STM fields, automatic chunks, the session query; its content protections and the WM verdict format left with WM, plan 218.4) and plan 219 Task 5's probation channel, each as one step.
   - Acceptance Criteria:
-    - Functional: **Offline suites pass on the full product (`stm` + `wm` + `rehearsal` + `ltm` + `sleep`, with the wiki):**
+    - Functional: **Offline suites pass on the full product (`stm` + `rehearsal` + `ltm` + `sleep`, with the wiki):**
       - the memory suites and the wiki suites;
-      - the mechanism probes (`stm`, `wm`, `rehearsal`, `non-declarative`, `sleep`);
+      - the mechanism probes (`stm`, `rehearsal`, `non-declarative`, `sleep`);
       - the offline retrieval bench (`retrieval-bench.mjs`; rows T1–T6 and T8, with T3 and T4 exact) on the full product;
       - the safety suite (offline, with the wiki probes);
       - the prefix probe;
       - the growth simulation.
     - Functional: **Paired development check**, inside a gate A-dev budget the owner approves. It compares the full product with plan 210's slimmed product (`P`, recorded by plan 210 Task 7):
       - it must be non-inferior (2 points) on every robustness suite and on W1–W6;
-      - it must reproduce the direction of each gate M-1 … M-5, M-T and K-1 verdict;
+      - it must reproduce the direction of each gate M-1, M-3 … M-5, M-T and K-1 verdict (gate M-2 was dropped with WM, plan 218.4), and of plan 218.5's long-session rule `1651acc7`;
       - it reports all-required evidence coverage beside accuracy on every QA suite (plan 216 Task 2).
 
-      On a miss, the components are bisected (Sleep, then non-declarative, then retrieval, then Rehearsal, then WM, then STM, then the wiki), and the owner decides whether to revert the responsible component's default or hold it. Development partitions only.
+      On a miss, the components are bisected (Sleep, then non-declarative, then retrieval, then Rehearsal, then STM, then the wiki), and the owner decides whether to revert the responsible component's default or hold it. Development partitions only.
 
       This is also the first paid check of plan 210 Task 7's removals together (plan 210 Task 8 was dropped). If the bisection does not explain a miss, it continues over those removals against the pre-cleanup product.
     - Functional: **Freeze.**
@@ -61,7 +63,7 @@ This implements the acceptance and graduation step of roadmap Phase 11 "Memory m
       - plan 202 Tasks 4.11–4.15;
       - the gate verdicts of plans 217–222.
     - Options Considered:
-      - Trust the per-gate screens without a combined check. Rejected: the components interact (WM feeds Rehearsal feeds Sleep).
+      - Trust the per-gate screens without a combined check. Rejected: the components interact (STM feeds Rehearsal feeds Sleep).
     - Chosen Approach:
       - One combined check, bisection on a miss, one freeze.
     - API Notes and Examples:
@@ -82,6 +84,34 @@ This implements the acceptance and graduation step of roadmap Phase 11 "Memory m
     - Public API or behavior impacted: no — evidence.
     - Docs pages to create/edit:
       - the evidence README.
+    - `docs/index.md` update: no
+    - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+
+- [ ] Task 1.1: External-baseline development screen: mem0, a memory file, and full history (added 2026-12-01, owner, from plan 219 Task 7)
+  - Why: gate M-3 compared Rehearsal + LTM only with Prism's own arms (`session`, `P`, `fold`). The session tier was compared with outside systems (plan 218.5: STM-only beat mem0 and LLM compaction), but cross-session memory never was. The owner wants that comparison made before the final call: the extracted-fact system (mem0), the memory file Claude Code and Codex use (an always-loaded markdown file the agent edits), and the naive full-history baseline.
+  - Acceptance Criteria:
+    - Functional: **Three baseline arms**, run through the same runners as gate M-3:
+      - `mem0`: plan 218.5's mem0 client (cache install) as the cross-session store, with its live embedder named in the gate record;
+      - `memory-file`: no memory package; one markdown file per persona project, loaded as a context file each session, edited by the agent through a write tool;
+      - `full-history`: earlier sessions' transcripts in the context, truncated to the window from the oldest.
+    - Functional: **Suites and comparison.** They run on the work-outcome development families, the live multi-session lifecycle (where it applies), LoCoMo temporal and AMA-Bench, paired with Task 1's frozen product on identical items, one route. The report gives W1–W6, accuracy with evidence coverage, and whole-run tokens per successful task.
+    - Functional: **Gate A carries them.** A criteria amendment (owner decision) adds the three arms to Task 2's held-out arms and a claims row: the frozen product against each baseline. A claim against a baseline is made only from gate A's held-out read.
+    - Performance: reports cost per arm; the owner approves a budget at the gate record.
+    - Code Quality: plan 219.2 builds and tests the three arms before any further live run; this task runs them and adds them to gate A. No product change.
+    - Security: the mem0 store and the memory file stay in the bench cache; evidence carries ids, counts and hashes only.
+  - Approach:
+    - Documentation Reviewed: plan 218.5 Task 8 (mem0 arm, held-out rule 1651acc7); plan 218.3 Task 10 (Letta, Zep and Graphiti ruled out); gate M-3 arms (`rehearsal-gate.mjs`).
+    - Options Considered: Letta, Zep, Graphiti. Rejected by plan 218.3 Task 10. A-MEM, LangMem. Deferred: mem0 covers the extracted-fact category.
+    - Chosen Approach: the three baselines users actually meet, on gate M-3's runners.
+    - Files to Create/Edit: the gate A module and its manifest; `memory-model-criteria.json` (amendment); evidence. The arms themselves are plan 219.2's.
+    - References: plan 219 Task 7 (owner, 2026-12-01).
+  - Test Cases to Write:
+    - `external_baseline_arms_paired_on_identical_items`.
+    - `memory_file_arm_loads_and_edits_one_file_per_project`.
+    - `gate_a_lists_the_external_baselines_after_the_amendment`.
+  - Documentation/Wiki Assessment:
+    - Public API or behavior impacted: no, harness only.
+    - Docs pages to create/edit: `scripts/memory-bench/README.md`.
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
@@ -165,7 +195,7 @@ This implements the acceptance and graduation step of roadmap Phase 11 "Memory m
 
 - [ ] Task 3: Preset revision, defaults and claims (from plan 210 Task 10, re-pointed)
   - Amended 2026-11-13 (owner, memory evaluation; design §14); these criteria add to the ones below:
-    - **WM default.** It follows gate M-2's rule (plan 218 Task 6, reading M6 on LOCA-Bench since 2026-11-17) as the held-out read confirms or reverses it: the model policy, or the deterministic policy.
+    - **Session-tier default** (re-cut 2026-11-29; was "WM default", which followed gate M-2): STM-only, as shipped since 0.14.0 and supported by plan 218.5's held-out rule `1651acc7`. Gate A's held-out read confirms it or sends it to the owner; WM is removed (plan 218.4), so no WM policy is decided.
     - **No claim against a cheaper baseline without the interval.** The README says the session tiers beat `fold` or `llm-summary` only where the held-out interval supports it. Where it does not, the README states the measured parity and the whole-run cost of each, and the profile that avoids the cost.
     - **Worker-model guidance** comes from the `full-r-tiered` arm and plan 219.1 Task 2's cue-quality reading: which workers may run on a small model, and which should not.
     - **Deferred mechanisms** (conditioned responses, sensitization, exemplar priming, Sleep's trigger job, when the checkpoint deferred them) are listed as not shipped in 0.13.0, with their backlog entry.
@@ -176,7 +206,7 @@ This implements the acceptance and graduation step of roadmap Phase 11 "Memory m
       - On a final miss, the last passing revision ships, and the README states the failing criteria.
       - `coding` ships at its accepted revision if it passes its rows; otherwise the owner decides here whether it ships as a documented, unaccepted opt-in or is withheld.
     - Functional: **Component defaults.** Each component's default comes only from its rows plus a passed safety gate:
-      - the session tiers (`stm`, `wm`, Rehearsal): S, M and R rows;
+      - the session tier (`stm`) and Rehearsal: S and R rows (the M rows were dropped with WM);
       - procedural, triggers and priming: L rows;
       - Sleep: Z rows. Sleep is never *scheduled* by a package default; the reference host's schedule follows Z1;
       - the wiki: plan 208's outcome-class rules, carried.
@@ -186,7 +216,7 @@ This implements the acceptance and graduation step of roadmap Phase 11 "Memory m
     - Functional: **Claims.**
       - Every README and `PRODUCT.md` claim is a verdict's wording, naming models, judges, suites, cost and latency.
       - "Better than full context" appears only if that row set passed; "memory improves work" only if `P` vs memory-off passes.
-      - `PRODUCT.md`'s memory subsection describes the memory model (STM, WM, Rehearsal, LTM, Sleep) and names the wiki as a separate knowledge package.
+      - `PRODUCT.md`'s memory subsection describes the memory model (STM, Rehearsal, LTM, Sleep; WM removed, plan 218.4) and names the wiki as a separate knowledge package.
       - Experimental-tier features are named as experimental and carry no claim.
       - The rows plan 210 recorded `unmeasured — wave cancelled 2026-11-08` are listed as unmeasured, with no claim and their defaults unchanged, unless gate A measured them: the Task 3.1 recall variants, aggregation/abstention, and P3–P5. The retrieval rows that plan 219.1's gate M-T decided (`retrieval.strength-priors`, `recall.multi-query`, `recall.unmatched-terms`, `recall.state-grouping`, `navigation.agentic-lexical`, `recall.gather`, `recall.expansion`, `decisions.P5`) take M-T's disposition, and gate A confirms or withdraws any claim on them.
     - Functional: **One change.** `scripts/memory-bench/defaults.json` records every decision with its evidence hash. The preset revision, every default and every claim land together.
@@ -230,7 +260,8 @@ This implements the acceptance and graduation step of roadmap Phase 11 "Memory m
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
 - [ ] Task 4: Graduation from the experimental line (from plan 210 Task 10, re-pointed)
-  - Amended 2026-11-22 (plan 240 Task 7, owner D1): `@arnilo/prism-memory-system` (with `/core`) graduated at 0.14.0 for its session tier, and its `wm`, `rehearsal`, `scope`, `ltm` and `sleep` config are experimental paths. This task's remaining scope is those paths (LTM first) and `@arnilo/prism-knowledge` (`wiki`, `rag`). The pre-bundle names below read as those subpaths.
+  - Amended 2026-12-01 (owner, from plan 219 Task 7): the release notes of the graduating version state the dispose-pass behaviour change. Since plan 219 Task 7, a session disposed with turns since its last episode end ends its episode in Rehearsal's dispose pass (STM covers the tail, episode-end rules, `memory.session.episode.ended` recorded). They also state what it costs per disposed session (one Rehearsal pass, bounded by `rehearsal.disposeTimeoutMs`) and how a host avoids it (`rehearsal: false`, the reference host's setting), and the migration guides say the same.
+  - Amended 2026-11-22 (plan 240 Task 7, owner D1): `@arnilo/prism-memory-system` (with `/core`) graduated at 0.14.0 for its session tier, and its `wm`, `rehearsal`, `scope`, `ltm` and `sleep` config are experimental paths (`wm` was then removed by plan 218.4, 2026-11-29; the remaining paths are `rehearsal`, `scope`, `ltm` and `sleep`). This task's remaining scope is those paths (LTM first) and `@arnilo/prism-knowledge` (`wiki`, `rag`). The pre-bundle names below read as those subpaths.
   - Acceptance Criteria:
     - Functional: **The packages leave the `experimental` list.** `@arnilo/prism-memory-system`, `@arnilo/prism-memory-core`, `@arnilo/prism-rag` and `@arnilo/prism-wiki` leave it in `scripts/independent-packages.json` and take their first stable versions on their independent lines. The version is decided here and sorts above `0.13.0-experimental.N`; the dist-tag is `latest`.
     - Functional: **The retired names.** `@arnilo/prism-memory-observational`, `@arnilo/prism-memory-fabric` and `@arnilo/prism-memory-wiki` are recorded for `npm deprecate` with their replacement, as owner actions in the release notes, if they were published on the experimental line.

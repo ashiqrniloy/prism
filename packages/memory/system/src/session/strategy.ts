@@ -9,13 +9,12 @@ import {
 } from "@arnilo/prism";
 import type { MemorySystemEviction } from "./config.js";
 import { eligibleObservationSources, unscannedEntries } from "./coverage-helpers.js";
-import { activeObservations, activeWmItems, foldObservationalMemoryLedger, type ObservationalMemoryLedger } from "./ledger.js";
+import { activeObservations, foldObservationalMemoryLedger, type ObservationalMemoryLedger } from "./ledger.js";
 import { boundMemoryPayload, HARD_MAX_FOLDED_PAYLOAD_BYTES } from "./memory-bounds.js";
 import { buildObservationalMemoryProjection, createFoldedMemoryDetails, type ObservationalMemoryProjection } from "./projection.js";
 import { DEFAULT_KEEP_RECENT_ENTRIES, selectRecentMessageEntryIds } from "./recent-messages.js";
 import { renderObservationalMemory } from "./render.js";
-import { type EpisodeScope, remainingStepOrdinals } from "./scope.js";
-import type { MemoryObservation, MemoryWmItem } from "./types.js";
+import type { MemoryObservation } from "./types.js";
 
 export interface ObservationalMemoryCompactorOptions {
   readonly name?: string;
@@ -36,8 +35,6 @@ export interface ObservationalMemoryCompactorOptions {
    * token cut after STM has covered the rest). Absent: recent messages plus every entry STM has not covered.
    */
   readonly keepEntryIds?: (context: CompactionContext) => readonly string[];
-  /** The config scope (`scope.text`): orders WM items by step before any `scope.set` (plan 218.3 Task 8). */
-  readonly scopeFallback?: EpisodeScope;
   /** `context.eviction`: the order records are left out in when the pool is over its bound. Default `"relevance"`. */
   readonly eviction?: MemorySystemEviction;
 }
@@ -72,36 +69,21 @@ export function createObservationalMemoryCompactor(options: ObservationalMemoryC
       const maxTokens = (typeof pool === "function" ? pool(context) : pool) ?? DEFAULT_OBSERVATIONS_POOL_MAX_TOKENS;
       const fullFold = fullObservationTokens > maxTokens;
       const source = fullFold
-        ? {
-            observations: fullActiveObservations,
-            wmItems: activeWmItems(projection.full),
-            droppedObservationIds: projection.full.droppedObservationIds,
-          }
-        : {
-            observations: projection.observations,
-            wmItems: projection.wmItems,
-            droppedObservationIds: projection.droppedObservationIds,
-          };
+        ? { observations: fullActiveObservations, droppedObservationIds: projection.full.droppedObservationIds }
+        : { observations: projection.observations, droppedObservationIds: projection.droppedObservationIds };
       const bounded = boundMemoryPayload(
         source.observations,
-        source.wmItems,
         source.droppedObservationIds,
         maxTokens,
         HARD_MAX_FOLDED_PAYLOAD_BYTES,
         options.eviction,
       );
-      const memory = {
-        observations: bounded.observations,
-        wmItems: bounded.wmItems,
-        droppedObservationIds: bounded.droppedObservationIds,
-      };
+      const memory = { observations: bounded.observations, droppedObservationIds: bounded.droppedObservationIds };
       const secrets = [...(options.secrets ?? []), ...(context.secrets ?? [])];
-      const summary = renderObservationalMemory(memory.wmItems, memory.observations, {
+      const summary = renderObservationalMemory(memory.observations, {
         secrets,
         advertiseRecall: options.advertiseRecall,
         taskState: projection.full.taskState,
-        discardedCount: Object.keys(projection.full.tombstones ?? {}).length,
-        remainingSteps: remainingStepOrdinals(projection.full, options.scopeFallback),
       });
       const data: CompactionEntryData & { readonly memory: unknown } = {
         throughEntryId,
@@ -147,7 +129,6 @@ function visibleProjection(ledger: ObservationalMemoryLedger): ObservationalMemo
     full: ledger,
     ...(ledger.taskState ? { taskState: ledger.taskState } : {}),
     observations: activeObservations(ledger),
-    wmItems: activeWmItems(ledger),
     droppedObservationIds: ledger.droppedObservationIds,
   };
 }
@@ -155,7 +136,6 @@ function visibleProjection(ledger: ObservationalMemoryLedger): ObservationalMemo
 function redactMemory(
   memory: {
     readonly observations: readonly MemoryObservation[];
-    readonly wmItems: readonly MemoryWmItem[];
     readonly droppedObservationIds: readonly string[];
   },
   fullFold: boolean,

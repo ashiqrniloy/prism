@@ -458,7 +458,7 @@ export function tailText(request) {
     .join("\n");
 }
 
-/** Text of the tail messages that carry a context block of `source` (working memory, lesson nudges). */
+/** Text of the tail messages that carry a context block of `source` (lesson nudges). */
 export function tailSourceText(request, source) {
   return (request.messages ?? [])
     .filter((message) => message.metadata?.contextBlocks?.some((block) => block.source === source))

@@ -7,7 +7,7 @@ compaction, then appends a standard `compaction` entry. Raw history stays in the
 **Installing the package is the opt-in.** Without it the kernel's deterministic compactor makes no
 model call at all. Prism ships two compaction systems, and an agent runs one. **Session memory**
 (`@arnilo/prism-memory-system` with `enabled: true`) is the recommended one: it records the session as it happens,
-removes only what it has recorded, and `recall` returns the originals. **This package** is the alternative: it replaces
+removes only what it has recorded, and `memory.recall` returns the originals. **This package** is the alternative: it replaces
 session memory with one summary of what the cut drops. Listing both fails `createAgent`. To keep this package beside the
 memory system's long-term memory, set the memory system's `context.compaction: false`. With it, the cost is one summary call per compaction (two when a single oversized
 turn has to be split), never one per turn, and nothing is called or resolved during `setup`.

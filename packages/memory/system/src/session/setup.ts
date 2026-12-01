@@ -1,13 +1,15 @@
 /**
- * The session tiers' setup (`stm`, with `wm` and `rehearsal` as passes of its background flush): the per-session
- * toggle, the background pass, the ledger, the `recall` tool, the context block, the compaction slot and the
- * `memory:session*` commands. The package root imports this module only when `stm` is on, so a host without the session
+ * The session tiers' setup (`stm`, with `rehearsal` as a pass of its background flush): the per-session
+ * toggle, the background pass, the ledger, the session tier of `memory.recall`, the context block, the compaction slot, the
+ * `memory:session*` commands, and Rehearsal's `memory:rehearse` and `memory:episode:end` with the dispose pass. The package root imports this module only when `stm` is on, so a host without the session
  * tiers loads none of it (plan 216 Task 6).
  */
 import { type JsonObject, type JsonValue, type ModelClient, type ModelRef, type PackageAPI, type SessionContext } from "@arnilo/prism";
 
 import { type MemorySystemComponents, MemorySystemError } from "../components.js";
 import type { MemorySystemConfig } from "../config.js";
+import type { LtmRehearsalPort } from "../ltm/rehearsal-write.js";
+import type { SessionRecall } from "../recall-surface.js";
 import { createObservationalMemoryCommands } from "./commands.js";
 import { createObservationalCompactor } from "./compactor.js";
 import {
@@ -19,8 +21,8 @@ import {
 } from "./config.js";
 import { createCompactionContextCache } from "./context-cache.js";
 import { keptTailStartMessages } from "./cut.js";
-import { createObservationalFlush, type ObservationalFlushResult, type ObservationalWorkerKind } from "./flush.js";
-import { createObservationalRecallTool } from "./recall-tool.js";
+import { createObservationalFlush, type ObservationalWorkerKind } from "./flush.js";
+import { createSessionRecall, createSessionRecallTool } from "./recall-tool.js";
 import { createScopeStore, type PreparedScope } from "./scope.js";
 import {
   initialObservationalMemoryState,
@@ -31,15 +33,46 @@ import {
   storedModelRef,
 } from "./state.js";
 import { estimateMessageTokens } from "./tokens.js";
+import {
+  EPISODE_ENDED,
+  type EpisodeEndedData,
+  isMemoryId,
+  MAX_NOTES_RECALLED,
+  NOTES_RECALLED,
+  type NotesRecalledData,
+  REHEARSAL_RECORDED,
+  type RehearsalRecordedData,
+  type RehearsalReport,
+} from "./types.js";
 
 /** What the session tiers hand the `memory.system` service. */
 export interface SessionTiers {
   setScope(session: SessionContext, text: string): Promise<PreparedScope>;
-  /** Runs one WM pass now, below the trigger (`rehearse({ only: "wm" })`). `skipped` when a pass is in flight. */
-  runWm(session: SessionContext, signal?: AbortSignal): Promise<ObservationalFlushResult>;
+  /** One Rehearsal pass now; `undefined` while the `rehearsal` component is off. */
+  readonly rehearse?: (session: SessionContext) => Promise<RehearsalReport>;
+  /** Ends the episode: the Rehearsal pass when it is on, then the end record. */
+  endEpisode(session: SessionContext): Promise<RehearsalReport | undefined>;
+  /** The session tier `memory.recall` reads through (plan 219 Task 4). */
+  readonly recall: SessionRecall;
 }
 
-export function setupSessionTiers(prism: PackageAPI<MemorySystemConfig>, components: MemorySystemComponents): SessionTiers {
+export interface SessionTiersOptions {
+  /**
+   * Register the session-only `memory.recall` (read-only). `true` when long-term memory registered no `memory.recall`
+   * of its own, so an `ltm: false` profile keeps recall; with long-term memory on, its tool reads this tier.
+   */
+  readonly recallTool: boolean;
+}
+
+/** Sessions the dispose pass keeps track of; the oldest is forgotten past this many. */
+const MAX_DISPOSE_SESSIONS = 64;
+
+export function setupSessionTiers(
+  prism: PackageAPI<MemorySystemConfig>,
+  components: MemorySystemComponents,
+  ltm?: LtmRehearsalPort,
+  options: SessionTiersOptions = { recallTool: true },
+): SessionTiers {
   const config = resolveMemorySystemConfig(prism.config ?? {}, components);
   const state = prism.state.session<JsonObject>(SESSION_STATE_KEY, initialObservationalMemoryState(config.enabled));
   const log = prism.state.log<JsonValue>(SESSION_LEDGER_KEY);
@@ -52,7 +85,6 @@ export function setupSessionTiers(prism: PackageAPI<MemorySystemConfig>, compone
       enabled: read(session).enabled,
       contextMode: contextCache.mode(session),
       observations: ledger.observations.length,
-      wmItems: ledger.wmItems.length,
       inFlight: extra.inFlight,
       ...(extra.lastError === undefined ? {} : { lastError: extra.lastError }),
     });
@@ -62,7 +94,7 @@ export function setupSessionTiers(prism: PackageAPI<MemorySystemConfig>, compone
   // call of a later background pass carries it too. Branch entries are already redacted at append.
   const secrets = createSessionSecrets();
   // The episode scope (plan 218 Task 1): set by `memory:scope`, `scope.text` or `memory.system.setScope()`; read by the
-  // WM and Rehearsal requests only.
+  // Rehearsal request only.
   const scope = createScopeStore({
     state,
     log,
@@ -78,14 +110,103 @@ export function setupSessionTiers(prism: PackageAPI<MemorySystemConfig>, compone
     secretsFor: (session) => secrets.get(session.id),
     clientFor: (session, kind) => clientFor(prism, config, read(session), session, kind),
     onStatus: status,
+    writer: () => ltm,
+    onRehearsal: (_session, report) => prism.events.emit("memory.rehearsal.completed", report as unknown as JsonObject),
   });
 
-  // --- tools: recall is visible and callable only while the session's toggle is on.
-  if (config.recall) {
-    prism.tools.register(createObservationalRecallTool({ ...config.recallLimits, secretsFor: (sessionId) => secrets.get(sessionId) }), {
-      when: (session) => read(session).enabled,
+  // Rehearsal's entry points (plan 219 Task 2). A session with turns since its last episode end gets one bounded
+  // best-effort pass on dispose, which ends its episode (owner, 2026-11-30, gate M-3 smoke: a disposed session has
+  // ended); a pass that fails or times out is recorded as skipped.
+  const unended = new Map<string, SessionContext>();
+  const rehearse = config.rehearsal.enabled
+    ? (session: SessionContext, trigger: "command" | "api" = "api") => flush.rehearse(session, { trigger })
+    : undefined;
+  const endEpisode = async (session: SessionContext): Promise<RehearsalReport | undefined> => {
+    unended.delete(session.id);
+    if (config.rehearsal.enabled) return flush.rehearse(session, { trigger: "episode_end", episodeEnd: true });
+    await recordEpisodeEndOnly(session);
+    return undefined;
+  };
+  const recordEpisodeEndOnly = async (session: SessionContext): Promise<void> => {
+    const entries = await session.entries();
+    const current = scope.get(session);
+    const ended: EpisodeEndedData = {
+      type: EPISODE_ENDED,
+      at: new Date().toISOString(),
+      ...(entries.at(-1) === undefined ? {} : { entryId: entries.at(-1)!.id }),
+      ...(current ? { scopeHash: current.hash } : {}),
+    };
+    await log.append(session, ended as unknown as JsonValue);
+  };
+  if (config.rehearsal.enabled) {
+    prism.onDispose(async () => {
+      const sessions = [...unended.values()];
+      unended.clear();
+      for (const session of sessions) await disposePass(session);
     });
   }
+  const disposePass = async (session: SessionContext): Promise<void> => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<"timeout">((resolve) => {
+      timer = setTimeout(() => {
+        controller.abort(new Error("rehearsal.disposeTimeoutMs reached"));
+        resolve("timeout");
+      }, config.rehearsal.disposeTimeoutMs);
+    });
+    let skipped: "timeout" | "error" | undefined;
+    try {
+      // An episode end: STM covers the unscanned tail, Rehearsal judges with the episode-end rules (protections,
+      // write_episode) and `memory.session.episode.ended` is recorded, all inside `rehearsal.disposeTimeoutMs`.
+      const outcome = await Promise.race([
+        flush.rehearse(session, { trigger: "dispose", episodeEnd: true, signal: controller.signal }),
+        timeout,
+      ]);
+      if (outcome === "timeout") skipped = "timeout";
+    } catch {
+      skipped = controller.signal.aborted ? "timeout" : "error";
+    } finally {
+      clearTimeout(timer);
+    }
+    if (skipped === undefined) return;
+    const report = skippedReport(config.rehearsal.policy, skipped);
+    try {
+      const record: RehearsalRecordedData = { type: REHEARSAL_RECORDED, at: new Date().toISOString(), report };
+      await log.append(session, record as unknown as JsonValue);
+    } catch {
+      // Best effort: the session store may already be closed.
+    }
+    prism.events.emit("memory.rehearsal.completed", report as unknown as JsonObject);
+  };
+
+  // --- tools: the session tier answers only while the session's toggle is on (plan 219 Task 4: one recall surface).
+  const recall: SessionRecall = {
+    ...createSessionRecall({
+      ...config.recallLimits,
+      secretsFor: (sessionId) => secrets.get(sessionId),
+      enabled: (session) => read(session).enabled,
+    }),
+    // Long-term notes this session used (plan 219 Task 5): one record per channel per call, ids not yet recorded only.
+    async recordNotes(session, via, noteIds) {
+      if (!read(session).enabled) return;
+      const known = new Set(
+        (ledgerOf(log.entries(session)).recalledNotes ?? []).flatMap((note) => (note.via[via] === undefined ? [] : [note.id])),
+      );
+      const fresh = [...new Set(noteIds)].filter((id) => isMemoryId(id) && !known.has(id)).slice(0, MAX_NOTES_RECALLED);
+      if (fresh.length === 0) return;
+      const entries = await session.entries();
+      const record: NotesRecalledData = {
+        type: NOTES_RECALLED,
+        at: new Date().toISOString(),
+        via,
+        noteIds: fresh,
+        ...(entries.at(-1) === undefined ? {} : { entryId: entries.at(-1)!.id }),
+      };
+      await log.append(session, record as unknown as JsonValue);
+    },
+    defersCandidateUse: (session) => config.rehearsal.enabled && ltm !== undefined && read(session).enabled,
+  };
+  if (options.recallTool) prism.tools.register(createSessionRecallTool(recall), { when: (session) => read(session).enabled });
 
   prism.hooks.on("compaction.completed", (event, context) => {
     if (event.error || !context.session) return;
@@ -105,6 +226,12 @@ export function setupSessionTiers(prism: PackageAPI<MemorySystemConfig>, compone
   prism.hooks.on("turn.completed", (_event, context) => {
     const session = context.session;
     if (!session || !read(session).enabled) return;
+    if (config.rehearsal.enabled) {
+      unended.delete(session.id);
+      unended.set(session.id, session);
+      const oldest = unended.keys().next();
+      if (unended.size > MAX_DISPOSE_SESSIONS && !oldest.done) unended.delete(oldest.value);
+    }
     session.background("memory.session.observe", (signal) => flush.flush(session, { signal }));
   });
 
@@ -123,12 +250,40 @@ export function setupSessionTiers(prism: PackageAPI<MemorySystemConfig>, compone
       return contextCache.mode(session);
     },
     onStatus: (session) => status(session, { inFlight: flush.status(session.id).inFlight }),
+    ...(rehearse ? { rehearse: (session: SessionContext) => rehearse(session, "command") } : {}),
+    endEpisode,
   })) {
     prism.commands.register(command);
   }
   return {
     setScope: (session, text) => scope.set(session, text),
-    runWm: (session, signal) => flush.flush(session, { forceWm: true, ...(signal ? { signal } : {}) }),
+    ...(rehearse ? { rehearse: (session: SessionContext) => rehearse(session, "api") } : {}),
+    endEpisode,
+    recall,
+  };
+}
+
+/** The report a dispose pass that did not finish records. */
+function skippedReport(policy: RehearsalReport["policy"], skipped: "timeout" | "error"): RehearsalReport {
+  return {
+    trigger: "dispose",
+    policy,
+    judged: 0,
+    retained: 0,
+    released: 0,
+    undecided: 0,
+    written: {},
+    rejected: {},
+    protectedRefusals: 0,
+    durableSkipped: 0,
+    durableUndecided: 0,
+    tokensBefore: 0,
+    tokensAfter: 0,
+    targetTokens: 0,
+    targetUnmet: false,
+    modelCalls: 0,
+    cueTokens: 0,
+    skipped,
   };
 }
 
@@ -263,15 +418,11 @@ function createSessionSecrets() {
 function clientFor(
   prism: PackageAPI<MemorySystemConfig>,
   config: ReturnType<typeof resolveMemorySystemConfig>,
-  sessionState: { readonly stmModel?: JsonValue; readonly wmModel?: JsonValue },
+  sessionState: { readonly stmModel?: JsonValue },
   session: SessionContext,
   kind: ObservationalWorkerKind,
 ): ModelClient {
   const ref: ModelRef | undefined =
-    kind === "observer"
-      ? (storedModelRef(sessionState.stmModel) ?? config.stm.model)
-      : kind === "wm"
-        ? (storedModelRef(sessionState.wmModel) ?? config.wm.model)
-        : config.rehearsal.model;
+    kind === "observer" ? (storedModelRef(sessionState.stmModel) ?? config.stm.model) : config.rehearsal.model;
   return prism.models.client(ref ?? session.model);
 }

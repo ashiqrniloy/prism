@@ -30,22 +30,22 @@ import {
   type SessionState,
 } from "@arnilo/prism";
 import { createMemoryVectorStore, type Memory, type MemoryVectorRecord, type VectorStore } from "@arnilo/prism-memory-system/core";
+import type { SessionRecall } from "../recall-surface.js";
 import {
   type MemoryFabricConfig,
   type ResolvedLifecycleConfig,
   type ResolvedMemoryFabricConfig,
   resolveMemoryFabricConfig,
 } from "./config.js";
-import { ConsolidationExtractionError } from "./consolidation/extract.js";
-import { CONSOLIDATION_PATTERNS } from "./consolidation/gather.js";
-import { hasNewObservationalMaterial } from "./consolidation/pass.js";
 import { createFabricCitationTracker, createFabricContext, readFabricDeliveryState, resetFabricDeliveryState } from "./context.js";
 import { createLongTermMemory } from "./create.js";
 import { createFabricDecisions } from "./decisions.js";
 import { createFabricCues } from "./delivery/cues.js";
+import { createFabricProbation } from "./delivery/probation.js";
 import { captureAndConfirmRule, createFabricRules, type FabricRules, reconcileRulesFile } from "./delivery/rules.js";
 import { createFabricTeam, type FabricTeam, type FabricTeamApproval } from "./delivery/team.js";
 import { createFabricDirectory } from "./directory.js";
+import { reviewEpisodeEdit } from "./episodes.js";
 import {
   createExchangeArchive,
   type ExchangeArchive,
@@ -61,21 +61,21 @@ import { createLessonNudges, lessonSignal } from "./lessons.js";
 import { createScopeClock, readScopeClockState, SCOPE_CLOCK_COUNTER } from "./lifecycle/clock.js";
 import { citationEvidence } from "./lifecycle/evidence.js";
 import { createFabricLifecycle, describeNote, type FabricLifecycle, inspectNote, normalizeNoteStatus } from "./lifecycle/index.js";
+import { createMemoryLtmPort, MEMORY_LTM_SERVICE } from "./ltm.js";
 import { createMemory } from "./memory.js";
 import { createNoteNavigator } from "./navigation.js";
 import { exportMemoryOkf, importMemoryOkf } from "./okf-bundle.js";
-import { createMemoryLtmPort, MEMORY_LTM_SERVICE } from "./ltm.js";
-import { readPromoteState } from "./promote.js";
 import { reconcileFabricFiles } from "./reconcile.js";
+import { createLtmRehearsalPort, type LtmRehearsalPort } from "./rehearsal-write.js";
 import { renderProjectFile } from "./scope/identity.js";
 import { createTouchedPathTracker, type TouchedPathTracker } from "./scope/touched-paths.js";
 import { createLongTermMemoryTools } from "./tools.js";
+import { TRANSCRIPT_SIGNAL_PATTERNS } from "./transcript-signals.js";
 import { type CreateMemoryFabricOptions, type MemoryFabric, parseMemoryNoteMetadata, unreadableNoteReason } from "./types.js";
 
 const FABRIC_ENABLED_KEY = "fabric.enabled";
 const TOUCHED_PATHS_KEY = "fabric.touchedPaths";
 const CUES_STATE_KEY = "fabric.cues";
-const PROMOTE_STATE_KEY = "fabric.promote";
 const EXCHANGE_STATE_KEY = "fabric.exchanges";
 const SCOPE_CLOCK_KEY = "fabric.clock";
 const DELIVERY_STATE_KEY = "fabric.delivery";
@@ -86,7 +86,15 @@ const FABRIC_CONTEXT_HOOK_ID = "memory-fabric:context.build";
  * memory). `config` is the `ltm` section of the system config; the hooks, tools, commands and the `memory.ltm` service it
  * registers are the fabric's, unchanged.
  */
-export async function setupLongTermMemory(prism: PackageAPI<unknown>, input: MemoryFabricConfig): Promise<void> {
+/**
+ * Sets long-term memory up and returns the port Rehearsal writes through (plan 219 Task 2), or `undefined` when the
+ * store did not open. `sessionRecall` is the session tier `memory.recall` and `memory.read` also resolve (plan 219 Task 4).
+ */
+export async function setupLongTermMemory(
+  prism: PackageAPI<unknown>,
+  input: MemoryFabricConfig,
+  sessionRecall?: SessionRecall,
+): Promise<LtmRehearsalPort | undefined> {
   const config = resolveMemoryFabricConfig(input);
   if (config.scopeWarning !== undefined) prism.status.note("warn", config.scopeWarning);
   if (config.preset !== undefined) {
@@ -128,7 +136,7 @@ export async function setupLongTermMemory(prism: PackageAPI<unknown>, input: Mem
       ? relative(resolve(config.tools.root), config.store.markdown.dir).split(sep).join("/")
       : undefined;
   const stores = await resolveStore(prism, config);
-  if (!stores) return;
+  if (!stores) return undefined;
   const { vectorStore } = stores;
   if (stores.close) {
     const close = stores.close;
@@ -158,14 +166,7 @@ export async function setupLongTermMemory(prism: PackageAPI<unknown>, input: Mem
     onRecall: prism.services.consume<CreateMemoryFabricOptions["onRecall"]>("memory-fabric.diagnostics"),
     memory,
     scopes: memories,
-    promote: config.promote,
-    promoteRoot: config.scopes.project?.root ?? config.tools.root ?? process.cwd(),
-    exchanges: { enabled: config.exchanges.enabled },
-    // The repository rules need a real root, not the cwd fallback `promoteRoot` uses for derivability.
-    repositoryRules:
-      config.scopes.active.some((scope) => scope.level === "project") &&
-      (config.scopes.project?.root !== undefined || config.tools.root !== undefined),
-    resolveModelClient: (model) => prism.models.client(model),
+    episodes: config.episodes,
     notify: (message) => prism.status.note("warn", message),
     ...(config.consolidate === undefined ? {} : { consolidate: config.consolidate }),
     ...(config.workerLimits === undefined ? {} : { workerLimits: config.workerLimits }),
@@ -230,6 +231,14 @@ export async function setupLongTermMemory(prism: PackageAPI<unknown>, input: Mem
     lifecycle: index === 0 ? lifecycle : createFabricLifecycle(binding.memory),
   }));
   const scopeClocks = new Map<string, number>();
+  // Lifecycle metadata writes are read-modify-write patches: a turn's background lifecycle task and Rehearsal's note
+  // decisions (plan 219 Task 5) run one at a time, so a retrieval count never overwrites a use recorded beside it.
+  let lifecycleTail: Promise<unknown> = Promise.resolve();
+  const lifecycleWrites = <T>(task: () => Promise<T>): Promise<T> => {
+    const run = lifecycleTail.then(task, task);
+    lifecycleTail = run.catch(() => undefined);
+    return run;
+  };
   // The scope clock measures decay and archival in sessions worked, not calendar days (plan 188.4).
   const scopeClock =
     vectorStore.scopeCounter === undefined ? undefined : createScopeClock(vectorStore.scopeCounter, config.scopes.tenantId);
@@ -265,7 +274,6 @@ export async function setupLongTermMemory(prism: PackageAPI<unknown>, input: Mem
   // Per-session evidence cursors: the last entry a turn credited, so no correction counts twice.
   const evidenceCursor = new Map<string, string>();
   const helpedNotes = new Map<string, Set<string>>();
-  const promoteState = prism.state.session<JsonObject>(PROMOTE_STATE_KEY, { refused: 0 });
   // Adaptive passive delivery is per session: pointers by default, excerpts after two cued turns
   // without a memory tool call. Any memory.* call resets it (plan 202 Task 10).
   const deliveryState = prism.state.session<JsonObject>(DELIVERY_STATE_KEY, {
@@ -278,31 +286,6 @@ export async function setupLongTermMemory(prism: PackageAPI<unknown>, input: Mem
   // Capture reads the archived user turn, so without the exchange archive it can never fire (plan 210 Task 2).
   if (ruleCapture && !config.exchanges.enabled)
     prism.status.note("warn", "memory-fabric: rules.capture needs the exchange archive (exchanges); no rule will be captured");
-  // Turns since the last background pass, per session. In memory: a restored session starts at 0,
-  // and the `session.opened` catch-up covers whatever the previous process missed.
-  const turnsSincePass = new Map<string, number>();
-  const recordPass = async (session: SessionContext, result: Awaited<ReturnType<MemoryFabric["consolidate"]>>): Promise<void> => {
-    const state = readPromoteState(promoteState.get(session));
-    if (result.report !== undefined) {
-      await promoteState.set(session, {
-        ...(result.cursor === undefined ? (state.cursor === undefined ? {} : { cursor: state.cursor }) : { cursor: result.cursor }),
-        last: result.report as unknown as JsonObject,
-        refused: state.refused,
-      });
-      if (result.report.rejected.trust > 0) {
-        prism.status.note("warn", `memory-fabric: ${result.report.rejected.trust} consolidated note(s) refused by the trust scan`);
-      }
-    }
-  };
-  const consolidateNow = async (session: SessionContext, signal?: AbortSignal): Promise<void> => {
-    const state = readPromoteState(promoteState.get(session));
-    const result = await fabric.consolidate(session, {
-      ...(signal === undefined ? {} : { signal }),
-      ...(state.cursor === undefined ? {} : { cursor: state.cursor }),
-    });
-    await recordPass(session, result);
-  };
-
   // The directory is recomputed only after a write bumped the memory's version; the startup reconcile
   // writes through the store directly, so it invalidates by hand.
   const directory = config.directory
@@ -448,7 +431,7 @@ export async function setupLongTermMemory(prism: PackageAPI<unknown>, input: Mem
               steps: {
                 maxSteps: config.exchanges.steps.maxSteps,
                 argumentFields: declaredArgumentFields,
-                outcomePatterns: CONSOLIDATION_PATTERNS.outcomes,
+                outcomePatterns: TRANSCRIPT_SIGNAL_PATTERNS.outcomes,
               },
             }),
       })
@@ -493,9 +476,15 @@ export async function setupLongTermMemory(prism: PackageAPI<unknown>, input: Mem
       pin: (id, pinned, signal) => fabric.pin(id, pinned, signal === undefined ? {} : { signal }),
     },
     touchedPaths: touchedPathsFor,
+    ...(sessionRecall === undefined ? {} : { session: sessionRecall, ltmActive: (context: SessionContext) => enabled.get(context) }),
   })(config.tools);
   for (const tool of tools) {
-    prism.tools.register(tool, { when: (session) => enabled.get(session) });
+    // One recall surface (plan 219 Task 4): `memory.recall` stays visible while either tier is on for the session.
+    const visible =
+      tool.name === "memory.recall" && sessionRecall !== undefined
+        ? (context: SessionContext) => enabled.get(context) || sessionRecall.enabled(context)
+        : (context: SessionContext) => enabled.get(context);
+    prism.tools.register(tool, { when: visible });
   }
 
   const projection = createFabricContext(
@@ -513,6 +502,14 @@ export async function setupLongTermMemory(prism: PackageAPI<unknown>, input: Mem
     decisions,
     lessonNudges,
     config.recall.window,
+    config.delivery.probation === false
+      ? undefined
+      : {
+          channel: createFabricProbation(recall, config.delivery.probation),
+          ...(sessionRecall?.recordNotes === undefined
+            ? {}
+            : { delivered: (session: SessionContext, ids: readonly string[]) => sessionRecall.recordNotes!(session, "probation", ids) }),
+        },
   );
   // A person's edit of `rules.md` is folded into notes once per session, before the first block is built.
   const rulesReconciled = new Set<string>();
@@ -604,7 +601,7 @@ export async function setupLongTermMemory(prism: PackageAPI<unknown>, input: Mem
           config.exchanges.steps !== false &&
           hasFailedThenPassed(
             summarizeSteps(pair.between ?? [], { argumentFields: declaredArgumentFields }),
-            CONSOLIDATION_PATTERNS.outcomes,
+            TRANSCRIPT_SIGNAL_PATTERNS.outcomes,
           );
         lessonNudges.completed(
           session.id,
@@ -666,43 +663,29 @@ export async function setupLongTermMemory(prism: PackageAPI<unknown>, input: Mem
   prism.hooks.on("session.closed", (_event, context) => {
     projection.forget(context.sessionId);
     touchedTrackers.delete(context.sessionId);
-    turnsSincePass.delete(context.sessionId);
     evidenceCursor.delete(context.sessionId);
     rulesReconciled.delete(context.sessionId);
     helpedNotes.delete(context.sessionId);
     cues?.forget(context.sessionId);
     tracker.clear?.(context.sessionId);
   });
-  prism.hooks.on("session.opened", async (event, context) => {
-    const session = context.session;
-    if (!session || event.restored !== true || !enabled.get(session) || !config.promote.enabled) return;
-    const state = readPromoteState(promoteState.get(session));
-    const entries = await session.entries();
-    if (!hasNewObservationalMaterial(entries, state.cursor)) return;
-    turnsSincePass.set(session.id, 0);
-    session.background("fabric.consolidate", (signal) => consolidateNow(session, signal));
-  });
   prism.hooks.on("turn.completed", async (_event, context) => {
     const session = context.session;
     if (!session || !enabled.get(session)) return;
-    if (config.promote.enabled) {
-      const turns = (turnsSincePass.get(session.id) ?? 0) + 1;
-      turnsSincePass.set(session.id, turns);
-      if (turns >= config.promote.minTurnsBetween) {
-        const state = readPromoteState(promoteState.get(session));
-        const entries = await session.entries();
-        // A turn with no new OM material starts no task and makes no model call.
-        if (hasNewObservationalMaterial(entries, state.cursor)) {
-          turnsSincePass.set(session.id, 0);
-          session.background("fabric.consolidate", (signal) => consolidateNow(session, signal));
-        }
-      }
-    }
     const touched = touchedFor(session);
     if (touched.dirty()) session.background("fabric.touched-paths", () => touched.flush());
     // One lifecycle task per turn: citations are uses, outcome tags are helpful evidence, and a user
     // correction that cites a note is harmful evidence (plan 188.4 Task 1).
     const ids = projection.cited(context);
+    // STM's `recalled` event, and the notes shown without a citation (plan 219 Task 5): ids only, habituated there.
+    if (sessionRecall?.recordNotes !== undefined) {
+      const cited = new Set(ids);
+      if (ids.length) await sessionRecall.recordNotes(session, "cited", ids);
+      const shown = tracker.shown(session.id).filter((id) => !cited.has(id));
+      if (shown.length) await sessionRecall.recordNotes(session, "shown", shown);
+    }
+    // While Rehearsal judges this session, a cited candidate's use waits for its pass (a later correction voids it).
+    const deferCandidates = sessionRecall?.defersCandidateUse?.(session) === true;
     const retrievals = tracker.takeRetrievals(session.id);
     const entries = await session.entries();
     const helped = helpedNotes.get(session.id) ?? new Set<string>();
@@ -716,27 +699,29 @@ export async function setupLongTermMemory(prism: PackageAPI<unknown>, input: Mem
     const coRead = tracker.takeCoRead(session.id);
     for (const id of evidence.helpful) helped.add(id);
     if (evidence.cursor !== undefined) evidenceCursor.set(session.id, evidence.cursor);
-    session.background("fabric.lifecycle", async (signal) => {
-      for (const scope of scopeLifecycles) {
-        const clock = scopeClocks.get(scope.resourceId) ?? sessionClock;
-        if (ids.length) await scope.memory.touch(ids, { signal });
-        await scope.lifecycle.recordUses(session.id, ids, {
-          clock,
-          verifyAfterSessions: config.lifecycle.verifyAfterSessions,
-          signal,
-        });
-        if (coRead !== undefined) await scope.lifecycle.recordCoReads([coRead], { clock, signal });
-        await scope.lifecycle.recordRetrievals(retrievals, { signal });
-        await scope.lifecycle.recordEvidence(evidence, { signal });
-      }
-    });
+    session.background("fabric.lifecycle", (signal) =>
+      lifecycleWrites(async () => {
+        for (const scope of scopeLifecycles) {
+          const clock = scopeClocks.get(scope.resourceId) ?? sessionClock;
+          if (ids.length) await scope.memory.touch(ids, { signal });
+          await scope.lifecycle.recordUses(session.id, ids, {
+            clock,
+            verifyAfterSessions: config.lifecycle.verifyAfterSessions,
+            ...(deferCandidates ? { skipCandidates: true } : {}),
+            signal,
+          });
+          if (coRead !== undefined) await scope.lifecycle.recordCoReads([coRead], { clock, signal });
+          await scope.lifecycle.recordRetrievals(retrievals, { signal });
+          await scope.lifecycle.recordEvidence(evidence, { signal });
+        }
+      }),
+    );
   });
 
   // --- command: toggle this session's fabric without touching another session's state.
   prism.commands.register(createMemoryCommand(enabled));
-  prism.commands.register(createMemoryConsolidateCommand(fabric, promoteState));
   prism.commands.register(
-    createMemoryStatusCommand(lifecycle, promoteState, team, config.preset, stores.unreadable, deliveryState, () => stepsDropped, rules),
+    createMemoryStatusCommand(lifecycle, team, config.preset, stores.unreadable, deliveryState, () => stepsDropped, rules),
   );
   if (team !== undefined) {
     const ui = () => prism.host.ui;
@@ -775,6 +760,53 @@ export async function setupLongTermMemory(prism: PackageAPI<unknown>, input: Mem
   };
   prism.commands.register(createMemoryExportCommand(bundle));
   prism.commands.register(createMemoryImportCommand(bundle));
+  return createLtmRehearsalPort({
+    remember: fabric.remember,
+    activeScopes: config.scopes.active.map((scope) => scope.level),
+    root: config.scopes.project?.root ?? config.tools.root ?? process.cwd(),
+    scopes: memories,
+    ...(config.scopes.project === undefined ? {} : { projectId: config.scopes.project.resourceId }),
+    prefixBlocks: (sessionId) => projection.prefixBlocks(sessionId),
+    // Rehearsal's note decisions (plan 219 Task 5) are the lifecycle's own events, on the scope that owns the note.
+    lifecycle: {
+      strengthen: (sessionId, id, signal) =>
+        lifecycleWrites(async () => {
+          for (const scope of scopeLifecycles)
+            await scope.lifecycle.recordUses(sessionId, [id], {
+              clock: scopeClocks.get(scope.resourceId) ?? sessionClock,
+              verifyAfterSessions: config.lifecycle.verifyAfterSessions,
+              ...(signal === undefined ? {} : { signal }),
+            });
+          return true;
+        }),
+      flag: (id, signal) =>
+        lifecycleWrites(async () => {
+          let flagged = false;
+          for (const scope of scopeLifecycles)
+            if ((await scope.lifecycle.recordEvidence({ harmful: [id] }, signal === undefined ? {} : { signal })).harmful > 0)
+              flagged = true;
+          return flagged;
+        }),
+      retire: (id, signal) =>
+        lifecycleWrites(async () => {
+          for (const scope of scopeLifecycles)
+            if (await scope.lifecycle.supersede(id, { auditVerb: "retired-by-rehearsal", ...(signal === undefined ? {} : { signal }) }))
+              return true;
+          return false;
+        }),
+      async reconsolidating(limit, signal) {
+        const ids: string[] = [];
+        for (const scope of scopeLifecycles) {
+          if (ids.length >= limit) break;
+          for (const record of await scope.lifecycle.reconsolidating(signal === undefined ? {} : { signal })) {
+            if (ids.length >= limit) break;
+            ids.push(record.id);
+          }
+        }
+        return ids;
+      },
+    },
+  });
 }
 
 /** The `memory:status` warning for rules that did not fit the always-loaded block (human rules are never dropped silently). */
@@ -831,6 +863,7 @@ async function resolveStore(prism: PackageAPI<unknown>, config: ResolvedMemoryFa
       root: dir,
       ...(config.limits === undefined ? {} : { limits: config.limits }),
       classifyNote: (record) => unreadableNoteReason(record.metadata),
+      reviewEdit: reviewEpisodeEdit,
     });
     return {
       vectorStore: stores.vectorStore,
@@ -1065,76 +1098,6 @@ function createMemoryArchiveCommand(
   };
 }
 
-function createMemoryConsolidateCommand(fabric: MemoryFabric, promoteState: SessionState<JsonObject>): PackageCommand {
-  const args: JsonSchema = { type: "object", additionalProperties: false, properties: {} };
-  return {
-    name: "memory:consolidate",
-    description:
-      "Run one consolidation pass now over the session tail (one extractor call; no-op when promote is off). The host calls it before session.close().",
-    args,
-    async run(_args: JsonObject, context: PackageCommandContext): Promise<JsonObject> {
-      const session = context.session;
-      if (!session) return { ok: false, reason: "no_session", text: "memory:consolidate needs a session: run it against one." };
-      const state = readPromoteState(promoteState.get(session));
-      try {
-        const result = await fabric.consolidate(session, {
-          ...(state.cursor === undefined ? {} : { cursor: state.cursor }),
-        });
-        if (result.report === undefined || !result.ran) {
-          // A failed extraction also records its report, so the failure is visible to `memory:status`.
-          if (result.reason === "failed" && result.report !== undefined)
-            await promoteState.set(session, {
-              ...(state.cursor === undefined ? {} : { cursor: state.cursor }),
-              last: result.report as unknown as JsonObject,
-              refused: state.refused,
-            });
-          return {
-            ok: false,
-            reason: result.reason === "failed" ? "extraction_failed" : (result.reason ?? "empty"),
-            ...(result.reasonCode === undefined ? {} : { reasonCode: result.reasonCode }),
-            ...(result.report === undefined ? {} : { failures: result.report.failures ?? {}, modelCalls: result.report.modelCalls }),
-            text:
-              result.reason === "disabled"
-                ? "Consolidation is off: set promote in the fabric config to enable it."
-                : result.reason === "failed"
-                  ? `Consolidation failed (${result.reasonCode ?? "model_call_failed"}); nothing was written and the material is kept for the next pass.`
-                  : "Nothing new to consolidate in this session.",
-          };
-        }
-        const report = result.report;
-        await promoteState.set(session, {
-          ...(result.cursor === undefined ? (state.cursor === undefined ? {} : { cursor: state.cursor }) : { cursor: result.cursor }),
-          last: report as unknown as JsonObject,
-          refused: state.refused,
-        });
-        return {
-          ok: true,
-          ...report,
-          text: `Consolidated ${report.candidates} candidate(s): ${report.accepted} accepted, ${report.written} written, ${report.updated} updated, ${report.exceptions} exception(s), ${report.retired} retired, ${report.modelCalls} model call(s)${report.correctionCalls ? ` (${report.correctionCalls} correction)` : ""}.`,
-        };
-      } catch (error) {
-        return {
-          ok: false,
-          reason: "extraction_failed",
-          ...(error instanceof ConsolidationExtractionError
-            ? { reasonCode: error.reasonCode, modelCalls: error.modelCalls, corrections: error.correctionCalls }
-            : {}),
-          text: error instanceof Error ? error.message : "consolidation failed",
-        };
-      }
-    },
-  };
-}
-
-/** The failed pass's reason and output limit, so `memory:status` does not drop them. */
-function failureText(report: import("./promote.js").FabricConsolidationReport): string {
-  const reasons = Object.entries(report.failures ?? {})
-    .map(([code, count]) => `${code} ${count}`)
-    .join(", ");
-  if (reasons.length === 0 && (report.outputLimited ?? 0) === 0) return "";
-  return ` Failed extraction: ${reasons || "none"}${report.outputLimited === undefined ? "" : `; ${report.outputLimited} call(s) stopped on the output limit`}.`;
-}
-
 function createMemoryMaintainCommand(fabric: MemoryFabric): PackageCommand {
   const args: JsonSchema = {
     type: "object",
@@ -1164,7 +1127,6 @@ function createMemoryMaintainCommand(fabric: MemoryFabric): PackageCommand {
 
 function createMemoryStatusCommand(
   lifecycle: FabricLifecycle,
-  promoteState: SessionState<JsonObject>,
   team?: FabricTeam,
   preset?: ResolvedMemoryFabricConfig["preset"],
   unreadable?: () => MarkdownUnreadableCounts,
@@ -1175,16 +1137,13 @@ function createMemoryStatusCommand(
   const args: JsonSchema = { type: "object", additionalProperties: false, properties: {} };
   return {
     name: "memory:status",
-    description: "Count fabric notes by lifecycle status and reflections refused by the trust scan.",
+    description: "Count fabric notes by lifecycle status. Rehearsal's writes and refusals are in memory:session:status.",
     args,
     async run(_args: JsonObject, context: PackageCommandContext): Promise<JsonObject> {
       const counts = await lifecycle.census();
       const unreadableCounts = unreadable?.();
       const teamCounts = team === undefined ? undefined : await team.census();
-      const state = context.session ? readPromoteState(promoteState.get(context.session)) : undefined;
       const delivery = context.session && deliveryState ? readFabricDeliveryState(deliveryState.get(context.session)) : undefined;
-      const refused = state?.refused ?? 0;
-      const last = state?.last;
       const teamText =
         teamCounts === undefined
           ? ""
@@ -1194,12 +1153,10 @@ function createMemoryStatusCommand(
         ...counts,
         ...(preset === undefined ? {} : { preset: preset.name, presetRevision: preset.revision }),
         ...(unreadableCounts === undefined || unreadableCounts.unreadable === 0 ? {} : { ...unreadableCounts }),
-        refused,
         ...(stepsDropped === undefined || stepsDropped() === 0 ? {} : { stepsDropped: stepsDropped() }),
         ...(teamCounts === undefined ? {} : { team: { ...teamCounts } }),
-        ...(last === undefined ? {} : { last: last as unknown as JsonObject }),
         ...(delivery === undefined ? {} : { delivery: delivery.mode, reason: delivery.reason }),
-        text: `${preset === undefined ? "" : `Preset ${preset.name} (revision ${preset.revision}). `}Fabric notes: ${counts.candidate} candidate, ${counts.verified} verified, ${counts.archived} archived${counts.reconsolidate ? `, ${counts.reconsolidate} reconsolidate` : ""}${unreadableCounts?.unreadable ? `, ${unreadableCounts.unreadable} unreadable (${formatReasons(unreadableCounts.unreadableReasons)}; written by a newer version, kept as written)` : ""}; ${refused} note(s) refused.${stepsDropped === undefined || stepsDropped() === 0 ? "" : ` ${stepsDropped()} exchange step(s) kept outcome only (trust scan or redactor).`}${rulesOverflowText(rules)}${teamText}${delivery === undefined ? "" : ` Delivery: ${delivery.mode} (${delivery.reason}).`}${last === undefined ? "" : ` Last pass: ${last.candidates} candidate(s), ${last.accepted} accepted, ${last.written} written, ${last.updated} updated, ${last.exceptions} exception(s), ${last.retired} retired, ${last.modelCalls} model call(s); rejected score ${last.rejected.score}, ephemeral ${last.rejected.ephemeral}, derivable ${last.rejected.derivable}, trust ${last.rejected.trust}, secret ${last.rejected.secret}.${failureText(last)}`}`,
+        text: `${preset === undefined ? "" : `Preset ${preset.name} (revision ${preset.revision}). `}Fabric notes: ${counts.candidate} candidate, ${counts.verified} verified, ${counts.archived} archived${counts.reconsolidate ? `, ${counts.reconsolidate} reconsolidate` : ""}${unreadableCounts?.unreadable ? `, ${unreadableCounts.unreadable} unreadable (${formatReasons(unreadableCounts.unreadableReasons)}; written by a newer version, kept as written)` : ""}.${stepsDropped === undefined || stepsDropped() === 0 ? "" : ` ${stepsDropped()} exchange step(s) kept outcome only (trust scan or redactor).`}${rulesOverflowText(rules)}${teamText}${delivery === undefined ? "" : ` Delivery: ${delivery.mode} (${delivery.reason}).`}`,
       };
     },
   };

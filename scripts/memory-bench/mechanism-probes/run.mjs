@@ -5,11 +5,13 @@
  *   bun scripts/memory-bench/mechanism-probes/run.mjs --group lifecycle        # one group, printed
  *   bun scripts/memory-bench/mechanism-probes/run.mjs --only lifecycle.verification
  *   timeout 1800 bun scripts/memory-bench/mechanism-probes/run.mjs --only stm --out docs/_evidence/memory-bench/217/stm-probes.json
- *   timeout 1800 bun scripts/memory-bench/mechanism-probes/run.mjs --only wm --out docs/_evidence/memory-bench/218/wm-probes.json
+ *   timeout 1800 bun scripts/memory-bench/mechanism-probes/run.mjs --only rehearsal --out docs/_evidence/memory-bench/219/rehearsal-probes.json
  *
- * `--only` takes probe ids or group names. The `stm` group (plan 217 Task 5) and the `wm` group (plan 218 Task 5) probe
- * the memory model's short-term and working memory on the long-session fixture; they are not plan 210 ledger rows, so
- * they stay out of `GROUPS` and their `--out` report is their own (`memoryModelProbeReport`).
+ * `--only` takes probe ids or group names. The `stm` group (plan 217 Task 5) probes the memory model's short-term memory
+ * on the long-session fixture, and the `rehearsal` group (plan 219 Task 6) probes Rehearsal on the multi-session
+ * lifecycle fixture; neither is a plan 210 ledger row, so they stay out of `GROUPS` and each `--out` report is its own
+ * (`memoryModelProbeReport`). The `wm` group (plan 218 Task 5; its evidence `218/wm-probes.json` stays as
+ * written) left with working memory (plan 218.4 Task 5).
  *
  * Probes report hashes, counts and verdicts only. No model or network call is made.
  */
@@ -21,26 +23,43 @@ import { probeRow, withProbeEnv, withTempRoot } from "./harness.mjs";
 const root = resolve(import.meta.dir, "../../..");
 export const GROUPS = ["lifecycle", "retrieval", "write", "scopes", "delivery", "kinds", "ontology", "om", "surface"];
 /** Memory-model groups (plans 217–222): probed on demand, never part of the plan 210 ledger coverage. */
-export const MEMORY_MODEL_GROUPS = ["stm", "wm"];
+export const MEMORY_MODEL_GROUPS = ["stm", "rehearsal"];
 export const STM_PROBES_KIND = "217-task5-stm-probes";
-export const WM_PROBES_KIND = "218-task5-wm-probes";
+export const REHEARSAL_PROBES_KIND = "219-task6-rehearsal-probes";
 const MEMORY_MODEL_REPORTS = {
   stm: {
     kind: STM_PROBES_KIND,
     plan: "217",
+    task: "5",
     note: "Offline, deterministic STM mechanism probes on the long-session fixture: scripted main and STM models, real memory system. Counts, hashes and verdicts only.",
+    async fixture() {
+      const { longSession } = await import("./stm.mjs");
+      const fixture = longSession();
+      return { sha256: fixture.hashes, messageEntries: fixture.messageEntries, tasks: fixture.tasks.length, events: fixture.events.length };
+    },
   },
-  wm: {
-    kind: WM_PROBES_KIND,
-    plan: "218",
-    note: "Offline, deterministic WM mechanism probes on the long-session fixture: scripted main, STM and WM models, real memory system. Counts, hashes and verdicts only.",
+  rehearsal: {
+    kind: REHEARSAL_PROBES_KIND,
+    plan: "219",
+    task: "6",
+    note: "Offline, deterministic Rehearsal mechanism probes on the multi-session lifecycle fixture (7 seeds x 24 sessions): scripted main, STM and Rehearsal models, real memory system on SQLite. Counts, hashes and verdicts only.",
+    async fixture() {
+      const { multiSession, multiSessionRuns } = await import("./rehearsal.mjs");
+      const fixture = multiSession();
+      const { seconds } = await multiSessionRuns();
+      return {
+        sha256: fixture.pins,
+        seeds: fixture.seeds.length,
+        sessions: fixture.seeds.reduce((sum, seed) => sum + seed.sessions.length, 0),
+        turns: fixture.seeds.reduce((sum, seed) => sum + seed.sessions.reduce((n, session) => n + session.turns.length, 0), 0),
+        runSeconds: seconds,
+      };
+    },
   },
 };
 
-/** A memory-model group's evidence (`stm` or `wm`): rows, errors and the fixture pins; counts, hashes and verdicts only. */
+/** A memory-model group's evidence (`stm`, `rehearsal`): rows, errors and the fixture pins; counts, hashes and verdicts only. */
 export async function memoryModelProbeReport({ rows, errors = [], group = "stm" }) {
-  const { longSession } = await import("./stm.mjs");
-  const fixture = longSession();
   const verdicts = {};
   for (const row of rows) verdicts[row.verdict] = (verdicts[row.verdict] ?? 0) + 1;
   const report = MEMORY_MODEL_REPORTS[group];
@@ -49,9 +68,9 @@ export async function memoryModelProbeReport({ rows, errors = [], group = "stm" 
     schemaVersion: 1,
     kind: report.kind,
     plan: report.plan,
-    task: "5",
+    task: report.task,
     note: report.note,
-    fixture: { sha256: fixture.hashes, messageEntries: fixture.messageEntries, tasks: fixture.tasks.length, events: fixture.events.length },
+    fixture: await report.fixture(),
     summary: { probes: rows.length, verdicts, errors: errors.length },
     errors,
     probes: [...rows].sort((a, b) => a.id.localeCompare(b.id)).map(({ ms: _ms, ...row }) => row),
@@ -97,6 +116,16 @@ export async function runProbes(probes, { log = () => {} } = {}) {
   return { rows, errors };
 }
 
+/**
+ * Ledger candidates whose mechanism left the product after the plan 210 ledger was frozen, so no probe is left to run.
+ * The frozen evidence (`210/feature-ledger.json`, `dispositions.json`) stays as written.
+ */
+export const RETIRED_PROBE_ROWS = Object.freeze({
+  "om.reflector": "working memory (the reflector's successor since plan 216) removed by plan 218.4 Task 5",
+  "write.om-promotion": "the LTM reflection source retired by plan 218.4 Task 2 (working memory's records)",
+  "write.session-consolidation": "session consolidation (`promote`) retired by plan 219 Task 3; Rehearsal replaces it",
+});
+
 export async function ledgerRows() {
   const evidence = join(root, "docs/_evidence/memory-bench/210");
   const ledger = JSON.parse(await readFile(join(evidence, "feature-ledger.json"), "utf8"));
@@ -104,7 +133,9 @@ export async function ledgerRows() {
   const dispositions = JSON.parse(await readFile(join(evidence, "dispositions.json"), "utf8"));
   const removed = new Set(dispositions.rows.filter((row) => /^removed by /.test(row.disposition)).map((row) => row.feature));
   return {
-    candidates: ledger.features.filter((feature) => feature.candidate && !removed.has(feature.id)).map((feature) => feature.id),
+    candidates: ledger.features
+      .filter((feature) => feature.candidate && !removed.has(feature.id) && !Object.hasOwn(RETIRED_PROBE_ROWS, feature.id))
+      .map((feature) => feature.id),
     known: ledger.features.map((feature) => feature.id),
   };
 }

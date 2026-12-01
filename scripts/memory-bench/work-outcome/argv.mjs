@@ -31,5 +31,8 @@ export function screen209WorkArgv(job, { output, maxInput }) {
     ...(job.simulatorPaid ? ["--simulator-paid"] : []),
     ...(job.judgesPaid ? ["--judges-paid"] : []),
     ...(job.fabricOverlay ? ["--fabric-overlay", JSON.stringify(job.fabricOverlay)] : []),
+    ...(job.worker ? ["--worker", job.worker] : []),
+    ...(job.rehearsalModel ? ["--rehearsal-model", job.rehearsalModel] : []),
+    ...(job.gate ? ["--gate", job.gate] : []),
   ];
 }

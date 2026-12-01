@@ -356,10 +356,10 @@
           "wired": true
         }
       ],
-      "scope": "Live observer and reflector worker calls over the shipped OpenCode Go provider; no fabric or benchmark harness.",
+      "scope": "Live STM worker calls over the shipped OpenCode Go provider; no fabric or benchmark harness.",
       "cost": "A few small summarization requests.",
       "plan": "plans/064-E2E-Live-Test-Coverage-Matrix.md",
-      "notes": "Plan 202 Task 16 activated the row. The test is opt-in via PRISM_LIVE_OBSERVATIONAL_MEMORY_TESTS=1 and asserts one source-backed observation, then one reflector request. Worker failures stay background-only in the product; benchmark runs record them instead of aborting the arm."
+      "notes": "Plan 202 Task 16 activated the row. The test is opt-in via PRISM_LIVE_OBSERVATIONAL_MEMORY_TESTS=1 and asserts one source-backed STM observation (its reflector request left with working memory, plan 218.4). Worker failures stay background-only in the product; benchmark runs record them instead of aborting the arm."
     },
     {
       "id": "memory/fabric-conversational-live",

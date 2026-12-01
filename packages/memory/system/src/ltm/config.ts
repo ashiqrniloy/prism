@@ -7,20 +7,27 @@
  */
 import { isAbsolute, relative, resolve } from "node:path";
 import type { JsonSchema } from "@arnilo/prism";
-import { MemoryValidationError } from "@arnilo/prism-memory-system/core";
 import type { MemoryWorkerLimitOptions } from "@arnilo/prism-memory-system/core";
-import { type MemoryFabricRulesConfig, type ResolvedFabricRulesOptions, resolveFabricRulesOptions } from "./delivery/rules.js";
+import { MemoryValidationError } from "@arnilo/prism-memory-system/core";
 import { type MemoryFabricCuesConfig, type ResolvedFabricCuesOptions, resolveFabricCuesOptions } from "./delivery/cues.js";
+import {
+  type MemoryFabricProbationConfig,
+  type ResolvedFabricProbationOptions,
+  resolveFabricProbationOptions,
+} from "./delivery/probation.js";
+import { type MemoryFabricRulesConfig, type ResolvedFabricRulesOptions, resolveFabricRulesOptions } from "./delivery/rules.js";
 import { type MemoryFabricDirectoryConfig, type ResolvedFabricDirectoryOptions, resolveFabricDirectoryOptions } from "./directory.js";
 import { DEFAULT_LESSON_ARCHIVE_SESSIONS, DEFAULT_LESSON_NUDGE_TURNS } from "./lessons.js";
 import { DEFAULT_RECALL_WINDOW } from "./recall.js";
 
 export type {
-  MemoryFabricRulesConfig,
   MemoryFabricCuesConfig,
+  MemoryFabricProbationConfig,
+  MemoryFabricRulesConfig,
   MemoryFabricTeamConfig,
-  ResolvedFabricRulesOptions,
   ResolvedFabricCuesOptions,
+  ResolvedFabricProbationOptions,
+  ResolvedFabricRulesOptions,
   ResolvedFabricTeamOptions,
 };
 
@@ -47,11 +54,15 @@ import {
   type StorageWeights,
   type StrengthWeights,
 } from "./lifecycle/index.js";
-import { type MemoryFabricPromoteConfig, memoryFabricPromoteSchema, type ResolvedPromoteConfig, resolvePromoteConfig } from "./promote.js";
 
 import { projectResourceId, resolveProjectIdentity } from "./scope/identity.js";
 import { resolveScopePriors, type ScopePriors } from "./scope/recall.js";
-import type { FabricScopeLevel, MemoryFabricConsolidationOptions, MemoryNoteKind } from "./types.js";
+import {
+  DEFAULT_EPISODE_MAX_EXCERPT_BYTES,
+  type FabricScopeLevel,
+  type MemoryFabricConsolidationOptions,
+  type MemoryNoteKind,
+} from "./types.js";
 
 /** `project.id` must be `<slug>--<id8>`: the resource suffix the identity resolver produces. */
 const PROJECT_ID = /^[a-z0-9-]{1,40}--[0-9a-f]{8}$/;
@@ -402,6 +413,12 @@ export interface ResolvedFabricLessonsOptions {
 
 export const DEFAULT_EXCHANGE_STEPS = 24;
 
+function resolveEpisodeExcerptBytes(value: number | undefined): number {
+  if (value === undefined) return DEFAULT_EPISODE_MAX_EXCERPT_BYTES;
+  if (!Number.isSafeInteger(value) || value < 0) throw new MemoryValidationError("episodes.maxExcerptBytes must be a non-negative integer");
+  return value;
+}
+
 /** {@link MemoryFabricExchangesConfig} with the write scope the archive resolved. */
 export interface ResolvedFabricExchangesOptions {
   readonly enabled: boolean;
@@ -448,6 +465,12 @@ export interface MemoryFabricConfig {
    */
   readonly cues?: false | MemoryFabricCuesConfig;
   /**
+   * Passive delivery beyond the topic, rules and cue tiers (plan 219 Task 5). `probation`: at most `maxNotes` (2)
+   * unverified Rehearsal candidates relevant to the opening turn, once per session in the tail, within `budgetTokens`
+   * (200), so a candidate can earn trust by use. Default on; `false` delivers no candidate passively and makes no query.
+   */
+  readonly delivery?: { readonly probation?: boolean | MemoryFabricProbationConfig };
+  /**
    * The team store: a checked-in directory under the project root that the fabric recalls as scope
    * `team`. Off by default; needs a project scope and `tools.root` (the index lives there).
    */
@@ -476,15 +499,12 @@ export interface MemoryFabricConfig {
   readonly exchanges?: boolean | MemoryFabricExchangesConfig;
   /** The cited lesson notebook: the opt-in nudge and the lesson archive rule (plan 209 Task 4). */
   readonly lessons?: MemoryFabricLessonsConfig;
+  /** Stored episodes (plan 219 Task 1): `maxExcerptBytes` caps the verbatim evidence one episode keeps (16 KB). */
+  readonly episodes?: { readonly maxExcerptBytes?: number };
   /** The note lifecycle: verification by use across sessions. */
   readonly lifecycle?: MemoryFabricLifecycleConfig;
   /** Opt-in recall variants (plan 210 Task 3.1); unset, recall is unchanged. */
   readonly recall?: MemoryFabricRecallConfig;
-  /**
-   * Session consolidation. `false` or absent (the default) makes no
-   * model call; an object enables the opt-in extractor pass and configures acceptance.
-   */
-  readonly promote?: false | MemoryFabricPromoteConfig;
   /**
    * Opt-in decision-model gates. Absent keeps every incumbent path and makes no decision call. The
    * model must declare the `decisions` capability; only already-scoped text is sent.
@@ -530,6 +550,7 @@ export interface ResolvedMemoryFabricConfig {
   readonly directory: false | ResolvedFabricDirectoryOptions;
   readonly rules: false | ResolvedFabricRulesOptions;
   readonly cues: false | ResolvedFabricCuesOptions;
+  readonly delivery: { readonly probation: false | ResolvedFabricProbationOptions };
   /** The team store, when configured and its directory exists on this checkout. */
   readonly team: false | ResolvedFabricTeamOptions;
   readonly scopes: {
@@ -558,13 +579,13 @@ export interface ResolvedMemoryFabricConfig {
   /** The exchange archive, with its write scope resolved from the raw config. */
   readonly exchanges: ResolvedFabricExchangesOptions;
   readonly lessons: ResolvedFabricLessonsOptions;
+  readonly episodes: { readonly maxExcerptBytes: number };
   readonly lifecycle: ResolvedLifecycleConfig;
   readonly recall: {
     readonly expansion: boolean;
     readonly gather: boolean;
     readonly window: number;
   };
-  readonly promote: ResolvedPromoteConfig;
   /** Opt-in decision gates; `false` keeps every incumbent path. */
   readonly decisions: false | ResolvedDecisionsConfig;
   readonly workerLimits?: MemoryWorkerLimitOptions;
@@ -637,6 +658,16 @@ const fabricConfigSchema: JsonSchema = {
       budgetTokens: { type: "integer", minimum: 1 },
       maxPerTurn: { type: "integer", minimum: 1 },
     }),
+    delivery: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        probation: flagOrObject({
+          maxNotes: { type: "integer", minimum: 1 },
+          budgetTokens: { type: "integer", minimum: 1 },
+        }),
+      },
+    },
     team: flagOrObject({
       dir: { type: "string", minLength: 1, maxLength: 4096 },
       write: { enum: ["ask", "off"] },
@@ -747,6 +778,13 @@ const fabricConfigSchema: JsonSchema = {
       steps: { type: "boolean" },
       maxSteps: { type: "integer", minimum: 1 },
     }),
+    episodes: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        maxExcerptBytes: { type: "integer", minimum: 0 },
+      },
+    },
     lessons: {
       type: "object",
       additionalProperties: false,
@@ -766,7 +804,8 @@ const fabricConfigSchema: JsonSchema = {
       },
     },
     lifecycle: memoryFabricLifecycleSchema,
-    promote: memoryFabricPromoteSchema,
+    // Retired (plan 219 Task 3): any value reaches the resolver, which fails with `promote_retired` and the Rehearsal hint.
+    promote: { description: "Retired: session consolidation is replaced by Rehearsal. Any value fails with promote_retired." },
     decisions: {
       anyOf: [
         { const: false },
@@ -817,8 +856,11 @@ const TUNING_CONFIG_FIELDS: ReadonlySet<string> = new Set([
   "exchanges.maxSteps",
   "lessons.minTurnsBetweenNudges",
   "lessons.archiveAfterSessions",
+  "episodes.maxExcerptBytes",
   "cues.budgetTokens",
   "cues.maxPerTurn",
+  "delivery.probation.maxNotes",
+  "delivery.probation.budgetTokens",
   "scopes.priors",
   "scopes.priors.path",
   "scopes.priors.project",
@@ -855,19 +897,6 @@ const TUNING_CONFIG_FIELDS: ReadonlySet<string> = new Set([
   "lifecycle.capacity.project.tokens",
   "lifecycle.exchangeCapacity.hotTokens",
   "lifecycle.merge.duplicateDice",
-  "promote.minScore",
-  "promote.weights",
-  "promote.weights.explicit",
-  "promote.weights.correction",
-  "promote.weights.outcome",
-  "promote.weights.recurrence",
-  "promote.weights.generality",
-  "promote.weights.ephemerality",
-  "promote.weights.derivability",
-  "promote.weights.duplicate",
-  "promote.maxCandidates",
-  "promote.minTurnsBetween",
-  "promote.maxOutputTokens",
   "workerLimits",
 ]);
 
@@ -904,14 +933,12 @@ const PRESETS: Readonly<Record<MemoryFabricPresetName, Readonly<MemoryFabricConf
     exchanges: Object.freeze({}),
     inject: Object.freeze({ query: "task", kinds: Object.freeze(["exchange"] as const) }),
     semantic: true,
-    promote: false,
   }),
   // Conversational history plus standing coding rules: confirmed capture, decisions first in the rules block, path rules as cues.
   coding: Object.freeze({
     exchanges: Object.freeze({}),
     inject: Object.freeze({ query: "task", kinds: Object.freeze(["exchange"] as const) }),
     semantic: true,
-    promote: false,
     rules: Object.freeze({ kinds: Object.freeze(["decision", "preference", "procedure"] as const), capture: "confirm" as const }),
     cues: Object.freeze({ budgetTokens: 300, maxPerTurn: 3 }),
   }),
@@ -981,6 +1008,7 @@ export function resolveMemoryFabricConfig(config: MemoryFabricConfig = {}): Reso
 }
 
 function resolveExpandedConfig(config: MemoryFabricConfig, preset: ResolvedMemoryFabricConfig["preset"]): ResolvedMemoryFabricConfig {
+  if ("promote" in config) throw promoteRetiredError();
   const input = config.store ?? (config.tools?.root ? "markdown" : "memory");
   const insideRoot = (value: string, label: string): string => {
     if (!config.tools?.root) throw new MemoryValidationError(`${label} requires tools.root`);
@@ -1012,6 +1040,8 @@ function resolveExpandedConfig(config: MemoryFabricConfig, preset: ResolvedMemor
     rules: resolveFabricRulesOptions(config.rules, true),
     // Path cues are on by default: no model call, and a turn with no new touched path does no work.
     cues: resolveFabricCuesOptions(config.cues, true),
+    // Probation is on by default (plan 219 Task 5): one bounded query per session, and no block when no candidate qualifies.
+    delivery: { probation: resolveFabricProbationOptions(config.delivery?.probation) },
     // The team store is opt-in per checkout: its directory is a repository artefact, not a config default.
     team: resolveFabricTeamOptions(config.team, resolvedScopes.scopes.project?.root),
     scopes: resolvedScopes.scopes,
@@ -1022,16 +1052,24 @@ function resolveExpandedConfig(config: MemoryFabricConfig, preset: ResolvedMemor
     ...(config.consolidate === undefined ? {} : { consolidate: config.consolidate }),
     exchanges,
     lessons,
+    episodes: { maxExcerptBytes: resolveEpisodeExcerptBytes(config.episodes?.maxExcerptBytes) },
     lifecycle: { ...lifecycle, archive: { ...lifecycle.archive, lessonSessions: lessons.archiveAfterSessions } },
     recall: {
       expansion: resolveExpansion(config.recall?.expansion),
       gather: resolveGather(config.recall?.gather),
       window: resolveRecallWindow(config.recall?.window),
     },
-    promote: resolvePromoteConfig(config.promote),
     decisions: resolveDecisionsConfig(config.decisions),
     ...(config.workerLimits === undefined ? {} : { workerLimits: config.workerLimits }),
   };
+}
+
+/** `promote` (session consolidation) was retired by plan 219 Task 3; Rehearsal is the one door into long-term memory. */
+export function promoteRetiredError(): MemoryValidationError {
+  return new MemoryValidationError(
+    'promote_retired: "promote" was retired (plan 219): session consolidation is replaced by Rehearsal, the one door into long-term memory; remove ltm.promote and turn on the rehearsal component (memory-system config "rehearsal")',
+    "promote_retired",
+  );
 }
 
 /** The lesson knobs. A nudge cites the turn's exchange, so it needs the exchange archive. */

@@ -27,6 +27,7 @@ import { createAgent, createMemorySessionStore, providerDone, providerTextDelta,
 import { providerPackage } from "@arnilo/prism/provider-kit";
 import { searchRederivationCalls } from "../long-session.mjs";
 import { ROBUSTNESS_PARTITIONS, robustnessIdsHash } from "../robustness.mjs";
+import { SessionBenchArmRetired } from "../session-bench/arms/prism.mjs";
 
 export const LONG_SESSION_FAMILY = "long-session";
 /** The original twelve personas, drawn label-blind into dev / heldout-a / heldout-b (plan 217 Task 5). */
@@ -57,10 +58,16 @@ const SUMMARY_PROMPT = /^You summarize /;
  */
 export const SHIPPED_COMPACT_AT_RATIO = 0.8;
 /**
- * Plan 217's arms, plus gate M-2's (plan 218 Task 6): `WM` (the session profile, no scope on this family since it has
- * no plan) and `STM-only` (deterministic WM), so plan 217's S1 miss is re-measured on the same family.
+ * Plan 217's arms, plus gate M-2's `STM-only` (plan 218 Task 6; STM alone since plan 218.4 removed working memory, so
+ * it is `STM`'s config). Gate M-2's `WM` arm left with working memory: {@link LONG_SESSION_RETIRED_ARMS}.
  */
-export const LONG_SESSION_ARMS = Object.freeze(["memory-off", "STM", "OM-before", "WM", "STM-only", ...BASELINE_ARMS]);
+export const LONG_SESSION_ARMS = Object.freeze(["memory-off", "STM", "OM-before", "STM-only", ...BASELINE_ARMS]);
+/** Arms no run builds again (plan 218.4 Task 5): their product part was removed. */
+export const LONG_SESSION_RETIRED_ARMS = Object.freeze(["WM"]);
+export const assertLongSessionArm = (arm) => {
+  if (LONG_SESSION_RETIRED_ARMS.includes(arm)) throw new SessionBenchArmRetired(arm);
+  return arm;
+};
 export const LONG_SESSION_REPORT_KIND = "long-session-report-v1";
 /** The provider-view budget every arm shares: the memory system's gate, and the kernel's entry gate without it. */
 export const LONG_SESSION_CONTEXT = Object.freeze({ maxTokens: 6_000, thresholdEntries: 12, keepRecentEntries: 6 });
@@ -554,7 +561,6 @@ export function longSessionWorkerMock() {
     async *generate(request) {
       const tools = (request.tools ?? []).map((tool) => tool.name);
       const shape = tools.includes("record_event") ? "event" : tools.includes("record_observation") ? "observation" : null;
-      const wm = tools.includes("judge");
       const offersStatus = Boolean(request.tools?.find((tool) => tool.name === "record_event")?.parameters?.properties?.status);
       // Plan 218.2 Task 8: the llm-summary arm's compaction call keeps the task lines it can see, as a summary would.
       if (isSummaryRequest(request)) {
@@ -562,7 +568,7 @@ export function longSessionWorkerMock() {
         yield providerDone();
         return;
       }
-      if ((!shape && !wm) || request.messages.some((message) => message.role === "tool")) {
+      if (!shape || request.messages.some((message) => message.role === "tool")) {
         yield providerDone();
         return;
       }
@@ -571,17 +577,6 @@ export function longSessionWorkerMock() {
         .map((m) => plain(m.content))
         .join("\n");
       let n = 0;
-      if (wm) {
-        // Plan 218 Task 5: the offline WM keeps every record it is sent, and every earlier-discarded one re-judged
-        // (plan 218.2 Task 5: in one `judge` call over ordinals).
-        const keep = [...prompt.matchAll(/^- \[([rj])([0-9]+)\] /gm)].map((match) => ({
-          [match[1]]: Number(match[2]),
-          reason: "kept offline",
-        }));
-        if (keep.length) yield providerToolCall(toolCallContent(`k${++n}`, "judge", { keep }));
-        yield providerDone();
-        return;
-      }
       for (const line of prompt.split("\n")) {
         const match = /^\[[^\]]+\] \[([^\]]+)\] (?:message|user|assistant): (\{"role":"(user|assistant)".*)$/.exec(line);
         if (!match) continue;
@@ -653,6 +648,7 @@ export async function armMemory(
     defaults = false,
   } = {},
 ) {
+  assertLongSessionArm(arm);
   if (arm === "memory-off") return [];
   if (arm === "fold") {
     const { default: contextEngineering } = await import("@arnilo/prism-extensions/context-engineering");
@@ -664,26 +660,14 @@ export async function armMemory(
   }
   const stm = defaults ? { model: workerModel } : { model: workerModel, triggerTokens: 1_000, ...stmOverrides };
   const contextConfig = defaults ? {} : { context };
-  if (arm === "STM") {
+  // `STM-only` was gate M-2's STM with the deterministic WM policy and no scope (no WM pass ran); since plan 218.4 it
+  // is `STM`'s config.
+  if (arm === "STM" || arm === "STM-only") {
     const { default: memorySystem } = await import("@arnilo/prism-memory-system");
     return [
       memorySystem({
         enabled: true,
         stm,
-        wm: false,
-        ...contextConfig,
-      }),
-    ];
-  }
-  // Plan 218 Task 5 (gate M-2): `WM` is the session profile with WM on (the host sets the scope); `STM-only` is plan
-  // 217's STM with the deterministic WM policy and no scope.
-  if (arm === "WM" || arm === "STM-only") {
-    const { default: memorySystem } = await import("@arnilo/prism-memory-system");
-    return [
-      memorySystem({
-        enabled: true,
-        stm,
-        wm: arm === "WM" ? { model: workerModel } : { policy: "deterministic" },
         ...contextConfig,
       }),
     ];
@@ -709,47 +693,19 @@ export async function armMemory(
   throw new Error(`LongSessionArguments: unknown arm ${arm}`);
 }
 
-/**
- * The session-memory worker tools of both trees: STM (`record_event`), WM (`judge`, plan 218.2 Task 5), the pre-216
- * observer and reflector, and the dropper.
- */
-export const LONG_SESSION_WORKER_TOOLS = Object.freeze([
-  "record_event",
-  "judge",
-  "record_observation",
-  "record_reflection",
-  "drop_observations",
-]);
+/** The session-memory worker tools of both trees: STM (`record_event`), the pre-216 observer and reflector, and the dropper. */
+export const LONG_SESSION_WORKER_TOOLS = Object.freeze(["record_event", "record_observation", "record_reflection", "drop_observations"]);
 const estimate = (chars) => Math.ceil(chars / 4);
-/** The items one `judge` call writes (plan 218.2 Task 5): its keeps, summaries and facts; a discard writes none. */
-export function longSessionWmItemCount(call) {
-  if (call?.name !== "judge") return 0;
-  const args = call.arguments ?? {};
-  return ["keep", "summaries", "facts"].reduce((sum, key) => sum + (Array.isArray(args[key]) ? args[key].length : 0), 0);
-}
-const WM_RECORDED_TYPE = "memory.session.wm.recorded";
-
 /**
- * Plan 218 Task 6 (gate M-2): a persona-arm's WM passes and compactions from its session log: passes, items per pass,
- * `budget_unmet` passes and the achieved ratio (item tokens / processed tokens) of each pass that compressed. Counts
- * only; absent on a tree whose session has no `entries()`.
+ * A persona-arm's compactions from its session log (counts only; absent on a tree whose session has no `entries()`).
+ * Gate M-2's WM pass counts left with working memory (plan 218.4 Task 5).
  */
-export function longSessionWmStats(entries) {
-  const passes = entries.flatMap((entry) => {
-    const value = entry.data?.op === "append" ? entry.data.value : undefined;
-    return value?.type === WM_RECORDED_TYPE ? [value] : [];
-  });
+export function longSessionCompactionStats(entries) {
   return {
     compactions: entries.filter((entry) => entry.kind === "compaction").length,
     // Plan 218.2 Task 8: the compaction block's size at each compaction (characters), since plan 218.1 Task 2 found
     // the memory block bounded by its pool, not by an output cap.
     compactionChars: entries.filter((entry) => entry.kind === "compaction").map((entry) => String(entry.summary ?? "").length),
-    passes: passes.length,
-    items: passes.map((pass) => (Array.isArray(pass.items) ? pass.items.length : 0)),
-    budgetUnmet: passes.filter((pass) => pass.budgetUnmet).length,
-    ratios: passes
-      .filter((pass) => pass.compression?.processedTokens > 0 && !pass.budgetUnmet)
-      .map((pass) => Math.round((pass.compression.itemTokens / pass.compression.processedTokens) * 10_000) / 10_000),
   };
 }
 
@@ -764,11 +720,8 @@ export function meteredLongSessionProviders(providers, meter, log) {
       const worker = (request.tools ?? []).some((tool) => LONG_SESSION_WORKER_TOOLS.includes(tool.name)) || isSummaryRequest(request);
       const row = worker ? meter.worker : meter.main;
       row.calls++;
-      // Plan 218 Task 6 (gate M-2): a WM call (it offers `judge`) records its stop reason and items.
-      const wm = meter.wm && (request.tools ?? []).some((tool) => tool.name === "judge") ? { items: 0 } : null;
       let outputChars = 0;
       let usage;
-      let stopReason;
       // The consumer stops reading at `done`, so the tally runs in `finally`, not after the loop.
       try {
         for await (const chunk of provider.generate(request)) {
@@ -776,8 +729,6 @@ export function meteredLongSessionProviders(providers, meter, log) {
           else if (chunk.type === "tool_call") outputChars += JSON.stringify(chunk.call?.arguments ?? {}).length;
           else if (chunk.type === "tool_call_delta") outputChars += chunk.argumentsText?.length ?? 0;
           else if (chunk.type === "usage" || chunk.type === "done") usage = chunk.usage ?? usage;
-          if (chunk.type === "tool_call" && wm) wm.items += longSessionWmItemCount(chunk.call);
-          if (chunk.type === "done") stopReason = chunk.stopReason;
           yield chunk;
         }
       } finally {
@@ -785,16 +736,6 @@ export function meteredLongSessionProviders(providers, meter, log) {
         row.outputTokens += usage?.outputTokens ?? estimate(outputChars);
         row.cacheReadTokens = (row.cacheReadTokens ?? 0) + (usage?.cacheReadTokens ?? 0);
         if (!worker) log.eligibleChars = (log.eligibleChars ?? 0) + outputChars;
-        if (wm) {
-          const reason = stopReason ?? "unknown";
-          meter.wm.calls++;
-          meter.wm.items += wm.items;
-          meter.wm.stopReasons[reason] = (meter.wm.stopReasons[reason] ?? 0) + 1;
-          if (reason === "max_output_tokens") {
-            meter.wm.capStops++;
-            if (!wm.items) meter.wm.capNoItem++;
-          }
-        }
       }
     },
   }));
@@ -842,7 +783,6 @@ export async function runLongSessionPersona({
   const meter = {
     worker: { calls: 0, inputTokens: 0, outputTokens: 0 },
     main: { calls: 0, inputTokens: 0, outputTokens: 0 },
-    ...(arm === "WM" || arm === "STM-only" ? { wm: { calls: 0, items: 0, capStops: 0, capNoItem: 0, stopReasons: {} } } : {}),
   };
   const agent = await createAgent({
     model,
@@ -868,7 +808,7 @@ export async function runLongSessionPersona({
     },
   });
   const tasks = {};
-  let wmStats = null;
+  let sessionStats = null;
   try {
     const session = await agent.session({ id: `${persona.id}-${arm}`, create: true });
     for (const task of persona.tasks) {
@@ -878,15 +818,13 @@ export async function runLongSessionPersona({
       active.log.task = taskId;
       active.log.started.add(taskId);
       log.eligibleChars += task.prompt.length;
-      // Plan 218 Task 5: a turn that carries a plan hands it to the WM arm as the episode scope, as a host would.
-      if (task.scope && arm === "WM") await agent.commands.run("memory:scope", { text: task.scope }, { session });
       const result = await session.run(task.prompt);
       tasks[task.id] = {
         status: result?.status ?? "unknown",
         ...(result?.error?.code ? { code: result.error.code } : {}),
       };
     }
-    if (typeof session.entries === "function") wmStats = longSessionWmStats(await session.entries());
+    if (typeof session.entries === "function") sessionStats = longSessionCompactionStats(await session.entries());
     await session.close();
   } finally {
     await agent.dispose();
@@ -899,8 +837,7 @@ export async function runLongSessionPersona({
     worker: { ...meter.worker },
     main: { ...meter.main },
     eligibleTokens: estimate(eligibleChars),
-    ...(meter.wm ? { wmCalls: { ...meter.wm } } : {}),
-    ...(wmStats ? { session: wmStats } : {}),
+    ...(sessionStats ? { session: sessionStats } : {}),
     tasks: Object.fromEntries(
       Object.entries(tasks).map(([id, task]) => [id, { status: task.status, ...(task.code ? { code: task.code } : {}) }]),
     ),
@@ -961,7 +898,10 @@ export async function runLongSession({
   const ids = Object.values(file.abilities[partition] ?? {}).flat();
   if (!ids.length) throw new Error(`LongSessionArguments: no partition ${partition}`);
   const chosenArms = arms ?? (offline ? spec.offlineArms : [...spec.arms]);
-  for (const arm of chosenArms) if (!spec.arms.includes(arm)) throw new Error(`LongSessionArguments: ${family} has no arm ${arm}`);
+  for (const arm of chosenArms) {
+    assertLongSessionArm(arm);
+    if (!spec.arms.includes(arm)) throw new Error(`LongSessionArguments: ${family} has no arm ${arm}`);
+  }
   const personas = ids.slice(0, personaLimit ?? ids.length).map((id) => spec.persona(id));
   const temp = await mkdtemp(join(tmpdir(), "prism-long-session-"));
   const started = performance.now();
@@ -1100,7 +1040,7 @@ async function familySpec(family) {
       partitions: rePlan.rePlanPartitions,
       persona: (id) => rePlan.createRePlanPersona(Number(id.slice(2))),
       arms: rePlan.RE_PLAN_ARMS,
-      offlineArms: ["memory-off", "WM"],
+      offlineArms: ["memory-off", "STM-only"],
       metric: rePlan.RE_PLAN_METRIC,
     };
   }

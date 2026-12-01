@@ -21,6 +21,8 @@ import { assertNotAborted, requireNonEmptyString, requireScope } from "../util.j
 import {
   assertInsideRoot,
   directoryForKind,
+  episodeStartedAt,
+  episodeTitle,
   FILE_MAP_FILE,
   FILE_MAP_JOURNAL_FILE,
   fabricFlags,
@@ -35,11 +37,18 @@ import {
   noteRelPath,
   noteTitle,
   provenanceActor,
+  RETIRED_WORKING_DIRECTORY,
   STATE_FILE,
   scopeDirectory,
   stateRelPath,
-  RETIRED_WORKING_DIRECTORY,
 } from "./layout.js";
+
+/** The `startedAt` an episode's path needs, spread into a {@link noteRelPath} input. */
+function startedAtOf(record: MemoryVectorRecord): { readonly startedAt?: string } {
+  const startedAt = episodeStartedAt(record);
+  return startedAt === undefined ? {} : { startedAt };
+}
+
 import { createWriteLock, type WriteLockOptions } from "./lock.js";
 import {
   type IndexEntry,
@@ -327,7 +336,7 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
       size: info.size,
       hash: sha256(content),
       ...(kind === undefined ? {} : { kind }),
-      title: noteTitle(record.text),
+      title: episodeTitle(record) ?? noteTitle(record.text),
       description: noteDescription(record.text),
       dir: archived ? `archive/${directoryForKind(kind)}` : directoryForKind(kind),
       ...(flags.length === 0 ? {} : { flags }),
@@ -408,7 +417,16 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
     const flags = fabricFlags(record);
     const by = provenanceActor(record);
     const base = (fullId: boolean) =>
-      noteRelPath({ tenantId: record.tenantId, resourceId: record.resourceId, kind, text: record.text, archived, id: record.id, fullId });
+      noteRelPath({
+        tenantId: record.tenantId,
+        resourceId: record.resourceId,
+        kind,
+        text: record.text,
+        archived,
+        id: record.id,
+        fullId,
+        ...startedAtOf(record),
+      });
     let rel = base(false);
     const occupant = fileMap.get(rel);
     if ((occupant && occupant.id !== record.id) || (!occupant && existsSync(join(root, rel)))) rel = base(true);
@@ -469,6 +487,7 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
       text: record.text,
       archived,
       id: record.id,
+      ...startedAtOf(record),
     });
     const occupant = fileMap.get(target);
     if (occupant && occupant.id !== record.id) {
@@ -480,6 +499,7 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
         archived,
         id: record.id,
         fullId: true,
+        ...startedAtOf(record),
       });
     }
     if (target === existing.path) {

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { JsonObject, ToolDefinition, ToolExecutionContext, ToolResult } from "@arnilo/prism";
 import { createHashEmbedder, createMemoryVectorStore, MemoryValidationError } from "@arnilo/prism-memory-system/core";
-import { type CreateMemoryFabricOptions, createMemory, createLongTermMemory, type MemoryFabricToolsOptions } from "../../index.js";
+import { type CreateMemoryFabricOptions, createLongTermMemory, createMemory, type MemoryFabricToolsOptions } from "../../index.js";
 import { createLongTermMemoryTools } from "../tools.js";
 
 const scope = { tenantId: "t1", resourceId: "u1", threadId: "th1" };
@@ -84,9 +84,11 @@ describe("memory fabric tools", () => {
 
   it("recall_tool_has_no_time_window_or_order_parameters", () => {
     // Plan 210 Task 7 removed the timeline (resolved event dates, `from`/`to` windows and `order: "time"`) from the tool.
+    // Plan 219 Task 1 adds `from`/`to` back for stored episodes only: they read the episode's own start and end.
     const recall = find(attached(makeMemory()).tools, "memory.recall");
-    const properties = (recall.parameters as { properties: Record<string, unknown> }).properties;
-    for (const name of ["from", "to", "order"]) assert.equal(properties[name], undefined, name);
+    const properties = (recall.parameters as { properties: Record<string, { description?: string }> }).properties;
+    assert.equal(properties.order, undefined, "order");
+    for (const name of ["from", "to"]) assert.match(properties[name]?.description ?? "", /^Episodes only/, name);
   });
 
   it("memory_recall_prints_note_path", async () => {
@@ -468,7 +470,17 @@ it("recall_snippet_is_densest_window", async () => {
 
 it("recall_default_kinds_include_stored_history", async () => {
   const memory = createMemory({ ...scope });
-  const episode = { id: "eeeeeeeeeeee", text: "cobalt private episode body", metadata: { fabric: { v: 1, kind: "episode" } } };
+  const episode = {
+    id: "eeeeeeeeeeee",
+    text: "cobalt private episode body",
+    metadata: {
+      fabric: {
+        v: 1,
+        kind: "episode",
+        episode: { title: "Canary drain", startedAt: "2026-01-01T00:00:00.000Z", endedAt: "2026-01-01T01:00:00.000Z", outcome: "done" },
+      },
+    },
+  };
   await memory.remember({ entries: [episode] }, { wait: true });
   const { tools } = attached(memory);
   const recall = find(tools, "memory.recall");
@@ -480,7 +492,17 @@ it("recall_default_kinds_include_stored_history", async () => {
 it("explicit_kinds_search_only_those_kinds_in_one_query", async () => {
   const memory = createMemory({ ...scope });
   const { fabric } = attached(memory);
-  const episode = { id: "eeeeeeeeeeee", text: "cobalt private episode body", metadata: { fabric: { v: 1, kind: "episode" } } };
+  const episode = {
+    id: "eeeeeeeeeeee",
+    text: "cobalt private episode body",
+    metadata: {
+      fabric: {
+        v: 1,
+        kind: "episode",
+        episode: { title: "Canary drain", startedAt: "2026-01-01T00:00:00.000Z", endedAt: "2026-01-01T01:00:00.000Z", outcome: "done" },
+      },
+    },
+  };
   await memory.remember({ entries: [episode] }, { wait: true });
   const spy = spyOn(fabric, "recall");
   // Use the spy as the tool dependency to observe the exact query count.
@@ -506,18 +528,63 @@ it("fallback_counts_respect_scope_and_acl", async () => {
   const memory = createMemory({ ...scope, vectorStore: store });
   const foreign = createMemory({ ...scope, resourceId: "foreign", vectorStore: store });
   await foreign.remember(
-    { entries: [{ id: "ffffffffffff", text: "cobalt foreign secret", metadata: { fabric: { v: 1, kind: "episode" } } }] },
+    {
+      entries: [
+        {
+          id: "ffffffffffff",
+          text: "cobalt foreign secret",
+          metadata: {
+            fabric: {
+              v: 1,
+              kind: "episode",
+              episode: {
+                title: "Canary drain",
+                startedAt: "2026-01-01T00:00:00.000Z",
+                endedAt: "2026-01-01T01:00:00.000Z",
+                outcome: "done",
+              },
+            },
+          },
+        },
+      ],
+    },
     { wait: true },
   );
   await memory.remember(
     {
       entries: [
-        { id: "dddddddddddd", text: "cobalt revoked secret", consent: { visible: false }, metadata: { fabric: { v: 1, kind: "episode" } } },
+        {
+          id: "dddddddddddd",
+          text: "cobalt revoked secret",
+          consent: { visible: false },
+          metadata: {
+            fabric: {
+              v: 1,
+              kind: "episode",
+              episode: {
+                title: "Canary drain",
+                startedAt: "2026-01-01T00:00:00.000Z",
+                endedAt: "2026-01-01T01:00:00.000Z",
+                outcome: "done",
+              },
+            },
+          },
+        },
       ],
     },
     { wait: true },
   );
-  const held = { id: "cccccccccccc", text: "cobalt held secret", metadata: { fabric: { v: 1, kind: "episode" } } };
+  const held = {
+    id: "cccccccccccc",
+    text: "cobalt held secret",
+    metadata: {
+      fabric: {
+        v: 1,
+        kind: "episode",
+        episode: { title: "Canary drain", startedAt: "2026-01-01T00:00:00.000Z", endedAt: "2026-01-01T01:00:00.000Z", outcome: "done" },
+      },
+    },
+  };
   await memory.remember({ entries: [held] }, { wait: true });
   await memory.forget({ ids: [held.id], hold: true });
   const { tools } = attached(memory);

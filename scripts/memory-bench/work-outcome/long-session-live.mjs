@@ -15,7 +15,7 @@ import { join, resolve } from "node:path";
 import { requireAttemptReservation, stableHash } from "../journal.mjs";
 import { liveProviders, loadEnv, refOf } from "../run.mjs";
 import { missingUsageCount } from "../usage.mjs";
-import { LONG_SESSION_ARMS, longSessionFaults, runLongSession } from "./long-session.mjs";
+import { assertLongSessionArm, LONG_SESSION_ARMS, longSessionFaults, runLongSession } from "./long-session.mjs";
 
 export const LONG_SESSION_LIVE_KIND = "217-long-session-job";
 
@@ -25,7 +25,7 @@ export const LONG_SESSION_LIVE_GATES = Object.freeze({
   // Plan 218 Task 6: the re-plan family (M1) and the long-session family's S1 re-measure, with repeats.
   "M-2": { plan: 218, families: ["long-session", "re-plan"] },
 });
-const LIVE_ARMS = new Set([...LONG_SESSION_ARMS, "WM", "STM-only"]);
+const LIVE_ARMS = new Set([...LONG_SESSION_ARMS]);
 
 export function parseLongSessionLiveArgs(argv) {
   const options = { partition: "dev", family: "long-session", gate: "M-1", repeat: 1 };
@@ -51,6 +51,7 @@ export function parseLongSessionLiveArgs(argv) {
   }
   for (const key of ["job", "model", "arm", "output", "stateDir"])
     if (!options[key]) throw new Error(`MemoryBenchArguments: --${key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)} is required`);
+  assertLongSessionArm(options.arm);
   if (!LIVE_ARMS.has(options.arm)) throw new Error(`MemoryBenchArguments: unknown long-session arm ${options.arm}`);
   const gate = LONG_SESSION_LIVE_GATES[options.gate];
   if (!gate) throw new Error(`MemoryBenchArguments: unknown gate ${options.gate}`);

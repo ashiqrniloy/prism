@@ -15,6 +15,13 @@ invariants I16 and I17, narrows I9, and inserts plan 218.2.
 - While WM is off, the diagram's WM box is skipped: Rehearsal (off by default, it needs `ltm`) judges STM directly, and "WM owns compaction" reads "session memory (STM) owns compaction".
 - Session-Bench is the session tiers' benchmark.
 
+**Amended 2026-11-29** (owner, 2026-11-27: "I think we should just drop WM"; plans 218.5 Task 8 and 218.4):
+- **Working memory is dropped.** The model is **STM → Rehearsal → LTM**. Plan 218.4 removes WM's code, config, ledger records, protections, salience, scope-step machinery and benches, with no alias. Plan 218.5's held-out rule 1651acc7 showed STM-only beating LLM compaction and mem0.
+- **Session memory (STM) owns compaction.**
+- **Rehearsal** judges STM records against the episode and the project. Its `rehearsal.triggerTokens` backstop measures the STM surface.
+- **The episode scope** (§5.3) keeps its text, set paths and `scope.set` history, read by Rehearsal (and by the plan 219.1 and 220 priming work) only. Step progress and "a scope change triggers WM re-judgment" go with WM.
+- **Reading the earlier text:** the diagram's WM box, §5.2's "WM renders it" (the memory block renders the task state), §5.4 and the budget arithmetic under §5.5 are the record of the removed design. §5.5's "WM shrinks" outputs belong to the plan 219 re-cut.
+
 **Supersedes:**
 
 - the "episodic memory" redesign of plan 210 Tasks 7.1–7.6 (2026-11-08). The name *episodic* now belongs to a
@@ -252,6 +259,8 @@ the work still planned. A plan document with tasks is the typical case.
 
 ### 5.4 WM — working memory
 
+**Dropped** (owner, 2026-11-27; plan 218.4). This section records the removed design; see the 2026-11-29 amendment.
+
 - **Role.** Actively process STM so that only what matters for the episode's *whole* remaining scope is kept.
   - With task 2 of a plan in progress, WM keeps what tasks 3…N will need, not only what task 2 needs.
   - Where it cannot discard, it summarises and shrinks the surface.
@@ -285,7 +294,7 @@ the work still planned. A plan document with tasks is the typical case.
   2. the WM surface reaches `rehearsal.triggerTokens` (default 80,000), as a backstop;
   3. the programmatic API (`memory.system` service `rehearse()`);
   4. the user command `memory:rehearse`;
-  5. a bounded best-effort pass on dispose without `episode:end`, recording `skipped` on failure.
+  5. a bounded best-effort pass on dispose without `episode:end`, recording `skipped` on failure. Amended 2026-11-30 (owner, plan 219 Task 7's gate M-3 smoke): this pass is the disposed session's episode end, with the same rules and the `episode.ended` record.
 - **Output:**
   - WM shrinks toward `rehearsal.targetRatio` (0.2) under I5;
   - LTM candidates: `episode` notes (one per completed task or episode), semantic notes (`fact`, `preference`,

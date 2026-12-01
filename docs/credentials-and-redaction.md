@@ -57,7 +57,7 @@ The token lives only while its call's stream is open. Once the stream ends, thro
 
 Two limits apply:
 
-- **Memory workers.** The `@arnilo/prism-memory-system` workers (STM, WM, the observation dropper and LTM extraction, all through `runMemoryWorkerLoop`) call `models.client` without `{ session }`, so a credential they resolve carries `{ package }` only. Passing the session would also charge worker tokens to the run and run the session's model hooks on worker calls, so this stays as it is in 0.14.x.
+- **Memory workers.** The `@arnilo/prism-memory-system` workers (STM, Rehearsal and LTM extraction, all through `runMemoryWorkerLoop`) call `models.client` without `{ session }`, so a credential they resolve carries `{ package }` only. Passing the session would also charge worker tokens to the run and run the session's model hooks on worker calls, so this stays as it is in 0.14.x.
 - **`openai-codex` refresh.** The provider reads its grant with the request, so the slot sees the session and principal. It writes a refreshed grant back through `store`, which carries `{ package }` only. A resolver that hands out a different grant per principal under one ref cannot tell whose grant a refresh is writing. Give each principal its own `credential` ref (one agent, or one package instance, per user), or keep codex grants per host. Concurrent refreshes are single-flight per grant, not per ref, so two principals never share a refreshed token.
 
 ## Outputs / response / events

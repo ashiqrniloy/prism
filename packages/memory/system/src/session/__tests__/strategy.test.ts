@@ -11,7 +11,7 @@ import {
 } from "@arnilo/prism";
 import { mockProvider } from "@arnilo/prism/testing";
 import { assertCompactorConforms } from "@arnilo/prism/testing/compaction-conformance";
-import { type MemoryObservation, type MemoryWmItem, OBSERVATIONS_RECORDED, WM_RECORDED } from "../../index.js";
+import { type MemoryObservation, OBSERVATIONS_RECORDED } from "../../index.js";
 import { createObservationalMemoryCommands } from "../commands.js";
 import { createObservationalCompactor } from "../compactor.js";
 import {
@@ -22,7 +22,11 @@ import {
   resolveObservationsPoolTokens,
 } from "../config.js";
 import { createObservationalMemoryCompactor } from "../strategy.js";
-import { FOLDED_MEMORY, OBSERVATIONS_TOMBSTONED, TASK_STATE_RECORDED } from "../types.js";
+import { FOLDED_MEMORY, TASK_STATE_RECORDED } from "../types.js";
+
+/** Records an old ledger (before plan 218.4) holds: working memory's pass and its tombstones. */
+const WM_RECORDED = "memory.session.wm.recorded";
+const OBSERVATIONS_TOMBSTONED = "memory.session.observations.tombstoned";
 
 const model = { provider: "mock", model: "demo" };
 const now = "2026-06-20T00:00:00.000Z";
@@ -48,7 +52,7 @@ function memoryEntries(): readonly SessionEntry[] {
     sourceEntryIds: ["m1"],
     tokenCount: 5,
   };
-  const reflection: MemoryWmItem = {
+  const reflection = {
     id: "bbbbbbbbbbbb",
     kind: "summary",
     text: "Use package-only strategy",
@@ -84,7 +88,8 @@ describe("observational memory compaction strategy", () => {
     const strategy = createObservationalMemoryCompactor({ keepRecentEntries: 1, secrets: ["secret-token"] });
     const result = await strategy.compact({ sessionId: "s1", entries: memoryEntries(), trigger: "manual" });
     assert.match(result.summary, /Session Memory/);
-    assert.match(result.summary, /Use package-only strategy/);
+    assert.match(result.summary, /Keep \[REDACTED\] out/);
+    assert.doesNotMatch(result.summary, /package-only/, "an old ledger's WM item is ignored");
     assert.equal(result.summary.includes("secret-token"), false);
   });
 
@@ -203,7 +208,7 @@ it("om_compaction_summary_ends_with_current_task", async () => {
   assert.doesNotMatch(result.summary, /secret-token/);
 });
 
-it("compaction_renders_wm_then_stm_then_task_state_without_model_call", async () => {
+it("memory_block_has_no_working_memory_section", async () => {
   const observation = (id: string, description: string): MemoryObservation => ({
     id,
     kind: "result",
@@ -213,7 +218,7 @@ it("compaction_renders_wm_then_stm_then_task_state_without_model_call", async ()
     sourceEntryIds: ["m1"],
     tokenCount: 5,
   });
-  const wmItem = (id: string, kind: MemoryWmItem["kind"], text: string): MemoryWmItem => ({
+  const wmItem = (id: string, kind: string, text: string) => ({
     id,
     kind,
     text,
@@ -221,11 +226,11 @@ it("compaction_renders_wm_then_stm_then_task_state_without_model_call", async ()
     citedIds: ["aaaaaaaaaaaa"],
     tokenCount: 4,
   });
-  // Recorded in the worst order: event, summary, fact.
+  // An old ledger: WM items and a tombstone beside the STM records. Neither renders; the tombstoned record is back.
   const records = [
     {
       type: OBSERVATIONS_RECORDED,
-      observations: [observation("aaaaaaaaaaaa", "Tombstoned record"), observation("bbbbbbbbbbbb", "Unprocessed record")],
+      observations: [observation("aaaaaaaaaaaa", "Once-tombstoned record"), observation("bbbbbbbbbbbb", "Unprocessed record")],
       coversUpToId: "m2",
     },
     {
@@ -250,7 +255,7 @@ it("compaction_renders_wm_then_stm_then_task_state_without_model_call", async ()
     log: log as never,
     config,
     // Coverage is already at m2 (the ledger above); the cut keeps the newest message and stops at coverage.
-    cover: async () => ({ observations: 0, wmItems: 0, processed: 0, dropped: 0 }),
+    cover: async () => ({ observations: 0, dropped: 0 }),
     pointFor: () => "mid-loop",
     // No model client reaches the compactor; the kernel default is the only other path and must stay unused.
     fallback: {
@@ -266,85 +271,30 @@ it("compaction_renders_wm_then_stm_then_task_state_without_model_call", async ()
   const session = { id: "s1", entries: async () => entries } as never;
   const result = await compactor.compact({ sessionId: "s1", session, entries, trigger: "manual" });
   assert.equal(fallbackCalls, 0);
-  const order = ["A fact item", "A summary item", "An event item", "## Observations", "Unprocessed record", "## Current task", "Run it"];
+  const order = [
+    "# Session Memory",
+    "call memory.recall with ids",
+    "## Observations",
+    "Once-tombstoned record",
+    "Unprocessed record",
+    "## Current task",
+    "Run it",
+  ];
   const at = order.map((text) => result.summary.indexOf(text));
   assert.equal(at.includes(-1), false, `every part renders: ${JSON.stringify(at)}`);
   assert.deepEqual(
     [...at].sort((a, b) => a - b),
     at,
-    "WM (fact, summary, event), then unprocessed STM, then the task state",
+    "header, recall guidance, the STM surface, then the task state",
   );
-  assert.doesNotMatch(result.summary, /Tombstoned record/, "a processed record is off the STM surface");
+  assert.doesNotMatch(result.summary, /Working memory|A fact item|A summary item|An event item|taken off this surface/);
+  assert.doesNotMatch(result.summary, /^- none$/m, "no empty working-memory section");
+  assert.match(result.summary, /^# Session Memory\nUse these source-backed memories[^\n]*\n\n## Observations\n/);
   const data = result.entries?.[0]?.data as { keepEntryIds: string[] };
   assert.deepEqual(data.keepEntryIds, ["m3", "m4"], "the recent messages stay verbatim");
   // The same rendering function serves memory:session:view.
   const view = createObservationalMemoryCommands({ log, config } as never).find((command) => command.name === "memory:session:view")!;
   const viewed = (await view.run({}, { session } as never)) as { text: string };
-  const body = (text: string) => text.slice(text.indexOf("## Working memory"));
+  const body = (text: string) => text.slice(text.indexOf("## Observations"));
   assert.equal(body(viewed.text), body(result.summary));
-});
-
-it("block_names_discarded_count_only_at_compaction_and_prefix_stays_stable", async () => {
-  const records = (tombstoned: boolean) =>
-    [
-      {
-        type: OBSERVATIONS_RECORDED,
-        observations: ["aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc"].map((id) => ({
-          id,
-          kind: "result",
-          description: `Record ${id}`,
-          timestamp: now,
-          relevance: "medium",
-          sourceEntryIds: ["m1"],
-          tokenCount: 5,
-        })),
-        coversUpToId: "m2",
-      },
-      ...(tombstoned
-        ? [{ type: OBSERVATIONS_TOMBSTONED, observationIds: ["aaaaaaaaaaaa", "bbbbbbbbbbbb"], reason: "wm discard finished", at: now }]
-        : []),
-    ] as unknown as JsonValue[];
-  const entries = [message("m1", "first"), message("m2", "second"), message("m3", "recent one"), message("m4", "recent two")];
-  const compactWith = async (tombstoned: boolean, recall = true) => {
-    const list = records(tombstoned);
-    const log = { entries: () => list, append: async () => {} };
-    const config = resolveMemorySystemConfig({ enabled: true, recall, context: { keepRecentTokens: 1 } });
-    const compactor = createObservationalCompactor({
-      log: log as never,
-      config,
-      cover: async () => ({ observations: 0, wmItems: 0, processed: 0, dropped: 0 }),
-      pointFor: () => "mid-loop",
-      fallback: { name: "fallback", compact: () => ({ summary: "", entries: [] }) },
-      isEnabled: () => true,
-    });
-    const session = { id: "s1", entries: async () => entries } as never;
-    return (await compactor.compact({ sessionId: "s1", session, entries, trigger: "manual" })).summary;
-  };
-  const line = /2 earlier records were taken off this surface by working memory; call recall with a query to search them\./;
-  const withTombstones = await compactWith(true);
-  assert.match(withTombstones, line);
-  assert.equal(await compactWith(true), withTombstones, "the same ledger renders byte-identical");
-  assert.doesNotMatch(await compactWith(false), /taken off this surface/, "no tombstones, no line");
-  assert.doesNotMatch(await compactWith(true, false), /taken off this surface/, "recall off, no line");
-  // The per-turn block (context.build) never carries the count, so it cannot move between compactions.
-  const { memoryBlocksFrom } = await import("../context.js");
-  const block = String(
-    memoryBlocksFrom(
-      [],
-      [
-        {
-          id: "cccccccccccc",
-          kind: "result",
-          description: "Record",
-          timestamp: now,
-          relevance: "medium",
-          sourceEntryIds: ["m1"],
-          tokenCount: 5,
-        },
-      ],
-      {},
-    )[0]?.content ?? "",
-  );
-  assert.match(block, /Record/);
-  assert.doesNotMatch(block, /taken off this surface/);
 });

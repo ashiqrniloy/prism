@@ -1,6 +1,7 @@
 /**
  * Plan 218 Task 1: the episode scope. Set by `memory:scope`, `scope.text` or `memory.system.setScope()`; bounded,
- * redacted and delimited as data; read by WM and Rehearsal requests only (I1, I11).
+ * redacted and delimited as data; read by Rehearsal requests only (I1, I11). Plan 218.4 Task 3 removed working memory
+ * and the scope's step progress: the scope is its text.
  */
 import { describe, expect, it } from "bun:test";
 import {
@@ -24,10 +25,9 @@ import memorySystem, {
   resolveMemorySystemConfig,
 } from "../../index.js";
 import { createObservationalFlush } from "../flush.js";
-import { foldObservationalMemoryLedger } from "../ledger.js";
 import { DEFAULT_SCOPE_MAX_BYTES, type EpisodeScope, prepareScope, renderScopeBlock, SCOPE_SET, SCOPE_SYSTEM_RULE } from "../scope.js";
-import { type MemoryObservation, OBSERVATIONS_RECORDED } from "../types.js";
-import { runWm } from "../workers/wm.js";
+import type { MemoryObservation } from "../types.js";
+import { runRehearsal } from "../workers/rehearsal.js";
 import { clientFor } from "./helpers.js";
 
 const SECRET = "sk-scope-secret-9191";
@@ -60,13 +60,13 @@ const text = (request: ProviderRequest, role: "system" | "user"): string =>
 
 const toolNames = (request: ProviderRequest): string => (request.tools ?? []).map((tool) => tool.name).join(",");
 
-/** One provider for every worker: STM records one event per entry, WM one summary of them, Rehearsal drops the first id. */
-function allWorkers(seen: { stm: ProviderRequest[]; wm: ProviderRequest[]; rehearsal: ProviderRequest[] }): ModelProvider {
+/** One provider for every worker: STM records one event per entry, Rehearsal releases the first record. */
+function allWorkers(seen: { stm: ProviderRequest[]; rehearsal: ProviderRequest[] }): ModelProvider {
   return {
     id: "mock",
     async *generate(request) {
       const tools = toolNames(request);
-      const bucket = tools.includes("record_event") ? seen.stm : tools.includes("judge") ? seen.wm : seen.rehearsal;
+      const bucket = tools.includes("record_event") ? seen.stm : seen.rehearsal;
       bucket.push({ ...request, messages: [...request.messages] });
       if (request.messages.some((message) => message.role === "tool")) return yield providerDone();
       const prompt = text(request, "user");
@@ -75,12 +75,8 @@ function allWorkers(seen: { stm: ProviderRequest[]; wm: ProviderRequest[]; rehea
         yield providerToolCall(
           toolCallContent("c1", "record_event", { kind: "result", description: `Saw ${ids.join(",")}`, sourceEntryIds: ids }),
         );
-      } else if (tools.includes("judge")) {
-        const of = [...prompt.matchAll(/^- \[r([0-9]+)\] \d{4}-/gm)].map((match) => Number(match[1]));
-        yield providerToolCall(toolCallContent("c1", "judge", { summaries: [{ of, text: "Work so far.", relevance: "medium" }] }));
       } else {
-        const id = prompt.match(/^\[([a-f0-9]{12})\]/m)?.[1];
-        yield providerToolCall(toolCallContent("c1", "drop_observations", { observationIds: id ? [id] : [] }));
+        yield providerToolCall(toolCallContent("c1", "judge", { release: [{ n: 1, reason: "done" }] }));
       }
       yield providerDone();
     },
@@ -95,26 +91,15 @@ function preparedScope(value: string): EpisodeScope {
   return prepared.scope;
 }
 
-/** One flush with STM and WM, then one with STM and Rehearsal (WM consumes the records Rehearsal would drop). */
+/** One flush with STM and Rehearsal. */
 async function runPass(scope: EpisodeScope | undefined) {
-  const first = await runFlush(scope, { wm: true, rehearsal: false });
-  const second = await runFlush(scope, { wm: false, rehearsal: true });
-  return {
-    seen: { stm: [...first.seen.stm, ...second.seen.stm], wm: first.seen.wm, rehearsal: second.seen.rehearsal },
-  };
-}
-
-async function runFlush(scope: EpisodeScope | undefined, components: { wm: boolean; rehearsal: boolean }) {
-  const seen = { stm: [] as ProviderRequest[], wm: [] as ProviderRequest[], rehearsal: [] as ProviderRequest[] };
+  const seen = { stm: [] as ProviderRequest[], rehearsal: [] as ProviderRequest[] };
   const data: JsonValue[] = [];
   const entries = [entry("e1", "run the suites"), entry("e2", "suites pass", 1)];
   const session = { id: "s", entries: async () => entries } as unknown as SessionContext;
   const flush = createObservationalFlush({
     log: fakeLog(data),
-    config: resolveMemorySystemConfig(
-      { stm: { triggerTokens: 1 }, wm: { policy: "model", triggerTokens: 1 }, rehearsal: { targetTokens: 1 } },
-      components,
-    ),
+    config: resolveMemorySystemConfig({ stm: { triggerTokens: 1 }, rehearsal: { triggerTokens: 1 } }, { rehearsal: true }),
     readState: () => ({ enabled: true }),
     scopeFor: () => scope,
     onStatus: () => {},
@@ -174,17 +159,16 @@ const scopeRecords = (session: { entries(): Promise<readonly SessionEntry[]> }) 
     );
 
 describe("episode scope", () => {
-  it("scope_reaches_wm_and_rehearsal_only", async () => {
+  it("scope_reaches_rehearsal_only", async () => {
     const { seen } = await runPass(preparedScope(SCOPE_MARK));
     expect(seen.stm.length).toBeGreaterThan(0);
-    expect(seen.wm.length).toBeGreaterThan(0);
     expect(seen.rehearsal.length).toBeGreaterThan(0);
     // I1: no STM request carries the scope, its tag or its rule, in any message or option.
     for (const request of seen.stm) {
       expect(JSON.stringify(request)).not.toContain("SCOPE-MARK");
       expect(JSON.stringify(request)).not.toContain("episode_scope");
     }
-    for (const request of [...seen.wm, ...seen.rehearsal]) {
+    for (const request of seen.rehearsal) {
       const user = text(request, "user");
       const open = user.indexOf("<episode_scope>");
       const close = user.indexOf("</episode_scope>", open + 1);
@@ -240,27 +224,36 @@ describe("episode scope", () => {
         async *generate(request) {
           requests.push(request);
           if (request.messages.some((message) => message.role === "tool")) return yield providerDone();
-          const call = toolCallContent("c1", "judge", { summaries: [{ of: [1], text: "Suites pass.", relevance: "high" }] });
+          const call = toolCallContent("c1", "judge", { release: [{ n: 1, reason: "done" }] });
           calls.push(`${call.name}:${JSON.stringify(call.arguments)}`);
           yield providerToolCall(call);
           yield providerDone();
         },
       };
-      const ledger = foldObservationalMemoryLedger([{ type: OBSERVATIONS_RECORDED, observations }]);
-      const recorded = await runWm({
-        client: clientFor(provider),
-        records: observations,
-        ledger,
-        maxTurns: 2,
-        ...(scope ? { scope } : {}),
-      });
+      const recorded = (
+        await runRehearsal({
+          client: clientFor(provider),
+          records: observations,
+          trigger: "command",
+          episodeEnd: false,
+          policy: "model",
+          targetRatio: 0.2,
+          episodes: false,
+          resolved: new Set(),
+          entries: [],
+          session: "s",
+          maxTurns: 2,
+          ...(scope ? { scope } : {}),
+        })
+      ).releases;
       return { requests, calls, recorded };
     };
     const plain = await run(undefined);
     const injected = await run(injection);
     // The tools offered, the calls made and what they recorded are the same with the injection scope as without one.
     expect(injected.requests.map(toolNames)).toEqual(plain.requests.map(toolNames));
-    expect(toolNames(injected.requests[0]!)).toBe("judge");
+    expect(toolNames(injected.requests[0]!)).toBe("write_note,skip,judge");
+    expect(injected.recorded).toEqual([{ id: "aaaaaaaaaaaa", reason: "done" }]);
     expect(injected.calls).toEqual(plain.calls);
     expect(injected.recorded).toEqual(plain.recorded);
     // The injected text sits only inside the delimited block, under the system rule that it is data.
@@ -274,7 +267,7 @@ describe("episode scope", () => {
   });
 
   it("scope_set_record_and_fork_carry", async () => {
-    const { agent, setScope } = await scopeAgent({ wm: {}, scope: { maxBytes: 4_096 } });
+    const { agent, setScope } = await scopeAgent({ scope: { maxBytes: 4_096 } });
     try {
       const session = await agent.session({ id: "s", create: true });
       const set = (await agent.commands.run("memory:scope", { text: SCOPE_MARK }, { session })) as {
@@ -287,6 +280,8 @@ describe("episode scope", () => {
       const tooLarge = await agent.commands.run("memory:scope", { text: "x".repeat(4_097) }, { session });
       expect(tooLarge).toMatchObject({ ok: false, reason: "scope_too_large" });
       expect(await agent.commands.run("memory:scope", { text: "a", clear: true }, { session })).toMatchObject({ reason: "invalid_args" });
+      // Step progress left with working memory (plan 218.4 Task 3): the closed schema refuses `finished`.
+      await expect(agent.commands.run("memory:scope", { finished: [1] }, { session })).rejects.toThrow(/finished/);
       // No host.ui: the path form fails closed, and the package never read the file.
       expect(await agent.commands.run("memory:scope", { path: "/etc/hostname" }, { session })).toMatchObject({
         ok: false,
@@ -367,10 +362,9 @@ describe("episode scope", () => {
     }
   });
 
-  it("no_scope_skips_wm_and_omits_scope_block_for_rehearsal", async () => {
+  it("no_scope_omits_scope_block_for_rehearsal", async () => {
     const { seen } = await runPass(undefined);
     expect(seen.stm.length).toBeGreaterThan(0);
-    expect(seen.wm.length).toBe(0);
     expect(seen.rehearsal.length).toBeGreaterThan(0);
     for (const request of seen.rehearsal) expect(text(request, "user")).not.toContain("<episode_scope>");
   });

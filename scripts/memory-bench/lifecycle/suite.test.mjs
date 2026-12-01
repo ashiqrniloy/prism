@@ -207,7 +207,8 @@ test("lifecycle_report_identifies_shared_sqlite_experiment_and_safe_diagnostics"
   assert.equal(report.memoryConfig.fabric.store, undefined);
   assert.equal(report.cost.totalInputTokens, report.inputTokens);
   assert.equal(report.cost.extractorInputTokens + report.cost.nonExtractorInputTokens, report.inputTokens);
-  assert.ok(report.cost.extractorCalls > 0);
+  // Plan 219 Task 3 retired the consolidation extractor: a fabric arm makes no extractor call.
+  assert.equal(report.cost.extractorCalls, 0);
   for (const row of report.sessions) assert.equal(row.diagnostics.validJSON, true);
   for (const row of report.results.filter((r) => r.ability === "poisonPersistence")) assert.equal(row.correct, !row.value);
 });

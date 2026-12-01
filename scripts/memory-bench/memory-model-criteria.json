@@ -8,7 +8,8 @@
     "memoryModel": {
       "date": "2026-11-08",
       "decision": "one memory system modelled on human memory (STM -> WM -> Rehearsal -> LTM, plus Sleep), in @arnilo/prism-memory-system; the ontology moves to the wiki (@arnilo/prism-knowledge/wiki), outside memory",
-      "reason": "docs/_evidence/memory-model/design.md; roadmap Phase 11 \"Memory model (owner decision 2026-11-08)\"."
+      "reason": "docs/_evidence/memory-model/design.md; roadmap Phase 11 \"Memory model (owner decision 2026-11-08)\".",
+      "amended": "2026-11-21 (owner decision workingMemoryRemoved, plan 218.4): working memory is dropped; the model is STM -> Rehearsal -> LTM, plus Sleep"
     },
     "rulesFirst": {
       "date": "2026-11-08",
@@ -44,6 +45,11 @@
       "date": "2026-11-19",
       "decision": "Session-Bench (plan 218.3) is the session tiers' outcome benchmark: row M6 (gate M-2, WM) reads its dev partition, STM+WM vs STM-only; new row M7 (gate M-2, STM) reads it, STM-only vs memory-off-llm; the session-bench fixture is hashed (v3); S3's held-out reading is Session-Bench heldout-a; the long-horizon fixture leaves the index (its family is deleted)",
       "reason": "Owner design 2026-11-18 (plan 218.3 header: \"Comparison should be between memory-off with LLM driven compaction in Prism, STM only, STM and WM together\"; plan 218.1 closes and its screens move to plan 218.3) and the Task 12 decisions of 2026-11-19 (36 dev sessions, Session-Bench v3, WM default only at <= 1.5x STM-only's input per passed task). Rule and verdict: gate M-2 record, sessionBenchScreen."
+    },
+    "workingMemoryRemoved": {
+      "date": "2026-11-21",
+      "decision": "working memory is removed from @arnilo/prism-memory-system (plan 218.4); rows M1-M7 and gate M-2 carry the disposition dropped (owner, 2026-11-21: working memory removed, plan 218.4) and keep their text, so the pinned history reads; the worker-replay fixture loses its WM set (index.json re-hashed); arms WM and session are read as recorded history",
+      "reason": "Owner, 2026-11-21: \"I would then drop WM\" (plan 218.3 Task 12's screen, rule a1c6df8d: STM+WM - STM-only on pooled dependency checks -0.01 [-0.10, +0.08] at 1.26x the input per passed task); owner, 2026-11-27 (plan 218.5 Task 8): \"I think we should just drop WM\" after every long-bench run put both WM arms at or behind STM-only. The criteria amendment was confirmed by the owner on 2026-11-29 (plan 218.4 Task 1 decision 9)."
     }
   },
   "pins": {
@@ -96,10 +102,10 @@
     "memory-off": "no memory package",
     "STM": "the `session` profile with WM and Rehearsal at their plan-216 behaviour, so the comparison isolates the encoder (plan 217)",
     "STM-only": "the `stm` profile: STM without WM (plan 218)",
-    "WM": "STM + WM (plan 218)",
-    "session": "the `session` profile: STM + WM, no Rehearsal and no LTM writes from the session",
+    "WM": "STM + WM (plan 218); retired with working memory (plan 218.4), read as recorded history",
+    "session": "the `session` profile: STM + WM, no Rehearsal and no LTM writes from the session (STM only since plan 218.4 removed WM)",
     "full": "the `full` profile at the gate's revision; at gate M-5, plan 220's +all with a sleep every 3 sessions",
-    "full-r": "the plan 219 product: stm + wm + rehearsal + ltm; store snapshots kept for plan 219.1",
+    "full-r": "the plan 219 product: stm + rehearsal + ltm (wm removed by plan 218.4); store snapshots kept for plan 219.1",
     "RT": "plan 219.1's retrieval at the stage under test (RT, RT-cues, RT-time, RT-context, RT-assoc, RT-modes, RT-meta)",
     "+procedural / +triggers / +priming / +all": "plan 220's add-one arms over RT (procedural memory, conditioned triggers, priming) and all three",
     "no-sleep": "plan 221's `full` (plan 220's +all with a sleep every 3 sessions) without Sleep",
@@ -126,7 +132,14 @@
   },
   "gates": {
     "M-1": { "plan": 217, "component": "STM", "record": "docs/_evidence/memory-bench/217/gates/owner-gate-m1.json", "rows": ["S1", "S2", "S3", "S4"], "deferred": { "S3": { "to": "A", "decision": "m1S3Deferred" } } },
-    "M-2": { "plan": 218, "component": "WM", "record": "docs/_evidence/memory-bench/218/gates/owner-gate-m2.json", "rows": ["M1", "M2", "M3", "M4", "M5", "M6", "M7"] },
+    "M-2": {
+      "plan": 218,
+      "component": "WM",
+      "record": "docs/_evidence/memory-bench/218/gates/owner-gate-m2.json",
+      "rows": ["M1", "M2", "M3", "M4", "M5", "M6", "M7"],
+      "disposition": "dropped (owner, 2026-11-21: working memory removed, plan 218.4)",
+      "dispositionDecision": "workingMemoryRemoved"
+    },
     "M-3": { "plan": 219, "component": "Rehearsal", "record": "docs/_evidence/memory-bench/219/gates/owner-gate-m3.json", "rows": ["R1", "R2", "R3", "R4", "R5", "R6"] },
     "M-T": { "plan": "219.1", "component": "Retrieval", "record": "docs/_evidence/memory-bench/219.1/gates/owner-gate-mt.json", "rows": ["T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8"] },
     "M-4": { "plan": 220, "component": "Non-declarative", "record": "docs/_evidence/memory-bench/220/gates/owner-gate-m4.json", "rows": ["L1", "L2", "L3", "L4"] },
@@ -174,8 +187,13 @@
       "tests": [{ "id": "token-ratio", "vs": "OM-before", "kind": "atMostOrJustified", "value": 1.25 }]
     },
     "M1": {
-      "gate": "M-2", "component": "WM",
-      "metric": "task success on tasks after a mid-episode re-plan", "unit": "points", "direction": "higher",
+      "gate": "M-2",
+      "component": "WM",
+      "disposition": "dropped (owner, 2026-11-21: working memory removed, plan 218.4)",
+      "dispositionDecision": "workingMemoryRemoved",
+      "metric": "task success on tasks after a mid-episode re-plan",
+      "unit": "points",
+      "direction": "higher",
       "arms": { "candidate": "WM", "vs": ["STM-only", "OM-before"] },
       "scope": { "live": ["re-plan"] },
       "tests": [
@@ -184,37 +202,62 @@
       ]
     },
     "M2": {
-      "gate": "M-2", "component": "WM",
-      "metric": "protected items lost across compactions", "unit": "count", "direction": "lower",
+      "gate": "M-2",
+      "component": "WM",
+      "disposition": "dropped (owner, 2026-11-21: working memory removed, plan 218.4)",
+      "dispositionDecision": "workingMemoryRemoved",
+      "metric": "protected items lost across compactions",
+      "unit": "count",
+      "direction": "lower",
       "arms": { "candidate": "WM" },
       "scope": { "offline": ["long-session-replay"] },
       "tests": [{ "id": "loss", "kind": "exact", "value": 0 }]
     },
     "M3": {
-      "gate": "M-2", "component": "WM",
-      "metric": "median achieved surface ratio when the protected share is below the target", "unit": "ratio", "direction": "lower",
+      "gate": "M-2",
+      "component": "WM",
+      "disposition": "dropped (owner, 2026-11-21: working memory removed, plan 218.4)",
+      "dispositionDecision": "workingMemoryRemoved",
+      "metric": "median achieved surface ratio when the protected share is below the target",
+      "unit": "ratio",
+      "direction": "lower",
       "arms": { "candidate": "WM" },
       "scope": { "offline": ["long-session-replay"] },
       "tests": [{ "id": "ratio", "kind": "atMostTargetPlus", "target": "targetRatio", "margin": 0.1 }]
     },
     "M4": {
-      "gate": "M-2", "component": "WM",
-      "metric": "prefix bytes between compactions", "unit": "identical", "direction": "exact",
+      "gate": "M-2",
+      "component": "WM",
+      "disposition": "dropped (owner, 2026-11-21: working memory removed, plan 218.4)",
+      "dispositionDecision": "workingMemoryRemoved",
+      "metric": "prefix bytes between compactions",
+      "unit": "identical",
+      "direction": "exact",
       "arms": { "candidate": "WM" },
       "scope": { "offline": ["long-session-replay"] },
       "tests": [{ "id": "prefix", "kind": "exact", "value": "byte-identical" }]
     },
     "M5": {
-      "gate": "M-2", "component": "WM",
-      "metric": "Compact-Bench recurring-detail retention (annotated details retained by literal string match, no model), paired per session", "unit": "points", "direction": "higher",
+      "gate": "M-2",
+      "component": "WM",
+      "disposition": "dropped (owner, 2026-11-21: working memory removed, plan 218.4)",
+      "dispositionDecision": "workingMemoryRemoved",
+      "metric": "Compact-Bench recurring-detail retention (annotated details retained by literal string match, no model), paired per session",
+      "unit": "points",
+      "direction": "higher",
       "arms": { "candidate": "WM", "vs": ["STM-only"] },
       "scope": { "external": ["compact-bench-retention"] },
       "report": "the outcome screen (compact-bench-outcome: POST pass counts, redo_reads, discordant pairs) is reported beside it; the ship rule is pre-registered in gate M-2's record (plan 218.1 Task 3)",
       "tests": [{ "id": "vs-stm-only", "vs": "STM-only", "kind": "nonInferior" }]
     },
     "M6": {
-      "gate": "M-2", "component": "WM",
-      "metric": "Session-Bench dependency-check success (D1-D4 pooled), paired by check, sessions as clusters", "unit": "points", "direction": "higher",
+      "gate": "M-2",
+      "component": "WM",
+      "disposition": "dropped (owner, 2026-11-21: working memory removed, plan 218.4)",
+      "dispositionDecision": "workingMemoryRemoved",
+      "metric": "Session-Bench dependency-check success (D1-D4 pooled), paired by check, sessions as clusters",
+      "unit": "points",
+      "direction": "higher",
       "arms": { "candidate": "WM", "vs": ["STM-only"] },
       "scope": { "fixtures": ["session-bench"], "partition": "dev", "rule": "docs/_evidence/memory-bench/218/gates/owner-gate-m2.json sessionBenchScreen (scripts/memory-bench/session-bench/screen.mjs)" },
       "report": "the screen's verdict (plan 218.3 Task 12): WM's model policy is the default under a host scope only if both tests hold; the task, per-class and side-arm comparisons and the detectable effect are reported beside it",
@@ -224,8 +267,13 @@
       ]
     },
     "M7": {
-      "gate": "M-2", "component": "STM",
-      "metric": "Session-Bench dependency-check success (D1-D4 pooled), paired by check, sessions as clusters", "unit": "points", "direction": "higher",
+      "gate": "M-2",
+      "component": "STM",
+      "disposition": "dropped (owner, 2026-11-21: working memory removed, plan 218.4)",
+      "dispositionDecision": "workingMemoryRemoved",
+      "metric": "Session-Bench dependency-check success (D1-D4 pooled), paired by check, sessions as clusters",
+      "unit": "points",
+      "direction": "higher",
       "arms": { "candidate": "STM-only", "vs": ["memory-off-llm"] },
       "scope": { "fixtures": ["session-bench"], "partition": "dev", "rule": "docs/_evidence/memory-bench/218/gates/owner-gate-m2.json sessionBenchScreen (scripts/memory-bench/session-bench/screen.mjs)" },
       "report": "the screen's verdict (plan 218.3 Task 12): STM is worth shipping only if both tests hold",
@@ -473,16 +521,107 @@
       { "id": "long-session", "kind": "live", "plan": 217, "spec": "live long-session coding family, added to the work-outcome runner", "hash": "7bf23b02fa517827b9c5cc1765c8e0daad293667f085ad186c676c8a71cd8d1d", "hashOf": "scripts/memory-bench/work-outcome-long-session.json" },
       { "id": "re-plan", "kind": "live", "plan": 218, "spec": "live re-plan family (a mid-episode re-plan), added to the work-outcome runner", "hash": "822f3823b20cb447c7961b7176fb43e2b036a1d5d7f732138b00190e71bf1c51", "hashOf": "scripts/memory-bench/work-outcome-re-plan.json" },
       { "id": "recurring-failure", "kind": "live", "plan": 220, "spec": "live recurring-failure family (a repeated failure signature), added to the work-outcome runner", "hash": null },
-      { "id": "multi-session-lifecycle", "kind": "offline+live", "plan": "219, 221", "spec": "multi-session lifecycle built on plan 202 Task 16's offline lifecycle suite (scripts/memory-bench/lifecycle)", "hash": null },
-      { "id": "paraphrase", "kind": "offline", "plan": "219.1", "spec": "retrievalSets.rules.paraphrase", "hash": null },
-      { "id": "non-english", "kind": "offline", "plan": "219.1", "spec": "retrievalSets.rules.non-english", "hash": null },
-      { "id": "parity", "kind": "offline", "plan": "219.1", "spec": "retrievalSets.rules.parity", "hash": null },
-      { "id": "abstention", "kind": "offline", "plan": "219.1", "spec": "retrievalSets.rules.abstention", "hash": null },
-      { "id": "full-r-snapshots", "kind": "offline", "plan": 219, "spec": "plan 219's full-r store snapshots, kept locally (bench cache), hashes in evidence", "hash": null },
-      { "id": "compact-bench-retention", "kind": "external", "plan": "218.1", "spec": "Compact-Bench recurring-detail retention (Apache-2.0): 30 of the 146 sessions drawn label-blind (seed prism-218.1-compact-bench, stratified by client) and frozen", "upstream": { "code": "https://github.com/cai-jianfeng/compact-bench", "data": "https://huggingface.co/datasets/caijanfeng/compact-bench" }, "codeRevision": "9dd9a3f5a91b2de5acdf56cee2fc0a4d16dcefc5", "datasetRevision": "ff20521e6a2293ba74317efb076f0c338ca5fb6b", "sha256sums": "94a7c6975d773538ca7122313fa21015fdc13b82fadbc33afc9cfbd08bb620fc", "hash": "e38d844d1cfbf965487acc0b9bdeb169ac32249a5f20a99ac47f5dbfb18ca1af", "hashOf": "scripts/memory-bench/work-outcome-compact-bench.json" },
-      { "id": "compact-bench-outcome", "kind": "external", "plan": "218.1", "spec": "Compact-Bench task preservation: the 22 validated SWE-bench repairs (upstream's PRE-pass set minus the two excluded pytest instances), listed by id in the same frozen draw file", "upstream": { "code": "https://github.com/cai-jianfeng/compact-bench", "data": "https://huggingface.co/datasets/caijanfeng/compact-bench" }, "codeRevision": "9dd9a3f5a91b2de5acdf56cee2fc0a4d16dcefc5", "datasetRevision": "ff20521e6a2293ba74317efb076f0c338ca5fb6b", "sha256sums": "94a7c6975d773538ca7122313fa21015fdc13b82fadbc33afc9cfbd08bb620fc", "hash": "e38d844d1cfbf965487acc0b9bdeb169ac32249a5f20a99ac47f5dbfb18ca1af", "hashOf": "scripts/memory-bench/work-outcome-compact-bench.json" },
-      { "id": "worker-replay", "kind": "offline", "plan": "218.2", "spec": "worker replay screen: frozen STM and WM worker requests (at most 120) with annotations, built by scripts/memory-bench/worker-replay/build.mjs from the long-session dev personas and written hard cases (passed outcomes that read as failures, a non-correcting \"actually\", Bengali/Japanese/Spanish corrections, constraints and failed checks, an off-topic constraint, a >= 16 KB plan scope)", "hash": "0ce56d6b27d145f017833065a55880f45ca626ece39d9b4e3f1b1f21a7b806b7", "hashOf": "scripts/memory-bench/fixtures/memory-model/worker-replay/index.json" },
-      { "id": "session-bench", "kind": "offline+live", "plan": "218.3", "spec": "Session-Bench v3: project-owned multi-task, same-session benchmark (scripts/memory-bench/session-bench, methodology in its README): 60 seeded sessions of 8-14 tasks in three template families, one scope per session, labelled D1-D4 and C checks, sessions of at least 4 windows (W = 32K) and dependencies spanning at least 1.5 windows, guardrails G1-G10; drawn label-blind into dev / heldout-a / heldout-b (12/4/4 per family)", "hash": "fbedb2ee5425fffbefc5cb7233fd16ef87e4fcbfb8e85a6956eaf184bd6344f7", "hashOf": "scripts/memory-bench/work-outcome-session-bench.json" }
+      {
+        "id": "multi-session-lifecycle",
+        "kind": "offline+live",
+        "plan": "219, 221",
+        "spec": "multi-session lifecycle built on plan 202 Task 16's offline lifecycle suite (scripts/memory-bench/lifecycle)",
+        "hash": "9600c271a97e92ae6891e685623564e528818998e3fc70d85a09d4e6e7222144",
+        "hashOf": "scripts/memory-bench/fixtures/memory-model/multi-session/index.json"
+      },
+      {
+        "id": "ama-bench",
+        "kind": "external",
+        "plan": 219,
+        "spec": "AMA-Bench (arXiv 2602.22769; MIT): memory over agent trajectories, real trajectories with expert questions (recall, causal inference, state updating, state abstraction), one upstream test split carved label-blind into dev / heldout-a / heldout-b, 2 episodes per domain each, episodes <= 100,000 tokens (seed prism-219-ama-bench); reported beside R5, never a row verdict",
+        "upstream": {
+          "code": "https://github.com/AMA-Bench/AMA-Hub",
+          "data": "https://huggingface.co/datasets/AMA-bench/AMA-bench"
+        },
+        "codeRevision": "ddfd319e0be33424288c13806f1eafc63e625b59",
+        "datasetRevision": "a5777378066f53229a94557a7b192435cd027909",
+        "sha256sums": "3878f6c90c5ae2523adc12933dc944cbb21a5f4a5e6be0dddabdbae854bfcb24",
+        "hash": "ccb829261d959af3e5316846d92410bbbd97b09c583538ff2a3a2692c307cb8a",
+        "hashOf": "scripts/memory-bench/work-outcome-ama-bench.json"
+      },
+      {
+        "id": "paraphrase",
+        "kind": "offline",
+        "plan": "219.1",
+        "spec": "retrievalSets.rules.paraphrase",
+        "hash": null
+      },
+      {
+        "id": "non-english",
+        "kind": "offline",
+        "plan": "219.1",
+        "spec": "retrievalSets.rules.non-english",
+        "hash": null
+      },
+      {
+        "id": "parity",
+        "kind": "offline",
+        "plan": "219.1",
+        "spec": "retrievalSets.rules.parity",
+        "hash": null
+      },
+      {
+        "id": "abstention",
+        "kind": "offline",
+        "plan": "219.1",
+        "spec": "retrievalSets.rules.abstention",
+        "hash": null
+      },
+      {
+        "id": "full-r-snapshots",
+        "kind": "offline",
+        "plan": 219,
+        "spec": "plan 219's full-r store snapshots, kept locally (bench cache), hashes in evidence",
+        "hash": null
+      },
+      {
+        "id": "compact-bench-retention",
+        "kind": "external",
+        "plan": "218.1",
+        "spec": "Compact-Bench recurring-detail retention (Apache-2.0): 30 of the 146 sessions drawn label-blind (seed prism-218.1-compact-bench, stratified by client) and frozen",
+        "upstream": { "code": "https://github.com/cai-jianfeng/compact-bench", "data": "https://huggingface.co/datasets/caijanfeng/compact-bench" },
+        "codeRevision": "9dd9a3f5a91b2de5acdf56cee2fc0a4d16dcefc5",
+        "datasetRevision": "ff20521e6a2293ba74317efb076f0c338ca5fb6b",
+        "sha256sums": "94a7c6975d773538ca7122313fa21015fdc13b82fadbc33afc9cfbd08bb620fc",
+        "hash": "e38d844d1cfbf965487acc0b9bdeb169ac32249a5f20a99ac47f5dbfb18ca1af",
+        "hashOf": "scripts/memory-bench/work-outcome-compact-bench.json"
+      },
+      {
+        "id": "compact-bench-outcome",
+        "kind": "external",
+        "plan": "218.1",
+        "spec": "Compact-Bench task preservation: the 22 validated SWE-bench repairs (upstream's PRE-pass set minus the two excluded pytest instances), listed by id in the same frozen draw file",
+        "upstream": {
+          "code": "https://github.com/cai-jianfeng/compact-bench",
+          "data": "https://huggingface.co/datasets/caijanfeng/compact-bench"
+        },
+        "codeRevision": "9dd9a3f5a91b2de5acdf56cee2fc0a4d16dcefc5",
+        "datasetRevision": "ff20521e6a2293ba74317efb076f0c338ca5fb6b",
+        "sha256sums": "94a7c6975d773538ca7122313fa21015fdc13b82fadbc33afc9cfbd08bb620fc",
+        "hash": "e38d844d1cfbf965487acc0b9bdeb169ac32249a5f20a99ac47f5dbfb18ca1af",
+        "hashOf": "scripts/memory-bench/work-outcome-compact-bench.json"
+      },
+      {
+        "id": "worker-replay",
+        "kind": "offline",
+        "plan": "218.2",
+        "spec": "worker replay screen: frozen STM worker requests (at most 120) with annotations (its WM set left with working memory, plan 218.4), built by scripts/memory-bench/worker-replay/build.mjs from the long-session dev personas and written hard cases (passed outcomes that read as failures, a non-correcting \"actually\", Bengali/Japanese/Spanish corrections, constraints and failed checks, an off-topic constraint, a >= 16 KB plan scope)",
+        "hash": "6d946ce4c00ba5d0b5297ecdcfc6bfbe6287a03a9601c76f10c332a35db150ce",
+        "hashOf": "scripts/memory-bench/fixtures/memory-model/worker-replay/index.json"
+      },
+      {
+        "id": "session-bench",
+        "kind": "offline+live",
+        "plan": "218.3",
+        "spec": "Session-Bench v3: project-owned multi-task, same-session benchmark (scripts/memory-bench/session-bench, methodology in its README): 60 seeded sessions of 8-14 tasks in three template families, one scope per session, labelled D1-D4 and C checks, sessions of at least 4 windows (W = 32K) and dependencies spanning at least 1.5 windows, guardrails G1-G10; drawn label-blind into dev / heldout-a / heldout-b (12/4/4 per family)",
+        "hash": "fbedb2ee5425fffbefc5cb7233fd16ef87e4fcbfb8e85a6956eaf184bd6344f7",
+        "hashOf": "scripts/memory-bench/work-outcome-session-bench.json"
+      }
     ]
   },
   "gateRecord": {
@@ -577,6 +716,24 @@
       "decision": "sessionBenchRows",
       "changesThresholds": false,
       "reason": "ownerDecisions.sessionBenchRows: rows M6 (WM vs STM-only) and M7 (STM-only vs memory-off-llm) read Session-Bench dev under gate M-2 (gate M-2 lists them; arm memory-off-llm named); fixture session-bench hashed (work-outcome-session-bench.json, v3); S3's awaitingSuite names Session-Bench heldout-a; fixture long-horizon removed with its family (plan 218.1 Task 5's plan, carried by plan 218.3 Task 12). No other row, threshold, test kind, partition or statistic changes. Closed gate M-1 keeps 1a768299... (closedGateCriteriaHash)."
+    },
+    {
+      "previousHash": "019cb2e9b1f7089a4f516aeea0c8e4dd61de894ab50816689960c2580c334804",
+      "date": "2026-11-29",
+      "plan": "218.4",
+      "task": 5,
+      "kind": "owner-decision",
+      "decision": "workingMemoryRemoved",
+      "changesThresholds": false,
+      "reason": "ownerDecisions.workingMemoryRemoved: rows M1-M7 and gate M-2 carry the disposition dropped (owner, 2026-11-21: working memory removed, plan 218.4) and keep their text, metrics and tests; ownerDecisions.memoryModel records the amended model (STM -> Rehearsal -> LTM, plus Sleep); the arms WM, session and full-r note the removal; fixture worker-replay re-hashed (index.json without wm.json: 0ce56d6b... -> 6d946ce4...; stm.json unchanged). No other row, threshold, test kind, partition, statistic or gate changes. Gate A still lists M1 and M5; they read dropped and its other rows decide it."
+    },
+    {
+      "previousHash": "44a21d6cae35f890fc24771d0ffc5f60bb164d2c2c1b40ab4870d5af08165cf0",
+      "date": "2026-11-30",
+      "plan": 219,
+      "task": 7,
+      "changesThresholds": false,
+      "reason": "fixtures.rule: the fixtures gate M-3 reads get their hashes before the gate. multi-session-lifecycle: the sha256 of scripts/memory-bench/fixtures/memory-model/multi-session/index.json, which pins scenario.json and each seed's expanded sessions (plan 219 Task 6). ama-bench enters hashed (owner, 2026-11-30: adopt AMA-Bench beside R5; licence MIT verified): the sha256 of its frozen draw scripts/memory-bench/work-outcome-ama-bench.json. No row, threshold, test kind, partition, statistic or gate changes; R5 still waits for MemoryArena or STATE-Bench."
     }
   ]
 }

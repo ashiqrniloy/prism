@@ -4,6 +4,11 @@ Session-Bench Long is the long-session variant of [Session-Bench](../session-ben
 question that the short sessions cannot: does working memory (WM) help once a session is long enough that short-term
 memory (STM) has to leave records out? Plan 218.5 owns it, and its verdict decides whether plan 218.4 removes WM.
 
+> **Working memory removed (plan 218.4, 2026-11-29).** The owner dropped WM on 2026-11-27, after the Task 7 pilots, and
+> plan 218.4 removed it. The WM arms (`STM+WM`, `STM+WM-deterministic`) are refused (`SessionBenchArmRetired`), no arm
+> sends `memory:scope`, and the instrumentation counts no WM items, tombstones or passes. The rules that ran WM arms
+> (eb3b5269, f42e1fe0, c64c5b97) stay in the gate record as written. The sections below keep the design as approved.
+
 This page covers the generator (plan 218.5 Task 4), the design review behind it (Task 2), and the arms, runner,
 instrumentation and guardrails (Task 5). The rule and the verdict arrive with Task 6.
 
@@ -236,8 +241,8 @@ Every arm shares Session-Bench v3's model, sampling, tools, system prompt, scope
 | `memory-off-llm` | decision | v3's: Prism's LLM compaction, kept tail matched to session memory's |
 | `STM-only` | decision | the memory system at the 0.14.0 defaults (Task 1's fixes; WM off), `context.eviction: "relevance"` |
 | `STM-only-protect` | decision | the same with `context.eviction: "protect-user"` (Task 3's candidate) |
-| `STM+WM` | decision | WM on, `wm.policy: "model"`, each phase's scope through `memory:scope` |
-| `STM+WM-deterministic` | decision | the same with `wm.policy: "deterministic"` (no WM model call) |
+| `STM+WM` | retired (plan 218.4) | was: WM on, `wm.policy: "model"`, each phase's scope through `memory:scope` |
+| `STM+WM-deterministic` | retired (plan 218.4) | was: the same with `wm.policy: "deterministic"` (no WM model call) |
 | `mem0` | side | v3's: Mem0 at its documented defaults beside `memory-off-llm`'s compaction |
 | `amnesic` | calibration (floor) | a fresh session per task, holding that task's phase scope only |
 | `oracle-notes` | calibration (ceiling) | `memory-off-llm` plus a harness block, before each task, of every dependency's current evidence |
@@ -245,7 +250,8 @@ Every arm shares Session-Bench v3's model, sampling, tools, system prompt, scope
 - **`wm.triggerTokens` is 3,000 on both WM arms,** frozen in Task 6's rule as recommended; the owner's approval of the
   rule's hash confirms it. At the product default (10,000) WM's first pass comes after the pool has overflowed (Task 3
   finding 1).
-- **No arm runs the Rehearsal drop.** The memory system turns Rehearsal on only when `wm` and `ltm` are both on, and no
+- **No arm runs the Rehearsal drop.** The memory system turns Rehearsal on only when `ltm` is on (`stm` and `ltm` since
+  plan 218.4; `wm` and `ltm` before), and no
   arm turns `ltm` on (`components.ts`). Configuring `rehearsal` without `ltm` fails the load. The instrumentation still
   counts Rehearsal drops; offline they are 0 on every arm.
 - **`oracle-notes` replaces v3's `oracle-context`,** because no window holds a 100-task session. Its block
@@ -258,16 +264,14 @@ Every arm shares Session-Bench v3's model, sampling, tools, system prompt, scope
 v3's runner is extended by import and never edited: the window and meter (`windowedProviders`), the shared config, the
 system prompt and scope message, and the accumulators are v3's.
 
-- **Phases.** The runner sends each phase's scope before the phase's first task (tasks 1, 26, 51 and 76) to every arm,
-  and through `memory:scope` to the WM arms.
+- **Phases.** The runner sends each phase's scope before the phase's first task (tasks 1, 26, 51 and 76) to every arm
+  (until plan 218.4 also through `memory:scope` to the WM arms).
 - **The offline mock agent** knows a dependency only when every string of `dependencyEvidence(dep)` is visible in its
   request: the transcript, a compaction block or a context block. A `D2R` needs the revoke and the standing rule.
 - **The offline STM worker records at Task 2's measured rates** (`workerRates`, read from the gate record's
   `design.pressure`). The product keeps each short user message word for word. The mock adds, per task, one user
   `statement` (`high`, 21.2 tokens) and, at `medium`, the task's closing line as an `outcome` plus one tool-result
   `result` that brings the task to 93.5 tokens.
-- **The offline WM mock** keeps every record it is offered except the tool-result padding. v3's mock keeps everything,
-  and in a 100-task session its block outgrew the window: 16 overflows on one session before the change.
 - **`--jobs N`** splits the sessions across N child processes. The rows come back in session order, so the report does
   not depend on N.
 
@@ -278,25 +282,25 @@ relevance names and 12-hex record ids, never text (`row_counts_hold_no_text`).
 
 **Per task:**
 
-- the block: rendered tokens, description tokens, records, WM items and `fullFold`;
+- the block: rendered tokens, description tokens, records and `fullFold`;
 - compactions in the task;
 - STM's active pool: tokens and records;
 - records the bound left out, by relevance, and how many of them were durable records or user statements;
-- Rehearsal drops, and how many were durable records or user statements;
-- WM items, tombstones and passes so far.
+- Rehearsal drops, and how many were durable records or user statements.
 
 **Per dependent:** its sources' records (by the task they cite), and which of them were in the block when the task
 started. This separates a dependency that eviction removed from one that stayed in a full block, which the index
 buckets cannot do.
 
-**Per session:** the first task whose block left a record out, the WM arms' first pass and pass count, and the largest
-block and pool.
+**Per session:** the first task whose block left a record out, and the largest block and pool. (Rows of the WM-era
+rules also carry WM items, tombstones and passes.)
 
 The product's `isDurableOrUserStatement` is mirrored here, and a test holds the mirror to the product. The run root
 keeps each session's ledger through the `inspect` hook; evidence takes the counts only.
 
-An offline request carries the kernel's tool list message, 410 tokens, because the mock model declares no tool
-support. So an offline request that fits also fits live.
+An offline request carries the kernel's tool list message, 410 tokens at the design review (398 since plan 218.4
+shortened the recall tool's description, which also took 20 tokens off the declarations), because the mock model
+declares no tool support. So an offline request that fits also fits live.
 
 ## Guardrails (`guardrails.mjs`)
 

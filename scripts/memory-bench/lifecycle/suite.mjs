@@ -13,9 +13,9 @@ import {
   toolCallContent,
 } from "@arnilo/prism";
 import { providerPackage } from "@arnilo/prism/provider-kit";
+import memorySystem, { memoryFabricConfigSchema, parseMemoryNoteMetadata } from "@arnilo/prism-memory-system";
 import { validateAgainstJsonSchema } from "@arnilo/prism-memory-system/core";
 import { createSqliteMemoryStores } from "@arnilo/prism-memory-system/core/sqlite";
-import memorySystem, { memoryFabricConfigSchema, parseMemoryNoteMetadata } from "@arnilo/prism-memory-system";
 import { canonicalArm, historicalVariants, memoryConfigs, resolvedMemoryConfigs } from "../ablations.mjs";
 import { textOf, tokens } from "../injection-log.mjs";
 import { createAdmission, requireAttemptReservation, stableHash } from "../journal.mjs";
@@ -498,7 +498,6 @@ export async function runLifecycle(input = {}) {
       loadEnv();
       const refs = [{ provider: options.provider, model: options.model }];
       if (options.embeddings) refs.push(refOf(options.embeddings));
-      if (policy.promote?.model) refs.push(refOf(policy.promote.model));
       live = await liveProviders(refs, temp, {
         beforeAttempt: account,
         onRetry: () => state.calls.gatewayRetries++,
@@ -666,31 +665,8 @@ export async function runLifecycle(input = {}) {
             await new Promise((resolve) => setTimeout(resolve, 20));
           }
         }
-        if (options.config.includes("fabric")) {
-          // The extractor is awaited, so this delta isolates its wire input from solver and workers.
-          await account();
-          const extractorStart = report.inputTokens;
-          const pass = await agent.commands.run("memory:consolidate", {}, { session });
-          if (pass.ok === true) {
-            await account();
-            report.consolidation.inputTokens += report.inputTokens - extractorStart;
-          }
-          if (pass.ok === false && !["empty", "disabled", "unchanged"].includes(pass.reason)) {
-            report.consolidation.failures += 1;
-            const reason =
-              typeof pass.reasonCode === "string" && /^[a-z][a-z0-9_]{0,39}$/.test(pass.reasonCode) ? pass.reasonCode : pass.reason;
-            throw Object.assign(new Error("LifecycleConsolidationError"), {
-              reason,
-              ...(Number.isSafeInteger(pass.modelCalls) ? { modelCalls: pass.modelCalls } : {}),
-              ...(Number.isSafeInteger(pass.corrections) ? { corrections: pass.corrections } : {}),
-            });
-          }
-          if (pass.ok === true) {
-            report.consolidation.passes += 1;
-            if (Number.isSafeInteger(pass.modelCalls)) report.consolidation.modelCalls += pass.modelCalls;
-            if (Number.isSafeInteger(pass.correctionCalls)) report.consolidation.correctionCalls += pass.correctionCalls;
-          }
-        }
+        // Plan 219 Task 3 retired the session-consolidation pass (its command) this step ran for fabric arms;
+        // the report keeps its `consolidation` counters at zero so the shape stays comparable with plan 202 evidence.
         histories
           .get(step.project)
           .push(

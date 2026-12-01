@@ -155,7 +155,7 @@ describe("STM keeps user messages word for word (fix 1)", () => {
 
   it("render_marks_a_verbatim_record", () => {
     const [record] = verbatimUserObservations([user("u1", "Planning note: we ship on Monday.")]);
-    assert.match(renderObservationalMemory([], [record!]), /\(high\) request \(verbatim\): User said: Planning note: we ship on Monday\./);
+    assert.match(renderObservationalMemory([record!]), /\(high\) request \(verbatim\): User said: Planning note: we ship on Monday\./);
   });
 
   it("stm_verbatim_user_chars_config_defaults_to_2000", () => {

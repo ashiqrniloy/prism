@@ -1,15 +1,15 @@
-import type { JsonObject, ModelClient, ModelRef, SecretRedactor, SessionEntry, ToolDefinition } from "@arnilo/prism";
+import type { JsonObject, SessionEntry, ToolDefinition } from "@arnilo/prism";
 import type {
   Memory,
   MemoryConsent,
   MemoryConsentInput,
   MemoryContextProviderOptions,
   MemoryScope,
+  MemoryWorkerLimitOptions,
   RecallScoringOptions,
 } from "@arnilo/prism-memory-system/core";
 import { MemoryValidationError } from "@arnilo/prism-memory-system/core";
 import type { RecallBranchPageResult, RecallPageDetail, RecallPageDirection } from "../session/recall.js";
-import type { MemoryWorkerLimitOptions } from "@arnilo/prism-memory-system/core";
 import { isMemoryId } from "../session/types.js";
 import type { MemoryNoteCoReadEvent, MemoryNoteUseEvent } from "./lifecycle/events.js";
 import { readCoReadEvents, readUseEvents } from "./lifecycle/events.js";
@@ -17,8 +17,9 @@ import type { MemoryNoteStatus } from "./lifecycle/status.js";
 import { isMemoryNoteStatus } from "./lifecycle/status.js";
 
 /**
- * Note kinds a fabric record may carry. `episode` is reserved for the stored, immutable episode kind
- * (plan 219): `remember({ kind: "episode" })` fails with `episode_kind_not_available` until then. Working memory
+ * Note kinds a fabric record may carry. `episode` is the stored, immutable episode kind (plan 219 Task 1): one task
+ * with its outcome, written once and never edited (design I8); a correction is a new episode citing the old one with
+ * `episode.corrects`. Working memory
  * left long-term memory (plan 216 Task 7); its name belongs to the WM component. `exchange` is the
  * verbatim archive of a completed user turn plus the assistant reply (plan 188.9 Task 7); the
  * archive writes it, never a tool call. `decision` is a standing rule with a rationale, a decision
@@ -132,8 +133,244 @@ export interface MemoryNoteDate {
   readonly precision: MemoryNoteDatePrecision;
 }
 
+/** How an episode ended. */
+export type MemoryEpisodeOutcome = "done" | "partial" | "abandoned";
+export const MEMORY_EPISODE_OUTCOMES: readonly MemoryEpisodeOutcome[] = ["done", "partial", "abandoned"];
+
+/**
+ * One verbatim excerpt an episode keeps of what happened (plan 219 Task 1). The session tiers keep no copy of session
+ * content (plan 218.3 Task 4), so the excerpt is LTM's own copy: it outlives the session store, is redacted with the
+ * note, and is deleted with it. `sourceId` names the STM id or session entry id it was cut from.
+ */
+export interface MemoryEpisodeExcerpt {
+  readonly sourceId: string;
+  readonly text: string;
+}
+
+/**
+ * The fields only an episode carries (`kind: "episode"`, design §5.6.1). The narrative is the note's `content`; the
+ * session is the note's `session`; the cited STM and session entry ids are its `sourceEntryIds`. Immutable (I8).
+ */
+export interface MemoryEpisode {
+  /** One line, at most 120 characters. */
+  readonly title: string;
+  readonly startedAt: string;
+  /** Not before `startedAt`. */
+  readonly endedAt: string;
+  readonly outcome: MemoryEpisodeOutcome;
+  /** The project id the episode happened in. */
+  readonly project?: string;
+  /** Hash of the episode scope text (§5.3), so two episodes under one scope can be told apart from others. */
+  readonly scopeHash?: string;
+  /** Workspace-relative files the episode changed; at most 64. */
+  readonly files?: readonly string[];
+  /** Verbatim evidence, within `episodes.maxExcerptBytes` per episode (UTF-8 bytes of the excerpt texts). */
+  readonly excerpts?: readonly MemoryEpisodeExcerpt[];
+  /** The earlier episode this one corrects; both stay readable and recall ranks the correcting one first. */
+  readonly corrects?: string;
+}
+
+/** Default `episodes.maxExcerptBytes`: 16 KB of verbatim evidence per episode (tuning). */
+export const DEFAULT_EPISODE_MAX_EXCERPT_BYTES = 16_384;
+const EPISODE_TITLE_CHARS = 120;
+const EPISODE_MAX_FILES = 64;
+const EPISODE_MAX_EXCERPTS = 32;
+const EPISODE_FIELD_KEYS: ReadonlySet<string> = new Set([
+  "title",
+  "startedAt",
+  "endedAt",
+  "outcome",
+  "project",
+  "scopeHash",
+  "files",
+  "excerpts",
+  "corrects",
+]);
+
+/** The refusal every attempt to modify a stored episode gets (I8). */
+export function episodeImmutableError(id: string, what: string): MemoryValidationError {
+  return new MemoryValidationError(
+    `episode_immutable: episode ${id} cannot be ${what}; an episode is archived or forgotten, never edited. Write a new episode with episode.corrects: "${id}" instead`,
+    "episode_immutable",
+  );
+}
+
+function episodeFieldProblem(value: unknown): string | undefined {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return "episode must be an object";
+  const record = value as Record<string, unknown>;
+  const unknownKey = Object.keys(record).find((key) => !EPISODE_FIELD_KEYS.has(key));
+  if (unknownKey !== undefined) return `episode.${unknownKey} is not an episode field`;
+  const title = record.title;
+  if (typeof title !== "string" || title.trim().length === 0 || title.length > EPISODE_TITLE_CHARS || /[\r\n]/.test(title))
+    return `episode.title must be one non-empty line of at most ${EPISODE_TITLE_CHARS} characters`;
+  if (!isIsoTimestamp(record.startedAt)) return "episode.startedAt must be an ISO timestamp";
+  if (!isIsoTimestamp(record.endedAt)) return "episode.endedAt must be an ISO timestamp";
+  if (Date.parse(record.endedAt) < Date.parse(record.startedAt)) return "episode.endedAt must not be before episode.startedAt";
+  if (!(MEMORY_EPISODE_OUTCOMES as readonly unknown[]).includes(record.outcome))
+    return `episode.outcome must be one of ${MEMORY_EPISODE_OUTCOMES.join("|")}`;
+  for (const key of ["project", "scopeHash"] as const) {
+    const field = record[key];
+    if (field !== undefined && (typeof field !== "string" || field.length === 0 || field.length > 128))
+      return `episode.${key} must be a non-empty string of at most 128 characters`;
+  }
+  if (record.files !== undefined && (!isStringList(record.files) || record.files.length > EPISODE_MAX_FILES))
+    return `episode.files must be at most ${EPISODE_MAX_FILES} non-empty strings`;
+  if (record.corrects !== undefined && !isMemoryId(record.corrects)) return "episode.corrects must be a 12-hex episode id";
+  if (record.excerpts !== undefined) {
+    if (!Array.isArray(record.excerpts) || record.excerpts.length > EPISODE_MAX_EXCERPTS)
+      return `episode.excerpts must be an array of at most ${EPISODE_MAX_EXCERPTS} excerpts`;
+    for (const excerpt of record.excerpts) {
+      if (excerpt === null || typeof excerpt !== "object" || Array.isArray(excerpt)) return "each episode excerpt must be an object";
+      const item = excerpt as Record<string, unknown>;
+      if (Object.keys(item).some((key) => key !== "sourceId" && key !== "text")) return "an episode excerpt carries sourceId and text only";
+      if (typeof item.sourceId !== "string" || item.sourceId.length === 0) return "each episode excerpt needs a sourceId";
+      if (typeof item.text !== "string" || item.text.trim().length === 0) return "each episode excerpt needs non-empty text";
+    }
+  }
+  return undefined;
+}
+
+/** UTF-8 bytes of an episode's excerpt texts, the measure `episodes.maxExcerptBytes` caps. */
+export function episodeExcerptBytes(episode: Pick<MemoryEpisode, "excerpts">): number {
+  let bytes = 0;
+  for (const excerpt of episode.excerpts ?? []) bytes += Buffer.byteLength(excerpt.text, "utf8");
+  return bytes;
+}
+
+/**
+ * Validate an episode write (plan 219 Task 1): the shape, the excerpt cap, and that every excerpt cites one of the
+ * note's `sourceEntryIds`. Throws a {@link MemoryValidationError} naming the field.
+ */
+export function validateEpisodeInput(
+  value: unknown,
+  options: { readonly maxExcerptBytes: number; readonly sourceEntryIds?: readonly string[] },
+): MemoryEpisode {
+  const problem = episodeFieldProblem(value);
+  if (problem !== undefined) throw new MemoryValidationError(problem);
+  const episode = parseEpisodeField(value)!;
+  const bytes = episodeExcerptBytes(episode);
+  if (bytes > options.maxExcerptBytes)
+    throw new MemoryValidationError(
+      `episode_excerpts_too_large: episode excerpts are ${bytes} bytes; the cap is episodes.maxExcerptBytes (${options.maxExcerptBytes})`,
+      "episode_excerpts_too_large",
+    );
+  const sources = new Set(options.sourceEntryIds ?? []);
+  const stray = episode.excerpts?.find((excerpt) => !sources.has(excerpt.sourceId));
+  if (stray !== undefined)
+    throw new MemoryValidationError(`episode excerpt source ${stray.sourceId} is not one of the note's sourceEntryIds`);
+  return episode;
+}
+
+/** Fail-closed parse of the stored `episode` field; `undefined` when malformed. */
+export function parseEpisodeField(value: unknown): MemoryEpisode | undefined {
+  if (episodeFieldProblem(value) !== undefined) return undefined;
+  const record = value as Record<string, unknown>;
+  return {
+    title: record.title as string,
+    startedAt: record.startedAt as string,
+    endedAt: record.endedAt as string,
+    outcome: record.outcome as MemoryEpisodeOutcome,
+    ...(record.project === undefined ? {} : { project: record.project as string }),
+    ...(record.scopeHash === undefined ? {} : { scopeHash: record.scopeHash as string }),
+    ...(record.files === undefined ? {} : { files: [...(record.files as readonly string[])] }),
+    ...(record.excerpts === undefined
+      ? {}
+      : {
+          excerpts: (record.excerpts as readonly Record<string, unknown>[]).map((excerpt) => ({
+            sourceId: excerpt.sourceId as string,
+            text: excerpt.text as string,
+          })),
+        }),
+    ...(record.corrects === undefined ? {} : { corrects: record.corrects as string }),
+  };
+}
+
+/** Retrieval cues on a note (plan 219 Task 2). Each list is bounded; `cue_limit` names the one exceeded. */
+export interface MemoryNoteCues {
+  /** Paths, symbols, commands, names the note is about; at most 8. */
+  readonly entities?: readonly string[];
+  /** Who took part; at most 4. */
+  readonly participants?: readonly string[];
+  /** 1–3 questions the note answers, each at most 120 characters. */
+  readonly questions?: readonly string[];
+  /** When the note's content happened or holds. */
+  readonly when?: { readonly from: string; readonly to?: string };
+}
+
+export const CUE_MAX_ENTITIES = 8;
+export const CUE_MAX_PARTICIPANTS = 4;
+export const CUE_MAX_QUESTIONS = 3;
+export const CUE_MAX_QUESTION_CHARS = 120;
+/** Characters one entity or participant may take. */
+export const CUE_MAX_ITEM_CHARS = 128;
+
+const CUE_KEYS = new Set(["entities", "participants", "questions", "when"]);
+
+function cueProblem(value: unknown): { readonly limit: boolean; readonly text: string } | undefined {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return { limit: false, text: "cues must be an object" };
+  const record = value as Record<string, unknown>;
+  const stray = Object.keys(record).find((key) => !CUE_KEYS.has(key));
+  if (stray !== undefined) return { limit: false, text: `cues.${stray} is not a cue field` };
+  const list = (key: string, max: number, chars: number, min = 0) => {
+    const items = record[key];
+    if (items === undefined) return undefined;
+    if (!Array.isArray(items) || items.some((item) => typeof item !== "string" || item.trim().length === 0 || item.includes("\n")))
+      return { limit: false, text: `cues.${key} must be a list of one-line non-empty strings` };
+    if (items.length > max || items.length < min)
+      return { limit: true, text: `cues.${key} has ${items.length} items; the limit is ${min > 0 ? `${min}–` : ""}${max}` };
+    const long = (items as string[]).find((item) => item.length > chars);
+    if (long !== undefined) return { limit: true, text: `a cues.${key} item is ${long.length} characters; the limit is ${chars}` };
+    return undefined;
+  };
+  const problem =
+    list("entities", CUE_MAX_ENTITIES, CUE_MAX_ITEM_CHARS) ??
+    list("participants", CUE_MAX_PARTICIPANTS, CUE_MAX_ITEM_CHARS) ??
+    list("questions", CUE_MAX_QUESTIONS, CUE_MAX_QUESTION_CHARS, 1);
+  if (problem !== undefined) return problem;
+  if (record.when !== undefined) {
+    const when = record.when as Record<string, unknown> | null;
+    if (when === null || typeof when !== "object" || Array.isArray(when) || Object.keys(when).some((key) => key !== "from" && key !== "to"))
+      return { limit: false, text: "cues.when carries from and to only" };
+    if (!isIsoTimestamp(when.from) || (when.to !== undefined && !isIsoTimestamp(when.to)))
+      return { limit: false, text: "cues.when.from and cues.when.to must be ISO timestamps" };
+    if (when.to !== undefined && Date.parse(when.to as string) < Date.parse(when.from as string))
+      return { limit: false, text: "cues.when.to must not be before cues.when.from" };
+  }
+  return undefined;
+}
+
+/** Validate a write's cues; a bound exceeded fails with `cue_limit`, any other shape with `validation`. */
+export function validateCuesInput(value: unknown): MemoryNoteCues {
+  const problem = cueProblem(value);
+  if (problem !== undefined)
+    throw new MemoryValidationError(
+      problem.limit ? `cue_limit: ${problem.text}` : problem.text,
+      problem.limit ? "cue_limit" : "validation",
+    );
+  return parseCuesField(value)!;
+}
+
+/** Fail-closed parse of the stored `cues` field; `undefined` when malformed. */
+export function parseCuesField(value: unknown): MemoryNoteCues | undefined {
+  if (cueProblem(value) !== undefined) return undefined;
+  const record = value as Record<string, unknown>;
+  const when = record.when as { from: string; to?: string } | undefined;
+  return {
+    ...(record.entities === undefined ? {} : { entities: [...(record.entities as string[])] }),
+    ...(record.participants === undefined ? {} : { participants: [...(record.participants as string[])] }),
+    ...(record.questions === undefined ? {} : { questions: [...(record.questions as string[])] }),
+    ...(when === undefined ? {} : { when: { from: when.from, ...(when.to === undefined ? {} : { to: when.to }) } }),
+  };
+}
+
+/** The cue text the trust scan and the lexical index read. */
+export function cueText(cues: MemoryNoteCues | undefined): string {
+  if (cues === undefined) return "";
+  return [...(cues.entities ?? []), ...(cues.participants ?? []), ...(cues.questions ?? [])].join("\n");
+}
+
 /** Who wrote a note. `human` is an external edit found by reconcile; the rest are programmatic writes. */
-export type MemoryNoteActor = "agent" | "promotion" | "human" | "import" | "host" | "consolidation";
+export type MemoryNoteActor = "agent" | "promotion" | "human" | "import" | "host" | "consolidation" | "rehearsal";
 
 /**
  * Write provenance, stored top-level in record metadata as `generated` (OKF v0.2 `generated` field).
@@ -144,9 +381,7 @@ export type MemoryNoteProvenance = {
   readonly at: string;
   /** Session that wrote it, for an agent/tool write. */
   readonly session?: string;
-  /** Promotion only: the observational-memory reflection it graduated from. */
-  readonly reflectionId?: string;
-  /** Promotion only: the evidence entry ids the reflection rested on. Mutable so the stamp is `JsonValue`-safe. */
+  /** The evidence entry ids the note rests on. Mutable so the stamp is `JsonValue`-safe. */
   readonly sourceEntryIds?: string[];
 };
 
@@ -154,22 +389,14 @@ export type MemoryNoteProvenance = {
 export function stampProvenance(
   by: MemoryNoteActor,
   at: string,
-  extra: { readonly session?: string; readonly reflectionId?: string; readonly sourceEntryIds?: readonly string[] } = {},
+  extra: { readonly session?: string; readonly sourceEntryIds?: readonly string[] } = {},
 ): MemoryNoteProvenance {
   return {
     by,
     at,
     ...(extra.session === undefined ? {} : { session: extra.session }),
-    ...(extra.reflectionId === undefined ? {} : { reflectionId: extra.reflectionId }),
     ...(extra.sourceEntryIds === undefined ? {} : { sourceEntryIds: [...extra.sourceEntryIds] }),
   };
-}
-
-/** Provenance of a note derived from a reflection explicitly bound to a closed work scope. */
-export interface MemoryNotePromotion {
-  readonly reflectionId: string;
-  /** The work scope the source reflection was bound to, when one still exists. */
-  readonly scopeId?: string;
 }
 
 /**
@@ -209,8 +436,6 @@ export interface MemoryNote {
   readonly rationale?: string;
   /** Decision lifecycle; absent on non-decisions. */
   readonly decisionStatus?: MemoryDecisionStatus;
-  /** Set only on a note derived from a bound reflection; names the bind it graduated from. */
-  readonly promotedFrom?: MemoryNotePromotion;
   /** Lifecycle; absent on a note written before promotion existed, which means `verified`. */
   readonly status?: MemoryNoteStatus;
   /** Distinct sessions the note has been used in; a candidate verifies at `verifyAfterSessions`. */
@@ -262,6 +487,13 @@ export interface MemoryNote {
   readonly contradictedIn?: readonly string[];
   /** Score and signals of the consolidation pass that wrote this note. */
   readonly promotion?: MemoryNotePromotionStamp;
+  /** The episode fields; present exactly when `kind` is `episode`. */
+  readonly episode?: MemoryEpisode;
+  /**
+   * Retrieval cues (plan 219 Task 2, design §5.11): who and what the note is about and the questions it answers,
+   * written by Rehearsal in its write call or by an agent; none are invented. Indexed as lexical keys.
+   */
+  readonly cues?: MemoryNoteCues;
 }
 
 export interface MemoryNoteHit extends MemoryNote {
@@ -283,12 +515,6 @@ export interface MemoryFabricRememberInput {
   readonly kind: MemoryNoteKind;
   /** Optional note id; generated when absent. */
   readonly id?: string;
-  /**
-   * Derives content from an observational-memory reflection; `fact`/`procedure` only. The
-   * reflection must exist in the attached session's ledger (work scopes were removed with the
-   * observational attach surface), and `content` is not accepted with it.
-   */
-  readonly reflectionId?: string;
   /** Required for `fact`/`procedure`; defaults to `path` for `file`. */
   readonly content?: string;
   /** Workspace path, `kind: "file"` only. */
@@ -328,6 +554,16 @@ export interface MemoryFabricRememberInput {
   readonly overrides?: string;
   /** Score and signals of the consolidation pass that wrote it. */
   readonly promotion?: MemoryNotePromotionStamp;
+  /**
+   * Required exactly for `kind: "episode"`, whose `content` is the narrative. Written once: a later write to the
+   * same id, a `supersedes` of it, or `memory.replace` is refused with `episode_immutable`.
+   */
+  readonly episode?: MemoryEpisode;
+  /**
+   * Retrieval cues (plan 219 Task 2, design §5.11): who and what the note is about and the questions it answers,
+   * written by Rehearsal in its write call or by an agent; none are invented. Indexed as lexical keys.
+   */
+  readonly cues?: MemoryNoteCues;
   readonly importance?: number;
   readonly consent?: MemoryConsentInput;
 }
@@ -341,7 +577,7 @@ export interface MemoryFabricWriteOptions {
    */
   readonly status?: "candidate";
   /** Overrides the inferred provenance actor (`agent` when a sessionId is present, else `host`). */
-  readonly generatedBy?: "agent" | "host" | "import" | "promotion" | "human";
+  readonly generatedBy?: "agent" | "host" | "import" | "promotion" | "human" | "rehearsal";
 }
 
 export interface MemoryFabricRecallOptions {
@@ -403,7 +639,7 @@ export interface MemoryFabricRecallResult {
 }
 
 /**
- * Observational-memory ledger source for reflection promotion and conversation search. A kernel `Session` satisfies this
+ * Session ledger source for conversation search. A kernel `Session` satisfies this
  * (`{ session }`): the fabric folds the package's `state.log` records off the branch, so no attach
  * surface and no host-side ledger plumbing are involved.
  */
@@ -455,7 +691,7 @@ export interface CreateMemoryFabricOptions {
   readonly lifecycle?: import("./config.js").ResolvedLifecycleConfig;
   /** Workspace-relative file paths a session touched, keyed by session id (fed by `tool.started`). */
   readonly touchedPaths?: (sessionId: string) => readonly string[];
-  /** Needed only for `reflectionId` promotion and `searchConversation`; fabric stays fully inert without it. */
+  /** Needed only for `searchConversation`; fabric stays fully inert without it. */
   readonly observational?: MemoryFabricObservationSource;
   /**
    * Deterministic near-duplicate folding on `fact`/`procedure`/`file` writes (default on): an
@@ -464,31 +700,14 @@ export interface CreateMemoryFabricOptions {
    */
   readonly consolidate?: boolean | MemoryFabricConsolidationOptions;
   /**
-   * Lazily resolved only for the opt-in model decider and the extractor. A `ModelRef` (not just a
-   * name) because the extractor's output budget is applied by re-resolving with a capped `ModelSpec`,
-   * the same rule compaction uses.
-   */
-  readonly resolveModelClient?: (ref?: ModelRef) => ModelClient;
-  /**
    * Human-readable maintenance warnings (a scope whose protected notes alone exceed its capacity
    * budget). The package definition routes it to `prism.status.note("warn", ...)`.
    */
   readonly notify?: (message: string) => void;
-  readonly redactor?: SecretRedactor;
-  readonly secrets?: readonly (string | undefined)[];
   /** Worker caps, resolved by the observational-memory `resolveMemoryWorkerLimits` helper. */
   readonly workerLimits?: MemoryWorkerLimitOptions;
-  /** The resolved `promote` config; absent (or `enabled: false`) makes `consolidate` a no-op. */
-  readonly promote?: import("./promote.js").ResolvedPromoteConfig;
-  /** Workspace root the `promote.derivableFrom` files resolve inside. Default `process.cwd()`. */
-  readonly promoteRoot?: string;
-  /**
-   * A project scope with a declared root is active, so the extractor gets the repository and
-   * derivability rules (plan 188.9 Task 8). Absent means the domain-neutral prompt.
-   */
-  readonly repositoryRules?: boolean;
-  /** The archive config; when it is enabled, its unconsolidated exchanges join a pass's candidates. */
-  readonly exchanges?: import("./config.js").MemoryFabricExchangesConfig;
+  /** `episodes.maxExcerptBytes`: verbatim evidence one episode may keep. Default {@link DEFAULT_EPISODE_MAX_EXCERPT_BYTES}. */
+  readonly episodes?: { readonly maxExcerptBytes?: number };
 }
 
 export interface MemoryFabricConsolidationOptions {
@@ -547,39 +766,8 @@ export interface MemoryFabricToolsOptions {
   readonly maxViewEntries?: number;
 }
 
-/** The part of a kernel `SessionContext` a consolidation pass reads. */
-export interface MemoryFabricConsolidateSource {
-  readonly id: string;
-  entries(): Promise<readonly SessionEntry[]>;
-}
-
-export interface MemoryFabricConsolidateOptions {
-  readonly signal?: AbortSignal;
-  /** Resume after this session entry; the package persists it in session state. */
-  readonly cursor?: string;
-}
-
-/** `ran: false` names why a pass did no work; a busy trigger is dropped, not queued. */
-export interface MemoryFabricConsolidateResult {
-  readonly ran: boolean;
-  /** `failed` is an extraction failure: nothing was written, the cursor stayed, and `report.failures` says why. */
-  readonly reason?: "disabled" | "busy" | "empty" | "failed";
-  /** The extractor's reason code when `reason` is `failed`; a code, never model text. */
-  readonly reasonCode?: import("./consolidation/extract.js").ConsolidationExtractionReason;
-  readonly cursor?: string;
-  readonly report?: import("./promote.js").FabricConsolidationReport;
-}
-
 export interface MemoryFabric {
   readonly remember: (input: MemoryFabricRememberInput, options?: MemoryFabricWriteOptions) => Promise<MemoryNote>;
-  /**
-   * Run one consolidation pass now: gather, one extractor call, score, and write. The host calls it
-   * before `session.close()`; no-op when `promote` is off.
-   */
-  readonly consolidate: (
-    session: MemoryFabricConsolidateSource,
-    options?: MemoryFabricConsolidateOptions,
-  ) => Promise<MemoryFabricConsolidateResult>;
   readonly recall: (query: string, options?: MemoryFabricRecallOptions) => Promise<MemoryFabricRecallResult>;
   /** Lexical search over the current branch, each hit carrying the observational-memory page around it. */
   readonly searchConversation: (
@@ -659,8 +847,6 @@ export interface MemoryNoteMetadata {
   readonly rationale?: string;
   /** Decision lifecycle; absent on non-decisions. */
   readonly decisionStatus?: MemoryDecisionStatus;
-  /** Set only on a note derived from a bound reflection; names the bind it graduated from. */
-  readonly promotedFrom?: MemoryNotePromotion;
   /**
    * Stored as top-level vector `metadata.status` (the stores filter candidates there), not under the
    * fabric key. Absent means `verified`.
@@ -705,7 +891,7 @@ export interface MemoryNoteMetadata {
   readonly reconsolidate?: boolean;
   /** The wider-scope note this exception shadows; same `key`, so narrowest-scope shadowing applies. */
   readonly overrides?: string;
-  /** When a consolidation pass read this exchange; absent means the pass still gathers it. */
+  /** When the retired session-consolidation pass read this exchange (plan 219 Task 3); read on old notes, never written. */
   readonly consolidatedAt?: string;
   /** Set when capacity merging archived this note into another; the survivor's id. */
   readonly mergedInto?: string;
@@ -713,6 +899,13 @@ export interface MemoryNoteMetadata {
   readonly contradictedIn?: readonly string[];
   /** Score and signals of the consolidation pass that wrote the note. */
   readonly promotion?: MemoryNotePromotionStamp;
+  /** The episode fields; present exactly when `kind` is `episode`. */
+  readonly episode?: MemoryEpisode;
+  /**
+   * Retrieval cues (plan 219 Task 2, design §5.11): who and what the note is about and the questions it answers,
+   * written by Rehearsal in its write call or by an agent; none are invented. Indexed as lexical keys.
+   */
+  readonly cues?: MemoryNoteCues;
   /** Write provenance; stored top-level (next to `status`), not under the fabric key. */
   readonly generated?: MemoryNoteProvenance;
   /**
@@ -739,7 +932,6 @@ export const MEMORY_NOTE_FABRIC_KEYS: ReadonlySet<string> = new Set([
   "supersedes",
   "rationale",
   "decisionStatus",
-  "promotedFrom",
   "uses",
   "coRead",
   "useSessions",
@@ -764,6 +956,8 @@ export const MEMORY_NOTE_FABRIC_KEYS: ReadonlySet<string> = new Set([
   "mergedInto",
   "contradictedIn",
   "promotion",
+  "episode",
+  "cues",
 ]);
 
 /**
@@ -808,7 +1002,7 @@ export function parseDates(value: unknown): readonly MemoryNoteDate[] | undefine
   return dates;
 }
 
-const NOTE_ACTORS: readonly MemoryNoteActor[] = ["agent", "promotion", "human", "import", "host", "consolidation"];
+const NOTE_ACTORS: readonly MemoryNoteActor[] = ["agent", "promotion", "human", "import", "host", "consolidation", "rehearsal"];
 
 /** Fail-closed parse of a `generated` stamp; a malformed one makes the whole note unparsable. */
 export function parseMemoryNoteProvenance(value: unknown): MemoryNoteProvenance | undefined {
@@ -817,13 +1011,11 @@ export function parseMemoryNoteProvenance(value: unknown): MemoryNoteProvenance 
   if (typeof record.by !== "string" || !(NOTE_ACTORS as readonly string[]).includes(record.by) || !isIsoTimestamp(record.at))
     return undefined;
   if (record.session !== undefined && (typeof record.session !== "string" || record.session.length === 0)) return undefined;
-  if (record.reflectionId !== undefined && !isMemoryId(record.reflectionId)) return undefined;
   if (record.sourceEntryIds !== undefined && !isStringList(record.sourceEntryIds)) return undefined;
   return {
     by: record.by as MemoryNoteActor,
     at: record.at,
     ...(record.session === undefined ? {} : { session: record.session as string }),
-    ...(record.reflectionId === undefined ? {} : { reflectionId: record.reflectionId as string }),
     ...(record.sourceEntryIds === undefined ? {} : { sourceEntryIds: [...(record.sourceEntryIds as readonly string[])] }),
   };
 }
@@ -887,6 +1079,12 @@ export function parseMemoryNoteMetadata(metadata: JsonObject | undefined): Memor
   if (record.decisionStatus !== undefined && !isMemoryDecisionStatus(record.decisionStatus)) return undefined;
   if (!parseSubjectField(record)) return undefined;
   if (record.kind === "decision" && record.decisionStatus === undefined) return undefined;
+  // An episode carries its fields and nothing else does (plan 219 Task 1).
+  if ((record.kind === "episode") !== (record.episode !== undefined)) return undefined;
+  const episode = record.episode === undefined ? undefined : parseEpisodeField(record.episode);
+  if (record.episode !== undefined && episode === undefined) return undefined;
+  const cues = record.cues === undefined ? undefined : parseCuesField(record.cues);
+  if (record.cues !== undefined && cues === undefined) return undefined;
   if (record.kind !== "decision" && (record.rationale !== undefined || record.decisionStatus !== undefined)) return undefined;
   const uses = record.uses === undefined ? [] : readUseEvents(record.uses);
   if (uses === undefined) return undefined;
@@ -921,16 +1119,6 @@ export function parseMemoryNoteMetadata(metadata: JsonObject | undefined): Memor
   }
   if ((record.scope === "path") !== (record.appliesTo !== undefined)) return undefined;
   if (record.key !== undefined && (typeof record.key !== "string" || !NOTE_KEY.test(record.key))) return undefined;
-  let promotedFrom: MemoryNotePromotion | undefined;
-  if (record.promotedFrom !== undefined) {
-    if (record.promotedFrom === null || typeof record.promotedFrom !== "object" || Array.isArray(record.promotedFrom)) return undefined;
-    const source = record.promotedFrom as Record<string, unknown>;
-    if (!isMemoryId(source.reflectionId)) return undefined;
-    promotedFrom = {
-      reflectionId: source.reflectionId,
-      ...(typeof source.scopeId === "string" && source.scopeId.length > 0 ? { scopeId: source.scopeId } : {}),
-    };
-  }
   let links: readonly MemoryNoteLink[] | undefined;
   if (record.links !== undefined) {
     if (!Array.isArray(record.links)) return undefined;
@@ -967,7 +1155,6 @@ export function parseMemoryNoteMetadata(metadata: JsonObject | undefined): Memor
     ...(record.supersedes === undefined ? {} : { supersedes: record.supersedes as string }),
     ...(record.rationale === undefined ? {} : { rationale: record.rationale as string }),
     ...(record.decisionStatus === undefined ? {} : { decisionStatus: record.decisionStatus as MemoryDecisionStatus }),
-    ...(promotedFrom === undefined ? {} : { promotedFrom }),
     ...(status === undefined ? {} : { status }),
     ...(uses.length === 0 ? {} : { uses }),
     ...(coRead.length === 0 ? {} : { coRead }),
@@ -993,6 +1180,8 @@ export function parseMemoryNoteMetadata(metadata: JsonObject | undefined): Memor
     ...(record.mergedInto === undefined ? {} : { mergedInto: record.mergedInto as string }),
     ...(record.contradictedIn === undefined ? {} : { contradictedIn: record.contradictedIn as readonly string[] }),
     ...(promotion === undefined ? {} : { promotion }),
+    ...(episode === undefined ? {} : { episode }),
+    ...(cues === undefined ? {} : { cues }),
     ...(generated === undefined ? {} : { generated }),
   };
 }

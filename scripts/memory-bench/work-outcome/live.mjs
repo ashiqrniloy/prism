@@ -18,6 +18,13 @@ import { workOutcomeManifestPin } from "./metrics.mjs";
 import { runWorkOutcome, SCORED_SESSION_FAILURES as SCORED_FAILURES } from "./run.mjs";
 import { assertScreen209Partition, SCREEN209_CHECKPOINTS, SCREEN209_WIRE } from "./screen.mjs";
 
+/**
+ * Gate M-3's output reserve on every route (answer, STM and Rehearsal workers, simulator): hy4-flash-free at thinking
+ * low spends 4,096 tokens on reasoning before a tool call (the gate M-3 smoke: Rehearsal capped with no write); plan
+ * 218.5 settled on 16,384 for this model.
+ */
+const M3_OUTPUT_TOKENS = 16_384;
+
 export function parseLiveArgs(argv) {
   const options = { partition: "dev", concurrency: 2, answerFreeOnly: false, judgeCalls: 400 };
   for (let index = 0; index < argv.length; index++) {
@@ -39,6 +46,10 @@ export function parseLiveArgs(argv) {
     else if (arg === "--personas") options.personaLimit = Number(next());
     // Plan 210 Task 5: a JSON fabric overlay on the arm (leave-one-out or add-one), part of the protocol hash.
     else if (arg === "--fabric-overlay") options.fabricOverlay = JSON.parse(next());
+    // Plan 219 Task 7 (gate M-3): the STM/Rehearsal worker route and the tiered arm's Rehearsal route (paid allowed).
+    else if (arg === "--worker") options.worker = next();
+    else if (arg === "--rehearsal-model") options.rehearsalModel = next();
+    else if (arg === "--gate") options.gate = next();
     // The campaign passes its previous attempt's report; this job resumes from its persona checkpoints instead.
     else if (arg === "--resume") next();
     else throw new Error(`MemoryBenchArguments: unknown flag ${arg}`);
@@ -124,24 +135,29 @@ export async function runLiveJob(options) {
     usage.usageComplete = all.usageMissingExchanges === 0;
     if (usage.inputTokens >= options.maxInputTokens) throw new Error("WorkOutcomeTokenCeiling");
   };
+  const m3 = options.gate === "M-3";
   const base = {
-    kind: "209-work-outcome-job",
-    plan: 209,
-    task: 6,
+    kind: m3 ? "219-work-outcome-job" : "209-work-outcome-job",
+    plan: m3 ? 219 : 209,
+    task: m3 ? 7 : 6,
     jobId: options.job,
     attemptId: reserved.attempt.attemptId,
     arm: options.arm,
     ...(options.fabricOverlay ? { fabricOverlay: options.fabricOverlay } : {}),
+    ...(options.worker ? { worker: options.worker } : {}),
+    ...(options.rehearsalModel ? { rehearsalModel: options.rehearsalModel } : {}),
     partition: options.partition,
     maxInputTokens: options.maxInputTokens,
     usageSource: "wire-proxy",
   };
   const write = (body) => writeFile(options.output, `${JSON.stringify(body, null, 2)}\n`);
   try {
-    answer = await liveProviders([refOf(options.model)], join(wire, "answer"), {
-      freeOnly: options.answerFreeOnly,
+    // The worker routes ride the answer proxy (one provider per id); a paid tiered Rehearsal route lifts free-only.
+    const answerRefs = [...new Set([options.model, options.worker, options.rehearsalModel].filter(Boolean))].map(refOf);
+    answer = await liveProviders(answerRefs, join(wire, "answer"), {
+      freeOnly: options.answerFreeOnly && !options.rehearsalModel,
       beforeAttempt: account,
-      maxOutputTokens: 4096,
+      maxOutputTokens: m3 ? M3_OUTPUT_TOKENS : 4096,
     });
     // 4096, the evals simulator's own output bound: a reasoning model thinks first, and a 1024 cap left it no room for
     // the reply (plan 209 Task 6: every failed simulator turn stopped on max_output_tokens with empty text).
@@ -149,7 +165,7 @@ export async function runLiveJob(options) {
       // Free-only unless the gate names a paid simulator (amendment 3: Muse).
       freeOnly: options.simulatorPaid !== true,
       beforeAttempt: account,
-      maxOutputTokens: 4096,
+      maxOutputTokens: m3 ? M3_OUTPUT_TOKENS : 4096,
     });
     // Free-only unless the gate names paid judges (plan 210 gate C-1 amendment 4: Ollama Cloud).
     panel = await openClaimJudges({
@@ -164,6 +180,8 @@ export async function runLiveJob(options) {
       simulator: options.simulator,
       arm: options.arm,
       ...(options.fabricOverlay ? { fabricOverlay: options.fabricOverlay } : {}),
+      ...(options.worker ? { worker: options.worker } : {}),
+      ...(options.rehearsalModel ? { rehearsalModel: options.rehearsalModel } : {}),
     });
     const report = await runWorkOutcome({
       offline: false,
@@ -178,6 +196,7 @@ export async function runLiveJob(options) {
       ...(options.personaLimit ? { personaLimit: options.personaLimit } : {}),
       checkpoint: personaCheckpoint({ job: options.job, protocol }),
       ...(options.fabricOverlay ? { fabricOverlay: options.fabricOverlay } : {}),
+      ...(options.worker ? { workers: { worker: options.worker, rehearsal: options.rehearsalModel } } : {}),
     });
     await account().catch((error) => {
       if (error.message !== "WorkOutcomeTokenCeiling") throw error;

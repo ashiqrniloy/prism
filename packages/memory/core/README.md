@@ -45,7 +45,7 @@ const { createPostgresVectorStore } = await import("@arnilo/prism-memory-system/
 | Repointing | `repointSource`, `applySourceRenames` | Move or rename an indexed source without re-embedding. |
 | Scoring | `resolveRecallScoring`, `rerankRecallHits`, `deriveEntryImportance` | Composite recall scoring (similarity, recency, importance) with the documented tie-break. |
 | Limits and validation | `resolveMemoryLimits`, `estimateTokens`, `validateAgainstJsonSchema`, `mergeJsonObjects`, `assertFiniteVector` | The shared limit defaults (the host's value is the cap), token estimate, and JSON validation the packages bound their inputs with. |
-| Errors | `MemoryError`, `MemoryValidationError`, `MemoryValidationCode`, `MemoryLimitError`, `MemoryScopeError`, `MemoryConflictError`, `MemoryAbortError` | The one error family every memory package throws. A `MemoryValidationError`'s `code` is `validation`, or a named migration code: `working_memory_retired` or `episode_kind_not_available`. |
+| Errors | `MemoryError`, `MemoryValidationError`, `MemoryValidationCode`, `MemoryLimitError`, `MemoryScopeError`, `MemoryConflictError`, `MemoryAbortError` | The one error family every memory package throws. A `MemoryValidationError`'s `code` is `validation`, or a named code: `working_memory_retired` (a migration error), `episode_immutable` (a write that would modify a stored episode) or `episode_excerpts_too_large` (an episode over `episodes.maxExcerptBytes`). |
 
 ## Cost, security, and failure behavior
 

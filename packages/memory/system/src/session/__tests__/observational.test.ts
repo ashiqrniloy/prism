@@ -129,7 +129,7 @@ describe("observational memory package", () => {
       0,
       "no ledger write while the toggle is off",
     );
-    assert.equal(names(requests.at(-1)).includes("recall"), false, "recall stays hidden");
+    assert.equal(names(requests.at(-1)).includes("memory.recall"), false, "memory.recall stays hidden");
     assert.equal((await agent.inspect()).slots.compaction, "@arnilo/prism-memory-system");
     await session.close();
   });
@@ -145,8 +145,8 @@ describe("observational memory package", () => {
     await settle();
     const on = requests.filter((request) => request.options?.sessionId === "s").at(-1);
     const off = requests.filter((request) => request.options?.sessionId === "other").at(-1);
-    assert.equal(names(on).includes("recall"), true, "the toggled session sees recall");
-    assert.equal(names(off).includes("recall"), false, "the other session does not");
+    assert.equal(names(on).includes("memory.recall"), true, "the toggled session sees memory.recall");
+    assert.equal(names(off).includes("memory.recall"), false, "the other session does not");
     // One pass is one provider call: a clean recording turn ends the worker loop (plan 217 Task 6).
     assert.equal(state.calls, 1, "only the toggled session observed");
     await session.close();
@@ -322,11 +322,10 @@ describe("observational memory package", () => {
     assert.match(after.text, /2 active \/ 2 recorded observations/);
     const view = (await agent.commands.run("memory:session:view", {}, { session })) as {
       observations: number;
-      wmItems: number;
       text: string;
     };
     assert.equal(view.observations, 2, "view renders the same ledger status counted");
-    assert.equal(view.wmItems, 0);
+    assert.equal("wmItems" in view, false);
     assert.ok(view.text.length > 0, "view renders the observation text a person can read");
     const model = (await agent.commands.run("memory:session:model", { stm: "observer/om-model" }, { session })) as { stm: string };
     assert.equal(model.stm, "observer/om-model", "memory:session:model reports the STM worker it switched to");
@@ -355,7 +354,6 @@ describe("observational memory package", () => {
       enabled: true,
       contextMode: "none",
       observations: 0,
-      wmItems: 0,
       inFlight: false,
     });
     assert.equal(

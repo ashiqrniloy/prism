@@ -1,0 +1,345 @@
+/**
+ * Rehearsal's door into long-term memory (plan 219 Task 2, design §5.5, I9). The session tiers' Rehearsal worker hands
+ * each write here; this module runs the write gates (trust, secret, ephemeral, derivable, scope, and narrowing by
+ * contradiction), moved here when session consolidation was retired (plan 219 Task 3), and then the ordinary
+ * `remember` path, so write-time consolidation, the never-demote rule, the episode rules (I8), cue limits and
+ * redaction all apply. Every write is a `candidate` stamped `generated: { by: "rehearsal", at, session }`. Nothing
+ * here calls a model.
+ */
+
+import { tmpdir } from "node:os";
+import { type ContextBlock, redactSecrets } from "@arnilo/prism";
+import { lexicalCoverage, lexicalTerms, type Memory, MemoryError, scanScopedMemoryContent } from "@arnilo/prism-memory-system/core";
+import { isMemoryId } from "../session/types.js";
+import { createFabricFileJail } from "./files.js";
+import { SCOPE_DEPTH } from "./scope/recall.js";
+import {
+  cueText,
+  encodeMemoryNoteMetadata,
+  MEMORY_NOTE_METADATA_KEY,
+  type MemoryEpisode,
+  type MemoryFabric,
+  type MemoryFabricScopeBinding,
+  type MemoryNoteCues,
+  type MemoryNoteScope,
+  parseMemoryNoteMetadata,
+} from "./types.js";
+
+/** Files whose content a note may simply restate; the repository's own instructions. */
+export const DEFAULT_DERIVABLE_FROM: readonly string[] = ["AGENTS.md", "README.md", "package.json", "CLAUDE.md"];
+export const MAX_DERIVABLE_FILE_BYTES = 64 * 1024;
+export const MAX_DERIVABLE_FILES = 16;
+/** A note whose terms are this covered by a derivable file adds nothing a reader can look up. */
+export const DERIVABLE_COVERAGE = 0.9;
+
+/**
+ * Determine whether a note is only true for a moment: a line reference, a temp path, a commit hash,
+ * a branch name, or a date it would outlive. A date is not ephemeral when the note states its own
+ * validity bound (`since`, `until`, `as of`), which is the durable form of a dated claim.
+ */
+export function ephemeralReason(text: string, scratchDir = tmpdir()): string | undefined {
+  if (/:\d+/.test(text)) return "line-reference";
+  if (text.includes("/tmp/") || (scratchDir.length > 1 && text.includes(scratchDir))) return "temp-path";
+  if (/\b[0-9a-f]{7,40}\b/.test(text)) return "commit-hash";
+  if (/\bbranch\b[^\n]{0,40}[\w.-]+\/[\w./-]+/i.test(text)) return "branch-name";
+  if (/\b\d{4}-\d{2}-\d{2}\b/.test(text) && !/\b(?:valid|since|until|as of|expires)\b/i.test(text)) return "date";
+  return undefined;
+}
+
+export interface DerivableSource {
+  readonly path: string;
+  readonly text: string;
+  readonly terms: ReadonlySet<string>;
+}
+
+/**
+ * Read the derivable files once through the fabric file jail: inside the project root, each file capped at
+ * 64 KiB; a symlink or `..` escape, a missing or unreadable file is skipped, never trusted.
+ */
+export async function loadDerivableSources(
+  root: string,
+  files: readonly string[] = DEFAULT_DERIVABLE_FROM,
+): Promise<readonly DerivableSource[]> {
+  const jail = createFabricFileJail(root, { maxFileBytes: MAX_DERIVABLE_FILE_BYTES });
+  const sources: DerivableSource[] = [];
+  for (const path of [...new Set(files)].slice(0, MAX_DERIVABLE_FILES)) {
+    try {
+      await jail.resolve(path);
+      const content = await jail.read(path);
+      sources.push({ path, text: content.text, terms: lexicalTerms(content.text) });
+    } catch {
+      // outside the root, missing or unreadable: skipped
+    }
+  }
+  return sources;
+}
+
+/** The kinds Rehearsal writes. `agent` scope is never a target (the widening rule stands). */
+export type RehearsalNoteKind = "fact" | "preference" | "decision" | "procedure" | "episode";
+export type RehearsalWriteScope = "user" | "project" | "path";
+
+/**
+ * Why a gate refused a write: the retired consolidation gate's reasons, plus `exception` for an `overrides` the
+ * narrowing rule refuses (the overridden note is missing, not wider, has no key, or the note targets `user`).
+ */
+export const REHEARSAL_REJECTIONS = ["trust", "secret", "ephemeral", "derivable", "scope", "exception", "invalid"] as const;
+export type RehearsalRejection = (typeof REHEARSAL_REJECTIONS)[number];
+
+export interface RehearsalWriteInput {
+  readonly kind: RehearsalNoteKind;
+  /** The note text; an episode's narrative. */
+  readonly text: string;
+  readonly scope: RehearsalWriteScope;
+  readonly appliesTo?: readonly string[];
+  /** In [0,1], from the record's relevance. */
+  readonly importance?: number;
+  /** The STM record ids and session entry ids the note rests on. */
+  readonly sourceIds: readonly string[];
+  readonly cues?: MemoryNoteCues;
+  /** Required exactly for `kind: "episode"`. */
+  readonly episode?: MemoryEpisode;
+  /** The cited records hold a user statement: an explicit statement is never refused as ephemeral (the retired gate's rule). */
+  readonly explicit?: boolean;
+  /**
+   * A wider (user or agent scope) note this one contradicts here. The write becomes a narrower exception: it takes
+   * the wider note's `key` and stores `overrides`, so narrowest-scope-wins shadowing applies, and the wider note
+   * gains this project's id in `contradictedIn` (ids only). Never from a `user`-scope note.
+   */
+  readonly overrides?: string;
+  /** The note this write corrects (plan 219 Task 5): a superseding note with lineage, in the corrected note's scope. */
+  readonly supersedes?: string;
+}
+
+/** A long-term note as Rehearsal sees it (plan 219 Task 5): its text and the fields the judgment and the pairing read. */
+export interface RehearsalNoteView {
+  readonly id: string;
+  readonly kind: string;
+  readonly text: string;
+  readonly status: "candidate" | "verified";
+  readonly level: MemoryNoteScope;
+  readonly appliesTo?: readonly string[];
+  /** Cue entities and `appliesTo`: what a passed outcome or a correction is matched against. */
+  readonly entities: readonly string[];
+  readonly reconsolidate: boolean;
+  readonly harmful: number;
+  readonly useSessions: number;
+  /** An episode's head; a correction of it is a correcting episode. */
+  readonly episode?: Pick<MemoryEpisode, "title" | "outcome" | "startedAt" | "endedAt" | "files">;
+}
+
+/** The lifecycle calls Rehearsal's note decisions make; the existing lifecycle events, no second counter. */
+export interface RehearsalLifecycle {
+  /** One use for this session (`recordUses`): a candidate verifies at `verifyAfterSessions` distinct sessions. */
+  strengthen(sessionId: string, id: string, signal?: AbortSignal): Promise<boolean>;
+  /** Harmful evidence (`recordEvidence`): never deletes; a verified note returns to candidate and leaves passive delivery. */
+  flag(id: string, signal?: AbortSignal): Promise<boolean>;
+  /** Retire a note Rehearsal judged wrong with nothing to replace it (`validTo` set, status `retired`). */
+  retire(id: string, signal?: AbortSignal): Promise<boolean>;
+  /** Notes marked `reconsolidate: true` in the active scopes, at most `limit`. */
+  reconsolidating(limit: number, signal?: AbortSignal): Promise<readonly string[]>;
+}
+
+export type RehearsalWriteResult =
+  | { readonly ok: true; readonly id: string }
+  | { readonly ok: false; readonly reason: RehearsalRejection | "cue_limit" | "episode_excerpts_too_large"; readonly text: string };
+
+export interface RehearsalWriteContext {
+  readonly session: string;
+  readonly secrets?: readonly (string | undefined)[];
+  readonly signal?: AbortSignal;
+}
+
+/** What the session tiers reach long-term memory through. Package-internal; never a service. */
+export interface LtmRehearsalPort {
+  write(input: RehearsalWriteInput, context: RehearsalWriteContext): Promise<RehearsalWriteResult>;
+  /** The directory and standing-rules text already built for this session; empty before its first build. */
+  projectContext(sessionId: string): string;
+  /**
+   * The readable, current notes among `ids`, then up to `reconsolidating` notes marked for reconsolidation (plan 219
+   * Task 5). Archived, retired and superseded notes are left out.
+   */
+  notes?(
+    ids: readonly string[],
+    options: { readonly reconsolidating: number; readonly signal?: AbortSignal },
+  ): Promise<{ readonly notes: readonly RehearsalNoteView[]; readonly reconsolidating: readonly RehearsalNoteView[] }>;
+  /** The lifecycle calls behind `strengthen`, `flag` and `correct`. Absent: those tools answer `ltm_off`. */
+  readonly lifecycle?: RehearsalLifecycle;
+}
+
+export interface CreateLtmRehearsalPortOptions {
+  readonly remember: MemoryFabric["remember"];
+  /** The write scopes this instance has. A note for any other scope is refused with `scope`. */
+  readonly activeScopes: readonly MemoryNoteScope[];
+  /** The project root the derivable files are read from. Absent: the derivable gate is off. */
+  readonly root?: string;
+  /** The scope memories, for reading and marking an overridden note. Absent: `overrides` is refused. */
+  readonly scopes?: readonly MemoryFabricScopeBinding[];
+  /** The project id `contradictedIn` records. Absent: `overrides` is refused. */
+  readonly projectId?: string;
+  readonly prefixBlocks: (sessionId: string) => readonly ContextBlock[];
+  readonly lifecycle?: RehearsalLifecycle;
+}
+
+const REDACTED_MARKER = "[REDACTED]";
+
+export function createLtmRehearsalPort(options: CreateLtmRehearsalPortOptions): LtmRehearsalPort {
+  let derivable: Promise<readonly DerivableSource[]> | undefined;
+  const derivableSources = () =>
+    (derivable ??= options.root === undefined ? Promise.resolve([]) : loadDerivableSources(options.root).catch(() => []));
+  const memories = new Map<MemoryNoteScope, Memory>((options.scopes ?? []).map((binding) => [binding.level, binding.memory]));
+  /** The overridden note, when the narrowing rule allows the exception; else the refusal text. */
+  const wider = async (
+    id: string,
+    scope: RehearsalWriteScope,
+  ): Promise<{ readonly id: string; readonly key: string; readonly memory: Memory } | string> => {
+    if (!isMemoryId(id)) return "overrides must be a 12-hex note id shown in project memory";
+    if (scope === "user") return "an exception is narrower than the note it overrides; a user-scope note has nothing wider";
+    if (options.projectId === undefined) return "no project scope to record the exception in";
+    for (const level of ["user", "agent"] as const) {
+      const memory = memories.get(level);
+      if (memory === undefined) continue;
+      const [record] = await memory.get([id]);
+      const metadata = record === undefined ? undefined : parseMemoryNoteMetadata(record.metadata);
+      if (record === undefined || metadata === undefined) continue;
+      if (SCOPE_DEPTH.indexOf(metadata.scope ?? level) <= SCOPE_DEPTH.indexOf(scope)) return "the overridden note is not wider";
+      if (metadata.key === undefined) return "the overridden note has no key to shadow";
+      return { id: record.id, key: metadata.key, memory };
+    }
+    return `overridden note ${id} is not a user or agent note here`;
+  };
+  const refuse = (reason: RehearsalRejection, text: string): RehearsalWriteResult => ({ ok: false, reason, text });
+  /** One readable, current note across the scopes, as Rehearsal sees it. */
+  const view = async (id: string, signal?: AbortSignal): Promise<RehearsalNoteView | undefined> => {
+    for (const [level, memory] of memories) {
+      const [record] = await memory.get([id], signal === undefined ? {} : { signal });
+      const metadata = record === undefined ? undefined : parseMemoryNoteMetadata(record.metadata);
+      if (record === undefined || metadata === undefined) continue;
+      const status = record.metadata?.status ?? "verified";
+      if ((status !== "candidate" && status !== "verified") || metadata.validTo !== undefined) return undefined;
+      const appliesTo = metadata.appliesTo;
+      return {
+        id: record.id,
+        kind: metadata.kind,
+        text: record.text,
+        status,
+        level: metadata.scope ?? level,
+        ...(appliesTo === undefined ? {} : { appliesTo }),
+        entities: [...new Set([...(metadata.cues?.entities ?? []), ...(appliesTo ?? [])])],
+        reconsolidate: metadata.reconsolidate === true,
+        harmful: metadata.harmful ?? 0,
+        useSessions: metadata.useSessions ?? 0,
+        ...(metadata.episode === undefined
+          ? {}
+          : {
+              episode: {
+                title: metadata.episode.title,
+                outcome: metadata.episode.outcome,
+                startedAt: metadata.episode.startedAt,
+                endedAt: metadata.episode.endedAt,
+                ...(metadata.episode.files === undefined ? {} : { files: metadata.episode.files }),
+              },
+            }),
+      };
+    }
+    return undefined;
+  };
+  return {
+    ...(options.lifecycle === undefined ? {} : { lifecycle: options.lifecycle }),
+    async notes(ids, { reconsolidating, signal }) {
+      const notes: RehearsalNoteView[] = [];
+      for (const id of new Set(ids)) {
+        const found = isMemoryId(id) ? await view(id, signal) : undefined;
+        if (found !== undefined) notes.push(found);
+      }
+      const marked: RehearsalNoteView[] = [];
+      if (reconsolidating > 0 && options.lifecycle !== undefined) {
+        for (const id of await options.lifecycle.reconsolidating(reconsolidating, signal)) {
+          if (ids.includes(id)) continue;
+          const found = await view(id, signal);
+          if (found !== undefined) marked.push(found);
+        }
+      }
+      return { notes, reconsolidating: marked };
+    },
+    projectContext: (sessionId) =>
+      options
+        .prefixBlocks(sessionId)
+        .map((block) => {
+          const content =
+            typeof block.content === "string"
+              ? block.content
+              : block.content.map((part) => (part.type === "text" ? part.text : "")).join("\n");
+          return block.title ? `## ${block.title}\n${content}` : content;
+        })
+        .join("\n\n"),
+    async write(input, context) {
+      const level: MemoryNoteScope = input.scope === "path" ? "project" : input.scope;
+      if ((input.scope as string) === "agent" || !options.activeScopes.includes(level))
+        return refuse("scope", `scope ${input.scope} is not a Rehearsal write target here`);
+      const scanned = [
+        input.text,
+        cueText(input.cues),
+        input.episode?.title ?? "",
+        ...(input.episode?.excerpts ?? []).map((excerpt) => excerpt.text),
+      ].join("\n");
+      const scan = scanScopedMemoryContent(scanned);
+      if (!scan.ok) return refuse("trust", `refused by the trust scan: ${scan.class}`);
+      if (scanned.includes(REDACTED_MARKER) || redactSecrets(scanned, context.secrets ?? []) !== scanned)
+        return refuse("secret", "the note holds a secret or a redacted value");
+      if (input.kind !== "episode") {
+        const ephemeral = ephemeralReason(input.text);
+        if (ephemeral !== undefined && input.explicit !== true) return refuse("ephemeral", `only true for a moment (${ephemeral})`);
+        const terms = lexicalTerms(input.text);
+        if (terms.size > 0 && (await derivableSources()).some((source) => lexicalCoverage(terms, source.terms) >= DERIVABLE_COVERAGE))
+          return refuse("derivable", "the repository's own documents already say this");
+      }
+      const overridden = input.overrides === undefined ? undefined : await wider(input.overrides, input.scope);
+      if (typeof overridden === "string") return refuse("exception", overridden);
+      try {
+        const note = await options.remember(
+          {
+            kind: input.kind,
+            content: input.text,
+            scope: input.scope,
+            session: context.session,
+            sourceEntryIds: [...new Set(input.sourceIds)],
+            ...(input.appliesTo === undefined ? {} : { appliesTo: input.appliesTo }),
+            ...(input.importance === undefined ? {} : { importance: input.importance }),
+            ...(input.cues === undefined ? {} : { cues: input.cues }),
+            ...(input.episode === undefined ? {} : { episode: input.episode }),
+            ...(overridden === undefined ? {} : { key: overridden.key, overrides: overridden.id }),
+            ...(input.supersedes === undefined ? {} : { supersedes: input.supersedes }),
+          },
+          {
+            sessionId: context.session,
+            status: "candidate",
+            generatedBy: "rehearsal",
+            ...(context.signal === undefined ? {} : { signal: context.signal }),
+          },
+        );
+        if (overridden !== undefined) await addContradictedIn(overridden.memory, overridden.id, options.projectId!);
+        return { ok: true, id: note.id };
+      } catch (error) {
+        if (context.signal?.aborted) throw error;
+        if (!(error instanceof MemoryError)) throw error;
+        const code = error.code;
+        if (code === "cue_limit" || code === "episode_excerpts_too_large") return { ok: false, reason: code, text: error.message };
+        if (/trust scan/.test(error.message)) return refuse("trust", error.message);
+        if (code === "scope") return refuse("scope", error.message);
+        return refuse("invalid", error.message);
+      }
+    },
+  };
+}
+
+/** Add the project id to the wider note's `contradictedIn`, deduplicated; ids only, never text. */
+async function addContradictedIn(memory: Memory, id: string, projectId: string): Promise<void> {
+  const [record] = await memory.get([id]);
+  const metadata = record === undefined ? undefined : parseMemoryNoteMetadata(record.metadata);
+  if (record === undefined || metadata === undefined) return;
+  const contradictedIn = [...new Set([...(metadata.contradictedIn ?? []), projectId])];
+  await memory.patchMetadata(id, (current) => ({
+    ...current,
+    [MEMORY_NOTE_METADATA_KEY]: encodeMemoryNoteMetadata({ ...metadata, contradictedIn }),
+  }));
+}

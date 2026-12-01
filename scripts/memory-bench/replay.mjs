@@ -32,7 +32,7 @@ import {
   exchangePairs,
   splitExchange,
 } from "../../packages/memory/system/src/ltm/exchanges.ts";
-import { isToolsConfig, memoryConfigs } from "./ablations.mjs";
+import { isFullRConfig, isToolsConfig, memoryConfigs } from "./ablations.mjs";
 import { BENCH_SCOPE } from "./bench-scope.mjs";
 import { injectionLogger, textOf, tokens } from "./injection-log.mjs";
 import {
@@ -140,7 +140,8 @@ export function finalTurnRequest(request, maxTurns) {
 }
 /**
  * Plan 188.9 Task 9: the product write path. `fabric-x*` arms ingest one product session per
- * haystack session through the shipped `memory:archive` (and `memory:consolidate`) commands, the way
+ * haystack session through the shipped `memory:archive` command (the `xc` consolidation leg was retired by plan
+ * 219 Task 3), the way
  * a host imports past conversations. `fabric` and every pre-188.9 arm keep the 188.8 direct
  * upsert, reported as `legacy-direct-ingest`.
  */
@@ -186,7 +187,56 @@ const INGEST_REPORT_FILE = "ingest-report.json";
 export const EXCHANGE_MAX_CHARS = 16_384;
 
 export function isProductIngest(config) {
-  return typeof config === "string" && config.startsWith("fabric-x");
+  return typeof config === "string" && (config.startsWith("fabric-x") || isFullRConfig(config));
+}
+/** Plan 219 Task 7: the `full-r` producer's note id → round ids map, beside the exchange index in a snapshot. */
+export const REHEARSAL_ROUNDS_FILE = "rehearsal-rounds.json";
+
+/** An empty per-question Rehearsal tally (`full-r` only): passes, writes and rejections by kind, failures by phase. */
+export function emptyRehearsalTally() {
+  return { episodesEnded: 0, passes: 0, failures: 0, failureMessages: [], judged: 0, retained: 0, released: 0, written: {}, rejected: {} };
+}
+
+/** Fold one `memory:episode:end` report into the tally (counts only, never text). */
+export function addRehearsalReport(tally, report) {
+  if (!report || typeof report !== "object") return tally;
+  tally.passes += 1;
+  for (const key of ["judged", "retained", "released"]) tally[key] += Number(report[key] ?? 0);
+  for (const field of ["written", "rejected"])
+    for (const [kind, count] of Object.entries(report[field] ?? {})) tally[field][kind] = (tally[field][kind] ?? 0) + Number(count ?? 0);
+  return tally;
+}
+
+/**
+ * Rehearsal-written note id → the rounds its sources cite. A Rehearsal note cites STM record ids and the session entries
+ * those records rest on (`sourceIdsOf`); on the replay those entries are `source:<message id>`, so a note maps to every
+ * round one of its cited messages belongs to. This is source-cited coverage: the note is Rehearsal's words, not the
+ * round's, so a credited round is reported apart from the verbatim exchange credit (`rehearsalEvidence`).
+ */
+export async function rehearsalNoteRounds(root, rounds, exchangeIndex) {
+  const roundByMessage = new Map();
+  for (const round of rounds) for (const id of round.messageIds) roundByMessage.set(id, round.id);
+  const stores = await createMarkdownMemoryStores({ root: join(root, "notes") });
+  const index = new Map();
+  let cursor;
+  try {
+    do {
+      const page = await stores.vectorStore.listByThread({ ...BENCH_SCOPE, cursor, limit: 500 });
+      for (const record of page.records) {
+        if (exchangeIndex?.has(record.id)) continue;
+        const note = parseMemoryNoteMetadata(record.metadata);
+        if (!note || note.kind === "exchange") continue;
+        const cited = [
+          ...new Set((note.sourceEntryIds ?? []).map((id) => roundByMessage.get(rawMessageId(id))).filter((id) => id !== undefined)),
+        ];
+        if (cited.length) index.set(record.id, cited);
+      }
+      cursor = page.nextCursor;
+    } while (cursor);
+  } finally {
+    await stores.close();
+  }
+  return index;
 }
 
 /** Ascending session date, stable: the product imports history in the order it happened. */
@@ -604,6 +654,9 @@ export async function ingestHaystackRounds(rounds, store, embedder, signal) {
         fabric: {
           v: 1,
           kind: "episode",
+          // A stored episode carries its own fields (plan 219 Task 1). The title is the round id, so the title's lexical
+          // key never matches a question's words and the round ranks on its text as before.
+          episode: { title: String(round.id), startedAt: round.date, endedAt: round.date, outcome: "done" },
           tRef: round.date,
           sessionId: round.sessionId,
           roundId: round.id,
@@ -734,9 +787,10 @@ function workerKind(request) {
   const names = request.tools?.map((tool) => tool.name) ?? [];
   // `record_observation` is the pinned OM-before baseline's STM tool (plan 217 Task 6 runs it from the pre-216 source).
   if (names.includes("record_event") || names.includes("record_observation")) return "observer";
-  // `judge` is WM's verdict tool (plan 218.2 Task 5); `record_reflection` is the pre-218 reflector's.
+  // Rehearsal (plan 219 Task 2) offers `write_note` beside its `judge`; it reports under the dropper it replaced.
+  if (names.includes("write_note") || names.includes("drop_observations")) return "dropper";
+  // A bare `judge` is WM's verdict tool (plan 218.2 Task 5); `record_reflection` is the pre-218 reflector's.
   if (names.includes("judge") || names.includes("record_reflection")) return "reflector";
-  if (names.includes("drop_observations")) return "dropper";
 }
 /** The consolidation extractor: the one model call the product write side makes (`xc`). */
 export function isExtractorRequest(request) {
@@ -951,10 +1005,10 @@ export function retryAfterMs(...texts) {
 
 /**
  * Import one haystack the way a host does: append a session's messages with their timestamps, run the
- * package's own archive (and consolidation for `xc`), close. No answer runs in these sessions.
+ * package's own archive, close. No answer runs in these sessions.
  * A failed extraction is counted, not fatal: one lost fact must not abort a paid arm.
  */
-async function ingestProductSessions({ agent, store, benchSessionId, sessions, consolidate, state }) {
+async function ingestProductSessions({ agent, store, benchSessionId, sessions, state, rehearse = false }) {
   const counts = {
     policy: PRODUCT_INGEST,
     sourceMessages: sessions.reduce((n, s) => n + s.messages.length, 0),
@@ -992,20 +1046,15 @@ async function ingestProductSessions({ agent, store, benchSessionId, sessions, c
       if (Number(archived.archived ?? 0) + Number(archived.refused?.trust ?? 0) + Number(archived.refused?.secret ?? 0) < pairs.length)
         throw new Error("MemoryBenchArchive:unexplained-empty-or-partial-import");
       if (Number(archived.archived ?? 0) === pairs.length) counts.coveredSourceMessages += paired.size;
-      if (consolidate) {
-        const consolidated = await agent.commands.run("memory:consolidate", {}, { session });
-        if (consolidated?.ok !== true && consolidated?.reason !== "empty") {
-          counts.consolidationFailures += 1;
-          const code = typeof consolidated?.reasonCode === "string" ? consolidated.reasonCode : "model_call_failed";
-          counts.consolidationFailuresByReason[code] = (counts.consolidationFailuresByReason[code] ?? 0) + 1;
-        }
-      }
       const after = extractorStats(state);
       counts.extractorCalls += after.calls - before.calls;
       counts.extractorCallsAtMaxOutput += after.atMaxOutput - before.atMaxOutput;
       counts.extractorInputTokens += after.inputTokens - before.inputTokens;
       counts.sessions += 1;
       counts.entries += entries.length;
+      // Plan 219 Task 7 (`full-r`): each haystack session is one episode. Ending it runs STM over the whole session,
+      // then one Rehearsal pass that writes into long-term memory, before the next session is imported.
+      if (rehearse) await endEpisode({ agent, session, counts });
     } finally {
       await session.close();
     }
@@ -1016,6 +1065,32 @@ async function ingestProductSessions({ agent, store, benchSessionId, sessions, c
   state.ingest ??= [];
   state.ingest.push(counts);
   return counts;
+}
+
+/**
+ * End one imported session's episode (`full-r`) and settle its background work. The command awaits STM's cover-through
+ * pass and the Rehearsal pass; a failed pass is counted, not fatal (as a failed extraction was), except a spent budget.
+ */
+async function endEpisode({ agent, session, counts }) {
+  const tally = (counts.rehearsal ??= emptyRehearsalTally());
+  try {
+    const ended = await agent.commands.run("memory:episode:end", {}, { session });
+    if (ended?.ok !== true) throw new Error(`MemoryBenchEpisodeEnd:${String(ended?.reason ?? "failed")}`);
+    tally.episodesEnded += 1;
+    addRehearsalReport(tally, ended.report);
+  } catch (error) {
+    const message = String(error?.message ?? error);
+    if (/TokenCeiling/.test(message)) throw new Error("MemoryBenchTokenCeiling");
+    tally.failures += 1;
+    if (tally.failureMessages.length < 8) tally.failureMessages.push(message.slice(0, 200));
+  }
+  const deadline = Date.now() + 600_000;
+  while (true) {
+    const status = await agent.commands.run("memory:session:status", {}, { session });
+    if (!status?.inFlight) break;
+    if (Date.now() > deadline) throw new Error("MemoryBenchWorkerTimeout");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
 }
 
 /** Raw fact-list corpora use the shipped typed-note writer, never invented dialogue or gold. */
@@ -1242,6 +1317,25 @@ function ontologyResult({ arm, passes, report, snapshot, curator, recalledIds, e
   };
 }
 
+/**
+ * What a `full-r` row adds: Rehearsal's per-question tally, its notes and how many were delivered, and which gold rounds
+ * only a Rehearsal note's cited sources credit (no verbatim exchange of that round was recalled).
+ */
+function fullRResult({ ingest, noteRounds, evidence, metrics }) {
+  const viaRehearsal = new Set([...metrics.rehearsalRecalledIds].flatMap((id) => noteRounds?.get(id) ?? []));
+  const gold = [...evidence.messageEvidenceRounds].filter((id) => viaRehearsal.has(id));
+  return {
+    rehearsal: ingest?.rehearsal ?? emptyRehearsalTally(),
+    rehearsalEvidence: {
+      coverage: "source-cited",
+      notes: noteRounds?.size ?? 0,
+      notesRecalled: metrics.rehearsalRecalledIds.size,
+      goldRoundsViaRehearsal: gold.length,
+      goldRoundsViaRehearsalOnly: gold.filter((id) => !metrics.otherRecalledRounds.has(id)).length,
+    },
+  };
+}
+
 export async function replay(question, options, providers, state) {
   const store = createMemorySessionStore();
   const append = store.append.bind(store);
@@ -1251,6 +1345,8 @@ export async function replay(question, options, providers, state) {
   const sessionId = `memory-bench-${randomUUID()}`;
   const config = options.memoryConfigs ?? memoryConfigs(options);
   const useOm = options.config.includes("om");
+  // Plan 219 Task 7: `full-r` runs `P`'s ingest and answer path with STM and Rehearsal installed, one episode per session.
+  const fullR = isFullRConfig(options.config);
   const isAgentic = options.config.includes("agentic");
   const isHybrid = options.config === "fabric-hybrid";
   state.questionId = question.id;
@@ -1273,9 +1369,17 @@ export async function replay(question, options, providers, state) {
     ? comparatorSessions(options.config, causal, allRounds, evidence, question)
     : causal;
 
-  // Exchange note ids carry a per-run session id, so evidence grading maps them back to rounds.
-  const roundOf = (id) => exchangeRounds?.get(id) ?? id;
-  const recordRecalled = (ids) => metrics.recalledIds.push(...ids.map(roundOf));
+  // Exchange note ids carry a per-run session id, so evidence grading maps them back to rounds. A `full-r` Rehearsal
+  // note maps to every round its sources cite (`rehearsalNoteRounds`); no other arm has such notes.
+  const roundsOf = (id) => noteRounds?.get(id) ?? [exchangeRounds?.get(id) ?? id];
+  const knownNotes = { has: (id) => exchangeRounds?.has(id) === true || noteRounds?.has(id) === true };
+  const recordRecalled = (ids) => {
+    for (const id of ids) {
+      metrics.recalledIds.push(...roundsOf(id));
+      if (noteRounds?.has(id)) metrics.rehearsalRecalledIds.add(id);
+      else metrics.otherRecalledRounds.add(roundsOf(id)[0]);
+    }
+  };
   const metrics = {
     agentSteps: 0,
     toolCalls: 0,
@@ -1291,6 +1395,8 @@ export async function replay(question, options, providers, state) {
     toolResultIds: new Set(),
     explicitRecallCalls: 0,
     automaticRecallCalls: 0,
+    rehearsalRecalledIds: new Set(),
+    otherRecalledRounds: new Set(),
   };
   const trace = { version: 1, sourceHash, tools: [], recalls: [], requests: [] };
   state.privateTrace = trace;
@@ -1310,7 +1416,7 @@ export async function replay(question, options, providers, state) {
     }
   }
 
-  const usesFabric = options.config.includes("fabric");
+  const usesFabric = options.config.includes("fabric") || fullR;
   const passiveFabric = usesFabric && !isAgentic;
   // Plan 188.10 Task 4: `-tools` arms keep `memory.*` visible next to passive injection, so the
   // agent can widen a cut selection; agentic arms never had them stripped.
@@ -1326,6 +1432,7 @@ export async function replay(question, options, providers, state) {
   const ontologySettleMs = options.ontologySettleMs ?? ONTOLOGY_SETTLE_MS;
   const ontologyArm = options.ontology ? createOntologyArm({ config: config.wiki, settleMs: ontologySettleMs }) : null;
   let exchangeRounds;
+  let noteRounds;
   let ingest = null;
   const ontologyCache =
     ontologyArm && !useOm && !question.warmup?.length && !options.seedSnapshot && ontologyCacheRoot(options)
@@ -1365,6 +1472,8 @@ export async function replay(question, options, providers, state) {
         // read-side arm cannot recompute them, and evidence grading needs the mapping.
         const indexFile = join(seeded, EXCHANGE_ROUNDS_FILE);
         if (existsSync(indexFile)) exchangeRounds = new Map(Object.entries(JSON.parse(await readFile(indexFile, "utf8"))));
+        const rehearsalFile = join(seeded, REHEARSAL_ROUNDS_FILE);
+        if (fullR && existsSync(rehearsalFile)) noteRounds = new Map(Object.entries(JSON.parse(await readFile(rehearsalFile, "utf8"))));
         if (productIngest) {
           const manifest = join(seeded, INGEST_REPORT_FILE);
           if (!existsSync(manifest)) throw new Error("MemoryBenchWriteSideMissing: snapshot lacks ingestion proof");
@@ -1415,7 +1524,7 @@ export async function replay(question, options, providers, state) {
             turn: metrics.agentSteps + 1,
             attempt: metrics.answerRetries,
           });
-          for (const candidate of event.candidates) metrics.candidateIds.add(roundOf(candidate.id));
+          for (const candidate of event.candidates) for (const round of roundsOf(candidate.id)) metrics.candidateIds.add(round);
           if (!trace.tools.some((tool) => tool.name === "memory.recall" && tool.pending)) metrics.automaticRecallCalls++;
         });
       },
@@ -1440,10 +1549,22 @@ export async function replay(question, options, providers, state) {
       }),
     );
   }
+  // `full-r`'s STM and Rehearsal run on the worker route: the answer model unless `--worker` named another
+  // (`options.workerModelConfig`). The config records the route string; the agent gets the resolved model.
+  const sessionTiers =
+    fullR && config.observational
+      ? {
+          ...config.observational,
+          stm: { ...config.observational.stm, model: options.workerModelConfig ?? options.modelConfig },
+          rehearsal: { ...config.observational.rehearsal, model: options.workerModelConfig ?? options.modelConfig },
+        }
+      : useOm
+        ? config.observational
+        : {};
   if (usesFabric) {
     packages.push(
       memorySystem({
-        ...(useOm ? config.observational : {}),
+        ...sessionTiers,
         ltm: {
           ...(tempRoot ? { tools: { root: tempRoot } } : {}),
           ...config.fabric,
@@ -1552,15 +1673,16 @@ export async function replay(question, options, providers, state) {
             if (!result.error) {
               const returned =
                 result.name === "memory.read" ? result.value?.notes : result.name === "memory.recall" ? result.value?.hits : [];
-              for (const note of returned ?? []) if (typeof note.id === "string") metrics.toolResultIds.add(roundOf(note.id));
+              for (const note of returned ?? [])
+                if (typeof note.id === "string") for (const round of roundsOf(note.id)) metrics.toolResultIds.add(round);
             }
             for (const note of result.name === "memory.read" ? (result.value?.notes ?? []) : [])
-              if (typeof note.id === "string") metrics.candidateIds.add(roundOf(note.id));
+              if (typeof note.id === "string") for (const round of roundsOf(note.id)) metrics.candidateIds.add(round);
             if (result.name === "memory.read" && typeof result.value?.text === "string") {
-              const id = readNoteId(result.value, exchangeRounds);
-              if (id && exchangeRounds?.has(id)) {
-                metrics.candidateIds.add(roundOf(id));
-                if (!result.error) metrics.toolResultIds.add(roundOf(id));
+              const id = readNoteId(result.value, knownNotes);
+              if (id && knownNotes.has(id)) {
+                for (const round of roundsOf(id)) metrics.candidateIds.add(round);
+                if (!result.error) for (const round of roundsOf(id)) metrics.toolResultIds.add(round);
               }
             }
             const text = result.content?.map((c) => (c.type === "text" ? c.text : "")).join("\n") ?? "";
@@ -1587,8 +1709,8 @@ export async function replay(question, options, providers, state) {
                 if (typeof note.id === "string") recordRecalled([note.id]);
               }
               if (block.name === "memory.read" && typeof block.result?.text === "string") {
-                const id = readNoteId(block.result, exchangeRounds);
-                if (id && exchangeRounds?.has(id)) recordRecalled([id]);
+                const id = readNoteId(block.result, knownNotes);
+                if (id && knownNotes.has(id)) recordRecalled([id]);
               }
             }
           if (passiveFabric) {
@@ -1694,10 +1816,11 @@ export async function replay(question, options, providers, state) {
         store,
         benchSessionId: sessionId,
         sessions: ordered,
-        consolidate: config.fabric?.promote !== undefined,
         state,
+        rehearse: fullR,
       });
       exchangeRounds = exchangeRoundIndex(ordered, sessionId, allRounds);
+      if (fullR) noteRounds = await rehearsalNoteRounds(tempRoot, allRounds, exchangeRounds);
     }
     if (productIngest && ingest !== null) {
       const expectedCoverage = options.seedSnapshot ? ingest.coveredSourceMessages : undefined;
@@ -1712,6 +1835,8 @@ export async function replay(question, options, providers, state) {
       await cp(tempRoot, staging, { recursive: true });
       if (exchangeRounds !== undefined)
         await writeFile(join(staging, EXCHANGE_ROUNDS_FILE), `${JSON.stringify(Object.fromEntries(exchangeRounds))}\n`);
+      if (noteRounds !== undefined)
+        await writeFile(join(staging, REHEARSAL_ROUNDS_FILE), `${JSON.stringify(Object.fromEntries(noteRounds))}\n`);
       if (ingest !== null)
         await writeFile(join(staging, INGEST_REPORT_FILE), `${JSON.stringify({ sourceHash, policy: ingest.policy, counts: ingest })}\n`);
       await rm(target, { recursive: true, force: true });
@@ -1913,6 +2038,8 @@ export async function replay(question, options, providers, state) {
       if (clean.leafId) parentId = clean.leafId;
       // Failed attempts remain in the private trace, but cannot credit the final answer's evidence.
       metrics.recalledIds = [];
+      metrics.rehearsalRecalledIds.clear();
+      metrics.otherRecalledRounds.clear();
       metrics.candidateIds.clear();
       metrics.toolResultIds.clear();
       seenBlocks.clear();
@@ -1938,7 +2065,7 @@ export async function replay(question, options, providers, state) {
       throw error;
     }
     // Settle the final background observation before accounting and disposing the agent.
-    if (useOm) {
+    if (useOm || fullR) {
       await new Promise((resolve) => setTimeout(resolve, 0));
       const deadline = Date.now() + 600_000;
       while ((await agent.commands.run("memory:session:status", {}, { session })).inFlight) {
@@ -1975,6 +2102,7 @@ export async function replay(question, options, providers, state) {
       ],
       storage: { fabric: tempRoot ? "disposable" : "none", sessions: "ephemeral" },
       ...(ingest === null ? {} : { ingest }),
+      ...(fullR ? fullRResult({ ingest, noteRounds, evidence, metrics }) : {}),
       ...(ontologyArm
         ? ontologyResult({
             arm: ontologyArm,

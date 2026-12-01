@@ -384,6 +384,12 @@ export function verifyMemoryModelCriteria(value = MEMORY_MODEL_CRITERIA, files =
     }
     for (const suite of row.scope.suites ?? [])
       if (MEMORY_MODEL_REMOVED_SUITES.includes(suite)) fail(`row ${id} reads removed suite ${suite} (owner decision qaSuitesRemoved)`);
+    // Plan 218.4 Task 5: a row the owner dropped keeps its text and carries the disposition and the decision behind it.
+    if (
+      row.disposition !== undefined &&
+      (typeof row.disposition !== "string" || !value.ownerDecisions?.[row.dispositionDecision]?.decision)
+    )
+      fail(`row ${id} carries a disposition without an owner decision`);
     // Plan 218.1 Task 1: a row whose suite is not yet adopted names the owner decision that left it waiting.
     const awaiting = row.scope.awaitingSuite;
     if (awaiting !== undefined && (!awaiting?.for || !value.ownerDecisions?.[awaiting.decision]?.decision))
@@ -393,6 +399,13 @@ export function verifyMemoryModelCriteria(value = MEMORY_MODEL_CRITERIA, files =
     if (gate === "rule" || gate === "K-1") continue;
     for (const id of entry.rows ?? []) if (!rows[id]) fail(`gate ${gate} lists unknown row ${id}`);
     if (gate !== "A" && entry.rows.some((id) => rows[id].gate !== gate)) fail(`gate ${gate} lists a row of another gate`);
+    if (
+      entry.disposition !== undefined &&
+      (typeof entry.disposition !== "string" || !value.ownerDecisions?.[entry.dispositionDecision]?.decision)
+    )
+      fail(`gate ${gate} carries a disposition without an owner decision`);
+    if (entry.disposition !== undefined && entry.rows.some((id) => rows[id].disposition === undefined))
+      fail(`gate ${gate} is dropped but lists a row that is not`);
     // Plan 217 Task 6: a gate may defer one of its rows to a later gate that reads the same row, by an owner decision.
     for (const [id, deferral] of Object.entries(entry.deferred ?? {})) {
       if (!entry.rows.includes(id)) fail(`gate ${gate} defers ${id}, which it does not list`);
@@ -652,6 +665,9 @@ function memoryModelTest(test, entry, stats) {
 export function memoryModelVerdict(rowId, evidence, value = MEMORY_MODEL_CRITERIA) {
   const row = value.rows[rowId];
   if (!row) throw new Error(`MemoryModelCriteria: unknown row ${rowId}`);
+  // Plan 218.4 Task 5: a dropped row is reported `dropped` whatever its evidence says; it is never a pass or a miss.
+  if (row.disposition !== undefined)
+    return { row: rowId, gate: row.gate, status: "dropped", disposition: row.disposition, decision: row.dispositionDecision, tests: [] };
   const tests = row.tests.map((test) => ({ id: test.id, pass: memoryModelTest(test, evidence?.tests?.[test.id], value.statistics) }));
   const qa = value.qaRows.includes(rowId);
   const coverage = evidence?.coverage;
@@ -695,15 +711,26 @@ export function memoryModelGateVerdict(gate, evidence, { value = MEMORY_MODEL_CR
       ? { row: id, gate, status: "deferred", to: deferred[id].to, decision: deferred[id].decision, tests: [] }
       : memoryModelVerdict(id, evidence?.rows?.[id], value),
   );
-  const decided = rows.filter((row) => row.status !== "deferred");
-  const status = !evidence
-    ? "pending"
-    : decided.some((row) => row.status === "miss")
-      ? "miss"
-      : decided.every((row) => row.status === "pass")
-        ? "pass"
-        : "missing";
-  return { gate, plan: entry.plan, partition, memoryModelCriteriaHash: expected, status, rows };
+  // A dropped row (an owner decision) leaves the gate's decision to its other rows; a dropped gate reads `dropped`.
+  const decided = rows.filter((row) => row.status !== "deferred" && row.status !== "dropped");
+  const status = entry.disposition
+    ? "dropped"
+    : !evidence
+      ? "pending"
+      : decided.some((row) => row.status === "miss")
+        ? "miss"
+        : decided.every((row) => row.status === "pass")
+          ? "pass"
+          : "missing";
+  return {
+    gate,
+    plan: entry.plan,
+    partition,
+    memoryModelCriteriaHash: expected,
+    status,
+    ...(entry.disposition ? { disposition: entry.disposition } : {}),
+    rows,
+  };
 }
 
 /** Hash of the ids a draw holds, so a committed draw can be re-derived and compared. */

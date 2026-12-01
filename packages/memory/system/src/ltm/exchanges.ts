@@ -16,8 +16,7 @@
 import { createHash } from "node:crypto";
 import type { Message, SecretRedactor, SessionEntry } from "@arnilo/prism";
 import type { MemoryConsentInput } from "@arnilo/prism-memory-system/core";
-import { lexicalTerms } from "@arnilo/prism-memory-system/core";
-import { normalizeScopedMemoryContent, scanScopedMemoryContent } from "@arnilo/prism-memory-system/core";
+import { lexicalTerms, normalizeScopedMemoryContent, scanScopedMemoryContent } from "@arnilo/prism-memory-system/core";
 import type { MemoryFabric, MemoryFabricWriteOptions, MemoryNoteScope } from "./types.js";
 
 /** Link edges one split part carries; a pathological turn is capped instead of writing a quadratic list. */
@@ -68,7 +67,7 @@ export interface ExchangeStepsOptions {
   readonly maxSteps: number;
   /** The argument names a tool declares (its `parameters.properties`), so the summary reads the schema, not the tool name. */
   readonly argumentFields?: (tool: string) => ReadonlySet<string> | undefined;
-  /** Regex sources (`CONSOLIDATION_PATTERNS.outcomes`): a failed-then-passed run of a matching command tags the exchange `outcome:fixed`. */
+  /** Regex sources (`TRANSCRIPT_SIGNAL_PATTERNS.outcomes`): a failed-then-passed run of a matching command tags the exchange `outcome:fixed`. */
   readonly outcomePatterns?: readonly string[];
 }
 

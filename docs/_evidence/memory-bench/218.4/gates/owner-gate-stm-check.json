@@ -1,0 +1,123 @@
+{
+  "schemaVersion": 1,
+  "kind": "session-bench-stm-check-gate",
+  "plan": "218.4",
+  "sessionBench": {
+    "stmCheckLive": {
+      "pinnedBy": "plan 218.4 Task 5 (2026-11-29), before any paid call",
+      "model": "opencode-go/hy4-flash-free",
+      "configHashes": {
+        "STM-only": "82d7096fbe0c5c6b48274c27ddc47ef1366473dc2d1c450ffc0318cdf684df06"
+      },
+      "sharedConfigHash": "0ab8322c3f5e205ffd2fe2a3bb8bb74f27f58b23f0ee5bc90dafbd2205ab4b08"
+    }
+  },
+  "sessionBenchStmCheck": {
+    "benchmark": {
+      "version": 3,
+      "templateHash": "844cd4d21df6a3aaff1b98d733040bf5fc51a18d94ccf0dfd6bf00ff98e4fbed",
+      "idsHash": "1937178f6107526c04e10b2bf0357f20bd106874f25fe1caf1c0495ee0738bda",
+      "sessionsHash": "58eb9e1660a98774f0f5685bb0c087916d151c52e49446b333066d0a88fd8413"
+    },
+    "ruleHash": "b884465a39cd7b502fb6eb099564cc8b3d2d05ec0371266da344c4dac73398b4",
+    "rule": {
+      "suite": "session-bench",
+      "plan": "218.4 Task 5",
+      "gateSection": "sessionBenchStmCheck",
+      "livePinKey": "stmCheckLive",
+      "evidence": "docs/_evidence/memory-bench/218.4/session-bench-stm-check.json",
+      "benchmark": {
+        "version": 3,
+        "templateHash": "844cd4d21df6a3aaff1b98d733040bf5fc51a18d94ccf0dfd6bf00ff98e4fbed",
+        "idsHash": "1937178f6107526c04e10b2bf0357f20bd106874f25fe1caf1c0495ee0738bda",
+        "sessionsHash": "58eb9e1660a98774f0f5685bb0c087916d151c52e49446b333066d0a88fd8413"
+      },
+      "partition": "dev",
+      "sessions": [
+        "sb-rt-11",
+        "sb-sc-18",
+        "sb-id-14"
+      ],
+      "selection": "the three dev sessions rules aff9613b and a1c6df8d validated on (one per family); heldout-a and heldout-b stay unread",
+      "arms": [
+        "STM-only"
+      ],
+      "armsNote": "the live STM-only arm after plan 218.4: @arnilo/prism-memory-system { enabled, stm: { model: worker } }, no wm key (the 218.3 arm listed wm with no scope set, so WM never ran)",
+      "model": "opencode-go/hy4-flash-free",
+      "worker": "opencode-go/muse-spark-1.3-contributor",
+      "workerChoice": "rule a1c6df8d's worker and effort, unchanged",
+      "workerFaults": "owner, 2026-11-21 ('worker failure is not a valid finding and defeats the purpose of the screen entirely'): a job with any memory-worker call that failed after every retry and wait (meter.workerErrors), or any STM batch recorded without the model (meter.stmFallbacks), leaves no row and runs again from its start after the fault wait; a third worker fault of one job stops the run for the owner; a provider's usage-limit answer (402/403/429 naming a usage, credit or quota limit) is never waited out and stops the run",
+      "sampling": {
+        "temperature": 0,
+        "thinkingLevel": "low",
+        "parallelToolCalls": false,
+        "toolCallsPerTurn": 1,
+        "workerReasoningEffort": "low",
+        "workerOutput": "window"
+      },
+      "samplingNote": "temperature 0 for every call; the agent at thinkingLevel low (the memory workers' own default since gate M-2), so the 2,048-token output reserve is not spent thinking; Mem0's calls at low too; parallel_tool_calls false on the main agent's requests only, those that carry the workspace tools (owner, 2026-11-18, after the v2 smoke: DeepSeek read two ~18K artifacts in one round, over W, and no compaction can shrink fresh tool results; the benchmark assumes one artifact per round). Memory workers keep parallel calls: STM and WM record and judge through several tool calls in one turn and end after one clean turn (owner, 2026-11-18, after the first version of this rule sent the flag to every request with tools and STM recorded one event per batch)",
+      "workerSamplingNote": "owner, 2026-11-20: workerReasoningEffort low is the default of every arm's memory-worker calls that set no effort of their own (a worker's own level wins, so STM's retry with thinking off reaches the wire); workerOutput window: a worker call may write what W leaves after its input (as a provider serving a W-token model allows), the main agent keeps the 2,048-token reserve. Found 2026-11-20: on rule 1a22763d hy4-flash-free ignored low and about 90% of STM worker calls (and memory-off-llm's summary calls) spent the whole 2,048 output reasoning, so the verdict measured a broken worker",
+      "toolCallsPerTurnNote": "owner, 2026-11-19 (\"Pause; harness enforces one call per round\"): hy4-flash-free ignores parallel_tool_calls:false (a scratchpad diagnostic on sb-rt-11 saw main-agent turns of 2 and 4 calls, e.g. a 3K file and a 17K artifact together), and Session-Bench assumes one artifact per round. The harness runs only the first tool call of each main-agent turn and answers the others with a fixed text (DEFERRED_TOOL_CALL_TEXT), for every arm alike; memory workers keep parallel calls; the model's output is never changed. Rule 77d8c3d4 was paused at 79/228 rows; its screen rows are superseded",
+      "window": 32000,
+      "maxOutputTokens": 2048,
+      "limits": {
+        "maxTurns": 60,
+        "maxToolCalls": 60,
+        "maxInputTokens": 12000000,
+        "maxTotalTokens": 12100000,
+        "maxOutputTokens": 60000,
+        "maxWallTimeMs": 43200000
+      },
+      "faults": "a 429/5xx/transport answer that outlasts the patient retries waits 15 minutes inside the request and is sent again, as often as needed (quota waits never fail a task); a job a provider error still reaches is a fault: no row, wait 15 minutes, the session runs again from its start",
+      "smoke": false,
+      "smokeNote": "no smoke stage: one arm on three sessions every earlier rule ran; the token ceiling holds before every job",
+      "concurrency": 3,
+      "ceilingInputTokens": 30000000,
+      "ceilingBasis": "input tokens (cached included) across every usage log under the run's wire directory; rule a1c6df8d's STM-only used about 2.75M input per session (main 2.25M, workers 0.51M), so three sessions project to about 9M",
+      "order": [
+        "pre-run: the offline guardrails pass (guardrails.mjs); the gate's sessionBenchStmCheck approves this hash",
+        "STM-only on the three sessions"
+      ],
+      "reference": {
+        "validation": {
+          "rule": "a1c6df8d",
+          "tasksPassed": 23,
+          "tasks": 34
+        },
+        "screenSameSessions": {
+          "rule": "a1c6df8d",
+          "tasksPassed": 31,
+          "tasks": 34
+        },
+        "screenRate": {
+          "rule": "a1c6df8d",
+          "tasksPassed": 333,
+          "tasks": 384
+        },
+        "otherValidations": [
+          {
+            "rule": "aff9613b",
+            "tasksPassed": 26,
+            "tasks": 34,
+            "note": "worker gpt-oss:20b, after the output-cap fixes"
+          },
+          {
+            "rule": "aff9613b",
+            "tasksPassed": 19,
+            "tasks": 34,
+            "note": "worker gpt-oss:20b, before the output-cap fixes"
+          }
+        ]
+      },
+      "decision": {
+        "holdsAtLeast": 23,
+        "text": "counts only, against rule a1c6df8d's validation (23/34) and the screen's STM-only rate (333/384 = 0.87; 31/34 on these three sessions): the check holds if STM-only passes at least 23 of the 34 tasks (rule a1c6df8d's own lowest reading on these sessions, its 3-session validation); fewer is a drop outside the 3-session noise and stops plan 218.4 for the owner. A worker fault is never a row (workerFaults)"
+      },
+      "reports": "tasks passed, dependency checks by class, control checks, re-derivations, worker faults, STM fallback records, window overflows and whole-run tokens (agent and workers apart), as counts"
+    },
+    "approved": true,
+    "approvedBy": "owner",
+    "approvedAt": "2026-11-29T13:15:48.364Z",
+    "text": "Owner, 2026-11-29 (plan 218.4 Task 5): \"Approve and run (Recommended)\" for the paid STM-only check on sb-rt-11, sb-sc-18 and sb-id-14 at the screen's model, worker and settings, holding at >= 23/34 tasks, ceiling 30M input tokens"
+  }
+}

@@ -289,7 +289,7 @@ describeIntegration("Task 5 navigation on PostgreSQL", () => {
       const canary = "sk-task56-canary-secret-value";
       const redactor = createSecretRedactor([canary]);
       const memory = createMemory({ ...scope, vectorStore: stores.vectorStore, redactor });
-      const fabric = createLongTermMemory({ memory, vectorStore: stores.vectorStore, consolidate: false, redactor });
+      const fabric = createLongTermMemory({ memory, vectorStore: stores.vectorStore, consolidate: false });
       await seedSession(fabric, "past", 12);
       const read = readerFor(fabric);
 

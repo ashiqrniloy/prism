@@ -29,6 +29,7 @@ import { doneText, planCalls, rederivationCounts, taskDependencies } from "./age
 import {
   armConfig,
   armPackages,
+  assertArmNotRetired,
   assertEqualTreatment,
   CALIBRATION_ARMS,
   configHash,
@@ -160,7 +161,7 @@ export function windowedProviders(providers, { window, meter, deferred, workerRe
   return providers.map((provider) => ({
     ...provider,
     async *generate(input) {
-      // Every arm's memory-worker calls (STM, WM, LLM compaction, Mem0) that set no reasoning effort of their own get the
+      // Every arm's memory-worker calls (STM, LLM compaction, Mem0) that set no reasoning effort of their own get the
       // rule's (Task 12, 2026-11-20); one that sets its own keeps it, so STM's retry with thinking off reaches the wire.
       const request =
         workerReasoningEffort && !isMain(input) && input.options?.compat?.reasoning_effort === undefined
@@ -284,7 +285,7 @@ export function traceEvent(event) {
 
 /**
  * One tool call per turn for every tool (2026-11-19): a memory package's tool past the first call of a main-agent turn
- * (STM's `recall`) gets the fixed answer through `tool.call` `respond`, as the workspace tools do in `prismTools`.
+ * (`memory.recall`) gets the fixed answer through `tool.call` `respond`, as the workspace tools do in `prismTools`.
  */
 export const deferredCallsPackage = (state, meter) =>
   definePackage({
@@ -350,7 +351,7 @@ const TASK_LINE = /Task \d+(?:\.| done:)[^\n]*/g;
 /**
  * The offline workers: the compaction package's summary keeps every task prompt and closing line it is shown; STM
  * records a `request` per task prompt (in 400-character pieces) and an `outcome` per closing line, citing their entry;
- * WM keeps every record it is offered (`r`, re-judged `j` and look-ahead `a` ordinals); Mem0's extraction returns one
+ * Mem0's extraction returns one
  * memory per task prompt and closing line in its `## New Messages` section, the same lines the summary keeps.
  */
 export function sessionBenchWorkerMock() {
@@ -381,16 +382,6 @@ export function sessionBenchWorkerMock() {
         .map((message) => plain(message.content))
         .join("\n");
       let n = 0;
-      if (tools.includes("judge")) {
-        const keep = [...prompt.matchAll(/^- \[([rja])([0-9]+)\] /gm)].map((match) => ({
-          [match[1]]: Number(match[2]),
-          reason: "kept offline",
-        }));
-        if (keep.length && !(request.messages ?? []).some((message) => message.role === "tool"))
-          yield providerToolCall(toolCallContent(`k${++n}`, "judge", { keep }));
-        yield providerDone();
-        return;
-      }
       if (!tools.includes("record_event") || (request.messages ?? []).some((message) => message.role === "tool")) {
         yield providerDone();
         return;
@@ -540,7 +531,6 @@ export async function runArmSession({
     const intro = scopeMessage(session.scope);
     const answer = await handle.run(intro);
     await thirdParty?.add(intro, answer);
-    if (config.memory.setScope) await agent.commands.run("memory:scope", { text: session.scope }, { session: handle });
   };
   try {
     await open();
@@ -785,7 +775,10 @@ export async function runSessionBench({
   if (!offline)
     throw new Error("SessionBenchRun: the live run is `run.mjs --live` (live.mjs), on the owner's word with its rule in the gate record");
   if (partition !== "dev") throw new Error("SessionBenchRun: only dev is read before gate A (G2: heldout-a and heldout-b stay unread)");
-  for (const arm of arms) if (!SESSION_BENCH_ARMS.includes(arm)) throw new Error(`SessionBenchRun: unknown arm ${arm}`);
+  for (const arm of arms) {
+    assertArmNotRetired(arm);
+    if (!SESSION_BENCH_ARMS.includes(arm)) throw new Error(`SessionBenchRun: unknown arm ${arm}`);
+  }
   const file = sessionBenchPartitions();
   let ids = partitionIds(file, partition);
   if (perTemplate) ids = Object.values(file.abilities[partition]).flatMap((list) => list.slice(0, perTemplate));

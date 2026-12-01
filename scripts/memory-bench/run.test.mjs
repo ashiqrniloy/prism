@@ -1346,48 +1346,14 @@ test("memory_bench_reports_retrieval_recall_and_tool_calls", async () => {
 });
 
 test("memory_bench_lifecycle_replay_cli_smoke", async () => {
-  const { rm } = await import("node:fs/promises");
-  const { synthLedgers } = await import("./lifecycle/synth.mjs");
-  const { writeLedger } = await import("./lifecycle/io.mjs");
-  const { parseArgs } = await import("./run.mjs");
-  const dir = await mkdtemp(join(tmpdir(), "memory-lifecycle-cli-"));
-  try {
-    const ledgers = join(dir, "ledgers");
-    for (const ledger of synthLedgers({ personas: 1, projects: 2, sessions: 2 })) await writeLedger(ledger, ledgers);
-    const options = parseArgs([
-      "--replay",
-      ledgers,
-      "--policy",
-      "scripts/memory-bench/lifecycle/policies/gated.json",
-      "--cache",
-      join(dir, "extractor"),
-      "--offline",
-    ]);
-    const report = await runBench(options);
-    assert.equal(report.suite, "lifecycle-replay");
-    assert.equal(report.counts.sessions, 4);
-    const process = Bun.spawn(
-      [
-        "timeout",
-        "30s",
-        "bun",
-        "scripts/memory-bench/run.mjs",
-        "--replay",
-        ledgers,
-        "--policy",
-        options.policy,
-        "--cache",
-        options.cache,
-        "--offline",
-      ],
-      { stdout: "pipe", stderr: "pipe" },
-    );
-    const output = await new Response(process.stdout).text();
-    assert.equal(await process.exited, 0);
-    assert.equal(JSON.parse(output).calls.extractor, 0);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
+  // Plan 219 Task 3: the replay drove session consolidation; `--replay` and the replay CLI fail closed by name.
+  await assert.rejects(runBench({ replay: "ledgers", policy: {}, offline: true }), /LifecycleReplayRetired: .*plan 219 Task 3/);
+  const child = Bun.spawn(["timeout", "30s", "bun", "scripts/memory-bench/lifecycle/replay.mjs", "--offline"], {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  assert.equal(await child.exited, 1);
+  assert.match(await new Response(child.stderr).text(), /LifecycleReplayRetired/);
 });
 
 test("memory_bench_offline_label_cli_smoke", async () => {
@@ -2296,30 +2262,28 @@ test("write_side_snapshot_round_trips_and_keys_every_input", async () => {
 
   const { writeSideKey, writeSideCacheDir } = await import("./acceptance.mjs");
   const base = {
-    config: "fabric-xc",
+    config: "fabric-x",
     dataset: "longmemeval-s@98d7416c",
     productHash: "a".repeat(64),
     extractorModel: "opencode-go/mimo-v2.5",
     generation: "temperature=0;maxTokens=4096",
-    promptTemplateHash: "b".repeat(64),
     ingestHash: "c".repeat(64),
   };
   const key = writeSideKey(base);
   assert.match(key, /^[a-f0-9]{64}$/);
   assert.equal(writeSideKey({ ...base }), key);
   for (const [field, value] of [
-    ["config", "fabric-x"],
+    ["config", "fabric-x-tools"],
     ["dataset", "locomo@x"],
     ["productHash", "d".repeat(64)],
     ["extractorModel", "other/model"],
     ["generation", "temperature=1;maxTokens=4096"],
-    ["promptTemplateHash", "e".repeat(64)],
     ["ingestHash", "f".repeat(64)],
   ])
     assert.notEqual(writeSideKey({ ...base, [field]: value }), key, `${field} must change the key`);
   assert.throws(() => writeSideKey({ ...base, productHash: "" }), /productHash is required/);
   assert.match(await writeSideCacheDir(), /^[a-f0-9]{64}$/);
-  assert.notEqual(await writeSideCacheDir({ config: "fabric-x" }), await writeSideCacheDir({ config: "fabric-xc" }));
+  assert.notEqual(await writeSideCacheDir({ config: "fabric-x" }), await writeSideCacheDir({ config: "fabric-x-tools" }));
 });
 
 test("fabric_x_exchanges_match_session_rounds", async () => {
@@ -2367,61 +2331,12 @@ test("fabric_x_exchanges_match_session_rounds", async () => {
   assert.deepEqual(new Set(Object.values(index)), new Set(rounds.map((round) => round.id)));
 });
 
-test("xc_runs_one_consolidate_per_haystack_session", async () => {
-  const state = benchState();
-  const calls = [];
-  const base = mockProvider(state);
-  const provider = {
-    id: "mock",
-    async *generate(request) {
-      const names = request.tools?.map((tool) => tool.name) ?? [];
-      if (names.includes("record_notes")) {
-        calls.push(request);
-        // A valid answer: one call per session, no shape repair.
-        yield providerToolCall(toolCallContent("n1", "record_notes", { notes: [] }));
-        return;
-      }
-      yield* base.generate(request);
-    },
-  };
-  const result = await replay(
-    {
-      ...retryQuestion,
-      sessions: [
-        {
-          id: "s1",
-          date: "2024-01-01T00:00:00.000Z",
-          messages: [
-            { id: "m1", role: "user", text: "The project color is cobalt." },
-            { id: "m1a", role: "assistant", text: "Noted." },
-          ],
-        },
-        {
-          id: "s2",
-          date: "2024-01-02T00:00:00.000Z",
-          messages: [
-            { id: "m2", role: "user", text: "The project color is cobalt now." },
-            { id: "m2a", role: "assistant", text: "Still cobalt." },
-          ],
-        },
-      ],
-    },
-    { config: "fabric-xc", suite: "longmemeval-s", offline: true, modelConfig: { provider: "mock", model: "m" }, inputCap: 128000 },
-    [provider],
-    state,
-  );
-  assert.equal(calls.length, 2, "one extractor call per haystack session, not per turn");
-  assert.equal(result.ingest.sessions, 2);
-  assert.equal(result.ingest.consolidationFailures, 0);
-  assert.equal(result.storage.fabric, "disposable");
-});
-
 test("read_side_refuses_without_write_snapshot", async () => {
   const { writeSideUnavailable, orderJobs } = await import("./campaign.mjs");
   const { assertJobDependencies } = await import("./acceptance.mjs");
   const jobs = [
-    { id: "read", suite: "longmemeval-s", config: "fabric-xc-agentic", writeSide: "write" },
-    { id: "write", suite: "longmemeval-s", config: "fabric-xc" },
+    { id: "read", suite: "longmemeval-s", config: "fabric-x-tools", writeSide: "write" },
+    { id: "write", suite: "longmemeval-s", config: "fabric-x" },
   ];
   assert.doesNotThrow(() => assertJobDependencies(jobs));
   assert.deepEqual(
@@ -2434,9 +2349,9 @@ test("read_side_refuses_without_write_snapshot", async () => {
   assert.equal(writeSideUnavailable(read, { producer: { status: "failed" }, snapshotPresent: true }), true);
   assert.equal(writeSideUnavailable(read, { producer: { status: "completed" }, snapshotPresent: false }), true);
   assert.equal(writeSideUnavailable(jobs[1], { producer: undefined, snapshotPresent: false }), false, "a producer has no write side");
-  const dir = await mkdtemp(join(tmpdir(), "memory-bench-xc-read-"));
+  const dir = await mkdtemp(join(tmpdir(), "memory-bench-x-read-"));
   await assert.rejects(
-    () => runBench({ offline: true, config: "fabric-xc-agentic", maxQuestions: 1, seedSnapshot: join(dir, "absent") }),
+    () => runBench({ offline: true, config: "fabric-x-tools", maxQuestions: 1, seedSnapshot: join(dir, "absent") }),
     /MemoryBenchWriteSideMissing/,
   );
 });
@@ -2501,18 +2416,17 @@ test("ingestion_respects_causal_cutoff", async () => {
 });
 
 test("offline_smoke_covers_new_configs", async () => {
-  for (const config of ["fabric-x", "fabric-xc", "fabric-xc-agentic"]) {
-    const report = await runBench({ offline: true, config, maxQuestions: 1 });
-    assert.equal(report.results.length, 1, config);
-    assert.equal(report.ingestion, "product-per-session", config);
-    assert.equal(report.memoryConfig.fabric.exchanges.enabled, true, `${config} archives exchanges`);
-    assert.equal(report.memoryConfig.fabric.promote.enabled, config !== "fabric-x", `${config} promotion`);
-    const inject = report.memoryConfig.fabric.inject;
-    assert.deepEqual(
-      inject === false ? false : inject.kinds,
-      config === "fabric-xc-agentic" ? false : config === "fabric-x" ? ["exchange"] : ["fact", "exchange"],
+  const report = await runBench({ offline: true, config: "fabric-x", maxQuestions: 1 });
+  assert.equal(report.results.length, 1);
+  assert.equal(report.ingestion, "product-per-session");
+  assert.equal(report.memoryConfig.fabric.exchanges.enabled, true, "fabric-x archives exchanges");
+  assert.deepEqual(report.memoryConfig.fabric.inject.kinds, ["exchange"]);
+  // Plan 219 Task 3: the `fabric-xc` arms ran session consolidation and fail closed by name.
+  for (const config of ["fabric-xc", "fabric-xc-agentic", "fabric-xc-tools"])
+    await assert.rejects(
+      runBench({ offline: true, config, maxQuestions: 1 }),
+      /fabric-xc arms ran session consolidation, retired by plan 219 Task 3/,
     );
-  }
 });
 
 test("fabric_x_delivery_diagnostic_describes_the_product_store", async () => {
@@ -2786,23 +2700,18 @@ test("fabric_x_tools_keeps_memory_tools_and_injection", async () => {
   const { isToolsConfig, memoryConfigs, resolvedMemoryConfigs } = await import("./ablations.mjs");
   // Plan 188.10 Task 4: the product's shape is passive injection *and* tools; agentic is tools only.
   assert.equal(isToolsConfig("fabric-x-tools"), true);
-  assert.equal(isToolsConfig("fabric-xc-tools"), true);
-  assert.equal(isToolsConfig("fabric-xc-agentic"), true);
+  assert.equal(isToolsConfig("fabric-agentic"), true);
   // `replay.mjs` strips `memory.*` only when this is false.
-  for (const config of ["fabric-x", "fabric-xc", "fabric", "fabric-hybrid", "om+fabric"])
+  for (const config of ["fabric-x", "fabric", "fabric-hybrid", "om+fabric"])
     assert.equal(isToolsConfig(config), false, `${config} keeps the shipped no-tools passive shape`);
   const x = memoryConfigs({ config: "fabric-x-tools" });
   // Plan 188.11 Task 3: the arm is the conversational preset; the resolved values are the 188.10 arm's.
   assert.equal(x.fabric.preset, "conversational");
   const resolvedX = resolvedMemoryConfigs(x).fabric;
   assert.deepEqual(resolvedX.inject, { query: "task", kinds: ["exchange"] });
-  assert.equal(resolvedX.promote.enabled, false, "fabric-x-tools is the exchange store's local write side");
   assert.equal(resolvedX.exchanges.enabled, true);
-  const xc = memoryConfigs({ config: "fabric-xc-tools" });
-  assert.deepEqual(xc.fabric.inject, { query: "task", kinds: ["fact", "exchange"] });
-  assert.deepEqual(xc.fabric.promote, {}, "the xc write side promotes exchanges into facts");
   // The agentic arm is unchanged: tools only, no passive injection.
-  assert.equal(memoryConfigs({ config: "fabric-xc-agentic" }).fabric.inject, false);
+  assert.equal(memoryConfigs({ config: "fabric-agentic" }).fabric.inject, false);
   // The solver protocol is unchanged.
   const { BENCH_MAX_TURNS } = await import("./replay.mjs");
   assert.deepEqual(BENCH_MAX_TURNS, { standard: 8, coding: 250 });
@@ -2810,29 +2719,17 @@ test("fabric_x_tools_keeps_memory_tools_and_injection", async () => {
 
 test("bench_write_generation_does_not_change_answer_generation", async () => {
   const { parseArgs } = await import("./run.mjs");
-  const { extractorSettings, memoryConfigs, writeGeneration } = await import("./ablations.mjs");
-  // Plan 188.10 Task 5: the extractor's budget is a write-side setting; the answer keeps 4,096.
-  const options = parseArgs(["--write-output-tokens", "8192", "--write-thinking", "low"]);
-  assert.equal(options.writeOutputTokens, 8192);
-  assert.equal(options.writeThinking, "low");
-  assert.throws(() => parseArgs(["--write-output-tokens", "128"]), /write-output-tokens/);
-  assert.throws(() => parseArgs(["--write-output-tokens", "40000"]), /write-output-tokens/);
-  assert.throws(() => parseArgs(["--write-thinking", "very-high"]), /write-thinking/);
-
-  assert.deepEqual(extractorSettings(options), { maxOutputTokens: 8192, thinkingLevel: "low" });
-  // Only an arm that promotes takes the budget: `fabric-x` has no extractor to budget.
-  assert.equal(memoryConfigs({ config: "fabric-x", ...options }).fabric.promote, undefined);
-  assert.deepEqual(memoryConfigs({ config: "fabric-xc", ...options }).fabric.promote, {
-    maxOutputTokens: 8192,
-    thinkingLevel: "low",
-  });
-  assert.deepEqual(memoryConfigs({ config: "fabric-xc" }).fabric.promote, {});
-
+  const { writeGeneration } = await import("./ablations.mjs");
+  // Plan 219 Task 3: the extractor budget flags fed session consolidation and fail closed by name.
+  for (const flags of [
+    ["--write-output-tokens", "8192"],
+    ["--write-thinking", "low"],
+  ])
+    assert.throws(() => parseArgs(flags), /retired by plan 219 Task 3/);
   // The manifest records the write generation beside — never inside — the answer generation.
-  assert.deepEqual(writeGeneration(options), { temperature: 0, maxTokens: 8192, thinkingLevel: "low" });
   assert.deepEqual(writeGeneration({}), { temperature: 0, maxTokens: 4096 });
   assert.equal(writeGeneration({ offline: true }), null);
-  const report = await runBench({ offline: true, config: "fabric-xc", maxQuestions: 1, phase: "write", ...options });
+  const report = await runBench({ offline: true, config: "fabric-x", maxQuestions: 1, phase: "write" });
   assert.equal(report.generation, null, "offline runs record no live generation");
   assert.equal(report.writeGeneration, null);
 });
@@ -2840,12 +2737,11 @@ test("bench_write_generation_does_not_change_answer_generation", async () => {
 test("write_side_key_separates_extractor_budgets", async () => {
   const { writeSideKey, writeSideCacheDir } = await import("./acceptance.mjs");
   const base = {
-    config: "fabric-xc",
+    config: "fabric-x",
     dataset: "longmemeval-s@98d7416c",
     productHash: "a".repeat(64),
     extractorModel: "opencode-go/mimo-v2.5",
     generation: "temperature=0;maxTokens=4096",
-    promptTemplateHash: "b".repeat(64),
     ingestHash: "c".repeat(64),
   };
   const key = writeSideKey(base);
@@ -3245,4 +3141,201 @@ test("ltm_arm_aliases_resolve_to_historical_ids", async () => {
   }
   const { runBench } = await import("./run.mjs");
   await assert.rejects(runBench({ config: "ltm-unknown", offline: true }), /invalid config/);
+});
+
+/** Plan 219 Task 7: a scripted worker for `full-r` — STM by `record_event`, Rehearsal by `judge`/`write_note`. */
+function fullRProvider(log) {
+  return {
+    id: "mock",
+    async *generate(request) {
+      const names = request.tools?.map((tool) => tool.name) ?? [];
+      const text = request.messages.map((message) => textOfContent(message.content)).join("\n");
+      const toolTurn = request.messages.some((message) => message.role === "tool");
+      if (names.includes("record_event")) {
+        log.push({ kind: "stm", text });
+        if (!toolTurn)
+          for (const [, entryId, said] of text.matchAll(/^\[[^\]]+\] \[([^\]]+)\] user: (.*)$/gm))
+            yield providerToolCall(
+              toolCallContent(`stm-${entryId}`, "record_event", {
+                kind: "statement",
+                description: `The user stated: ${textOfContent(JSON.parse(said).content)}`,
+                sourceEntryIds: [entryId],
+                relevance: "high",
+              }),
+            );
+      } else if (names.includes("judge") && names.includes("write_note")) {
+        const { parseRehearsalPrompt } = await import("./mechanism-probes/rehearsal.mjs");
+        const { records } = parseRehearsalPrompt(text);
+        log.push({ kind: "rehearsal", text, records: toolTurn ? 0 : records.length });
+        if (!toolTurn) {
+          for (const record of records)
+            yield providerToolCall(
+              toolCallContent(`rh-note-${record.n}`, "write_note", {
+                kind: "fact",
+                text: record.description,
+                scope: "project",
+                relevance: "high",
+                sources: [record.n],
+              }),
+            );
+          if (records.length && names.includes("write_episode"))
+            yield providerToolCall(
+              toolCallContent("rh-episode", "write_episode", {
+                title: `Session ${log.filter((item) => item.kind === "rehearsal").length}`,
+                narrative: `The user said: ${records.map((record) => record.description).join(" ")}`,
+                outcome: "done",
+                sources: records.map((record) => record.n),
+              }),
+            );
+          yield providerToolCall(
+            toolCallContent("rh-judge", "judge", { retain: [], release: records.map((record) => ({ n: record.n, reason: "written" })) }),
+          );
+        }
+      } else {
+        log.push({ kind: "answer", text });
+        if (names.includes("memory.recall") && !toolTurn)
+          yield providerToolCall(toolCallContent("answer-recall", "memory.recall", { query: "project color" }));
+        else yield providerTextDelta(text.includes("cobalt") ? "cobalt" : "unknown");
+      }
+      yield providerDone({ inputTokens: 10, outputTokens: 2, totalTokens: 12, cacheReadTokens: 0 });
+    },
+  };
+}
+const textOfContent = (content) =>
+  Array.isArray(content)
+    ? content.map((block) => (block.type === "text" ? block.text : JSON.stringify(block.result ?? ""))).join("\n")
+    : String(content ?? "");
+
+const fullRQuestion = {
+  id: "full-r-question",
+  question: "What color is the project now?",
+  answers: ["cobalt"],
+  evidence: ["s1-u"],
+  date: "2024-01-04T00:00:00.000Z",
+  sessions: [
+    {
+      id: "s0",
+      date: "2024-01-01T00:00:00.000Z",
+      messages: [
+        { id: "s0-u", role: "user", text: "The project color is amber." },
+        { id: "s0-a", role: "assistant", text: "Noted." },
+      ],
+    },
+    {
+      id: "s1",
+      date: "2024-01-02T00:00:00.000Z",
+      messages: [
+        { id: "s1-u", role: "user", text: "The project color changed to cobalt." },
+        { id: "s1-a", role: "assistant", text: "Noted." },
+      ],
+    },
+    {
+      id: "s2",
+      date: "2024-01-03T00:00:00.000Z",
+      messages: [
+        { id: "s2-u", role: "user", text: "The launch moved to Friday." },
+        { id: "s2-a", role: "assistant", text: "Noted." },
+      ],
+    },
+  ],
+};
+
+test("full_r_replay_ends_an_episode_per_session_and_rehearses_before_answer", async () => {
+  const { readFile, readdir } = await import("node:fs/promises");
+  const log = [];
+  const state = benchState();
+  const snapshots = await mkdtemp(join(tmpdir(), "memory-bench-full-r-"));
+  const result = await replay(
+    fullRQuestion,
+    { config: "full-r", suite: "locomo", inputCap: 128000, modelConfig: { provider: "mock", model: "m" }, writeSnapshot: snapshots },
+    [fullRProvider(log)],
+    state,
+  );
+  // One episode per haystack session, in date order: STM covers the session, Rehearsal writes, then the next session.
+  const firstAnswer = log.findIndex((item) => item.kind === "answer");
+  assert.ok(firstAnswer > 0, "the answer runs after ingest");
+  const ingestKinds = log.slice(0, firstAnswer).map((item) => item.kind);
+  const collapsed = ingestKinds.filter((kind, index) => kind !== ingestKinds[index - 1]);
+  assert.deepEqual(collapsed, ["stm", "rehearsal", "stm", "rehearsal", "stm", "rehearsal"]);
+  const stmFor = log.slice(0, firstAnswer).filter((item) => item.kind === "stm" && /\[source:s\d-u\]/.test(item.text));
+  assert.deepEqual(
+    stmFor.map((item) => /\[source:(s\d)-u\]/.exec(item.text)[1]),
+    ["s0", "s1", "s2"],
+    "each STM pass sees its own session only",
+  );
+  assert.equal(result.rehearsal.episodesEnded, 3);
+  assert.equal(result.rehearsal.passes, 3);
+  assert.equal(result.rehearsal.failures, 0);
+  // Each session's STM surface holds the verbatim user capture and the scripted statement; Rehearsal writes each.
+  const records = log.reduce((sum, item) => sum + (item.kind === "rehearsal" && firstAnswer > log.indexOf(item) ? item.records : 0), 0);
+  assert.equal(records, 6);
+  assert.equal(result.rehearsal.written.fact, records, "one fact note per STM record");
+  assert.equal(result.rehearsal.written.episode, 3, "one episode note per session");
+  assert.deepEqual(result.ingest.rehearsal, result.rehearsal);
+  // The answer path is P's: exchanges archived per session, the memory tools on, and the answer read them.
+  assert.equal(result.ingest.archived, 3);
+  assert.equal(result.answer, "cobalt");
+  assert.ok(result.recallCalls >= 1);
+  // Coverage: Rehearsal notes cite `source:<message id>` entries, so they resolve to the rounds those messages are in.
+  assert.equal(result.rehearsalEvidence.coverage, "source-cited");
+  assert.equal(result.rehearsalEvidence.notes, 9);
+  assert.ok(result.rehearsalEvidence.notesRecalled >= 1);
+  assert.equal(result.rehearsalEvidence.goldRoundsViaRehearsal, 1);
+  assert.equal(result.evidenceAllRequired, true);
+  // The snapshot holds the store as it stood before the answer, with both note → round indexes.
+  const [dir] = await readdir(snapshots);
+  const rounds = JSON.parse(await readFile(join(snapshots, dir, "rehearsal-rounds.json"), "utf8"));
+  assert.equal(Object.keys(rounds).length, 9);
+  const sessionRoundIds = fullRQuestion.sessions.flatMap((session, index) => sessionRounds(session, index)).map((round) => round.id);
+  for (const cited of Object.values(rounds)) {
+    assert.equal(cited.length, 1, "a note citing one session's user line maps to that line's round");
+    assert.ok(sessionRoundIds.includes(cited[0]), cited[0]);
+  }
+  assert.equal(new Set(Object.values(rounds).flat()).size, 3, "every session's round is cited");
+  assert.ok(Object.keys(JSON.parse(await readFile(join(snapshots, dir, "exchange-rounds.json"), "utf8"))).length === 3);
+});
+
+test("p_fabric_x_tools_is_unchanged_by_full_r", async () => {
+  const { memoryConfigs } = await import("./ablations.mjs");
+  const { BENCH_SCOPES } = await import("./bench-scope.mjs");
+  const { protocolFingerprint } = await import("./run.mjs");
+  for (const offline of [true, false])
+    assert.deepEqual(memoryConfigs({ config: "fabric-x-tools", offline, provider: "p", model: "m" }), {
+      observational: null,
+      fabric: { scopes: structuredClone(BENCH_SCOPES), preset: "conversational" },
+    });
+  assert.throws(() => memoryConfigs({ config: "fabric-x-tools", worker: "p/w" }), /--worker sets the full-r arm/);
+  const full = memoryConfigs({ config: "full-r", provider: "p", model: "m" });
+  assert.deepEqual(full.fabric, { scopes: structuredClone(BENCH_SCOPES), preset: "conversational", exchanges: { steps: true } });
+  assert.equal(full.observational.stm.model, "p/m", "the worker defaults to the answer route");
+  assert.equal(memoryConfigs({ config: "full-r", provider: "p", model: "m", worker: "p/w" }).observational.rehearsal.model, "p/w");
+
+  const p = await runBench({ offline: true, config: "fabric-x-tools", maxQuestions: 1 });
+  assert.equal(p.protocol.fullR, undefined, "P's protocol has no full-r key, so its hash does not move");
+  assert.equal(p.memoryConfig.observational, null);
+  assert.equal(p.calls.observer + p.calls.dropper, 0, "P runs no STM or Rehearsal");
+  assert.equal(p.results[0].rehearsal, undefined);
+  assert.equal(p.results[0].rehearsalEvidence, undefined);
+  assert.equal(p.ingestion, "product-per-session");
+
+  const r = await runBench({ offline: true, config: "full-r", maxQuestions: 1 });
+  assert.deepEqual(r.protocol.fullR, { version: 1, worker: "mock/synthetic" });
+  assert.equal(r.ingestion, "product-per-session");
+  assert.equal(r.results[0].rehearsal.episodesEnded, 3);
+  assert.notEqual(r.protocolHash, p.protocolHash);
+  // A resumed run never mixes protocols: P into full-r, full-r into P, or full-r under another worker.
+  await assert.rejects(() => runBench({ offline: true, config: "full-r", maxQuestions: 1, resume: p }), /MemoryBenchResumeMismatch/);
+  await assert.rejects(
+    () => runBench({ offline: true, config: "fabric-x-tools", maxQuestions: 1, resume: r }),
+    /MemoryBenchResumeMismatch/,
+  );
+  const otherWorker = {
+    ...r,
+    protocol: { ...r.protocol, fullR: { version: 1, worker: "mock/other" } },
+  };
+  assert.notEqual(protocolFingerprint(otherWorker), r.protocolHash);
+  await assert.rejects(
+    () => runBench({ offline: true, config: "full-r", maxQuestions: 1, worker: "mock/other", resume: r }),
+    /MemoryBenchResumeMismatch/,
+  );
 });

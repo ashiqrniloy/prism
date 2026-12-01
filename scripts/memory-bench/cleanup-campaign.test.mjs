@@ -232,7 +232,6 @@ describe("plan 210 Task 5 (gate C-1)", () => {
       "fabric.grouping=off",
       "fabric.aggregation=off",
       "ontology.pointer=off",
-      "om.reflector=off",
       "lifecycle.exchangeExempt=on",
     ];
     for (const spec of specs)

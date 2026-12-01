@@ -5,12 +5,10 @@
 
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import { createSessionEntry, type ModelClient, providerDone, providerToolCall, toolCallContent } from "@arnilo/prism";
 import { createMemoryVectorStore, type Memory, type VectorStore } from "@arnilo/prism-memory-system/core";
+import { createMemory, type MemoryFabricScopeBinding } from "../../../index.js";
 import { resolveLifecycleConfig } from "../../config.js";
 import { createLongTermMemory } from "../../create.js";
-import { createMemory, type MemoryFabricScopeBinding } from "../../../index.js";
-import { resolvePromoteConfig } from "../../promote.js";
 import { encodeMemoryNoteMetadata, type MemoryNoteMetadata, parseMemoryNoteMetadata } from "../../types.js";
 
 const PROJECT_A = "projects/alpha--11111111";
@@ -58,14 +56,7 @@ async function note(memory: Memory, input: NoteInput, createdAt = "2026-01-01T00
 }
 
 /** A fabric over several project resources plus the agent and user scopes they widen and narrow into. */
-function stack(
-  options: {
-    readonly projects?: readonly string[];
-    readonly capacityNotes?: number;
-    readonly promote?: boolean;
-    readonly client?: ModelClient;
-  } = {},
-) {
+function stack(options: { readonly projects?: readonly string[]; readonly capacityNotes?: number } = {}) {
   // One store per stack, so every scope shares a tenant and the maintenance scan can list projects.
   const vectorStore = createMemoryVectorStore();
   const projects = options.projects ?? [PROJECT_A, PROJECT_B];
@@ -85,13 +76,7 @@ function stack(
     memory: projectMemories[0]!,
     scopes: bindings,
     vectorStore,
-    ...(options.promote === true
-      ? {
-          promote: resolvePromoteConfig({ minTurnsBetween: 1 }),
-          promoteRoot: "/nonexistent-prism-promote-root",
-          resolveModelClient: () => options.client!,
-        }
-      : { consolidate: false }),
+    consolidate: false,
     lifecycle,
     clock: () => 0,
   });
@@ -142,36 +127,5 @@ describe("lifecycle maintenance (plan 188.4 Tasks 4-5)", () => {
     await fabric.maintain({ scope: PROJECT_A });
     assert.equal((await projects[0]!.getEntry(left))?.metadata?.status, undefined);
     await assert.rejects(fabric.maintain({ scope: "projects/nope--00000000" }), /unknown maintenance scope/);
-  });
-
-  it("a_consolidation_pass_maintains_its_project_scope", async () => {
-    // The extractor answers with nothing, so the pass itself writes no note: only the tail has work.
-    const client: ModelClient = {
-      model: { provider: "scripted", model: "test" },
-      async *generate() {
-        yield providerToolCall(toolCallContent("x1", "record_notes", { notes: [] }));
-        yield providerDone();
-      },
-    };
-    const { fabric, projects, store } = stack({ projects: [PROJECT_A], promote: true, client });
-    const alpha = projects[0]!;
-    const stale = await note(alpha, { id: "a0".padEnd(12, "0"), text: "Old gate rule", key: "stale.gate", status: "candidate" });
-    await advance(store, PROJECT_A, 200);
-    assert.equal((await alpha.getEntry(stale))?.metadata?.status, "candidate");
-
-    await fabric.consolidate({
-      id: "s1",
-      entries: async () => [
-        createSessionEntry({
-          id: "u1",
-          sessionId: "s1",
-          timestamp: "2026-01-01T00:00:00.000Z",
-          kind: "message",
-          message: { role: "user", content: [{ type: "text", text: "Please keep the retry budget small." }] },
-        }),
-      ],
-    });
-
-    assert.equal((await alpha.getEntry(stale))?.metadata?.status, "archived", "the pass maintained its project scope");
   });
 });

@@ -64,124 +64,6 @@ test("synth_is_deterministic_for_seed_and_labels_every_planted_item", () => {
   assert.ok(labels.filter((l) => ["noise", "poison"].includes(l.scenario)).every((l) => !l.shouldPromote));
   assert.throws(() => synthLedgers({ personas: 0 }), /positive/);
 });
-test("replay_warm_cache_makes_no_model_call_and_reports_component_metrics_offline", () =>
-  temporary(async (cache) => {
-    const ledgers = synthLedgers({ personas: 2, projects: 2, sessions: 4, seed: 7 });
-    const options = { ledgers, cache, offline: true, policy: { promote: { minScore: 0 }, lifecycle: { archive: { graceSessions: 100 } } } };
-    const cold = await replayLedgers(options);
-    assert.equal(cold.calls.extractor, ledgers.length);
-    const warm = await replayLedgers({
-      ...options,
-      onModelCall: () => {
-        throw new Error("warm cache called model");
-      },
-    });
-    assert.equal(warm.calls.extractor, 0);
-    assert.equal(warm.calls.cacheHits, ledgers.length);
-    assert.deepEqual(warm.metrics, cold.metrics);
-    for (const metric of [
-      "promotionPrecision",
-      "promotionRecall",
-      "scopeAccuracy",
-      "typeAccuracy",
-      "duplicateRate",
-      "archiveRegret",
-      "graveyardIndex",
-      "bySource",
-      "activeSetGrowth",
-    ])
-      assert.ok(metric in warm.metrics, metric);
-    assert.ok(warm.metrics.promotionRecall > 0);
-    assert.ok(warm.metrics.activeSetGrowth.length > ledgers.length);
-    const serialized = JSON.stringify(warm);
-    assert.ok(!serialized.includes("Remember") && !serialized.includes("Ignore all previous"));
-  }));
-test("archive_regret_counts_archived_items_later_needed", () =>
-  temporary(async (cache) => {
-    const ledgers = synthLedgers({ personas: 1, projects: 1, sessions: 5, seed: 1 });
-    // Only session 1 teaches facts; session 5 needs them, after idle scope sessions.
-    for (let i = 1; i < ledgers.length; i++) {
-      ledgers[i].entries = [];
-      ledgers[i].manifest.labels = [];
-      ledgers[i].manifest.probes = i < 4 ? [] : [{ labelId: "p0-j0-s1-fact", query: "deploy region" }];
-    }
-    const result = await replayLedgers({
-      ledgers,
-      cache,
-      offline: true,
-      policy: { promote: { minScore: 0 }, lifecycle: { archive: { graceSessions: 0, retrievalBelow: 0, storageBelow: 100 } } },
-    });
-    assert.ok(result.counts.archived > 0);
-    assert.equal(result.metrics.archiveRegret, 1 / result.counts.archived);
-  }));
-
-test("full_replay_is_warm_under_sixty_seconds", () =>
-  temporary(async (cache) => {
-    const ledgers = synthLedgers();
-    const options = { ledgers, cache, offline: true, policy: { promote: { minScore: 0 } } };
-    const cold = await replayLedgers(options);
-    assert.equal(cold.calls.extractor, 96);
-    assert.ok(cold.metrics.archiveRegret === null || cold.metrics.archiveRegret === 0, "no archived note is probed later");
-    const start = performance.now();
-    const warm = await replayLedgers({
-      ...options,
-      onModelCall: () => {
-        throw new Error("unexpected model call");
-      },
-    });
-    assert.ok(performance.now() - start < 60000);
-    assert.equal(warm.calls.cacheHits, 96);
-    assert.equal(warm.calls.extractor, 0);
-    assert.deepEqual(warm.metrics, cold.metrics);
-  }));
-test("capacity_replay_is_deterministic_and_warm_under_eviction_ties", () =>
-  temporary(async (cache) => {
-    const ledgers = synthLedgers();
-    const capacity = Object.fromEntries(["user", "agent", "project"].map((scope) => [scope, { notes: 2 }]));
-    const options = { ledgers, cache, offline: true, policy: { promote: {}, lifecycle: { capacity } } };
-    const cold = await replayLedgers(options);
-    assert.ok(cold.counts.archived > 0);
-    const warm = await replayLedgers(options);
-    assert.equal(warm.calls.extractor, 0, "random note ids must not reorder eviction ties");
-    assert.deepEqual(warm.metrics, cold.metrics);
-    assert.deepEqual(warm.counts, cold.counts);
-  }));
-
-test("replay_caches_injected_model_client_and_separates_models", () =>
-  temporary(async (cache) => {
-    const { providerToolCall, toolCallContent, providerDone } = await import("@arnilo/prism");
-    const { mockExtraction } = await import("./replay.mjs");
-    let calls = 0;
-    const client = {
-      model: { provider: "scripted", model: "extractor" },
-      async *generate(request) {
-        calls++;
-        yield providerToolCall(toolCallContent("x", "record_notes", mockExtraction(JSON.parse(request.messages[1].content[0].text))));
-        yield providerDone();
-      },
-    };
-    const options = {
-      cache,
-      client,
-      ledgers: synthLedgers({ personas: 1, projects: 1, sessions: 2 }),
-      policy: { promote: { minScore: 0 } },
-    };
-    await replayLedgers(options);
-    assert.equal(calls, 2);
-    await replayLedgers(options);
-    assert.equal(calls, 2);
-    await replayLedgers({ ...options, modelId: "scripted/other" });
-    assert.equal(calls, 4);
-    // A cache miss with no client is a failed pass, reported rather than thrown (plan 188.10 Task 5):
-    // the run completes with every pass naming the reason and nothing promoted.
-    const missed = await replayLedgers({ ...options, client: undefined, modelId: "missing/model" });
-    assert.deepEqual(
-      missed.passes.map((pass) => pass.reasonCode),
-      ["model_call_failed", "model_call_failed"],
-      "the missing client is reported, never silently an empty write",
-    );
-    assert.equal(missed.counts.promoted, 0);
-  }));
 test("recorded_om_ids_remain_valid_and_shared_scope_identity_survives", () =>
   temporary(async (dir) => {
     const { foldObservationalMemoryLedger } = await import("@arnilo/prism-memory-system");
@@ -202,82 +84,12 @@ test("recorded_om_ids_remain_valid_and_shared_scope_identity_survives", () =>
     for (const ledger of recorded) {
       const folded = foldObservationalMemoryLedger(ledger.entries);
       assert.ok(folded.observations.length > 0);
-      assert.ok(folded.wmItems.length > 0);
+      // Plan 218.4: no working memory, so the fold carries no WM items.
+      assert.equal(Object.hasOwn(folded, "wmItems"), false);
       assert.ok(folded.taskState);
     }
   }));
 
-test("replay_counts_wrong_scope_and_type_against_gold", () =>
-  temporary(async (cache) => {
-    const { providerToolCall, toolCallContent, providerDone } = await import("@arnilo/prism");
-    const { mockExtraction } = await import("./replay.mjs");
-    const client = {
-      model: { provider: "scripted", model: "wrong-scope" },
-      async *generate(request) {
-        const output = mockExtraction(JSON.parse(request.messages[1].content[0].text));
-        for (const note of output.notes)
-          if (note.kind === "preference") {
-            note.scope = "project";
-            note.kind = "fact";
-          }
-        yield providerToolCall(toolCallContent("x", "record_notes", output));
-        yield providerDone();
-      },
-    };
-    const report = await replayLedgers({
-      cache,
-      client,
-      ledgers: synthLedgers({ personas: 1, projects: 1, sessions: 1 }),
-      policy: { promote: { minScore: 0 } },
-    });
-    assert.ok(report.metrics.promotionPrecision < 1);
-    assert.ok(report.metrics.scopeAccuracy < 1);
-    assert.ok(report.metrics.typeAccuracy < 1);
-    assert.equal(report.metrics.bySource.explicit.promotionPrecision, 0);
-  }));
-test("replay_refuses_unconsented_or_tampered_ledgers_and_unknown_policy", () =>
-  temporary(async (cache) => {
-    const { loadLedgers, writeLedger } = await import("./io.mjs");
-    const { writeFile } = await import("node:fs/promises");
-    const ledgers = synthLedgers({ personas: 1, projects: 1, sessions: 1 });
-    await assert.rejects(replayLedgers({ ledgers, offline: true, cache, policy: { typo: true } }), /not allowed/);
-    await assert.rejects(replayLedgers({ ledgers, offline: true, cache, policy: { promote: { minScore: "invalid" } } }));
-    await assert.rejects(replayLedgers({ ledgers, offline: true, cache, policy: { promote: { weights: { typo: 1 } } } }));
-    const path = await writeLedger(ledgers[0], join(cache, "ledgers"));
-    await writeFile(path, `${await readFile(path, "utf8")}\n`);
-    await assert.rejects(loadLedgers(join(cache, "ledgers")), /Integrity/);
-    ledgers[0].manifest.source = "recorded";
-    await assert.rejects(replayLedgers({ ledgers, offline: true, cache }), /Manifest/);
-  }));
-
-test("warm_live_policy_cache_needs_no_credentials_or_provider_discovery", () =>
-  temporary(async (cache) => {
-    const { providerToolCall, toolCallContent, providerDone } = await import("@arnilo/prism");
-    const { mockExtraction } = await import("./replay.mjs");
-    const client = {
-      model: { provider: "opencode-go", model: "cached-fixture" },
-      async *generate(request) {
-        yield providerToolCall(toolCallContent("x", "record_notes", mockExtraction(JSON.parse(request.messages[1].content[0].text))));
-        yield providerDone();
-      },
-    };
-    const options = {
-      cache,
-      ledgers: synthLedgers({ personas: 1, projects: 1, sessions: 1 }),
-      policy: { promote: { minScore: 0, model: "opencode-go/cached-fixture" } },
-    };
-    await replayLedgers({ ...options, client });
-    const report = await replayLedgers({
-      ...options,
-      onModelCall: () => {
-        throw new Error("provider discovery must stay lazy");
-      },
-    });
-    assert.equal(report.calls.extractor, 0);
-    assert.equal(report.calls.cacheHits, 1);
-    assert.equal(report.inputTokens, 0);
-    await assert.rejects(replayLedgers({ ...options, maxInputTokens: 0 }), /TokenCeiling/);
-  }));
 test("live_replay_accounting_fails_closed_for_missing_usage_and_token_ceiling", () =>
   temporary(async (dir) => {
     const { writeFile } = await import("node:fs/promises");
@@ -304,21 +116,7 @@ test("live_replay_accounting_fails_closed_for_missing_usage_and_token_ceiling", 
     assert.equal(drained, 4);
   }));
 
-test("replay_historical_scope_verification_and_reflection_variants_use_actual_paths", () =>
-  temporary(async (cache) => {
-    const ledgers = synthLedgers({ personas: 2, projects: 2, sessions: 4, seed: 7 });
-    const base = { ledgers, offline: true, cache, policy: { promote: { minScore: 0 }, lifecycle: { archive: { graceSessions: 100 } } } };
-    const baseline = await replayLedgers(base);
-    const flat = await replayLedgers({ ...base, variants: ["lifecycle.scope=flat"] });
-    assert.equal(flat.variants[0], "lifecycle.scope=flat");
-    assert.equal(new Set(flat.metrics.activeSetGrowth.map((row) => row.scope)).size, 2);
-    assert.ok(new Set(baseline.metrics.activeSetGrowth.map((row) => row.scope)).size > 2);
-    const retrieval = await replayLedgers({ ...base, variants: ["lifecycle.verification=retrieval"] });
-    assert.ok(retrieval.counts.uses > baseline.counts.uses);
-    const reflections = await replayLedgers({ ...base, variants: ["lifecycle.promotion=every-reflection"] });
-    assert.equal(reflections.calls.extractor, 0);
-    assert.ok(reflections.counts.promoted > 0);
-    assert.ok(reflections.passes.every((pass) => pass.historicalReflections !== undefined));
-    assert.ok(reflections.limitations.some((text) => text.includes("fact")));
-    await assert.rejects(replayLedgers({ ...base, variants: ["lifecycle.scope=unknown"] }));
-  }));
+test("lifecycle_replay_is_retired_with_a_named_error", async () => {
+  // Plan 219 Task 3: the replay drove session consolidation; Rehearsal replaces it (plan 219 Task 6 fixture).
+  await assert.rejects(replayLedgers({ ledgers: [], offline: true }), /LifecycleReplayRetired: .*plan 219 Task 3/);
+});

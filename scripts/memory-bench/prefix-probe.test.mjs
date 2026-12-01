@@ -25,7 +25,9 @@ test("prefix_probe_detects_a_seeded_prefix_change", () => {
 test("prefix_probe_is_deterministic", async () => {
   const first = await probe();
   assert.deepEqual(await probe(), first);
-  assert.equal(first.scenarios.length, 6);
+  // Plan 219 Task 3 removed the `background-promote` scenario with session consolidation.
+  assert.equal(first.scenarios.length, 5);
+  assert.equal(Object.hasOwn(first.assumptions, "extractor"), false);
   for (const scenario of first.scenarios) assert.equal(new Set(scenario.requests.map((row) => row.turn)).size, 10);
   assert.equal(first.assumptions.storageStrength.increasesOnRecordedUse, true);
   assert.equal(first.assumptions.storageStrength.coreOnlyCitationRecorded, false);
@@ -33,28 +35,15 @@ test("prefix_probe_is_deterministic", async () => {
   assert.equal(first.assumptions.tail.beforeLatestUser, false);
   assert.equal(first.assumptions.tail.afterPriorTranscript, true);
   assert.ok(first.assumptions.tail.requests > 0);
-  assert.equal(first.assumptions.extractor.calls, 2);
-  assert.equal(first.assumptions.extractor.systemIdentical, true);
-  assert.equal(first.assumptions.extractor.toolsIdentical, true);
-  for (const sample of first.assumptions.extractor.samples) {
-    assert.equal(sample.withoutIdEnumsSha256, sample.toolsSha256, "the shipped schema contains no per-call id enums");
-    assert.equal(sample.withoutIdEnumsBytes, sample.encodedBytes);
-    if (first.assumptions.extractor.tokenCountsMeasured) {
-      assert.ok(sample.withoutIdEnumsEncodedTokens > 0);
-      assert.equal(sample.withoutIdEnumsEncodedTokens, sample.encodedTokens);
-    } else assert.equal(sample.encodedTokens, null);
-  }
   assert.equal(first.tailCache.sessionsClosed, 4);
   assert.equal(first.tailCache.entriesAfterClose, 0);
   const byId = Object.fromEntries(first.scenarios.map((row) => [row.id, row]));
   assert.equal(byId["exchange-archive"].archivedExchanges, 10);
-  for (const id of ["exchange-archive", "cited-core", "insert", "background-promote"]) {
+  for (const id of ["exchange-archive", "cited-core", "insert"]) {
     assert.equal(byId[id].distinctPrefixes, 1, `${id}: additive writes keep the epoch prefix`);
   }
   assert.equal(byId.forget.distinctPrefixes, 2);
   assert.equal(byId.forget.firstChanges.prefix.request, 7, "the forget tool follow-up breaks the epoch immediately");
-  assert.equal(byId["background-promote"].consolidationPasses, 2);
-  assert.equal(byId["background-promote"].storedNotes, 3);
   assert.equal(byId.forget.forgottenNoteVisibleOnLastRequest, false);
   assert.equal(byId["second-instance"].forgottenNoteReadable, false);
   assert.equal(

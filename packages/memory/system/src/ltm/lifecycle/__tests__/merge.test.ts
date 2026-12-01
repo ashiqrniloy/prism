@@ -32,7 +32,16 @@ async function writeEpisodes(memory: ReturnType<typeof createMemory>, count: num
         id,
         text: `Canary drain episode ${index}: drain the pool before the rollback`,
         createdAt: "2026-01-01T00:00:00.000Z",
-        metadata: { fabric: encodeMemoryNoteMetadata({ kind: "episode", key, scope: "project", created: 0 }), status: "candidate" },
+        metadata: {
+          fabric: encodeMemoryNoteMetadata({
+            kind: "episode",
+            key,
+            scope: "project",
+            created: 0,
+            episode: { title: "Canary drain", startedAt: "2026-01-01T00:00:00.000Z", endedAt: "2026-01-01T01:00:00.000Z", outcome: "done" },
+          }),
+          status: "candidate",
+        },
       })),
     },
     { wait: true },
@@ -115,7 +124,6 @@ describe("capacity merging (plan 188.4 Task 5)", () => {
   it("stored_episode_rows_are_never_merged_and_fall_to_eviction", async () => {
     const { store, memory } = makeMemory();
     const ids = await writeEpisodes(memory, 6, "canary.drain");
-    let calls = 0;
     const lifecycle = resolveLifecycleConfig({ capacity: { project: { notes: 3, tokens: 10_000 } } });
     const fabric = createLongTermMemory({
       memory,
@@ -123,14 +131,9 @@ describe("capacity merging (plan 188.4 Task 5)", () => {
       consolidate: false,
       lifecycle,
       clock: () => 0,
-      resolveModelClient: () => {
-        calls += 1;
-        throw new Error("maintenance never calls a model");
-      },
     });
 
     const report = await fabric.maintain();
-    assert.equal(calls, 0, "maintenance makes no model call");
     assert.equal("episodesMerged" in report, false);
     assert.equal(report.merged, 0, "an episode is never a duplicate");
     assert.equal(report.evicted, 3, "budget pressure falls back to eviction");

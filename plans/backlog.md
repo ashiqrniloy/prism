@@ -1427,14 +1427,6 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - What: Retire the seven probe rows (`recall.supersession-hint`, `write.consolidate-model-decider`, `recall.state-wrapper`, `decisions.P1/P2/P6`, `scoped.policy`) and the feature ledger's 17 rows through `210/dispositions.json` and `ledgerRows()`.
 - Why: `mechanism-probes/run.mjs` exits 1 and `feature-ledger.test.mjs` fails on features that no longer exist.
 
-## Check the rehearsal target only when rehearsal is on
-
-- Section: Further Actions
-- Priority: P2
-- Source: plans/216-Phase-11-Part-O17-Memory-System-Foundation-Criteria-Ontology-Extraction-One-Package-And-Partial-Use.md
-- What: In `packages/memory/system/src/session/config.ts`, apply `rehearsal.targetTokens >= wm.observationTokens` only when the `rehearsal` component is on.
-- Why: A session-only config with `wm.observationTokens` above 20,000 fails to load, although rehearsal is off.
-
 ## Make the markdown-scale write-p50 ratio budget robust
 
 - Section: Further Actions
@@ -1523,12 +1515,12 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - What: A host declares the request kinds it implements, so a package can pick a fallback before asking instead of after an `unavailable`. It is an optional member and can ship in a minor release.
 - Why: Lets a package avoid a round trip that is known to fail.
 
-## Re-measure STM's S1 at gate M-2 with repeats of every arm
+## Re-measure STM's S1 with repeats of every arm
 - Section: Compromises Made
 - Priority: P1
 - Source: plans/217-Phase-11-Part-O18-Memory-System-Short-Term-Memory-Scope-Blind-Events-Verbatim-Chunks-And-Habituation.md
 - Compromise: gate M-1 closed with S1 a miss (MiMo −0.34 [−0.69, −0.06]; DeepSeek +0.47 [−0.19, 1.16]), accepted by the owner on 2026-11-12.
-- Implications: STM is the default without a development S1 pass; plan 218 Task 6 re-measures it with at least 3 repeats per arm on MiMo, and gate A (plan 223 Task 2) decides the held-out S1.
+- Implications: STM is the default without a development S1 pass. Plan 218 Task 6 (gate M-2), which was to re-measure it with at least 3 repeats per arm on MiMo, was dropped with WM (plan 218.4, 2026-11-29); gate A (plan 223 Task 2) decides the held-out S1 and should carry the repeats.
 
 ## Decide S3 on held-out partitions in full at gate A
 - Section: Compromises Made
@@ -1537,19 +1529,12 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Compromise: S3 was deferred to gate A and the suite cells ran two questions each.
 - Implications: the LongMemEval-M and BEAM-1M cells are an S4 sample and a direction only. Amended 2026-11-12 (plan 218.1): the QA suites leave the memory-model gates; plan 218.1's lean Compact-Bench screen reports S3's arms once on 22 repair tasks; a held-out outcome set for gate A's S3 is deferred.
 
-## Replace the whole-log WM reflector with verdicts on named items and batched input
-- Section: Compromises Made
-- Priority: P1
-- Source: plans/217-Phase-11-Part-O18-Memory-System-Short-Term-Memory-Scope-Blind-Events-Verbatim-Chunks-And-Habituation.md
-- Compromise: WM ships with the pre-redesign whole-log instruction after the one-subject rewrite stopped WM writing on about 22k tokens of records; fixes A, B and the refuse option stay.
-- Implications: a pass can lose an old value (LongMemEval `6071bd76`), and DeepSeek V4.1 Flash writes nothing within 8,192 output tokens; plan 218 Task 2 and Task 5 probe 10 cover it.
-
 ## Leave test files out of the gate product fingerprint
 - Section: Compromises Made
 - Priority: P3
 - Source: plans/217-Phase-11-Part-O18-Memory-System-Short-Term-Memory-Scope-Blind-Events-Verbatim-Chunks-And-Habituation.md
 - Compromise: the M-1 product fingerprint counts test files, so a release-test commit refused sittings 3–4.
-- Implications: unrelated test commits force a gate amendment; plan 218 Task 6 proposes the change for the owner to decide. Resolved 2026-11-12: the owner adopted it for gate M-2 (`wm-gate.mjs` `m2ProductFingerprint`).
+- Implications: unrelated test commits force a gate amendment; plan 218 Task 6 proposes the change for the owner to decide. Resolved 2026-11-12: the owner adopted it for gate M-2; since plan 218.4 Task 5 (2026-11-29) it lives in `scripts/memory-bench/product-fingerprint.mjs` (`productFingerprint` / `memoryFingerprint`) with the same test exclusion.
 
 ## Check OM-before BEAM reports for overflow before reading S4
 - Section: Compromises Made
@@ -1707,36 +1692,12 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Implications: A quote-heavy tool-argument delta is charged below its JSON size. The cap still bounds memory held. Revisit only if a host relies on the cap as a wire-size bound.
 
 ## Failed-check `status` on small STM workers (English)
-- Review (plan 218.2 Task 9, 2026-11-16): memory track, before gate M-2's sittings (plan 218 Task 6). No public contract change.
+- Review (plan 218.2 Task 9, 2026-11-16): memory track (gate M-2 was dropped with WM, plan 218.4; read before gate A). No public contract change.
 - Section: Further Actions
 - Priority: P1
 - Source: plans/218.2-Phase-11-Part-O19.2-Memory-System-Session-Tier-Hardening-For-Small-Workers-Durable-Signals-Recall-Query-Verdict-Format-And-Baseline-Arms.md
 - What: Reword `status` in `record_event`'s schema so a failed check in the cited output is recorded `failed`, then re-run the worker replay's STM tier (`--only stm`) against `docs/_evidence/memory-bench/218.2/replay-after.json`. The alternative is to let the failure pattern also read outcomes with `status` `passed` or `unknown`, at the pattern's 0.17–0.23 precision. Owner decision.
 - Why: On the fields alone, Muse records 0 of the English failed checks and MiMo 0.33, against 0.92 and 0.67 for the pattern baseline. Every new outcome carries `status`, so the pattern no longer backs these up.
-
-## Score the product's union salience reading in the worker replay
-- Review (plan 218.2 Task 9, 2026-11-16): memory track; harness only.
-- Section: Further Actions
-- Priority: P2
-- Source: plans/218.2-Phase-11-Part-O19.2-Memory-System-Session-Tier-Hardening-For-Small-Workers-Durable-Signals-Recall-Query-Verdict-Format-And-Baseline-Arms.md
-- What: Add a third reading to `scripts/memory-bench/worker-replay/score.mjs`: `salienceSignals` on the records as written (field first, pattern for a record with no field), beside the pattern-only and field-only readings.
-- Why: The replay cannot say what correction and failure recall the shipped product has; it scores the two inputs of the union, not the union.
-
-## WM later-step discards and over-compression under `judge`
-- Review (plan 218.2 Task 9, 2026-11-16): memory track; read at gate M-2 and the long-horizon family.
-- Section: Compromises Made
-- Priority: P2
-- Source: plans/218.2-Phase-11-Part-O19.2-Memory-System-Session-Tier-Hardening-For-Small-Workers-Durable-Signals-Recall-Query-Verdict-Format-And-Baseline-Arms.md
-- Compromise: `judge` shipped on the owner's override, with later-step records discarded up from 0 to 9 (Muse) and 0 to 15 (MiMo) of 96, and an achieved ratio of 0.08–0.11 against the 0.2 target. Kept later-step records rose more (+23, +35).
-- Implications: Gate M-2 should report later-step re-derivations per model. If they rise on Muse or MiMo, adjust the `judge` instruction's discard guidance or add a floor near `wm.targetRatio`.
-
-## Muse re-sends WM verdicts already given
-- Review (plan 218.2 Task 9, 2026-11-16): memory track.
-- Section: Further Actions
-- Priority: P3
-- Source: plans/218.2-Phase-11-Part-O19.2-Memory-System-Session-Tier-Hardening-For-Small-Workers-Durable-Signals-Recall-Query-Verdict-Format-And-Baseline-Arms.md
-- What: Have the `judge` result name the ordinals already judged, so a worker ends the pass instead of re-sending them.
-- Why: On the after-replay, Muse drew 779 `already_processed` and 128 `unknown_id` refusals over 84 turns, and its input rose 1.33M → 1.46M while the other two models fell.
 
 ## Memory-bench evidence defaults drift (`config_defaults_match_evidence`)
 - Review (plan 218.2 Task 9, 2026-11-16): memory track; bench only.
@@ -1848,7 +1809,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Section: Compromises Made
 - Priority: P2
 - Source: plans/232-Phase-19-Part-H-Sub-Agents-Children-As-Linked-Sessions-Nested-Approvals-Shared-Budget-Depth-And-Child-Activity.md
-- Compromise: A delegate child is now a session of the parent agent, so `@arnilo/prism-memory-system` builds STM/WM tiers and runs LTM recall for every child session. Plan 232 Task 4 made `advisor` skip child sessions but left the memory system unchanged: its sources are pinned by the running plan 218.1 benchmark fingerprints, and an edit there invalidates them.
+- Compromise: A delegate child is now a session of the parent agent, so `@arnilo/prism-memory-system` builds the STM tier and runs LTM recall for every child session. Plan 232 Task 4 made `advisor` skip child sessions but left the memory system unchanged: its sources are pinned by the running plan 218.1 benchmark fingerprints, and an edit there invalidates them.
 - Implications: A child session pays observer passes and recall per child, and its observations land in its own ledger. Fix: gate the STM read (`session/setup.ts` `read`) and the LTM `enabled` toggle (`ltm/index.ts`) on `(session.depth ?? 0) > 0`, with a config switch to keep children, plus a test that a child session writes no observation.
 
 ## Keep a run's model override across a durable resume
@@ -2089,13 +2050,6 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - What: Carry the record's `metadata.outcome` into the guardrail timeline step.
 - Why: `createGuardrailFlaggedScorer` cannot tell a judge `onError: "allow"` record from a catch.
 
-## Session memory at long session lengths
-- Section: Compromises Made
-- Priority: P2
-- Source: plans/218.3-Phase-11-Part-O19.3-Memory-System-Session-Memory-As-The-Only-Compaction-Recall-Of-Original-Content-WM-Look-Ahead-And-Session-Bench.md
-- Compromise: the Session-Bench screen ran 8–14-task dev sessions on one main model and one worker, and STM's pool never filled.
-- Implications: the verdict does not cover long sessions under eviction. Plan 218.5 measures that before WM is kept or dropped.
-
 ## Mem0 arm on a local embedder
 - Section: Compromises Made
 - Priority: P3
@@ -2138,13 +2092,6 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Compromise: plan 218.1 closed at Task 4. The Compact-Bench and LOCA-Bench harnesses are kept but run in no gate.
 - Implications: their tests must stay green, or they must be removed by an owner decision.
 
-## WM verdict on the 0.14.0 product
-- Section: Compromises Made
-- Priority: P2
-- Source: plans/240-Phase-11-Part-AK-Release-0.14.0-Session-Memory-STM-As-The-Default-Compaction.md
-- Compromise: 0.14.0 ships WM off, with its code kept, before plan 218.5's long-session benchmark.
-- Implications: STM's behaviour once its pool overflows (about task 47 at W = 32K) is unmeasured in the shipped default.
-
 ## Knowledge npm latest dist-tag
 - Section: Further Actions
 - Priority: P3
@@ -2172,3 +2119,17 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Source: plans/240-Phase-11-Part-AK-Release-0.14.0-Session-Memory-STM-As-The-Default-Compaction.md
 - What: derive the rollback drill's inverse from the migration contract instead of hand-retargeting.
 - Why: it failed closed at 0.13.0 (010 → 011) and 0.14.0 (011 → 013).
+
+## Bump the memory system for the WM removal
+- Section: Further Actions
+- Priority: P1
+- Source: plans/218.4-Phase-11-Part-O19.4-Memory-System-Remove-Working-Memory.md
+- What: bump `@arnilo/prism-memory-system` (and its changelog) at the next memory release, carrying the WM removal and the `docs/migration.md` section.
+- Why: `bun scripts/release.mjs gate` is red on `ranges` only: the package changed since v0.14.2 at version 0.14.1. Plan 218.4 shipped no version bump.
+
+## Focused STM extraction pass for rules said in passing
+- Section: Further Actions
+- Priority: P3
+- Source: plans/218.4-Phase-11-Part-O19.4-Memory-System-Remove-Working-Memory.md
+- What: measure a focused extraction pass over user messages for rules, preferences and values (recorded `durable`) against unchanged STM-only on the screen's D2-failing sessions.
+- Why: plan 218.3's D2 replay showed every failure was a recording miss. Plan 218.5 Task 1 shipped the deterministic fix (verbatim user messages); the extraction-pass candidate is unmeasured.

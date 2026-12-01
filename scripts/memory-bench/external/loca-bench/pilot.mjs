@@ -10,8 +10,12 @@
  * ```
  *
  * Offline: every arm (the five Prism arms and `loca-react`) runs one instance per task family on a scripted model
- * (read-only calls over the instance's own tools, then `claim_done`) with the offline STM/WM worker; LOCA's evaluator
+ * (read-only calls over the instance's own tools, then `claim_done`) with the offline STM worker; LOCA's evaluator
  * scores each end state. Nothing is paid. Live: the pilot rule below, fixed in the gate record before any call.
+ *
+ * Frozen (plan 218.4 Task 5): the pilot rule names gate M-2's `WM` arm, which left with working memory. The rule stays
+ * byte-identical so the gate's hash verifies, and `selectPilotLength` / `summarizeArm` still read its recorded rows
+ * (their `wmPasses`); `--live` refuses it (`LocaPilotFrozen`). A new LOCA rule names the live arms only.
  */
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -71,6 +75,15 @@ export const LOCA_PILOT_RULE = Object.freeze({
 
 export const pilotRuleHash = (rule = LOCA_PILOT_RULE) => stableHash(rule);
 
+export class LocaPilotFrozen extends Error {
+  constructor() {
+    super(
+      "LocaPilotFrozen: the 218.1 pilot rule runs gate M-2's WM arm, which left with working memory (plan 218.4); its rows and --score still read, it never runs again",
+    );
+    this.name = "LocaPilotFrozen";
+  }
+}
+
 /** The gate record must approve exactly this rule on the owner's word. */
 export function assertPilotGate(gate, rule = LOCA_PILOT_RULE) {
   const pilot = gate?.locaBenchPilot;
@@ -107,6 +120,7 @@ export function summarizeArm(rows) {
     outputTokensPerInstance: Math.round(mean(rows.map((row) => (row.main?.outputTokens ?? 0) + (row.worker?.outputTokens ?? 0)))),
     workerInputTokensPerInstance: Math.round(mean(rows.map((row) => row.worker?.inputTokens ?? 0))),
     wallMsPerInstance: Math.round(mean(rows.map((row) => row.wallMs ?? 0))),
+    // The frozen pilot's WM rows (plan 218.4: no row written since carries them; they read 0).
     wmEngaged: rows.filter((row) => (row.wmPasses ?? 0) >= 1).length,
     wmPasses: rows.reduce((sum, row) => sum + (row.wmPasses ?? 0), 0),
     compactions: rows.reduce((sum, row) => sum + (row.compactions ?? 0), 0),
@@ -249,7 +263,7 @@ export function lengthJobs({ root, length, arms, instances, runArm, beforeEach =
         mkdirSync(join(file, ".."), { recursive: true, mode: 0o700 });
         writeFileSync(file, `${JSON.stringify(assertLocaRowHoldsNoText(row))}\n`);
         log(
-          `${length.preset} ${arm} ${instance.id}: reward ${row.reward} wm ${row.wmPasses ?? "-"} compactions ${row.compactions ?? "-"} ${Math.round(row.wallMs / 1000)}s`,
+          `${length.preset} ${arm} ${instance.id}: reward ${row.reward} compactions ${row.compactions ?? "-"} ${Math.round(row.wallMs / 1000)}s`,
         );
       });
     }
@@ -305,22 +319,22 @@ export async function runOfflineValidation({ paths, root, preset = "64k", budget
   return offlineReport(rows, { preset, budget, steps, families: picked.length });
 }
 
-/** The offline acceptance read from rows: every arm scored every family; WM engaged where the run outgrew B. */
+/** The offline acceptance read from rows: every arm scored every family; STM-only compacted where the run outgrew B. */
 export function offlineReport(rows, { preset, budget, steps, families }) {
   const byArm = Object.fromEntries(LOCA_ARMS.map((arm) => [arm, rows.filter((row) => row.arm === arm)]));
   const scored = (row) => ["passed", "failed"].includes(row.evaluation) && typeof row.reward === "number";
-  const wm = byArm.WM ?? [];
+  const stm = byArm["STM-only"] ?? [];
   // The environment outgrew B when the run read more tool output than B holds; the agent's own requests stay under
   // B by compaction, so the peak request is not the measure.
   const read = (row) => row.toolOutputTokens ?? 0;
-  const over = wm.filter((row) => read(row) > budget);
-  const under = wm.filter((row) => read(row) <= budget * 0.3);
+  const over = stm.filter((row) => read(row) > budget);
+  const under = stm.filter((row) => read(row) <= budget * 0.3);
   return {
     preset,
     budget,
     steps,
     families,
-    model: "scripted (read-only calls over the instance's own tools, then claim_done); offline STM/WM worker",
+    model: "scripted (read-only calls over the instance's own tools, then claim_done); offline STM worker",
     arms: Object.fromEntries(
       Object.entries(byArm).map(([arm, armRows]) => [
         arm,
@@ -329,8 +343,8 @@ export function offlineReport(rows, { preset, budget, steps, families }) {
     ),
     checks: {
       everyArmScoredEveryFamily: LOCA_ARMS.every((arm) => byArm[arm].length === families && byArm[arm].every(scored)),
-      wmEngagedAboveBudget: over.some((row) => row.wmPasses >= 1),
-      wmIdleWellBelowBudget: under.every((row) => row.wmPasses === 0),
+      compactedAboveBudget: over.some((row) => row.compactions >= 1),
+      idleWellBelowBudget: under.every((row) => row.compactions === 0),
       instancesAboveBudget: over.length,
       instancesWellBelowBudget: under.length,
     },
@@ -377,6 +391,7 @@ if (import.meta.main) {
     );
     process.stdout.write(`${JSON.stringify(report.checks, null, 2)}\n`);
   } else if (args.includes("--live") || args.includes("--score")) {
+    if (args.includes("--live")) throw new LocaPilotFrozen();
     const gate = JSON.parse(readFileSync(LOCA_PILOT_GATE, "utf8"));
     const approval = assertPilotGate(gate);
     const root = join(paths.root, "pilot", pilotRuleHash().slice(0, 16));

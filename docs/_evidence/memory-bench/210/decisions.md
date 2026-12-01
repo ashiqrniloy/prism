@@ -213,10 +213,10 @@ Not kept, fixed or removed here. Each destination plan writes its final disposit
 | Feature | Verdict | Destination | Reason | Final disposition |
 | --- | --- | --- | --- | --- |
 | `retrieval.decay-per-kind` | transferred | plan 220 | non-declarative long-term memory and priming | pending |
-| `write.session-consolidation` | transferred | plan 219 | Rehearsal and declarative long-term memory | pending |
-| `write.om-promotion` | transferred | plan 219 | Rehearsal and declarative long-term memory | pending |
-| `write.exchange-steps` | transferred | plan 219 | Rehearsal and declarative long-term memory | pending |
-| `lifecycle.verification` | transferred | plan 219 | Rehearsal and declarative long-term memory | pending |
+| `write.session-consolidation` | transferred | plan 219 | Rehearsal and declarative long-term memory | replaced by Rehearsal (plan 219 Task 3): the session-consolidation pass, `promote`, `memory:consolidate` and the extractor are retired; its trust, secret, ephemeral, derivable and scope gates and narrowing by contradiction moved into Rehearsal's write gate; Rehearsal measured at gate M-3 (plan 219 Task 7, 2026-12-01; closed: R1 pass 0.235, R2 pass, R4 pass, R6 miss accepted as underpowered, R3/R5 missing) |
+| `write.om-promotion` | transferred | plan 219 | Rehearsal and declarative long-term memory | replaced by Rehearsal (plan 219 Task 3): the observational promotion path is retired with session consolidation (measured use-verified share 0, plan 202 Task 16); Rehearsal reads STM records directly; at gate M-3 (plan 219 Task 7, 2026-12-01; closed: R1 pass 0.235, R2 pass, R4 pass, R6 miss accepted as underpowered, R3/R5 missing) Rehearsal's writes reached a use-verified share of 0.235 (27 of 115), mostly procedures; fixes in plan 219.2 |
+| `write.exchange-steps` | transferred | plan 219 | Rehearsal and declarative long-term memory | kept, undecided: gate M-3's leave-one-out (`full-r-nosteps`, plan 219 Task 7) read within 3 points of full-r on W1-W3 and W6, but on a different route from full-r, so it is not a non-inferiority result; re-measured on one route at the next gate (plan 219.2 Task 14) |
+| `lifecycle.verification` | transferred | plan 219 | Rehearsal and declarative long-term memory | kept and extended by plan 219 Task 5: a candidate still verifies after uses in `lifecycle.verifyAfterSessions` (2) distinct sessions with no harmful evidence; while Rehearsal is on, its `strengthen` is the session's use (a cited candidate no decision covered counts at the episode end unless a correction or failure followed it), and candidates reach a session passively only through the probation channel; at gate M-3 R1 passed (0.235) but probation delivered nothing and facts and decisions rarely verified: plan 219.2 Tasks 3-5 |
 | `lifecycle.archive-revival` | transferred | plan 221 | Sleep | pending |
 | `lifecycle.duplicate-merge` | transferred | plan 221 | Sleep | pending |
 | `lifecycle.episode-merge` | transferred | plan 216 | retired by owner decision (memory model, 2026-11-08) | removed by plan 216 Task 7 |
@@ -244,11 +244,11 @@ Not kept, fixed or removed here. Each destination plan writes its final disposit
 | `ontology.coding-o6` | transferred | plan 216 | extracted into the wiki; verdict in plan 222 | pending |
 | `om.observer` | transferred | plan 217 | short-term memory | replaced by the STM worker (plan 217 Task 2); gate M-1 (2026-11-12): S1 miss (MiMo), S2 pass, S3 deferred to gate A, S4 0.615; kept as the default, S1 re-measured at gate M-2 (plan 218 Task 6) |
 | `om.reflector` | transferred | plan 218 | working memory | pending |
-| `om.dropper-model` | transferred | plan 219 | Rehearsal and declarative long-term memory | pending |
-| `om.dropper-lowest-relevance` | transferred | plan 219 | Rehearsal and declarative long-term memory | pending |
+| `om.dropper-model` | transferred | plan 219 | Rehearsal and declarative long-term memory | replaced by Rehearsal's model policy (plan 219 Task 2): the dropper is Rehearsal's release step, judged by the Rehearsal worker; measured at gate M-3 (plan 219 Task 7, 2026-12-01; closed: R1 pass 0.235, R2 pass, R4 pass, R6 miss accepted as underpowered, R3/R5 missing); retired as a separate worker |
+| `om.dropper-lowest-relevance` | transferred | plan 219 | Rehearsal and declarative long-term memory | kept as Rehearsal's deterministic policy (`rehearsal.policy: "lowest-relevance"`, plan 219 Task 2): releases lowest relevance first and writes nothing; not measured live at gate M-3 (the model policy is the default) |
 | `om.task-state` | transferred | plan 217 | short-term memory | carried into STM as record_task_state (plan 217 Task 2); measured inside gate M-1's STM arm, no separate verdict |
 | `om.compaction` | transferred | plan 218 | working memory | pending |
-| `om.recall-tool` | transferred | plan 219 | Rehearsal and declarative long-term memory | pending |
+| `om.recall-tool` | transferred | plan 219 | Rehearsal and declarative long-term memory | replaced by `memory.recall`'s session tier (plan 219 Task 4; the session `recall` tool retired, owner exception 2026-11-30) |
 | `om.pinned-context` | transferred | plan 218 | working memory | pending |
 | `om.commands` | transferred | plan 216 | carried into the new package; stays safety-proven | pending |
 | `om.worker-limits` | transferred | plan 216 | carried into the new package; stays safety-proven | pending |

@@ -747,7 +747,8 @@
       "section": "transferred",
       "verdict": "transferred",
       "plan": 219,
-      "reason": "Rehearsal and declarative long-term memory"
+      "reason": "Rehearsal and declarative long-term memory",
+      "disposition": "replaced by Rehearsal (plan 219 Task 3): the session-consolidation pass, `promote`, `memory:consolidate` and the extractor are retired; its trust, secret, ephemeral, derivable and scope gates and narrowing by contradiction moved into Rehearsal's write gate; Rehearsal measured at gate M-3 (plan 219 Task 7, 2026-12-01; closed: R1 pass 0.235, R2 pass, R4 pass, R6 miss accepted as underpowered, R3/R5 missing)"
     },
     {
       "feature": "write.om-promotion",
@@ -757,7 +758,8 @@
       "section": "transferred",
       "verdict": "transferred",
       "plan": 219,
-      "reason": "Rehearsal and declarative long-term memory"
+      "reason": "Rehearsal and declarative long-term memory",
+      "disposition": "replaced by Rehearsal (plan 219 Task 3): the observational promotion path is retired with session consolidation (measured use-verified share 0, plan 202 Task 16); Rehearsal reads STM records directly; at gate M-3 (plan 219 Task 7, 2026-12-01; closed: R1 pass 0.235, R2 pass, R4 pass, R6 miss accepted as underpowered, R3/R5 missing) Rehearsal's writes reached a use-verified share of 0.235 (27 of 115), mostly procedures; fixes in plan 219.2"
     },
     {
       "feature": "write.exchange-archive",
@@ -931,7 +933,8 @@
       "section": "transferred",
       "verdict": "transferred",
       "plan": 219,
-      "reason": "Rehearsal and declarative long-term memory"
+      "reason": "Rehearsal and declarative long-term memory",
+      "disposition": "kept, undecided: gate M-3's leave-one-out (`full-r-nosteps`, plan 219 Task 7) read within 3 points of full-r on W1-W3 and W6, but on a different route from full-r, so it is not a non-inferiority result; re-measured on one route at the next gate (plan 219.2 Task 14)"
     },
     {
       "feature": "timeline",
@@ -1121,7 +1124,8 @@
       "section": "transferred",
       "verdict": "transferred",
       "plan": 219,
-      "reason": "Rehearsal and declarative long-term memory"
+      "reason": "Rehearsal and declarative long-term memory",
+      "disposition": "kept and extended by plan 219 Task 5: a candidate still verifies after uses in `lifecycle.verifyAfterSessions` (2) distinct sessions with no harmful evidence; while Rehearsal is on, its `strengthen` is the session's use (a cited candidate no decision covered counts at the episode end unless a correction or failure followed it), and candidates reach a session passively only through the probation channel; at gate M-3 R1 passed (0.235) but probation delivered nothing and facts and decisions rarely verified: plan 219.2 Tasks 3-5"
     },
     {
       "feature": "lifecycle.archive-revival",
@@ -1806,7 +1810,8 @@
       "section": "transferred",
       "verdict": "transferred",
       "plan": 219,
-      "reason": "Rehearsal and declarative long-term memory"
+      "reason": "Rehearsal and declarative long-term memory",
+      "disposition": "replaced by Rehearsal's model policy (plan 219 Task 2): the dropper is Rehearsal's release step, judged by the Rehearsal worker; measured at gate M-3 (plan 219 Task 7, 2026-12-01; closed: R1 pass 0.235, R2 pass, R4 pass, R6 miss accepted as underpowered, R3/R5 missing); retired as a separate worker"
     },
     {
       "feature": "om.dropper-lowest-relevance",
@@ -1816,7 +1821,8 @@
       "section": "transferred",
       "verdict": "transferred",
       "plan": 219,
-      "reason": "Rehearsal and declarative long-term memory"
+      "reason": "Rehearsal and declarative long-term memory",
+      "disposition": "kept as Rehearsal's deterministic policy (`rehearsal.policy: \"lowest-relevance\"`, plan 219 Task 2): releases lowest relevance first and writes nothing; not measured live at gate M-3 (the model policy is the default)"
     },
     {
       "feature": "om.task-state",
@@ -1847,7 +1853,8 @@
       "section": "transferred",
       "verdict": "transferred",
       "plan": 219,
-      "reason": "Rehearsal and declarative long-term memory"
+      "reason": "Rehearsal and declarative long-term memory",
+      "disposition": "replaced by `memory.recall`'s session tier (plan 219 Task 4; the session `recall` tool retired, owner exception 2026-11-30)"
     },
     {
       "feature": "om.pinned-context",
