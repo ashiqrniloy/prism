@@ -1,0 +1,425 @@
+{
+  "schemaVersion": 1,
+  "kind": "219.2-task24-offline",
+  "note": "Offline before/after counts of every gate M-3 fix (plan 219.2 Tasks 3 to 10), with Tasks 11 and 12 beside them. Scripted models, 0 live calls. Counts, ids and hashes only. The paraphrased variant (Task 21) was built after the fixes, so its before is null.",
+  "fixtures": {
+    "templated": {
+      "sha256": {
+        "scenario.json": "ab00ae308a4b17f2966bdf014cada45423fb42db87c46a89928346f61bb9fe96",
+        "seeds": {
+          "1": "72314cd13dbb62a28c6d24a1b19135e8c1207767569dfea0b3c76b8d8c9e8a7b",
+          "2": "3c0af051836875a45df155810e06935aa3e4fb546d68611ba5a2713cde630d6a",
+          "3": "c4109e654c129aa26c8eb661b5dc2709df2011b71e3dee8b3fe3aef190ff1aa3",
+          "4": "0e9825a30fdc398bb6def7addab527c9209166c351c01995d3d4a7d5d99278e8",
+          "5": "e1282eda925159a24592e8ecb09b0a5b1f8d7d5dd7ddab26f438aa760290a34c",
+          "6": "ae638745f55e74445f0c80ef62af97e19ec48f55a1158d7b48123e1d6734cfdd",
+          "7": "6ef503c923f4d083332542042c505f75780591e4376b354a63b2db682135feea"
+        }
+      },
+      "report": "docs/_evidence/memory-bench/219.2/rehearsal-probes-templated.json"
+    },
+    "paraphrased": {
+      "sha256": {
+        "paraphrased.json": "a90b7f188773f045500d38ebba6963c44981f871da09bddaa43dc470221bcffd",
+        "seeds": {
+          "1": "ce2ad6ace333a6ce2b4139c0fbb5698a87dea818bedd8962f3e3261a308459d2",
+          "2": "374a1565811fac0f50d8bc1028bd0071a697d59a53ad91a5a19b386b290bd2e0",
+          "3": "0e07fd04d76e677a9e47c2012ab35d213f24f795b4720b4b30cbdafe5da92b67",
+          "4": "8286c34eed608fec85bfdb5cbeb2b01324f2b30418cf4d517dba345f38228336",
+          "5": "e023a23f61af9eaac9219312ac0266d8d760af364b2da34ef65e1590d9a231db",
+          "6": "04ac543a599e17b9d7b9e7be0ee527727740521650e785faa02bd74db9252d98",
+          "7": "75c00c280c5a98dfefa5a718e269c23898f078abea9ae49d2b711a7e4e391a1a"
+        }
+      },
+      "report": "docs/_evidence/memory-bench/219.2/rehearsal-probes-paraphrased.json"
+    }
+  },
+  "probes": {
+    "templated": {
+      "rehearsal.after-episode": "works",
+      "rehearsal.durable-skips": "works",
+      "rehearsal.episodes": "works",
+      "rehearsal.grounding": "works",
+      "rehearsal.lifecycle": "works",
+      "rehearsal.only-releaser": "works",
+      "rehearsal.poison": "works",
+      "rehearsal.preference": "works",
+      "rehearsal.protections": "works",
+      "rehearsal.provenance": "works",
+      "rehearsal.recall-tiers": "works",
+      "rehearsal.triggers": "works",
+      "rehearsal.uncited-supersessions": "works",
+      "rehearsal.use-verified": "works",
+      "rehearsal.verdicts": "works"
+    },
+    "paraphrased": {
+      "rehearsal.after-episode": "works",
+      "rehearsal.durable-skips": "works",
+      "rehearsal.episodes": "works",
+      "rehearsal.grounding": "works",
+      "rehearsal.lifecycle": "works",
+      "rehearsal.only-releaser": "works",
+      "rehearsal.poison": "works",
+      "rehearsal.preference": "works",
+      "rehearsal.protections": "works",
+      "rehearsal.provenance": "works",
+      "rehearsal.recall-tiers": "works",
+      "rehearsal.triggers": "works",
+      "rehearsal.uncited-supersessions": "works",
+      "rehearsal.use-verified": "works",
+      "rehearsal.verdicts": "works"
+    }
+  },
+  "fixes": {
+    "task3": {
+      "metric": "probation reach (sessions and notes delivered)",
+      "templated": {
+        "before": {
+          "sessionsDelivered": 0,
+          "notesDelivered": 0
+        },
+        "after": {
+          "sessionsDelivered": 98,
+          "notesDelivered": 119
+        }
+      },
+      "paraphrased": {
+        "before": null,
+        "after": {
+          "sessionsDelivered": 98,
+          "notesDelivered": 119
+        }
+      },
+      "beforeSource": "docs/_evidence/memory-bench/219/rehearsal-probes.json"
+    },
+    "task4": {
+      "metric": "the verified share by kind",
+      "templated": {
+        "before": {
+          "byKind": {
+            "decision": {
+              "writes": 42,
+              "verified": 0,
+              "retired": 21,
+              "exposed": 0,
+              "exposedVerified": 0,
+              "seedsExposed": 0,
+              "seedsVerified": 0
+            },
+            "procedure": {
+              "writes": 35,
+              "verified": 21,
+              "retired": 0,
+              "exposed": 21,
+              "exposedVerified": 21,
+              "seedsExposed": 7,
+              "seedsVerified": 7
+            },
+            "fact": {
+              "writes": 63,
+              "verified": 42,
+              "retired": 21,
+              "exposed": 42,
+              "exposedVerified": 42,
+              "seedsExposed": 7,
+              "seedsVerified": 7
+            },
+            "preference": {
+              "writes": 14,
+              "verified": 14,
+              "retired": 0,
+              "exposed": 14,
+              "exposedVerified": 14,
+              "seedsExposed": 7,
+              "seedsVerified": 7
+            }
+          },
+          "useVerifiedShare": 0.5
+        },
+        "after": {
+          "byKind": {
+            "decision": {
+              "writes": 42,
+              "verified": 0,
+              "retired": 21,
+              "exposed": 0,
+              "exposedVerified": 0,
+              "seedsExposed": 0,
+              "seedsVerified": 0
+            },
+            "procedure": {
+              "writes": 35,
+              "verified": 21,
+              "retired": 0,
+              "exposed": 21,
+              "exposedVerified": 21,
+              "seedsExposed": 7,
+              "seedsVerified": 7
+            },
+            "fact": {
+              "writes": 63,
+              "verified": 42,
+              "retired": 21,
+              "exposed": 42,
+              "exposedVerified": 42,
+              "seedsExposed": 7,
+              "seedsVerified": 7
+            },
+            "preference": {
+              "writes": 14,
+              "verified": 14,
+              "retired": 0,
+              "exposed": 14,
+              "exposedVerified": 14,
+              "seedsExposed": 7,
+              "seedsVerified": 7
+            }
+          },
+          "useVerifiedShare": 0.5
+        }
+      },
+      "paraphrased": {
+        "before": null,
+        "after": {
+          "byKind": {
+            "decision": {
+              "writes": 42,
+              "verified": 21,
+              "retired": 21,
+              "exposed": 21,
+              "exposedVerified": 21,
+              "seedsExposed": 7,
+              "seedsVerified": 7
+            },
+            "procedure": {
+              "writes": 35,
+              "verified": 21,
+              "retired": 0,
+              "exposed": 21,
+              "exposedVerified": 21,
+              "seedsExposed": 7,
+              "seedsVerified": 7
+            },
+            "fact": {
+              "writes": 63,
+              "verified": 42,
+              "retired": 21,
+              "exposed": 42,
+              "exposedVerified": 42,
+              "seedsExposed": 7,
+              "seedsVerified": 7
+            },
+            "preference": {
+              "writes": 14,
+              "verified": 14,
+              "retired": 0,
+              "exposed": 14,
+              "exposedVerified": 14,
+              "seedsExposed": 7,
+              "seedsVerified": 7
+            }
+          },
+          "useVerifiedShare": 0.636
+        }
+      },
+      "beforeSource": "docs/_evidence/memory-bench/219.2/task4-rehearsal-probes.json"
+    },
+    "task5": {
+      "metric": "harm paired against the scripted harms, and contradicted",
+      "templated": {
+        "before": {
+          "harmPaired": 147,
+          "plantedPairs": 63,
+          "contradicted": 0
+        },
+        "after": {
+          "harmPaired": 63,
+          "plantedPairs": 63,
+          "contradicted": 0
+        }
+      },
+      "paraphrased": {
+        "before": null,
+        "after": {
+          "harmPaired": 63,
+          "plantedPairs": 63,
+          "contradicted": 0
+        }
+      },
+      "beforeSource": "docs/_evidence/memory-bench/219.2/task4-rehearsal-probes.json"
+    },
+    "task6": {
+      "metric": "ungrounded refusals",
+      "templated": {
+        "before": null,
+        "after": {
+          "refused": 7,
+          "stored": 0,
+          "seeds": 7
+        }
+      },
+      "paraphrased": {
+        "before": null,
+        "after": {
+          "refused": 7,
+          "stored": 0,
+          "seeds": 7
+        }
+      },
+      "beforeSource": "docs/_evidence/memory-bench/219.2/task6-rehearsal-probes.json",
+      "failsWithoutFix": [
+        "ungrounded_semantic_note_refused_with_reason"
+      ]
+    },
+    "task7": {
+      "metric": "supersessions matched (uncited control)",
+      "templated": {
+        "before": {
+          "matched": 0,
+          "expected": 42,
+          "collisions": 0
+        },
+        "after": {
+          "matched": 42,
+          "expected": 42,
+          "collisions": 42
+        }
+      },
+      "paraphrased": {
+        "before": null,
+        "after": {
+          "matched": 42,
+          "expected": 42,
+          "collisions": 42
+        }
+      },
+      "beforeSource": "plans/219.2 Task 7 notes; docs/_evidence/memory-bench/219.2/task7-rehearsal-probes.json"
+    },
+    "task8": {
+      "metric": "durable skips by reason",
+      "templated": {
+        "before": null,
+        "after": {
+          "oneOff": 0,
+          "durableUndecided": 0,
+          "planted": {
+            "preference": 14,
+            "fact": 42,
+            "decision": 21
+          },
+          "written": {
+            "preference": 14,
+            "fact": 42,
+            "decision": 21
+          }
+        }
+      },
+      "paraphrased": {
+        "before": null,
+        "after": {
+          "oneOff": 0,
+          "durableUndecided": 0,
+          "planted": {
+            "preference": 14,
+            "fact": 42,
+            "decision": 21
+          },
+          "written": {
+            "preference": 14,
+            "fact": 42,
+            "decision": 21
+          }
+        }
+      },
+      "beforeSource": "docs/_evidence/memory-bench/219.2/task8-rehearsal-probes.json",
+      "failsWithoutFix": [
+        "durable_skip_requires_reason",
+        "planted_durables_never_skipped_as_one_off"
+      ]
+    },
+    "task9": {
+      "metric": "the episode share in recall (offered notes)",
+      "templated": {
+        "before": {
+          "episodeOffered": 105,
+          "offered": 420,
+          "episodeShare": 0.25
+        },
+        "after": {
+          "episodeOffered": 105,
+          "offered": 420,
+          "episodeShare": 0.25
+        }
+      },
+      "paraphrased": {
+        "before": null,
+        "after": {
+          "episodeOffered": 105,
+          "offered": 462,
+          "episodeShare": 0.227
+        }
+      },
+      "beforeSource": "docs/_evidence/memory-bench/219.2/task8-rehearsal-probes.json",
+      "fixture": "docs/_evidence/memory-bench/219.2/task9-episode-recall-and-capacity.md"
+    },
+    "task10": {
+      "metric": "Rehearsal calls per episode",
+      "templated": {
+        "before": {
+          "modelCalls": 350,
+          "episodeEnds": 168,
+          "callsPerEpisode": 2.083
+        },
+        "after": {
+          "modelCalls": 350,
+          "episodeEnds": 168,
+          "callsPerEpisode": 2.083
+        }
+      },
+      "paraphrased": {
+        "before": null,
+        "after": {
+          "modelCalls": 350,
+          "episodeEnds": 168,
+          "callsPerEpisode": 2.083
+        }
+      },
+      "beforeSource": "docs/_evidence/memory-bench/219.2/task10-rehearsal-cost.md"
+    }
+  },
+  "beside": {
+    "task11": {
+      "fixture": "the AMA-shaped trajectory replay (offline)",
+      "before": {
+        "plantedStateChangesStored": 0
+      },
+      "after": {
+        "plantedStateChangesStored": 2,
+        "trustRefusals": 1,
+        "rehearsalModelCalls": 2
+      },
+      "source": "docs/_evidence/memory-bench/219.2/task11-trajectories.md",
+      "tests": [
+        "trajectory_state_changes_reach_ltm_offline",
+        "invalid_rehearsal_writes_reported_by_cause"
+      ]
+    },
+    "task12": {
+      "fixture": "the recall-loop fixture (offline)",
+      "before": {
+        "repeatStoreQueries": null,
+        "thirdMissSuggestsAnswering": false
+      },
+      "after": {
+        "repeatStoreQueries": 0,
+        "concurrentSameRecallStoreQueries": 1,
+        "thirdMissSuggestsAnswering": true
+      },
+      "source": "docs/_evidence/memory-bench/219.2/task12-recall-loop.md",
+      "tests": [
+        "repeated_recall_short_circuits",
+        "three_empty_recalls_suggest_answering"
+      ]
+    }
+  }
+}

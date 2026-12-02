@@ -18,6 +18,7 @@
 import "./deterministic-ids.mjs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import { POST_210_CANDIDATES } from "../feature-ledger-features.mjs";
 import { probeRow, withProbeEnv, withTempRoot } from "./harness.mjs";
 
 const root = resolve(import.meta.dir, "../../..");
@@ -49,6 +50,7 @@ const MEMORY_MODEL_REPORTS = {
       const { seconds } = await multiSessionRuns();
       return {
         sha256: fixture.pins,
+        ...(fixture.variant === "paraphrased" ? { variant: fixture.variant } : {}),
         seeds: fixture.seeds.length,
         sessions: fixture.seeds.reduce((sum, seed) => sum + seed.sessions.length, 0),
         turns: fixture.seeds.reduce((sum, seed) => sum + seed.sessions.reduce((n, session) => n + session.turns.length, 0), 0),
@@ -126,6 +128,9 @@ export const RETIRED_PROBE_ROWS = Object.freeze({
   "write.session-consolidation": "session consolidation (`promote`) retired by plan 219 Task 3; Rehearsal replaces it",
 });
 
+/** Ledger candidates added after plan 210 (`feature-ledger-features.mjs`): memory-model probes cover them, not a 210 group. */
+export const MEMORY_MODEL_PROBE_ROWS = POST_210_CANDIDATES;
+
 export async function ledgerRows() {
   const evidence = join(root, "docs/_evidence/memory-bench/210");
   const ledger = JSON.parse(await readFile(join(evidence, "feature-ledger.json"), "utf8"));
@@ -134,7 +139,13 @@ export async function ledgerRows() {
   const removed = new Set(dispositions.rows.filter((row) => /^removed by /.test(row.disposition)).map((row) => row.feature));
   return {
     candidates: ledger.features
-      .filter((feature) => feature.candidate && !removed.has(feature.id) && !Object.hasOwn(RETIRED_PROBE_ROWS, feature.id))
+      .filter(
+        (feature) =>
+          feature.candidate &&
+          !removed.has(feature.id) &&
+          !Object.hasOwn(RETIRED_PROBE_ROWS, feature.id) &&
+          !Object.hasOwn(MEMORY_MODEL_PROBE_ROWS, feature.id),
+      )
       .map((feature) => feature.id),
     known: ledger.features.map((feature) => feature.id),
   };
@@ -151,6 +162,8 @@ if (import.meta.main) {
   const named = MEMORY_MODEL_GROUPS.filter((group) => only?.some((item) => item === group || item.startsWith(`${group}.`)));
   const onlyMemoryModel = named.length > 0 && only.every((item) => named.some((group) => item === group || item.startsWith(`${group}.`)));
   const groups = value("--group")?.split(",") ?? (onlyMemoryModel ? named : [...GROUPS, ...named]);
+  const variant = value("--variant");
+  if (variant) (await import("./rehearsal.mjs")).useFixtureVariant(variant);
   let probes = await loadProbes(groups);
   if (only) probes = probes.filter((probe) => only.includes(probe.id) || only.includes(probe.group));
   const memoryModelOnly = probes.length > 0 && probes.every((probe) => MEMORY_MODEL_GROUPS.includes(probe.group));

@@ -109,6 +109,7 @@ export type ScopeCandidateLoader = (
   touchedPaths?: readonly string[],
   allowArchived?: boolean,
   window?: { readonly from?: number; readonly to?: number },
+  preferSemantic?: boolean,
 ) => Promise<ScopeRecallResult>;
 
 export interface ScopeRecallScope {
@@ -129,6 +130,7 @@ export function createScopeRecall(deps: {
     source?: import("@arnilo/prism-memory-system/core").Memory,
     allowArchived?: boolean,
     window?: { readonly from?: number; readonly to?: number },
+    preferSemantic?: boolean,
   ) => Promise<FabricCandidate[]>;
   readonly priors: ScopePriors;
   /** `w_R·σ(R) + w_S·σ(S)` for one note; absent keeps the pre-188.4 ranking. */
@@ -147,13 +149,26 @@ export function createScopeRecall(deps: {
     touchedPaths = [],
     allowArchived = false,
     window,
+    preferSemantic,
   ) {
     const perScope = await Promise.all(
       scopes.map(async (scope) => ({
         level: scope.level,
         memory: scope.memory,
         candidates: (
-          await recallCandidates(query, kinds, asOfMs, limit, signal, scoring, minSimilarity, scope.memory, allowArchived, window)
+          await recallCandidates(
+            query,
+            kinds,
+            asOfMs,
+            limit,
+            signal,
+            scoring,
+            minSimilarity,
+            scope.memory,
+            allowArchived,
+            window,
+            preferSemantic,
+          )
         ).map((candidate) =>
           // A checked-in team note may carry no scope of its own: the store it lives in is the level.
           scope.level === "team" && candidate.metadata.scope === undefined

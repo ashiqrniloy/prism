@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { JsonObject } from "@arnilo/prism";
 import type { MemoryVectorRecord } from "./types.js";
 
@@ -84,7 +85,9 @@ export function lexicalKeys(record: Pick<MemoryVectorRecord, "metadata">): strin
     const value = fields[key];
     if (Array.isArray(value)) for (const item of value) if (typeof item === "string") parts.push(item);
   }
-  for (const key of ["context", "path"] as const) if (typeof fields[key] === "string") parts.push(fields[key] as string);
+  for (const key of ["context", "path", "key"] as const) if (typeof fields[key] === "string") parts.push(fields[key] as string);
+  // The identifier term also works for short and stopword keys (e.g. "a" and "in").
+  if (typeof fields.key === "string") parts.push(`prismnotekey${createHash("md5").update(fields.key).digest("hex")}`);
   // An episode is found by its title and the files it changed (plan 219 Task 1).
   const episode = fields.episode;
   if (episode !== null && typeof episode === "object" && !Array.isArray(episode)) {

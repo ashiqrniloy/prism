@@ -51,8 +51,8 @@ function find(tools: readonly ToolDefinition[], name: string) {
     name: tool.name,
     description: tool.description,
     parameters: tool.parameters,
-    async execute(args: Record<string, unknown>, _context?: ToolExecutionContext): Promise<ToolResult> {
-      return await tool.execute(args as JsonObject, context());
+    async execute(args: Record<string, unknown>, toolContext = context()): Promise<ToolResult> {
+      return await tool.execute(args as JsonObject, toolContext);
     },
   };
 }
@@ -68,6 +68,62 @@ function attached(
 }
 
 describe("memory fabric tools", () => {
+  it("repeated_recall_short_circuits", async () => {
+    const store = createMemoryVectorStore();
+    const { fabric, tools } = attached(createMemory({ ...scope, vectorStore: store }));
+    await fabric.remember({ kind: "fact", content: "Canary deploy" });
+    const recall = find(tools, "memory.recall");
+    const search = spyOn(store, "lexicalQuery");
+    try {
+      const [first, repeat] = await Promise.all([
+        recall.execute({ query: "canary deploys", kinds: ["fact"] }, { ...context(), toolCallId: "first" }),
+        recall.execute({ query: "The deploy canary!", kinds: ["fact"] }, { ...context(), toolCallId: "repeat" }),
+      ]);
+      assert.match(text(first), /Canary deploy/);
+      assert.match(text(repeat), /Already searched; nothing new.*1 match/i);
+      assert.equal(repeat.toolCallId, "repeat");
+      assert.equal(search.mock.calls.length, 1);
+
+      const changed: [Record<string, unknown>, ToolExecutionContext][] = [
+        [{ query: "canary deploy" }, context()],
+        [{ query: "canary deploy", kinds: ["fact"], page: 1 }, context()],
+        [
+          { query: "canary deploy", kinds: ["fact"] },
+          { ...context(), runId: "r2" },
+        ],
+        [{ query: "canary deploy", kinds: ["fact"] }, context("s2")],
+      ];
+      for (const [args, toolContext] of changed) {
+        assert.doesNotMatch(text(await recall.execute(args, toolContext)), /already searched/i);
+      }
+      assert.equal(search.mock.calls.length, 5);
+    } finally {
+      search.mockRestore();
+    }
+  });
+
+  it("three_empty_recalls_suggest_answering", async () => {
+    const store = createMemoryVectorStore();
+    const { fabric, tools } = attached(createMemory({ ...scope, vectorStore: store }));
+    await fabric.remember({ kind: "fact", content: "Canary deploy" });
+    const recall = find(tools, "memory.recall");
+    const search = spyOn(store, "lexicalQuery");
+    const lookup = async (query: string, toolContext = context()) => text(await recall.execute({ query, kinds: ["fact"] }, toolContext));
+    try {
+      assert.match(await lookup("orchid"), /^no matching memory/);
+      const afterFirst = search.mock.calls.length;
+      assert.match(await lookup("ORCHID!"), /Already searched; nothing new.*no matches/i);
+      assert.equal(search.mock.calls.length, afterFirst);
+      assert.doesNotMatch(await lookup("guitar"), /answer from what you have/i);
+      assert.match(await lookup("falcon"), /answer from what you have/i);
+      assert.equal(search.mock.calls.length, 6);
+      assert.match(await lookup("canary deploy"), /Canary deploy/);
+      assert.doesNotMatch(await lookup("falcon", { ...context(), runId: "r2" }), /answer from what you have/i);
+    } finally {
+      search.mockRestore();
+    }
+  });
+
   it("recall tool abstains below the floor and prompts citation without touching hits", async () => {
     const memory = makeMemory();
     const { fabric, tools } = attached(memory);
@@ -346,7 +402,7 @@ describe("memory fabric tools", () => {
     assert.equal(text(procedures).includes("[procedure]"), true);
 
     // `kinds: ["all"]` is the tool's shorthand for every kind; the schema advertises it.
-    const every = await recall.execute({ query: "canary rollout", kinds: ["all"] }, context());
+    const every = await recall.execute({ query: "canary rollout", kinds: ["all"] }, { ...context(), runId: "r2" });
     assert.deepEqual(idsOf(every).sort(), [fact.id, procedure.id].sort());
     const kindsSchema = (recall.parameters as { properties: { kinds: { items: { enum: string[] } } } }).properties.kinds;
     assert.equal(kindsSchema.items.enum.includes("all"), true);

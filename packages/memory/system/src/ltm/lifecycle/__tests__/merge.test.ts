@@ -124,7 +124,7 @@ describe("capacity merging (plan 188.4 Task 5)", () => {
   it("stored_episode_rows_are_never_merged_and_fall_to_eviction", async () => {
     const { store, memory } = makeMemory();
     const ids = await writeEpisodes(memory, 6, "canary.drain");
-    const lifecycle = resolveLifecycleConfig({ capacity: { project: { notes: 3, tokens: 10_000 } } });
+    const lifecycle = resolveLifecycleConfig({ episodeCapacity: { notes: 3, tokens: 10_000 } });
     const fabric = createLongTermMemory({
       memory,
       vectorStore: store,
@@ -149,11 +149,15 @@ describe("capacity merging (plan 188.4 Task 5)", () => {
     assert.equal(resolved.merge.duplicateDice, 0.8);
     assert.deepEqual(resolved.merge, { duplicateDice: 0.8 }, "duplicate folding is the only merge");
     assert.deepEqual(resolveLifecycleConfig({ capacity: { project: { notes: 10 } } }).capacity.project, { notes: 10, tokens: 60_000 });
+    assert.deepEqual(resolved.episodeCapacity, { notes: 200, tokens: 60_000 });
+    assert.deepEqual(resolveLifecycleConfig({ episodeCapacity: { tokens: 1000 } }).episodeCapacity, { notes: 200, tokens: 1000 });
     assert.deepEqual(resolved.exchangeCapacity, { hotTokens: 200_000 });
     assert.deepEqual(resolveLifecycleConfig({ exchangeCapacity: { hotTokens: 20_000 } }).exchangeCapacity, { hotTokens: 20_000 });
     // Plan 239: the host's capacity is the cap.
     assert.equal(resolveLifecycleConfig({ capacity: { project: { tokens: 5_000_000 } } }).capacity.project.tokens, 5_000_000);
     for (const bad of [
+      { episodeCapacity: { notes: 0 } },
+      { episodeCapacity: { tokens: 1.5 } },
       { exchangeCapacity: { hotTokens: 0 } },
       { capacity: { project: { notes: 0 } } },
       { capacity: { project: { tokens: 1.5 } } },

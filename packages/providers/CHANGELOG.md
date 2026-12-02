@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- `./bedrock` (new): Amazon Bedrock on the `bedrock-runtime` endpoint with a Bedrock API key (`env:BEDROCK_API_KEY`) and a configurable `region`. Claude goes over Anthropic Messages (`/anthropic/v1/messages`), closed GPT models over Responses (`/openai/v1/responses`, `store: false`), and every other model over Chat Completions (`/openai/v1/chat/completions`). `compat.route` overrides the choice. Ships an offline catalog and a three-wire live suite.
+- `./anthropic` (new): the first-party Claude API (`https://api.anthropic.com/v1`). `x-api-key` auth with `anthropic-version: 2023-06-01`; adaptive thinking (`display: "summarized"`) with `output_config.effort` on 4.6+ models and manual `budget_tokens` thinking on 4.5 models; `cache_control` prompt caching with the 1h TTL; native structured output through `output_config.format`; model discovery through `GET /v1/models` (limits, effort levels, thinking types, image/PDF input and structured output read from the capability object). Without a key, `models()` lists an offline catalog of the current lineup.
+
 ## [0.14.1] - 2026-11-23
 
 - Provider packages pass the request they serve to `credentials.resolve(ref, request)`, so on kernel 0.14.1 the credentials slot's `CredentialContext` carries the call's `sessionId` and `principal`. On kernel 0.14.0 the extra argument is ignored. This covers `commandcode`, `hyper`, `kilo`, `liquid`, `litellm`, `ollama-cloud`, `opencode-go`, `openrouter` and `openai-codex`.

@@ -93,6 +93,7 @@ export const M1_HARNESS_PATHS = Object.freeze([
   "scripts/memory-bench/long-session.mjs",
   "scripts/memory-bench/work-outcome/long-session.mjs",
   "scripts/memory-bench/work-outcome/long-session-live.mjs",
+  "scripts/memory-bench/quota.mjs",
   "scripts/memory-bench/work-outcome-long-session.json",
 ]);
 /**
@@ -103,6 +104,7 @@ export const M1_WORKTREE_COPY = Object.freeze([
   "scripts/memory-bench/long-session.mjs",
   "scripts/memory-bench/work-outcome/long-session.mjs",
   "scripts/memory-bench/work-outcome/long-session-live.mjs",
+  "scripts/memory-bench/quota.mjs",
   "scripts/memory-bench/work-outcome-long-session.json",
   "scripts/memory-bench/fixtures/memory-model/long-session",
 ]);
@@ -795,17 +797,20 @@ export function buildM1Evidence({ reports, manifest, probes, justification = nul
     };
   }
   const recall = probes?.probes?.find((probe) => probe.id === "stm.recall-verbatim");
+  // Plan 218.3 Task 4 removed the chunk store: the probe now reads its sources from the session store (`sources`), the
+  // same byte-equal property; the evidence written before it counts `chunks`.
+  const recalled = recall?.counts?.chunks ?? recall?.counts?.sources ?? 0;
   const expectedCells = models.length * (M1_SUITES.length + 1);
   const s4Complete = s4.length === expectedCells;
   const s4Value = s4Complete ? Math.max(...s4.map((row) => row.ratio)) : null;
   const rows = {
     S1: s1.length === models.length ? { tests: { "vs-om-before": { models: s1 } } } : { tests: {}, cells: s1 },
     S2:
-      recall?.counts && recall.counts.chunks > 0
+      recalled > 0
         ? {
             source: M1_PROBES,
             tests: {
-              "byte-equal": { value: recall.counts.byteEqual / recall.counts.chunks, chunks: recall.counts.chunks },
+              "byte-equal": { value: recall.counts.byteEqual / recalled, chunks: recalled },
               "other-tool-runs": { value: recall.counts.otherToolCalls },
             },
           }

@@ -177,6 +177,7 @@ describe("observational memory ledger", () => {
       "latestDropCoverageId",
       "latestObservationCoverageId",
       "observations",
+      "unrehearsedObservations",
     ]);
     const block = renderObservationalMemory(ledger.observations, { advertiseRecall: false });
     assert.match(block, /Ran the suite; 12 pass/);

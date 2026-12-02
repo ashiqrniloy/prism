@@ -133,8 +133,15 @@ export async function createSqliteMemoryStores(options: SqliteMemoryStoresOption
           openedDb.query("INSERT INTO memory_config VALUES (1, ?)").run(dimensions ?? null);
         } else if (app !== SQLITE_MEMORY_APPLICATION_ID) {
           throw new MemoryValidationError("Unknown SQLite memory schema");
-        } else if (version === 2) {
-          openedDb.exec(buildSqliteMemoryV3Migration());
+        } else if (version === 2 || version === 3) {
+          if (version === 2) openedDb.exec(buildSqliteMemoryV3Migration());
+          // Backfill only keyed notes. The UPDATE trigger keeps the FTS index in sync.
+          const keyed = openedDb.query<{ rowid: number; record: string }, []>(
+            "SELECT rowid, record FROM semantic_memory WHERE json_type(record, '$.metadata.fabric.key')='text'",
+          );
+          const update = openedDb.query("UPDATE semantic_memory SET lex_keys=? WHERE rowid=?");
+          for (const row of keyed.all()) update.run(lexicalTermString(lexicalKeys(decode<MemoryVectorRecord>(row.record))), row.rowid);
+          openedDb.exec(`PRAGMA user_version = ${SQLITE_MEMORY_SCHEMA_VERSION}`);
         } else if (version !== SQLITE_MEMORY_SCHEMA_VERSION) {
           throw new MemoryValidationError("Unknown SQLite memory schema");
         }

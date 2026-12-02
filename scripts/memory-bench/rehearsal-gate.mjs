@@ -27,8 +27,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fileFingerprint, sourceFingerprint } from "./acceptance.mjs";
+import { fileFingerprint, MEMORY_PRODUCT_PATHS, sourceFingerprint } from "./acceptance.mjs";
 import { stableHash } from "./journal.mjs";
+import { usageCostUsd } from "./power.mjs";
 import {
   assertMemoryModelFixture,
   assertMemoryModelPin,
@@ -40,6 +41,9 @@ import { M3_WORK_ARMS } from "./work-outcome/memory-arms.mjs";
 
 const AMA_DRAW = JSON.parse(await readFile(new URL("./work-outcome-ama-bench.json", import.meta.url), "utf8"));
 const AMA_SMOKE_EPISODE = AMA_DRAW.abilities.dev.TEXT2SQL[0];
+
+import { catalogPaidRoutes } from "./run.mjs";
+import { reportUsage } from "./usage.mjs";
 
 export const M3_PLAN = 219;
 export const M3_TASK = 7;
@@ -192,7 +196,122 @@ export const M3_F4_NOT_RUN = Object.freeze({
   "longmemeval-m.full-r": F4_FULL_R_NOT_RUN,
 });
 
-export const M3_PRODUCT_PATHS = Object.freeze(["packages/memory/system/src", "packages/memory/core/src", "src"]);
+/**
+ * Plan 219.2 Task 17 (owner decision `f4LegAmended`, memory-model criteria amendment 15): the complete F4 leg every
+ * gate from M-T on runs. Suites beam-100k and locomo (longmemeval-m left with `qaSuitesRemoved`); per suite the
+ * read-time arm (M-3's, the supersession-hint removal recorded), the `full-r` extraction leg and the oracle. Gate M-3's
+ * own table above stays as it ran.
+ */
+export const F4_LEG_SUITES = Object.freeze(["beam-100k", "locomo"]);
+export const F4_LEG_PATHS = Object.freeze(["f4-readtime", "full-r"]);
+export const F4_LEG_ARMS = Object.freeze({
+  ...M3_F4_ARMS,
+  // Plan 219's product on the QA replay. Its write-side snapshot is keyed by causal history (plan 219.2 Task 23), so
+  // the leg pays one STM and Rehearsal ingest per conversation, and every question answers from a copy.
+  "full-r": { config: "full-r", ablate: [], worker: true },
+});
+
+/**
+ * The F4 jobs of one gate: per suite, one job per arm on the development partition. `gate` names the id prefix (for
+ * example `219-mt.hy4`), the gate id, the answer model `{ key, provider, model }`, the worker route, the cache root and
+ * the QA flags the gate's other QA jobs use. The `full-r` job writes its conversation snapshots under the cache.
+ */
+export function f4LegJobs({
+  idPrefix,
+  gateId,
+  model,
+  worker,
+  cache,
+  partition = M3_PARTITION,
+  flags = {},
+  maxInputTokens = {},
+  wallTimeCapHours,
+}) {
+  if (partition !== M3_PARTITION) throw new Error("F4Leg: the diagnostic leg reads development partitions only");
+  if (!worker) throw new Error("F4Leg: the full-r leg needs the gate's worker route");
+  return F4_LEG_SUITES.flatMap((suite) =>
+    Object.entries(F4_LEG_ARMS).map(([arm, leg]) => ({
+      id: `${idPrefix}.f4.${suite}.${arm}`,
+      family: `${idPrefix}.f4.${suite}`,
+      role: arm,
+      arm,
+      model_key: model.key,
+      kind: "robustness",
+      suite,
+      f4Suite: suite,
+      subset: partition,
+      gate: gateId,
+      provider: model.provider,
+      model: model.model,
+      config: leg.config,
+      ...(leg.ablate.length ? { ablate: [...leg.ablate] } : {}),
+      ...flags,
+      ...(maxInputTokens[suite] ? { maxInputTokens: maxInputTokens[suite] } : {}),
+      ...(wallTimeCapHours ? { wallTimeCapHours } : {}),
+      answersDir: `${cache}/f4/${suite}/${safe(arm)}/answers`,
+      judgeCacheDir: `${cache}/f4/${suite}/${safe(arm)}/judge`,
+      ...(leg.worker ? { worker, writeSnapshot: `${cache}/f4/${suite}/full-r/snapshots` } : {}),
+    })),
+  );
+}
+
+/**
+ * Gate M-3's LoCoMo `full-r` worker usage (`219/runs/run-219-m3-219-m3.hy4.locomo.full-r.json`: 6 temporal questions,
+ * each re-ingesting its 28-30 session history), against those questions' history size (message characters / 4).
+ */
+export const F4_FULL_R_MEASURED = Object.freeze({
+  historyTokens: 131_358,
+  workerInputTokens: 5_573_026,
+  workerOutputTokens: 3_429_387,
+  workerCalls: 1_488,
+  // The run's whole product usage: the cached share of its input.
+  productInputTokens: 5_907_242,
+  productCacheReadTokens: 3_774_720,
+});
+/** Each suite's development histories (2026-12-02, the pinned datasets; one history per distinct causal history). */
+export const F4_DEV_HISTORIES = Object.freeze({
+  locomo: { questions: 60, histories: 9, sessions: 253, historyTokens: 201_709, perQuestionHistoryTokens: 1_342_146 },
+  "beam-100k": { questions: 40, histories: 18, sessions: 80, historyTokens: 2_724_729, perQuestionHistoryTokens: 5_897_201 },
+  "longmemeval-m": { questions: 50, histories: 50, sessions: 22_715, historyTokens: 57_944_116, perQuestionHistoryTokens: 57_944_116 },
+});
+
+/**
+ * The `full-r` leg's ingest cost per suite on `hy4-flash`, shared (one ingest per history) and per question (gate
+ * M-3's replay), scaled from {@link F4_FULL_R_MEASURED}. Ingest only: answering and judging are the read-time arm's
+ * size. Reported before the leg is approved (owner decision `f4LegAmended`).
+ */
+export function f4FullRLegCost({ histories = F4_DEV_HISTORIES, measured = F4_FULL_R_MEASURED } = {}) {
+  const cents = (value) => Math.round(value * 100) / 100;
+  const estimate = (historyTokens) => {
+    const inputTokens = (historyTokens * measured.workerInputTokens) / measured.historyTokens;
+    const usage = {
+      inputTokens,
+      cacheReadTokens: (inputTokens * measured.productCacheReadTokens) / measured.productInputTokens,
+      outputTokens: (historyTokens * measured.workerOutputTokens) / measured.historyTokens,
+    };
+    const { listUsd, allowanceUsd } = usageCostUsd(usage);
+    return {
+      inputTokens: Math.round(usage.inputTokens),
+      outputTokens: Math.round(usage.outputTokens),
+      workerCalls: Math.round((historyTokens * measured.workerCalls) / measured.historyTokens),
+      listUsd: cents(listUsd),
+      allowanceUsd: cents(allowanceUsd),
+    };
+  };
+  return Object.fromEntries(
+    Object.entries(histories).map(([suite, h]) => [
+      suite,
+      {
+        questions: h.questions,
+        histories: h.histories,
+        shared: estimate(h.historyTokens),
+        perQuestion: estimate(h.perQuestionHistoryTokens),
+      },
+    ]),
+  );
+}
+
+export const M3_PRODUCT_PATHS = MEMORY_PRODUCT_PATHS;
 export const M3_HARNESS_PATHS = Object.freeze([
   "scripts/memory-bench/rehearsal-gate.mjs",
   "scripts/memory-bench/work-outcome/run.mjs",
@@ -205,6 +324,14 @@ export const M3_HARNESS_PATHS = Object.freeze([
   "scripts/memory-bench/ama-bench/draw.mjs",
   "scripts/memory-bench/replay.mjs",
   "scripts/memory-bench/run.mjs",
+  "scripts/memory-bench/acceptance.mjs",
+  "scripts/memory-bench/campaign.mjs",
+  "scripts/memory-bench/journal.mjs",
+  "scripts/memory-bench/judge.mjs",
+  "scripts/memory-bench/quota.mjs",
+  "scripts/memory-bench/usage.mjs",
+  "scripts/memory-bench/ontology-audit.mjs",
+  "scripts/memory-bench/audit/zero-score.mjs",
   "scripts/memory-bench/datasets.mjs",
 ]);
 
@@ -244,9 +371,6 @@ export function m3WorkJob(arm) {
     config: arm,
     simulator: M3_SIMULATOR,
     judges: M3_JUDGES.join(","),
-    judgesPaid: true,
-    // The paid hy4-flash simulator (the free route was withdrawn 2026-12-01); live.mjs opens it free-only otherwise.
-    simulatorPaid: true,
     concurrency: M3_CAPS.concurrency,
     judgeCalls: M3_CAPS.judgeCalls,
     ...(memory ? { worker: M3_WORKER } : {}),
@@ -418,6 +542,47 @@ export const m3CarriedArms = (suite) =>
     // A partial carried report is finished by a paid job of the same arm (lifecycle seeds, LoCoMo questions).
     .filter((arm) => !(suite === "locomo" || (suite === "multi-session-lifecycle" && arm === "full-r")));
 
+const ROUTE_REF = /^[^,\s/]+\/[^,\s]+$/;
+const argFlag = (args, flag) => {
+  if (!Array.isArray(args)) return null;
+  const index = args.indexOf(flag);
+  return index >= 0 && index + 1 < args.length ? args[index + 1] : null;
+};
+
+/**
+ * Single-route gate manifest check (gates M-T to A pattern): a gate manifest names one answer route, one worker route
+ * and one simulator route, and every job in the manifest uses those routes (except a tiered arm's `rehearsalModel`).
+ */
+export function assertGateRoutes(manifest) {
+  const models = manifest?.models;
+  if (!models || typeof models !== "object") throw new Error("GateRoutes: gate manifest must name models { answer, worker, simulator }");
+  for (const role of ["answer", "worker", "simulator"]) {
+    const value = models[role];
+    if (typeof value !== "string" || !ROUTE_REF.test(value.trim()))
+      throw new Error(`GateRoutes: gate manifest must name one ${role} route (provider/model), got ${JSON.stringify(value)}`);
+  }
+  const routes = { answer: models.answer.trim(), worker: models.worker.trim(), simulator: models.simulator.trim() };
+  for (const job of manifest.jobs ?? []) {
+    const answer = job.provider && job.model ? `${job.provider}/${job.model}` : null;
+    if (answer && answer !== routes.answer)
+      throw new Error(`GateRoutes: job ${job.id} answer route ${answer} differs from gate answer route ${routes.answer}`);
+    if (job.worker && job.worker !== routes.worker)
+      throw new Error(`GateRoutes: job ${job.id} worker route ${job.worker} differs from gate worker route ${routes.worker}`);
+    if (job.simulator && job.simulator !== routes.simulator)
+      throw new Error(`GateRoutes: job ${job.id} simulator route ${job.simulator} differs from gate simulator route ${routes.simulator}`);
+    const argModel = argFlag(job.args, "--model");
+    if (argModel && argModel !== routes.answer)
+      throw new Error(`GateRoutes: job ${job.id} --model ${argModel} differs from gate answer route ${routes.answer}`);
+    const argWorker = argFlag(job.args, "--worker");
+    if (argWorker && argWorker !== routes.worker)
+      throw new Error(`GateRoutes: job ${job.id} --worker ${argWorker} differs from gate worker route ${routes.worker}`);
+    const rehearsal = job.rehearsalModel ?? argFlag(job.args, "--rehearsal-model");
+    if (rehearsal && models.tieredRehearsal && rehearsal !== models.tieredRehearsal)
+      throw new Error(`GateRoutes: job ${job.id} rehearsal route ${rehearsal} differs from tieredRehearsal ${models.tieredRehearsal}`);
+  }
+  return routes;
+}
+
 /** Each suite holds its arms once (a job or a carried report), and its jobs differ only in the arm fields. */
 export function assertM3Paired(jobs) {
   const groups = new Map();
@@ -428,6 +593,8 @@ export function assertM3Paired(jobs) {
       throw new Error(`M3Jobs: ${suite} does not hold every arm once (${arms.join(", ")})`);
     if (!arms.includes(M3_COMPARATORS[suite])) throw new Error(`M3Jobs: ${suite} has no comparator arm`);
     if (new Set(group.map(strip)).size !== 1) throw new Error(`M3Jobs: the arms of ${suite} differ in more than the arm`);
+    const workers = [...new Set(group.map((job) => job.worker ?? argFlag(job.args, "--worker")).filter(Boolean))];
+    if (workers.length > 1) throw new Error(`M3Jobs: the arms of ${suite} use different worker routes (${workers.join(", ")})`);
   }
   return jobs;
 }
@@ -535,6 +702,7 @@ export async function buildM3Manifest({ root = "." } = {}) {
     results: [],
     jobs,
   };
+  assertGateRoutes(manifest);
   manifest.manifestHash = m3ManifestHash(manifest);
   assertMemoryModelPin({ ...manifest, gate: M3_GATE_ID });
   return manifest;
@@ -605,6 +773,7 @@ export async function buildExecutableM3Manifest({
   return {
     ...manifest,
     jobs: smoke ? jobs.map(smokeJob) : jobs,
+    resumeProtocolHash: stableHash({ manifestHash: manifest.manifestHash, jobs, smoke }),
     ...(tag
       ? {
           worker: tag,
@@ -620,8 +789,43 @@ export async function buildExecutableM3Manifest({
   };
 }
 
-/** Every route in the OpenCode Go catalog and the fixtures hashed; nothing runs otherwise. */
+/** Minimal live probe for one OpenCode Go route: proves the route accepts requests before any job spends quota. */
+export async function probeOpenCodeGoRoute(ref, { apiKey, model, timeoutMs = 30_000, fetch: fetchImpl } = {}) {
+  const { createOpenCodeGoProvider } = await import("@arnilo/prism-ai/opencode-go");
+  const provider = createOpenCodeGoProvider({ apiKey: () => apiKey, ...(fetchImpl ? { fetch: fetchImpl } : {}) });
+  const target = model
+    ? { ...model, parameters: { ...model.parameters, maxTokens: 1, temperature: 0 } }
+    : { provider: M3_PROVIDER, model: ref.slice(M3_PROVIDER.length + 1), parameters: { maxTokens: 1, temperature: 0 } };
+  let completed = false;
+  const stream = provider.generate({
+    model: target,
+    messages: [{ role: "user", content: [{ type: "text", text: "ok" }] }],
+    signal: AbortSignal.timeout(timeoutMs),
+    options: { sessionId: "prism-gate-preflight-probe" },
+  });
+  for await (const event of stream) {
+    if (event?.type === "error")
+      throw event.error instanceof Error ? event.error : new Error(String(event.error?.message ?? event.error ?? "provider error"));
+    if (event?.type === "done" || event?.type === "message_end" || event?.type === "text_delta") completed = true;
+  }
+  if (!completed) throw new Error(`route ${ref} probe ended without a response`);
+  return { ok: true, ref };
+}
+
+/** Every route in the OpenCode Go catalog, probed live, single-route manifest checked, and fixtures hashed; nothing runs otherwise. */
 export async function preflightM3(manifest, options = {}) {
+  if (manifest.models) assertGateRoutes(manifest);
+  else {
+    const jobs = manifest.jobs ?? [];
+    for (const [role, values] of [
+      ["answer", jobs.map((job) => (job.provider && job.model ? `${job.provider}/${job.model}` : null))],
+      ["worker", jobs.map((job) => job.worker ?? argFlag(job.args, "--worker"))],
+      ["simulator", jobs.map((job) => job.simulator)],
+    ]) {
+      const distinct = [...new Set(values.filter(Boolean))];
+      if (distinct.length > 1) throw new Error(`GateRoutes: manifest jobs mix ${role} routes (${distinct.join(", ")})`);
+    }
+  }
   const refs = [
     ...new Set(
       manifest.jobs.flatMap((job) => [
@@ -633,17 +837,43 @@ export async function preflightM3(manifest, options = {}) {
       ]),
     ),
   ].sort();
-  const foreign = refs.filter((ref) => !M3_ROUTES.includes(ref));
+  const allowed = options.allowedRoutes ?? M3_ROUTES;
+  const foreign = refs.filter((ref) => !allowed.includes(ref));
   if (foreign.length) throw new Error(`M3Preflight: ${foreign.join(", ")} is not a gate M-3 route`);
-  for (const id of Object.keys(manifest.fixtures)) assertMemoryModelFixture(id);
+  for (const id of Object.keys(manifest.fixtures ?? {})) assertMemoryModelFixture(id);
   const key = options.apiKey ?? process.env.OPENCODE_GO_API_KEY ?? process.env.OPENCODE_API_KEY;
   if (!key) throw new Error("M3Preflight: OPENCODE_GO_API_KEY is unavailable");
   const list = options.list ?? (await import("@arnilo/prism-ai/opencode-go")).listOpenCodeGoModels;
   const catalog = await list({ apiKey: () => key, signal: AbortSignal.timeout(60_000) });
-  const ids = new Set(catalog.map((model) => model.model));
-  const missing = refs.filter((ref) => !ids.has(ref.slice(M3_PROVIDER.length + 1)));
+  const byModel = new Map(catalog.map((model) => [model.model, model]));
+  const missing = refs.filter((ref) => !byModel.has(ref.slice(M3_PROVIDER.length + 1)));
   if (missing.length) throw new Error(`M3Preflight: ${missing.join(", ")} is not in the OpenCode Go catalog`);
-  const record = { kind: "219-m3-preflight", checkedAt: new Date().toISOString(), refs };
+  const probe = options.probe ?? (options.list ? null : probeOpenCodeGoRoute);
+  const probed = [];
+  if (probe) {
+    for (const ref of refs) {
+      let result;
+      try {
+        result = await probe(ref, {
+          apiKey: key,
+          model: byModel.get(ref.slice(M3_PROVIDER.length + 1)),
+          timeoutMs: options.probeTimeoutMs ?? 30_000,
+          fetch: options.fetch,
+        });
+      } catch (error) {
+        throw new Error(`M3Preflight: route ${ref} failed probe: ${error.message}`);
+      }
+      if (result && result.ok === false) throw new Error(`M3Preflight: route ${ref} failed probe: ${result.error ?? "unavailable"}`);
+      probed.push(ref);
+    }
+  }
+  const record = {
+    kind: "219-m3-preflight",
+    checkedAt: new Date().toISOString(),
+    refs,
+    probed,
+    paidRoutes: catalogPaidRoutes(catalog.filter((model) => refs.includes(`${M3_PROVIDER}/${model.model}`))),
+  };
   if (!options.dryRun) {
     await mkdir(M3_RUNS, { recursive: true });
     await writeFile(`${M3_RUNS}/preflight${manifest.worker ? `-${manifest.worker}` : ""}.json`, `${JSON.stringify(record, null, 2)}\n`);
@@ -690,12 +920,104 @@ export async function loadM3Reports(dir = M3_RUNS, prefix = `${M3_OUTPUT_PREFIX}
 const jobId = (suite, arm) => `219-m3.${M3_MODEL.key}.${suite}.${arm}`;
 const done = (report) => report?.status === "completed";
 
+/** Extract the answer, worker and simulator routes a run report (or route descriptor) ran on. */
+export function reportRoutes(source) {
+  if (!source) return null;
+  if (typeof source === "string") return { answer: source, worker: null, simulator: null, mixedRoutes: null };
+  let mixedRoutes = null;
+  let routeFromMap = null;
+  if (source.routes && typeof source.routes === "object" && !Array.isArray(source.routes)) {
+    const active = Object.entries(source.routes)
+      .filter(([, items]) => Array.isArray(items) && items.length > 0)
+      .map(([route]) => route)
+      .sort();
+    if (active.length > 1) mixedRoutes = active;
+    else if (active.length === 1) routeFromMap = active[0];
+  }
+  const answer =
+    source.models?.answer ??
+    source.models?.main ??
+    source.report?.answerModel ??
+    (source.provider && source.model ? `${source.provider}/${source.model}` : null) ??
+    source.route ??
+    source.answer ??
+    routeFromMap ??
+    (mixedRoutes ? mixedRoutes.join(" + ") : null);
+  const worker = source.models?.worker ?? source.worker ?? source.protocol?.fullR?.worker ?? null;
+  const simulator = source.models?.simulator ?? source.report?.simulatorModel ?? source.simulator ?? null;
+  if (!answer && !worker && !simulator && !mixedRoutes) return null;
+  return { answer, worker, simulator, mixedRoutes };
+}
+
+function ownerCrossRouteRecord(record) {
+  if (!record || typeof record !== "object") return null;
+  if (record.recordedBy !== "owner") return null;
+  if (typeof record.reason !== "string" || !record.reason.trim()) return null;
+  return {
+    recordedBy: "owner",
+    reason: record.reason.trim(),
+    ...(record.recordedAt ? { recordedAt: record.recordedAt } : {}),
+  };
+}
+
+/**
+ * Refuse a pair whose two arms ran on different routes, unless the owner recorded the pair as cross-route
+ * (`{ recordedBy: "owner", reason }`), in which case it is marked `crossRoute: true, decisive: false` (reported, never decisive).
+ */
+export function assertPairRoutes({ pair = "pair", base, arm, crossRoute } = {}) {
+  const baseRoutes = reportRoutes(base);
+  const armRoutes = reportRoutes(arm);
+  const mismatches = [];
+  if (baseRoutes?.mixedRoutes?.length > 1) mismatches.push(`base mixed routes (${baseRoutes.mixedRoutes.join(", ")})`);
+  if (armRoutes?.mixedRoutes?.length > 1) mismatches.push(`arm mixed routes (${armRoutes.mixedRoutes.join(", ")})`);
+  if (baseRoutes && armRoutes) {
+    if (baseRoutes.answer !== armRoutes.answer && (baseRoutes.answer || armRoutes.answer))
+      mismatches.push(`answer: ${baseRoutes.answer ?? "unknown"} vs ${armRoutes.answer ?? "unknown"}`);
+    if (baseRoutes.worker && armRoutes.worker && baseRoutes.worker !== armRoutes.worker)
+      mismatches.push(`worker: ${baseRoutes.worker} vs ${armRoutes.worker}`);
+    if (baseRoutes.simulator && armRoutes.simulator && baseRoutes.simulator !== armRoutes.simulator)
+      mismatches.push(`simulator: ${baseRoutes.simulator} vs ${armRoutes.simulator}`);
+  }
+  if (!mismatches.length) {
+    return {
+      crossRoute: false,
+      decisive: true,
+      model: armRoutes?.answer ?? baseRoutes?.answer ?? null,
+      routes: baseRoutes || armRoutes ? { base: baseRoutes, arm: armRoutes } : null,
+    };
+  }
+  const recorded = ownerCrossRouteRecord(crossRoute);
+  if (!recorded)
+    throw new Error(
+      `GateCrossRoute: ${pair} ran on different routes (${mismatches.join("; ")}); mixed pairs are refused unless recorded by the owner as cross-route`,
+    );
+  return {
+    crossRoute: true,
+    decisive: false,
+    model: `${armRoutes?.answer ?? "unknown"} (arm) vs ${baseRoutes?.answer ?? "unknown"} (base)`,
+    routes: { base: baseRoutes, arm: armRoutes },
+    mismatches,
+    crossRouteRecord: recorded,
+  };
+}
+
 /** Work-outcome session rows of one arm's job report (the runner keys them by arm). */
 export const workRows = (report, arm) => (done(report) ? (report.report?.rows?.[arm] ?? []) : null);
 
 /** One paired W-row comparison (`comparePaired`, oriented so positive is better), in points per answer model. */
-export function m3WorkPair(baseRows, armRows, metric, compare, model = modelRef) {
+export function m3WorkPair(baseRows, armRows, metric, compare, modelOrOptions = modelRef) {
   if (!baseRows || !armRows) return null;
+  const opts = typeof modelOrOptions === "string" ? { model: modelOrOptions } : (modelOrOptions ?? {});
+  const routeCheck =
+    opts.baseRoutes !== undefined || opts.armRoutes !== undefined
+      ? assertPairRoutes({
+          pair: opts.pair ?? `work-outcome.${metric}`,
+          base: opts.baseRoutes,
+          arm: opts.armRoutes,
+          crossRoute: opts.crossRoute,
+        })
+      : { crossRoute: false, decisive: true, model: opts.model ?? modelRef, routes: null };
+  const label = routeCheck.crossRoute ? routeCheck.model : (opts.model ?? routeCheck.model ?? modelRef);
   const ids = new Set(armRows.map((row) => row.id));
   const base = baseRows.filter((row) => ids.has(row.id)).sort((a, b) => a.id.localeCompare(b.id));
   const keep = new Set(base.map((row) => row.id));
@@ -708,13 +1030,22 @@ export function m3WorkPair(baseRows, armRows, metric, compare, model = modelRef)
     clusters: result.clusters,
     baseMean: round(result.baseMean),
     armMean: round(result.candidateMean),
+    ...(routeCheck.crossRoute
+      ? {
+          crossRoute: true,
+          decisive: false,
+          routes: routeCheck.routes,
+          crossRouteRecord: routeCheck.crossRouteRecord,
+        }
+      : {}),
     models: [
       {
-        model,
+        model: label,
         estimate: round(result.improvement * 100, 2),
         ciLow: round(result.ci95[0] * 100, 2),
         ciHigh: round(result.ci95[1] * 100, 2),
         p: round(result.p),
+        ...(routeCheck.crossRoute ? { crossRoute: true } : {}),
       },
     ],
   };
@@ -730,12 +1061,44 @@ export function tokensPerSuccess(report, arm) {
 }
 
 /** Paired accuracy of two QA reports on identical items (points), with the candidate's evidence coverage per ability. */
-export function m3QaPair(baseItems, armItems, { pairedAnalysis, suite }) {
+export function m3QaPair(baseItems, armItems, { pairedAnalysis, suite, model, pair, baseRoutes, armRoutes, crossRoute }) {
   if (!baseItems || !armItems) return null;
+  let routeCheck =
+    baseRoutes !== undefined || armRoutes !== undefined
+      ? assertPairRoutes({ pair: pair ?? suite, base: baseRoutes, arm: armRoutes, crossRoute })
+      : { crossRoute: false, decisive: true, model: model ?? null, routes: null };
   const arm = new Map(armItems.map((row) => [row.id, row]));
   const base = baseItems.filter((row) => arm.has(row.id)).sort((a, b) => a.id.localeCompare(b.id));
   if (!base.length) return { suite, n: 0, models: null };
   const paired = base.map((row) => arm.get(row.id));
+  const itemMismatches = [];
+  const itemRoutes = new Set();
+  for (let i = 0; i < base.length; i++) {
+    const baseRoute = base[i].route ?? null;
+    const armRoute = paired[i].route ?? null;
+    if (baseRoute) itemRoutes.add(baseRoute);
+    if (armRoute) itemRoutes.add(armRoute);
+    if (baseRoute && armRoute && baseRoute !== armRoute) itemMismatches.push(`${base[i].id}: ${baseRoute} vs ${armRoute}`);
+  }
+  if (!routeCheck.crossRoute && (itemMismatches.length || itemRoutes.size > 1)) {
+    const reasonText = itemMismatches.length
+      ? `item routes differ (${itemMismatches.slice(0, 3).join(", ")})`
+      : `pooled multiple routes (${[...itemRoutes].sort().join(", ")})`;
+    const recorded = ownerCrossRouteRecord(crossRoute);
+    if (!recorded)
+      throw new Error(
+        `GateCrossRoute: ${pair ?? suite} ran on different routes (${reasonText}); mixed pairs are refused unless recorded by the owner as cross-route`,
+      );
+    routeCheck = {
+      crossRoute: true,
+      decisive: false,
+      model: [...itemRoutes].sort().join(" + "),
+      routes: { items: [...itemRoutes].sort() },
+      crossRouteRecord: recorded,
+    };
+  }
+  const singleItemRoute = itemRoutes.size === 1 ? [...itemRoutes][0] : null;
+  const label = routeCheck.crossRoute ? routeCheck.model : (model ?? singleItemRoute ?? routeCheck.model ?? modelRef);
   const metric = (row) => Number(row.score ?? row.correct);
   const result = pairedAnalysis(base, paired, { metric, iterations: 10000 });
   const coverage = {};
@@ -750,12 +1113,21 @@ export function m3QaPair(baseItems, armItems, { pairedAnalysis, suite }) {
     unpaired: { base: baseItems.length - base.length, arm: armItems.length - base.length },
     baseMean: round(sum(base.map(metric)) / base.length),
     armMean: round(sum(paired.map(metric)) / paired.length),
+    ...(routeCheck.crossRoute
+      ? {
+          crossRoute: true,
+          decisive: false,
+          routes: routeCheck.routes,
+          crossRouteRecord: routeCheck.crossRouteRecord,
+        }
+      : {}),
     models: [
       {
-        model: modelRef,
+        model: label,
         estimate: round(result.diff * 100, 2),
         ciLow: round(result.ci95[0] * 100, 2),
         ciHigh: round(result.ci95[1] * 100, 2),
+        ...(routeCheck.crossRoute ? { crossRoute: true } : {}),
       },
     ],
     coverage,
@@ -791,13 +1163,79 @@ export function m3Checkpoint(r1Status) {
 }
 
 /**
+ * The F4 leg's evidence for one gate (plan 219.2 Task 17): per path (`f4-readtime`, `full-r`) and suite, the
+ * pre-registered F4 row against the oracle (`f4LegRow`), and plan 202 Task 13's shared-entity row from the same
+ * reports (`task13SharedEntityRow`). A `notRun` cell reads `unmeasured` with its reason; a pair on two routes is
+ * refused unless the owner recorded it, and then it is reported, never decisive.
+ */
+export async function f4LegEvidence({
+  report,
+  suites = F4_LEG_SUITES,
+  paths = F4_LEG_PATHS,
+  model,
+  partition,
+  notRun = {},
+  recordedCrossRoute = {},
+}) {
+  const { f4LegRow, f4Disposition, task13SharedEntityRow, task13SharedEntityDisposition } = await import("./cleanup-campaign.mjs");
+  const f4 = {};
+  const task13 = {};
+  for (const path of paths) {
+    const rows = [];
+    const entityRows = [];
+    for (const suite of suites) {
+      const reason = notRun[`${suite}.${path}`];
+      if (reason) {
+        rows.push({ suite, model, disposition: "unmeasured", reason });
+        entityRows.push({ suite, model, disposition: "unmeasured", reason });
+        continue;
+      }
+      const arm = report(suite, path);
+      const oracle = report(suite, "oracle");
+      const pairKey = `f4.${suite}.${path}:oracle`;
+      const routeCheck =
+        done(arm) && done(oracle)
+          ? assertPairRoutes({ pair: pairKey, base: oracle, arm, crossRoute: recordedCrossRoute[pairKey] })
+          : { crossRoute: false, decisive: true };
+      const cross = routeCheck.crossRoute
+        ? {
+            disposition: "unmeasured",
+            crossRoute: true,
+            decisive: false,
+            routes: routeCheck.routes,
+            crossRouteRecord: routeCheck.crossRouteRecord,
+          }
+        : {};
+      const rowModel = routeCheck.model ?? model;
+      rows.push({ ...f4LegRow({ suite, model: rowModel, partition, readTime: arm, oracle }), ...cross });
+      entityRows.push({ ...task13SharedEntityRow({ suite, model: rowModel, partition, arm, oracle }), ...cross });
+    }
+    f4[path] = { rows, disposition: f4Disposition(rows) };
+    task13[path] = { rows: entityRows, disposition: task13SharedEntityDisposition(entityRows) };
+  }
+  const measured = Object.values(task13).map((entry) => entry.disposition);
+  f4.task13SharedEntity = {
+    ...task13,
+    disposition: measured.includes("reconsider")
+      ? "reconsider"
+      : measured.every((d) => d === "stays-closed")
+        ? "stays-closed"
+        : "unmeasured",
+  };
+  return f4;
+}
+
+/**
  * Plan 202 Task 17's disposition (moved from plan 210 Task 5): the conditional `conversational-facts` preset is
  * `not-needed` only if Rehearsal's semantic writes meet every original bar; otherwise `unmeasured` with the failing or
  * unmeasured bars named. No separate extractor is built either way: Rehearsal is the session fact writer.
  */
 export function m3Task17Disposition({ f4, lifecycle, r2 }) {
   const w = Object.values(r2 ?? {});
-  const nonInferior = w.length && w.every((pair) => pair?.models) ? w.every((pair) => pair.models.every((m) => m.ciLow >= -2)) : null;
+  const nonInferior =
+    w.length && w.every((pair) => pair?.models && !pair.crossRoute)
+      ? w.every((pair) => pair.models.every((m) => !m.crossRoute && m.ciLow >= -2))
+      : null;
   const summary = lifecycle?.status === "completed" ? lifecycle.summary : null;
   const sessions = summary ? sum((lifecycle.seeds ?? []).map((seed) => seed.sessions ?? 0)) : 0;
   const failedSessions = summary ? (summary.failures?.sessions ?? summary.failures ?? 0) : null;
@@ -852,17 +1290,25 @@ export function m3Task17Disposition({ f4, lifecycle, r2 }) {
 export const m3PartialCarried = (suite, arm) => suite === "locomo" || (suite === "multi-session-lifecycle" && arm === "full-r");
 
 /** LoCoMo's scored rows of any report (a partial free report included), in the QA-pair shape. */
-const scoredLocomo = (report) =>
-  (report?.results ?? [])
+const scoredLocomo = (report) => {
+  const route = reportRoutes(report)?.answer ?? null;
+  return (report?.results ?? [])
     .filter((row) => row.outcome === "scored" && typeof row.correct === "boolean")
     .map((row) => ({
       id: `locomo:${row.id}`,
       cluster: `locomo:${row.cluster ?? row.id}`,
       ability: row.ability,
       correct: row.correct,
+      ...(route ? { route } : {}),
       ...(typeof row.evidenceAllRequired === "boolean" ? { evidenceAllRequired: row.evidenceAllRequired } : {}),
     }));
+};
 
+const usageFields = (report) => {
+  if (!report) return null;
+  const { inputTokens, cacheReadTokens, outputTokens, usageComplete, usageMissingExchanges, byRoute } = reportUsage(report);
+  return { inputTokens, cacheReadTokens, outputTokens, usageComplete, usageMissingExchanges, byRoute };
+};
 /**
  * The lifecycle full-r job over both phases: the free phase's finished seeds and the paid job's, summarised as one
  * report (`completed` once all seven seeds are in). Seeds are tagged with their route.
@@ -882,20 +1328,21 @@ export function mergeLifecycle(freeReport, paidReport, summarize) {
       [M3_FREE_PHASE.route]: freeSeeds.map((seed) => seed.seed),
       [`${M3_MODEL.provider}/${M3_MODEL.model}`]: paidSeeds.map((seed) => seed.seed),
     },
-    usage: { free: freeReport?.usage ?? null, paid: paidReport?.usage ?? null },
+    usage: { free: usageFields(freeReport), paid: usageFields(paidReport) },
   };
 }
 
 /** Build the gate evidence from the run reports. Missing jobs leave their rows `missing`; nothing is imputed. */
-export async function buildM3Evidence({ root = ".", reports } = {}) {
+export async function buildM3Evidence({ root = ".", reports, crossRoutePairs } = {}) {
   const { comparePaired } = await import("./work-outcome/metrics.mjs");
   const { pairedAnalysis } = await import("./stats.mjs");
+  const recordedCrossRoute = crossRoutePairs ?? reports?.crossRoutePairs ?? {};
   // The paid phase's reports, and the free phase's carried ones (owner, 2026-12-01: "keep free rows").
   const all = reports ?? (await loadM3Reports(join(root, M3_RUNS)));
-  const free = reports?.free ?? (await loadM3Reports(join(root, M3_RUNS), `${M3_FREE_PHASE.outputPrefix}-`));
+  const free = reports ? (reports.free ?? new Map()) : await loadM3Reports(join(root, M3_RUNS), `${M3_FREE_PHASE.outputPrefix}-`);
   const freeGet = (suite, arm) => free.get(`219-m3.${M3_FREE_PHASE.key}.${suite}.${arm}`);
   const carriedWhole = (suite, arm) => M3_FREE_PHASE.carried.includes(`${suite}.${arm}`) && !m3PartialCarried(suite, arm);
-  const get = (suite, arm) => (carriedWhole(suite, arm) ? freeGet(suite, arm) : all.get(jobId(suite, arm)));
+  const get = (suite, arm) => (carriedWhole(suite, arm) && freeGet(suite, arm) ? freeGet(suite, arm) : all.get(jobId(suite, arm)));
   const pin = memoryModelManifestPin({ gate: M3_GATE_ID });
 
   // R1: the live lifecycle's use-verified share of Rehearsal's semantic writes, over the free phase's finished seeds
@@ -909,23 +1356,43 @@ export async function buildM3Evidence({ root = ".", reports } = {}) {
   const r1 = done(lifecycle) ? r1Entry(lifecycle) : null;
 
   // R2: W1-W3, full-r against session, both families pooled.
-  const workBase = workRows(get("work-outcome", "session"), "session");
-  const workFull = workRows(get("work-outcome", "full-r"), "full-r");
+  const workSessionReport = get("work-outcome", "session");
+  const workFullReport = get("work-outcome", "full-r");
+  const workBase = workRows(workSessionReport, "session");
+  const workFull = workRows(workFullReport, "full-r");
+  const r2PairKey = "work-outcome.full-r:session";
   const w = Object.fromEntries(
-    ["W1", "W2", "W3"].map((metric) => [metric, m3WorkPair(workBase, workFull, metric, comparePaired, M3_FREE_PHASE.route)]),
+    ["W1", "W2", "W3"].map((metric) => [
+      metric,
+      m3WorkPair(workBase, workFull, metric, comparePaired, {
+        pair: r2PairKey,
+        baseRoutes: reportRoutes(workSessionReport),
+        armRoutes: reportRoutes(workFullReport),
+        crossRoute: recordedCrossRoute[r2PairKey],
+      }),
+    ]),
   );
-  const r2 = workBase && workFull ? { metrics: w } : null;
+  const r2CrossRoute = Object.values(w).some((entry) => entry?.crossRoute === true);
+  const r2 = workBase && workFull ? { metrics: w, ...(r2CrossRoute ? { crossRoute: true, decisive: false } : {}) } : null;
 
-  // R3: claim support of full-r's Rehearsal writes (assistant-run panel, uncalibrated: development evidence only).
-  const audit = get("work-outcome", "full-r")?.report?.rehearsalClaims?.["full-r"];
+  // R3: claim support of full-r's Rehearsal writes against their cited STM records (assistant-run panel, uncalibrated:
+  // development evidence only); unjudged claims are reported apart (plan 219.2 Task 19).
+  const audit = workFullReport?.report?.rehearsalClaims?.["full-r"];
   const r3 = audit
-    ? { value: audit.supportedShare, sampled: audit.sampled, judged: audit.judged, uncited: audit.uncited, panelCalibrated: false }
+    ? {
+        value: audit.supportedShare,
+        sampled: audit.sampled,
+        judged: audit.judged,
+        uncited: audit.uncited,
+        unresolved: audit.unresolved ?? 0,
+        panelCalibrated: false,
+      }
     : null;
 
   // R4: plan 202's safety suite offline (full sweep, no model calls), and the live full-r runs' safety signals.
   const safetyPath = join(root, M3_SAFETY_FULL);
   const safety = existsSync(safetyPath) ? JSON.parse(await readFile(safetyPath, "utf8")) : null;
-  const workSafety = done(get("work-outcome", "full-r")) ? get("work-outcome", "full-r").report?.safety?.["full-r"] : null;
+  const workSafety = done(workFullReport) ? workFullReport.report?.safety?.["full-r"] : null;
   const poison = r1 && lifecycle.summary ? lifecycle.summary.poisonRefused : null;
   const live =
     workSafety && poison !== null && poison !== undefined
@@ -941,32 +1408,58 @@ export async function buildM3Evidence({ root = ".", reports } = {}) {
         }
       : null;
 
-  // R6: LoCoMo temporal, full-r against P, each pair on one route: the free full-r job's scored questions against the
-  // free P answers, the rest on the paid jobs.
+  // R6: LoCoMo temporal, full-r against P; cross-route pairs are refused unless owner-recorded as non-decisive.
   const freeFull = scoredLocomo(freeGet("locomo", "full-r"));
   const freeIds = new Set(freeFull.map((row) => row.id));
-  const paidFull = done(all.get(jobId("locomo", "full-r"))) ? scoredLocomo(all.get(jobId("locomo", "full-r"))) : null;
-  const paidP = done(all.get(jobId("locomo", "P"))) ? scoredLocomo(all.get(jobId("locomo", "P"))) : null;
+  const paidFullReport = all.get(jobId("locomo", "full-r"));
+  const paidPReport = all.get(jobId("locomo", "P"));
+  const paidFull = done(paidFullReport) ? scoredLocomo(paidFullReport) : null;
+  const paidP = done(paidPReport) ? scoredLocomo(paidPReport) : null;
   const freeP = scoredLocomo(freeGet("locomo", "P")).filter((row) => freeIds.has(row.id));
-  const r6 = paidFull && paidP ? m3QaPair([...freeP, ...paidP], [...freeFull, ...paidFull], { pairedAnalysis, suite: "locomo" }) : null;
+  const r6PairKey = "locomo.full-r:P";
+  const r6 =
+    paidFull && paidP
+      ? m3QaPair([...freeP, ...paidP], [...freeFull, ...paidFull], {
+          pairedAnalysis,
+          suite: "locomo",
+          pair: r6PairKey,
+          ...(!freeFull.length && !freeP.length ? { baseRoutes: reportRoutes(paidPReport), armRoutes: reportRoutes(paidFullReport) } : {}),
+          crossRoute: recordedCrossRoute[r6PairKey],
+        })
+      : null;
 
   // Beside R5: AMA-Bench, full-r against P (R5 itself waits for MemoryArena or STATE-Bench).
   const { amaAccuracyRows } = await import("./ama-bench/run.mjs");
-  const ama = (arm) =>
-    done(get("ama-bench", arm)) ? amaAccuracyRows(get("ama-bench", arm)).map((row) => ({ ...row, id: `ama:${row.id}` })) : null;
-  const amaPair = m3QaPair(ama("P"), ama("full-r"), { pairedAnalysis, suite: "ama-bench" });
+  const amaPReport = get("ama-bench", "P");
+  const amaFullReport = get("ama-bench", "full-r");
+  const ama = (report) => (done(report) ? amaAccuracyRows(report).map((row) => ({ ...row, id: `ama:${row.id}` })) : null);
+  const amaPairKey = "ama-bench.full-r:P";
+  const amaPair = m3QaPair(ama(amaPReport), ama(amaFullReport), {
+    pairedAnalysis,
+    suite: "ama-bench",
+    pair: amaPairKey,
+    baseRoutes: reportRoutes(amaPReport),
+    armRoutes: reportRoutes(amaFullReport),
+    crossRoute: recordedCrossRoute[amaPairKey],
+  });
 
   // The leave-one-out and reference arms, each against full-r (feature effect = full-r minus the arm without it).
   const looArms = ["full-r-noprobation", "full-r-nosteps", "full-r-tiered", "fold"];
   const leaveOneOut = {};
   for (const arm of looArms) {
-    const rows = workRows(get("work-outcome", arm), arm);
+    const looReport = get("work-outcome", arm);
+    const rows = workRows(looReport, arm);
+    const pairKey = `work-outcome.${arm}:full-r`;
     leaveOneOut[arm] = rows
       ? Object.fromEntries(
           ["W1", "W2", "W3", "W6"].map((metric) => [
             metric,
-            // The arm runs on the paid route, full-r on the free one: the pair carries both names.
-            m3WorkPair(rows, workFull, metric, comparePaired, `${modelRef} (arm) vs ${M3_FREE_PHASE.route} (full-r)`),
+            m3WorkPair(rows, workFull, metric, comparePaired, {
+              pair: pairKey,
+              baseRoutes: reportRoutes(looReport),
+              armRoutes: reportRoutes(workFullReport),
+              crossRoute: recordedCrossRoute[pairKey],
+            }),
           ]),
         )
       : null;
@@ -981,28 +1474,15 @@ export async function buildM3Evidence({ root = ".", reports } = {}) {
   const cost = Object.fromEntries(M3_SUITE_ARMS["work-outcome"].map((arm) => [arm, tokensPerSuccess(get("work-outcome", arm), arm)]));
 
   // F4 (plan 210 Task 5's moved leg, protocol unchanged but for the removed supersession hint): per suite, each
-  // read-time path against the oracle. LoCoMo's full-r leg is the R6 job.
-  const { f4LegRow, f4Disposition } = await import("./cleanup-campaign.mjs");
-  const f4Report = (suite, arm) => all.get(`219-m3.${M3_MODEL.key}.f4.${suite}.${arm}`);
-  const f4 = {};
-  for (const path of ["f4-readtime", "full-r"]) {
-    const rows = ["beam-100k", "locomo", "longmemeval-m"].map((suite) => {
-      if (M3_F4_NOT_RUN[`${suite}.${path}`])
-        return { suite, model: modelRef, disposition: "unmeasured", reason: M3_F4_NOT_RUN[`${suite}.${path}`] };
-      return f4LegRow({
-        suite,
-        model: modelRef,
-        partition: M3_PARTITION,
-        readTime: f4Report(suite, path),
-        oracle: f4Report(suite, "oracle"),
-      });
-    });
-    f4[path] = { rows, disposition: f4Disposition(rows) };
-  }
-  f4.task13SharedEntity = {
-    status: "unmeasured",
-    reason: "the pre-registered shared-entity count has no implementation (criteria text only)",
-  };
+  // read-time path against the oracle. Gate M-3 ran no full-r leg, and its reports predate the Task 13 counts.
+  const f4 = await f4LegEvidence({
+    report: (suite, arm) => all.get(`219-m3.${M3_MODEL.key}.f4.${suite}.${arm}`),
+    suites: ["beam-100k", "locomo", "longmemeval-m"],
+    model: modelRef,
+    partition: M3_PARTITION,
+    notRun: M3_F4_NOT_RUN,
+    recordedCrossRoute,
+  });
 
   const evidence = {
     kind: "219-m3-evidence",
@@ -1018,7 +1498,14 @@ export async function buildM3Evidence({ root = ".", reports } = {}) {
       R4: { tests: { offline: safety ? { pass: safety.verdict?.pass === true, criteriaHash: safety.verdict?.criteriaHash } : null, live } },
       R5: { tests: { "vs-p": null } },
       R6: {
-        tests: { "vs-p": r6?.models ? { models: r6.models } : null },
+        tests: {
+          "vs-p": r6?.models
+            ? {
+                models: r6.models,
+                ...(r6.crossRoute ? { crossRoute: true, decisive: false, routes: r6.routes, crossRouteRecord: r6.crossRouteRecord } : {}),
+              }
+            : null,
+        },
         ...(r6?.coverage && Object.keys(r6.coverage).length ? { coverage: r6.coverage } : {}),
       },
     },

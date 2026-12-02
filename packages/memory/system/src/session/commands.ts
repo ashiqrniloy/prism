@@ -87,7 +87,9 @@ function reportText(report: RehearsalReport): string {
   return (
     `Rehearsal (${report.trigger}): ${report.retained} retained, ${report.released} released of ${report.judged}; ` +
     `written: ${written || "none"}; rejected: ${rejected || "none"}; ${report.tokensBefore} → ${report.tokensAfter} tokens` +
-    `${report.targetUnmet ? ` (target ${report.targetTokens} unmet)` : ""}.`
+    `${report.targetUnmet ? ` (target ${report.targetTokens} unmet)` : ""}` +
+    `${report.outputCapped ? `; ${report.outputCapped} call(s) hit the output limit` : ""}` +
+    `${report.skipped ? `; skipped: ${report.skipped}` : ""}.`
   );
 }
 
@@ -199,6 +201,12 @@ function statusCommand(deps: MemoryCommandDeps): PackageCommand {
           passes: ledger.rehearsals ?? 0,
           episodes: ledger.episodes ?? 0,
           ...(ledger.lastRehearsal === undefined ? {} : { last: ledger.lastRehearsal as unknown as JsonObject }),
+        },
+        // Plan 219.2 Task 2: worker calls that ran out of output before any tool call. STM's show as the records its
+        // fallback wrote without the model; Rehearsal's as calls, over every pass.
+        outputCapped: {
+          stmFallbackRecords: ledger.observations.filter((record) => record.fallback === "output_cap").length,
+          rehearsalCalls: ledger.rehearsalOutputCapped ?? 0,
         },
         inFlight: status.inFlight,
         ...(status.lastError === undefined ? {} : { lastError: status.lastError }),

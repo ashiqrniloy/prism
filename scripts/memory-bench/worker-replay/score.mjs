@@ -38,7 +38,10 @@ function signalCounts(events, items, flag) {
  * Score one STM request. `events` are what `runStm` returned; `chunks` the accepted chunks by event id (`onChunks`);
  * `schema` the `record_event` argument names the worker was offered; `run` the call's own counters.
  */
-export function scoreStmRequest({ request, annotation, events, chunks = new Map(), schema = new Set(), run }) {
+export function scoreStmRequest({ request, annotation, events: returned, chunks = new Map(), schema = new Set(), run }) {
+  // Only worker-written records are scored: plan 218.5 Task 1 keeps short user turns word for word (`verbatim`) before
+  // the model runs, and counting them would credit the worker with the user's own words.
+  const events = returned.filter((event) => event.verbatim !== true);
   // The pattern reading: the product's salience over the events with the Task 2 fields stripped, so it stays the
   // English patterns alone while the product reads the fields first.
   const signals = salienceSignals(

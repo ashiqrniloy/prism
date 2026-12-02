@@ -22,18 +22,22 @@
  *     --judges opencode-go/muse-spark-1.3-contributor,opencode-go/deepseek-v4.1-flash \
  *     --partition dev --max-input-tokens <n> --output <reserved path> [--episodes <id,id>] [--concurrency n]
  *
- * The report carries ids, types, domains, counts, scores and hashes only: never a question, answer, task or step.
+ * The report carries ids, types, domains, counts, scores, hashes, recalled note ids and kinds, a count-only diagnosis
+ * per question, and tool names for run-limit questions.
  * Exit codes: 0 completed, 1 failed or token ceiling, 5 provider usage limit (QuotaExhausted; the campaign waits).
  */
 import { createHash } from "node:crypto";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { createAgent, createMemorySessionStore, providerDone, providerTextDelta, providerToolCall, toolCallContent } from "@arnilo/prism";
 import { providerPackage } from "@arnilo/prism/provider-kit";
 import memorySystem from "@arnilo/prism-memory-system";
+import { memoryProductHash } from "../acceptance.mjs";
 import { tokens } from "../injection-log.mjs";
 import { requireAttemptReservation, stableHash } from "../journal.mjs";
+import { isQuotaText, QUOTA_EXIT_CODE, QUOTA_FAILURE, QuotaExhausted } from "../quota.mjs";
 import { liveProviders, loadEnv, missingUsageCount, refOf } from "../run.mjs";
+import { BASELINE_ARM_IDS, baselineArmConfigHash, createBaselineRuntime, mem0Settings } from "../work-outcome/baseline-arms.mjs";
 import { M3_DISPOSE_TIMEOUT_MS, M3_WORK_ARMS } from "../work-outcome/memory-arms.mjs";
 import { AMA_BENCH_DRAW_FILE, AMA_BENCH_PARTITIONS, AMA_BENCH_UPSTREAM } from "./draw.mjs";
 
@@ -45,7 +49,7 @@ export const AMA_BENCH_STORES = join(AMA_BENCH_CACHE, "stores");
 export const AMA_BENCH_WIRE = join(AMA_BENCH_CACHE, "wire");
 export const AMA_CHUNK_TOKENS = 3_000;
 export const AMA_QUESTION_TYPES = Object.freeze(["A", "B", "C", "D"]);
-export const AMA_QUOTA_EXIT_CODE = 5;
+export const AMA_QUOTA_EXIT_CODE = QUOTA_EXIT_CODE;
 /** Sampling: temperature 0 everywhere, thinking low; the main agent reserves 16,384 output tokens (hy4 reasons long). */
 export const AMA_SAMPLING = Object.freeze({ temperature: 0, thinkingLevel: "low", mainOutputTokens: 16_384, judgeOutputTokens: 4_096 });
 const RUN_LIMITS = Object.freeze({
@@ -205,6 +209,8 @@ export const AMA_ARMS = Object.freeze({
   "full-r": M3_WORK_ARMS["full-r"],
   session: M3_WORK_ARMS.session,
   P: Object.freeze({ ltm: Object.freeze({ preset: "conversational" }) }),
+  // Plan 219.2 Task 16: the external baselines (`work-outcome/baseline-arms.mjs`): no memory system, their own packages.
+  ...Object.fromEntries(BASELINE_ARM_IDS.map((id) => [id, Object.freeze({ baseline: id })])),
 });
 export const AMA_ARM_IDS = Object.freeze(Object.keys(AMA_ARMS));
 const hasRehearsal = (config) => config.enabled === true && config.rehearsal !== false && config.rehearsal !== undefined;
@@ -213,6 +219,7 @@ const hasRehearsal = (config) => config.enabled === true && config.rehearsal !==
 export function amaArmConfig(arm, { worker }) {
   if (!Object.hasOwn(AMA_ARMS, arm)) throw new Error(`AmaBenchArguments: unknown arm ${arm}; arms are ${AMA_ARM_IDS.join(", ")}`);
   const config = structuredClone(AMA_ARMS[arm]);
+  if (config.baseline) return { ...config, definition: baselineArmConfigHash(arm), worker };
   if (config.stm) config.stm.model = worker;
   if (config.rehearsal) config.rehearsal = { ...config.rehearsal, model: worker, disposeTimeoutMs: M3_DISPOSE_TIMEOUT_MS };
   return config;
@@ -286,14 +293,6 @@ export function partitionEpisodeIds(draw, partition, only) {
 /* ---------------------------------------------------------------------------------------------------------------- */
 /* Faults                                                                                                            */
 
-export class QuotaExhausted extends Error {
-  constructor(message) {
-    super(message);
-    this.name = "QuotaExhausted";
-  }
-}
-const QUOTA = /GoUsageLimit|usage limit/i;
-export const isQuotaText = (text) => QUOTA.test(String(text ?? ""));
 class AmaRunFault extends Error {
   constructor(message) {
     super(message);
@@ -304,7 +303,7 @@ class AmaRunFault extends Error {
 /** A run that did not complete: a usage limit stops the job, anything else faults the episode (codes only). */
 function checkRun(result, where, quota) {
   const text = `${result?.error?.message ?? ""} ${result?.error?.code ?? ""}`;
-  if (quota?.hit || isQuotaText(text)) throw new QuotaExhausted(`${where}: a provider answered with a usage limit`);
+  if (quota?.hit || isQuotaText(text)) throw new QuotaExhausted();
   if (result?.status !== "completed")
     throw new AmaRunFault(`${where}: run ${result?.status ?? "missing"} (${result?.error?.code ?? result?.stopReason ?? "no code"})`);
 }
@@ -351,7 +350,7 @@ const findTyped = (value, type, out = []) => {
 };
 const sumValues = (record) => Object.values(record ?? {}).reduce((n, value) => n + (Number(value) || 0), 0);
 
-/** Rehearsal's ledger rows for the ingest session: passes, notes written (by kind), records released, writes refused. */
+/** Rehearsal's ledger counts across the ingest passes. */
 export function rehearsalStats(entries) {
   const reports = findTyped(entries, REHEARSAL_RECORDED).map((record) => record.report ?? {});
   const tally = (field) => {
@@ -361,14 +360,21 @@ export function rehearsalStats(entries) {
   };
   const writtenByKind = tally("written");
   const rejectedByReason = tally("rejected");
+  const count = (field) => reports.reduce((n, report) => n + (report[field] ?? 0), 0);
   return {
     passes: reports.length,
     writes: sumValues(writtenByKind),
     writtenByKind,
-    released: reports.reduce((n, report) => n + (report.released ?? 0), 0),
+    judged: count("judged"),
+    retained: count("retained"),
+    released: count("released"),
+    durableSkipped: count("durableSkipped"),
+    durableSkippedByReason: tally("durableSkippedByReason"),
+    durableUndecided: count("durableUndecided"),
     rejected: sumValues(rejectedByReason),
     rejectedByReason,
-    modelCalls: reports.reduce((n, report) => n + (report.modelCalls ?? 0), 0),
+    invalidByCause: tally("invalidByCause"),
+    modelCalls: count("modelCalls"),
   };
 }
 
@@ -381,15 +387,59 @@ async function fileSha256(path) {
   }
 }
 
-async function makeAgent({ routes, config, instructions, dir, episodeId }) {
-  return createAgent({
-    model: routes.model,
-    instructions,
-    ...(routes.thinkingLevel ? { thinkingLevel: routes.thinkingLevel } : {}),
-    packages: [providerPackage("ama-bench-providers", routes.providers), memorySystem(withStore(config, { dir, episodeId }))],
-    slots: { store: createMemorySessionStore() },
-    limits: { ...RUN_LIMITS },
+/** The external baselines' runtimes, by the agent that uses them (closed with it). */
+const BASELINE_RUNTIMES = new WeakMap();
+
+/** Dispose an agent and, for an external baseline, close its runtime (Mem0's endpoint and files). */
+async function disposeAgent(agent) {
+  try {
+    await agent.dispose();
+  } finally {
+    await BASELINE_RUNTIMES.get(agent)?.close();
+  }
+}
+
+/** The baseline's runtime over the episode directory: its state sits in `<dir>/baseline`, so a snapshot carries it. */
+async function openBaseline({ routes, config, dir, episodeId }) {
+  const worker = config.worker;
+  return createBaselineRuntime(config.baseline, {
+    dir: join(dir, "baseline"),
+    windowTokens: routes.model?.limits?.contextWindow,
+    ...(config.baseline === "mem0"
+      ? {
+          mem0: await mem0Settings({
+            offline: routes.offline === true,
+            providers: routes.providers,
+            route: typeof worker === "string" ? worker : `${worker?.provider}/${worker?.model}`,
+            spec: typeof worker === "object" ? worker : undefined,
+            userId: `ama-${episodeId}`,
+            thinkingLevel: routes.thinkingLevel,
+          }),
+        }
+      : {}),
   });
+}
+
+async function makeAgent({ routes, config, instructions, dir, episodeId }) {
+  const runtime = config.baseline ? await openBaseline({ routes, config, dir, episodeId }) : null;
+  try {
+    const agent = await createAgent({
+      model: routes.model,
+      instructions,
+      ...(routes.thinkingLevel ? { thinkingLevel: routes.thinkingLevel } : {}),
+      packages: [
+        providerPackage("ama-bench-providers", routes.providers),
+        ...(runtime ? runtime.packages({ project: episodeId }) : [memorySystem(withStore(config, { dir, episodeId }))]),
+      ],
+      slots: { store: createMemorySessionStore() },
+      limits: { ...RUN_LIMITS },
+    });
+    if (runtime) BASELINE_RUNTIMES.set(agent, runtime);
+    return agent;
+  } catch (error) {
+    await runtime?.close();
+    throw error;
+  }
 }
 
 /** Phase 1: replay the trajectory into a fresh store; a Rehearsal arm ends the episode before the dispose. */
@@ -420,10 +470,10 @@ async function ingestEpisode({ episode, config, routes, dir, quota }) {
     }
     entries = await session.entries();
   } finally {
-    await agent.dispose();
+    await disposeAgent(agent);
     await background.done;
   }
-  if (quota?.hit || background.failures.some(isQuotaText)) throw new QuotaExhausted(`episode ${episodeId} ingest: usage limit`);
+  if (quota?.hit || background.failures.some(isQuotaText)) throw new QuotaExhausted();
   if (background.failures.length) throw new AmaRunFault(`episode ${episodeId} ingest: ${background.failures.length} background failures`);
   return {
     ingest: { steps, chunks: chunks.length, ...usage },
@@ -448,15 +498,70 @@ async function answerQuestion({ episode, qa, config, routes, dir, snapshot, quot
     if (!runLimit) checkRun(result, `episode ${episodeId} question ${qa.question_uuid}`, quota);
     await background.settle();
     const usage = result.usage ?? {};
+    const entries = await session.entries();
+    const blocks = (role, type) =>
+      entries.flatMap((entry) =>
+        entry.kind === "message" && entry.message.role === role ? entry.message.content.filter((block) => block.type === type) : [],
+      );
+    const toolNames = runLimit ? blocks("assistant", "tool_call").map((block) => block.name) : undefined;
     return {
       predicted: extractAnswer(result.text ?? ""),
       answerTokens: usage.totalTokens ?? (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0),
-      ...(runLimit ? { runLimit: true } : {}),
+      toolResults: blocks("tool", "tool_result").map((block) => block.result ?? block.value ?? block.content),
+      ...(runLimit ? { runLimit: true, toolNames } : {}),
     };
   } finally {
-    await agent.dispose();
+    await disposeAgent(agent);
     await background.done;
   }
+}
+
+/** The notes an answer run's tool results carry: every `{ id, kind }` object, deduplicated by id. */
+const collectNotes = (value, out = new Map()) => {
+  if (Array.isArray(value)) for (const item of value) collectNotes(item, out);
+  else if (value && typeof value === "object") {
+    if (typeof value.id === "string" && typeof value.kind === "string") out.set(value.id, value.kind);
+    for (const item of Object.values(value)) collectNotes(item, out);
+  }
+  return out;
+};
+
+/**
+ * Plan 219.2 Task 20: what the answer run recalled and a count-only diagnosis (AMA-Bench has no gold evidence ids).
+ * `goldTerms` are the reference answer's distinct normalized words; `goldTermsRecalled` those the run's tool results
+ * hold; `goldTermsAnswered` those the predicted answer names. A judge split is `judge-split`; a scored miss is
+ * `retrieval` when the tool results hold under half the gold terms, else `answer`; a full score is no diagnosis.
+ * shortcut: only tool results count as recalled, so the context-block baselines read as retrieval misses; add their
+ * shown blocks if those arms need the split.
+ */
+export function amaDiagnosis({ answer, predicted, toolResults = [], verdicts }) {
+  const notes = collectNotes(toolResults);
+  const byKind = {};
+  for (const kind of notes.values()) byKind[kind] = (byKind[kind] ?? 0) + 1;
+  const gold = [...new Set(normalize(answer))];
+  const has = (text) => {
+    const words = new Set(normalize(text));
+    return gold.filter((word) => words.has(word)).length;
+  };
+  const recall = {
+    toolResults: toolResults.length,
+    notes: notes.size,
+    ids: [...notes.keys()],
+    byKind,
+    goldTerms: gold.length,
+    goldTermsRecalled: has(toolResults.map((value) => (typeof value === "string" ? value : JSON.stringify(value ?? ""))).join("\n")),
+    goldTermsAnswered: has(predicted),
+  };
+  const score = mean(verdicts.map((verdict) => verdict.score));
+  const diagnosis =
+    new Set(verdicts.map((verdict) => verdict.verdict)).size > 1
+      ? "judge-split"
+      : score === 1
+        ? null
+        : recall.goldTermsRecalled * 2 < recall.goldTerms
+          ? "retrieval"
+          : "answer";
+  return { recall, diagnosis };
 }
 
 /** Phase 3: one judge, upstream's prompt, a fresh session per verdict. */
@@ -504,11 +609,15 @@ export function summarizeAma(episodes) {
   const byType = group("type");
   for (const type of AMA_QUESTION_TYPES) byType[type] ??= { n: 0, accuracy: null };
   const paired = questions.filter((q) => q.judges.length === 2);
+  const diagnoses = { retrieval: 0, answer: 0, "judge-split": 0 };
+  for (const q of questions) if (q.diagnosis) diagnoses[q.diagnosis] += 1;
   return {
     accuracy: round(mean(questions.map((q) => q.score))),
     byType,
     byDomain: group("domain"),
     judgeAgreement: round(mean(paired.map((q) => (q.judges[0].verdict === q.judges[1].verdict ? 1 : 0)))),
+    judgeDisagreements: paired.filter((q) => q.judges[0].verdict !== q.judges[1].verdict).length,
+    diagnoses,
     questions: questions.length,
     episodes: episodes.length,
   };
@@ -561,9 +670,11 @@ export function episodeCheckpoint({ job, protocol, root = AMA_BENCH_CHECKPOINTS 
 }
 
 /** Everything that makes two jobs comparable; a changed value starts the episodes over. */
-export function amaProtocol({ arm, config, model, worker, judges, drawSha256, datasetSha256 }) {
+export function amaProtocol({ arm, config, model, worker, judges, drawSha256, datasetSha256, productHash }) {
   const body = {
     benchmark: "ama-bench",
+    productHash,
+    revision: 4, // Per-question recall counts and diagnosis (plan 219.2 Task 20).
     arm,
     config,
     answerConfig: answerPhaseConfig(config),
@@ -627,7 +738,15 @@ export async function runAmaJob({ episodes, config, routes, judges, storeRoot, c
         const questions = [];
         for (const qa of episode.qa_pairs ?? []) {
           await account?.();
-          const { predicted, answerTokens, runLimit } = await answerQuestion({ episode, qa, config, routes, dir, snapshot, quota });
+          const { predicted, answerTokens, toolResults, ...diagnostics } = await answerQuestion({
+            episode,
+            qa,
+            config,
+            routes,
+            dir,
+            snapshot,
+            quota,
+          });
           const prompt = amaJudgePrompt({
             question: qa.question,
             answer: qa.answer,
@@ -649,7 +768,8 @@ export async function runAmaJob({ episodes, config, routes, judges, storeRoot, c
             judges: verdicts,
             agree: verdicts[0].verdict === verdicts[1].verdict,
             answerTokens,
-            ...(runLimit ? { runLimit: true } : {}),
+            ...amaDiagnosis({ answer: qa.answer, predicted, toolResults, verdicts }),
+            ...diagnostics,
           });
         }
         // The kept store is the post-ingest one (plan 219.1 opens it with --store-from).
@@ -706,9 +826,17 @@ export function amaAgentMock(state, id = "mock") {
       const user = [...request.messages].reverse().find((message) => message.role === "user");
       const question = /Question 1: ([\s\S]*?)\n\n## Instructions/.exec(textOf(user?.content))?.[1];
       const canRecall = (request.tools ?? []).some((tool) => tool.name === "memory.recall");
+      // The external baselines (plan 219.2 Task 16) show memory as context blocks; the memory-file agent writes its own notes.
+      const shown = (request.context ?? []).map((block) => String(block.content ?? "")).join("\n");
+      const canWrite = (request.tools ?? []).some((tool) => tool.name === "memory_file_write");
       if (question && last?.role !== "tool" && canRecall)
         yield providerToolCall(toolCallContent(`ama-${++state.toolCalls}`, "memory.recall", { query: question }));
+      else if (question && !canRecall && shown) yield providerTextDelta(`Answer[1]: ${shown.slice(0, 4000)}`);
       else if (question) yield providerTextDelta(`Answer[1]: ${last?.role === "tool" ? toolText(last).slice(0, 4000) : "unknown"}`);
+      else if (canWrite && last?.role === "user")
+        yield providerToolCall(
+          toolCallContent(`ama-${++state.toolCalls}`, "memory_file_write", { text: textOf(last.content).slice(0, 1500) }),
+        );
       else yield providerTextDelta("Noted.");
       yield mockUsage(request, state);
     },
@@ -726,18 +854,42 @@ export function amaWorkerMock(state, id = "worker") {
         .map((message) => textOf(message.content))
         .join("\n");
       const toolTurn = request.messages.some((message) => message.role === "tool");
+      const system = request.messages
+        .filter((message) => message.role === "system")
+        .map((message) => textOf(message.content))
+        .join("\n");
       const call = (name, args) => providerToolCall(toolCallContent(`amaw-${++state.toolCalls}`, name, args));
       if (!toolTurn && names.has("record_event")) {
-        for (const [, entryId, said] of text.matchAll(/^\[[^\]]+\] \[([^\]]+)\] user: (.*)$/gm))
-          yield call("record_event", {
-            kind: "statement",
-            description: said.slice(0, 400),
-            sourceEntryIds: [entryId],
-            relevance: "high",
-          });
+        for (const [, entryId, serialized] of text.matchAll(/^\[[^\]]+\] \[([^\]]+)\] user: (.*)$/gm)) {
+          const said = textOf(JSON.parse(serialized).content);
+          const observations = [...said.matchAll(/^Trajectory step \d+: ACTION: .*? OBSERVATION: (.*)$/gm)];
+          if (observations.length && system.includes("record each consequential outcome or change separately")) {
+            for (const [, observation] of observations) {
+              const change = /\b\w+ changed from \w+ to \w+\.$/.exec(observation)?.[0];
+              yield call("record_event", {
+                kind: change ? "change" : "result",
+                description: change ?? observation.slice(0, 400),
+                sourceEntryIds: [entryId],
+                relevance: "high",
+              });
+            }
+          } else {
+            yield call("record_event", {
+              kind: "statement",
+              description: said.slice(0, 400),
+              sourceEntryIds: [entryId],
+              relevance: "high",
+            });
+          }
+        }
       } else if (!toolTurn && names.has("judge")) {
-        const records = [...text.matchAll(/^\[(\d+)\] [^\n]*? tok: (.*)$/gm)].map(([, n, description]) => ({ n: Number(n), description }));
-        for (const record of records.slice(0, 8))
+        const records = [...text.matchAll(/^\[(\d+)\] (\w+) [^\n]*? tok: (.*)$/gm)].map(([, n, kind, description]) => ({
+          n: Number(n),
+          kind,
+          description,
+        }));
+        for (const record of records.slice(0, 8)) {
+          if (record.kind === "change" && !system.includes("keep consequential state changes and outcomes")) continue;
           yield call("write_note", {
             kind: "fact",
             text: record.description.slice(0, 400),
@@ -745,6 +897,7 @@ export function amaWorkerMock(state, id = "worker") {
             relevance: "high",
             sources: [record.n],
           });
+        }
         if (names.has("write_episode") && records.length)
           yield call("write_episode", {
             title: "Trajectory replay",
@@ -789,6 +942,7 @@ export function offlineRoutes() {
     judgeState,
     worker: "worker/ama",
     routes: {
+      offline: true,
       providers: [amaAgentMock(state), amaWorkerMock(state)],
       model: { provider: "mock", model: "main", limits: { contextWindow: 1_000_000, maxOutputTokens: 0 } },
     },
@@ -814,7 +968,9 @@ export async function runAmaOffline({
   assertAmaPartition(partition);
   const offline = offlineRoutes();
   const config = amaArmConfig(arm, { worker: offline.worker });
+  const productHash = await memoryProductHash();
   const protocol = amaProtocol({
+    productHash,
     arm,
     config,
     model: "mock/main",
@@ -849,19 +1005,18 @@ export async function runAmaOffline({
     arm,
     partition,
     protocol: protocol.hash,
+    productHash,
     offline: true,
     status: result.faults.length ? "failed" : "completed",
     ...(result.faults.length
       ? { failure: { name: "AmaBenchEpisodeFaults", message: `${result.faults.length} episodes failed`, episodes: result.faults } }
       : {}),
-    usage: {
-      inputTokens: offline.state.inputTokens + offline.judgeState.inputTokens,
-      cacheReadTokens: 0,
-      outputTokens: offline.state.outputTokens + offline.judgeState.outputTokens,
-      usageComplete: true,
-      usageSource: "mock",
-      byRoute: { answer: route(offline.state), judges: route(offline.judgeState) },
-    },
+    inputTokens: offline.state.inputTokens + offline.judgeState.inputTokens,
+    cacheReadTokens: 0,
+    outputTokens: offline.state.outputTokens + offline.judgeState.outputTokens,
+    usageComplete: true,
+    usageSource: "mock",
+    byRoute: { answer: route(offline.state), judges: route(offline.judgeState) },
     episodes: result.episodes,
     summary: result.summary,
   };
@@ -930,18 +1085,6 @@ async function usageRows(proxies) {
 }
 
 /** Marks a provider 429 that names a usage limit, so the job stops instead of retrying (exit 5). */
-const quotaFetch = (quota) => (base) => async (input, init) => {
-  const response = await base(input, init);
-  if (response.status === 429) {
-    try {
-      if (isQuotaText(await response.clone().text())) quota.hit = true;
-    } catch {
-      // An unreadable body leaves the run's own error to say what happened.
-    }
-  }
-  return response;
-};
-
 /** One live job inside an approved campaign attempt: the work-outcome live job's reservation and usage accounting. */
 export async function runAmaLive(options) {
   const reserved = await requireAttemptReservation({
@@ -952,7 +1095,7 @@ export async function runAmaLive(options) {
   if (resolve(reserved.attempt.output) !== resolve(options.output))
     throw new Error("AmaBenchArguments: --output does not match the reserved attempt");
   loadEnv();
-  const wire = join(AMA_BENCH_WIRE, reserved.attempt.attemptId.replace(/[^\w.+-]/g, "_"));
+  const wire = join(AMA_BENCH_WIRE, basename(options.output, ".json"));
   await mkdir(join(wire, "answer"), { recursive: true, mode: 0o700 });
   await mkdir(join(wire, "judges"), { recursive: true, mode: 0o700 });
   const usage = { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, usageComplete: true, usageMissingExchanges: 0, byRoute: {} };
@@ -987,11 +1130,16 @@ export async function runAmaLive(options) {
     jobId: options.job,
     attemptId: reserved.attempt.attemptId,
     arm: options.arm,
+    models: {
+      answer: options.model,
+      ...(options.worker ? { worker: options.worker } : {}),
+    },
     partition: options.partition,
     maxInputTokens: options.maxInputTokens,
     usageSource: "wire-proxy",
   };
   const write = (body) => writeFile(options.output, `${JSON.stringify(body, null, 2)}\n`);
+  const productHash = await memoryProductHash();
   let protocol;
   try {
     const { fileSha256, episodes: all } = await loadAmaDataset();
@@ -1005,6 +1153,7 @@ export async function runAmaLive(options) {
     });
     const config = amaArmConfig(options.arm, { worker: options.worker });
     protocol = amaProtocol({
+      productHash,
       arm: options.arm,
       config,
       model: options.model,
@@ -1017,14 +1166,14 @@ export async function runAmaLive(options) {
       freeOnly: false,
       beforeAttempt: account,
       maxOutputTokens: AMA_SAMPLING.mainOutputTokens,
-      wrapFetch: quotaFetch(quota),
+      quota,
     });
     // Judges are paid routes (gate M-3): freeOnly false.
     judges = await liveProviders(options.judges.map(refOf), join(wire, "judges"), {
       freeOnly: false,
       beforeAttempt: account,
       maxOutputTokens: AMA_SAMPLING.judgeOutputTokens,
-      wrapFetch: quotaFetch(quota),
+      quota,
     });
     const workerModel = answer.models.get(options.worker);
     const result = await runAmaJob({
@@ -1050,11 +1199,12 @@ export async function runAmaLive(options) {
     const report = {
       ...base,
       protocol: protocol.hash,
+      productHash,
       status: result.faults.length ? "failed" : "completed",
       ...(result.faults.length
         ? { failure: { name: "AmaBenchEpisodeFaults", message: `${result.faults.length} episodes failed`, episodes: result.faults } }
         : {}),
-      usage,
+      ...usage,
       episodes: result.episodes,
       summary: result.summary,
     };
@@ -1067,7 +1217,7 @@ export async function runAmaLive(options) {
     await account().catch(() => {});
     // Error names and messages only; a provider message never quotes the dataset, but it is bounded all the same.
     const failure = quotaStop
-      ? { name: "QuotaExhausted", message: String(error.message).slice(0, 300) }
+      ? QUOTA_FAILURE
       : {
           name: error.name,
           message: String(error.message).slice(0, 500),
@@ -1076,8 +1226,9 @@ export async function runAmaLive(options) {
     const report = {
       ...base,
       ...(protocol ? { protocol: protocol.hash } : {}),
+      productHash,
       status: ceiling ? "token-ceiling" : "failed",
-      usage,
+      ...usage,
       failure,
     };
     try {

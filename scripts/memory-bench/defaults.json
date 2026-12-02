@@ -6,6 +6,7 @@
       "recallLimits": {},
       "stm": {
         "thinkingLevel": "low",
+        "outputTokens": 16384,
         "triggerTokens": 10000,
         "contextTokens": 4000,
         "habituation": {
@@ -17,6 +18,7 @@
       },
       "rehearsal": {
         "thinkingLevel": "low",
+        "outputTokens": 16384,
         "enabled": true,
         "triggerTokens": 80000,
         "targetRatio": 0.2,
@@ -128,6 +130,10 @@
             "notes": 500,
             "tokens": 60000
           }
+        },
+        "episodeCapacity": {
+          "notes": 200,
+          "tokens": 60000
         },
         "exchangeCapacity": {
           "hotTokens": 200000

@@ -815,11 +815,11 @@ export interface MemoryFabricMaintenanceReport {
   /** Notes archived because a duplicate absorbed them. */
   readonly merged: number;
   readonly evicted: number;
-  /** Scopes still over `lifecycle.capacity` after the pass because the protected notes alone exceed it. */
+  /** Scope budgets still exceeded after the pass. */
   readonly overBudget: readonly MemoryFabricScopeBudget[];
 }
 
-/** One scope whose protected notes (pinned or high storage strength) alone exceed its budget. */
+/** A scope budget that could not be met with the notes eligible for eviction. */
 export interface MemoryFabricScopeBudget {
   readonly scope: string;
   readonly notes: number;

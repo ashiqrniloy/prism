@@ -314,6 +314,8 @@ export async function runLocaInstance({
       maxToolRounds: LOCA_MAX_TOOL_USES,
       maxToolCalls: LOCA_MAX_TOOL_USES,
       maxProviderAttempts: 4 * LOCA_MAX_TOOL_USES,
+      // LOCA polls (the same tool round repeated) are legitimate; the kernel's stall fence (plan 239 Task 9) is lifted.
+      maxRepeatedToolRounds: null,
       maxInputTokens: 60_000_000,
       maxTotalTokens: 64_000_000,
       maxOutputTokens: 4_000_000,

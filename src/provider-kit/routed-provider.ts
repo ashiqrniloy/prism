@@ -16,7 +16,8 @@ export type RoutedProviderFormat = "openai-chat" | "anthropic-messages" | "opena
 export interface RoutedProviderRoute<TFormat extends RoutedProviderFormat = RoutedProviderFormat> {
   readonly format: TFormat;
   readonly path: string;
-  readonly auth?: "bearer" | "x-api-key+bearer" | "api-key" | "none";
+  /** `x-api-key` sends `x-api-key` + `anthropic-version` only (first-party Claude API); `x-api-key+bearer` adds `Authorization` for gateways. */
+  readonly auth?: "bearer" | "x-api-key" | "x-api-key+bearer" | "api-key" | "none";
   readonly headers?: (request: ProviderRequest) => Record<string, string>;
   readonly affinity?: (request: ProviderRequest) => Record<string, string>;
   readonly codec?: TFormat extends "openai-chat"
@@ -235,8 +236,8 @@ export function createRoutedProvider(options: RoutedProviderOptions): RoutedProv
         if (apiKey) {
           if (auth === "bearer") {
             headers.authorization = `Bearer ${apiKey}`;
-          } else if (auth === "x-api-key+bearer") {
-            headers.authorization = `Bearer ${apiKey}`;
+          } else if (auth === "x-api-key" || auth === "x-api-key+bearer") {
+            if (auth === "x-api-key+bearer") headers.authorization = `Bearer ${apiKey}`;
             headers["x-api-key"] = apiKey;
             headers["anthropic-version"] = "2023-06-01";
           } else if (auth === "api-key") {

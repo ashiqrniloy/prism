@@ -120,6 +120,21 @@ describe("one recall surface (plan 219 Task 4)", () => {
     assert.deepEqual((other.value as { unknown: readonly string[] }).unknown, [released.id]);
   });
 
+  it("memory_recall_resolves_episode_ids", async () => {
+    const { fabric, tools } = await ltmWithSession();
+    const episode = await fabric.remember({
+      kind: "episode",
+      content: "The canary rollback rehearsal completed.",
+      episode: { title: "Canary rehearsal", startedAt: at, endedAt: at, outcome: "done" },
+    });
+    const result = await find(tools, "memory.recall").execute({ ids: [episode.id] }, contextFor(fakeSession(branch)));
+    assert.deepEqual(
+      (result.value as { notes: readonly { id: string }[] }).notes.map(({ id }) => id),
+      [episode.id],
+    );
+    assert.match(text(result), /The canary rollback rehearsal completed/);
+  });
+
   it("session_matches_show_in_their_own_section_and_never_in_ltm_ranking", async () => {
     const { note, tools } = await ltmWithSession();
     const recall = find(tools, "memory.recall");
@@ -138,7 +153,10 @@ describe("one recall surface (plan 219 Task 4)", () => {
     // At most three session lines.
     const many = Array.from({ length: 6 }, (_, index) => record(`${index}`.padStart(12, "d"), `deploy pipeline step ${index}`, ["e2"]));
     const crowded = [...branch, custom("o2", { type: OBSERVATIONS_RECORDED, observations: many })];
-    const capped = await recall.execute({ query: "deploy pipeline" } as JsonObject, contextFor(fakeSession(crowded)));
+    const capped = await recall.execute({ query: "deploy pipeline" } as JsonObject, {
+      ...contextFor(fakeSession(crowded)),
+      runId: "r2",
+    });
     assert.equal((capped.value as { session: readonly unknown[] }).session.length, 3);
     // tier ltm leaves the section out; tier session searches the session tier only.
     const ltmOnly = await recall.execute({ query: "deploy pipeline", tier: "ltm" } as JsonObject, contextFor(fakeSession(branch)));

@@ -1,28 +1,35 @@
 /**
  * Rehearsal's door into long-term memory (plan 219 Task 2, design §5.5, I9). The session tiers' Rehearsal worker hands
- * each write here; this module runs the write gates (trust, secret, ephemeral, derivable, scope, and narrowing by
+ * each write here; this module runs the write gates (trust, secret, ephemeral, derivable, grounding, scope, and narrowing by
  * contradiction), moved here when session consolidation was retired (plan 219 Task 3), and then the ordinary
  * `remember` path, so write-time consolidation, the never-demote rule, the episode rules (I8), cue limits and
  * redaction all apply. Every write is a `candidate` stamped `generated: { by: "rehearsal", at, session }`. Nothing
  * here calls a model.
  */
 
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { type ContextBlock, redactSecrets } from "@arnilo/prism";
 import { lexicalCoverage, lexicalTerms, type Memory, MemoryError, scanScopedMemoryContent } from "@arnilo/prism-memory-system/core";
 import { isMemoryId } from "../session/types.js";
+import { noteScopeKey, recallIndexedCandidates } from "./create.js";
 import { createFabricFileJail } from "./files.js";
 import { SCOPE_DEPTH } from "./scope/recall.js";
 import {
   cueText,
   encodeMemoryNoteMetadata,
+  isMemoryNoteValidAt,
   MEMORY_NOTE_METADATA_KEY,
   type MemoryEpisode,
   type MemoryFabric,
   type MemoryFabricScopeBinding,
   type MemoryNoteCues,
+  type MemoryNoteKind,
   type MemoryNoteScope,
   parseMemoryNoteMetadata,
+  validateAppliesTo,
+  validateCuesInput,
+  validateNoteKey,
 } from "./types.js";
 
 /** Files whose content a note may simply restate; the repository's own instructions. */
@@ -31,6 +38,13 @@ export const MAX_DERIVABLE_FILE_BYTES = 64 * 1024;
 export const MAX_DERIVABLE_FILES = 16;
 /** A note whose terms are this covered by a derivable file adds nothing a reader can look up. */
 export const DERIVABLE_COVERAGE = 0.9;
+
+function groundingTerms(text: string): Set<string> {
+  const terms = lexicalTerms(text);
+  // Recall drops one-character tokens. A single-digit quantity still changes a claim.
+  for (const digit of text.match(/(?<![\p{L}\p{N}])\p{N}(?![\p{L}\p{N}])/gu) ?? []) terms.add(digit);
+  return terms;
+}
 
 /**
  * Determine whether a note is only true for a moment: a line reference, a temp path, a commit hash,
@@ -79,10 +93,19 @@ export type RehearsalNoteKind = "fact" | "preference" | "decision" | "procedure"
 export type RehearsalWriteScope = "user" | "project" | "path";
 
 /**
- * Why a gate refused a write: the retired consolidation gate's reasons, plus `exception` for an `overrides` the
- * narrowing rule refuses (the overridden note is missing, not wider, has no key, or the note targets `user`).
+ * Why a gate refused a write. `exception` signals a refused scope override. `ungrounded` signals missing STM term coverage.
  */
-export const REHEARSAL_REJECTIONS = ["trust", "secret", "ephemeral", "derivable", "scope", "exception", "invalid"] as const;
+export const REHEARSAL_REJECTIONS = [
+  "trust",
+  "secret",
+  "ephemeral",
+  "derivable",
+  "scope",
+  "exception",
+  "ungrounded",
+  "collision",
+  "invalid",
+] as const;
 export type RehearsalRejection = (typeof REHEARSAL_REJECTIONS)[number];
 
 export interface RehearsalWriteInput {
@@ -96,6 +119,9 @@ export interface RehearsalWriteInput {
   /** The STM record ids and session entry ids the note rests on. */
   readonly sourceIds: readonly string[];
   readonly cues?: MemoryNoteCues;
+  readonly key?: string;
+  /** Why the new claim and the remaining same-subject notes can both stand. */
+  readonly coexistReason?: string;
   /** Required exactly for `kind: "episode"`. */
   readonly episode?: MemoryEpisode;
   /** The cited records hold a user statement: an explicit statement is never refused as ephemeral (the retired gate's rule). */
@@ -118,6 +144,8 @@ export interface RehearsalNoteView {
   readonly status: "candidate" | "verified";
   readonly level: MemoryNoteScope;
   readonly appliesTo?: readonly string[];
+  /** The note's stable subject id, when it was written with one (`memory.insert { key }`): matched like an entity. */
+  readonly key?: string;
   /** Cue entities and `appliesTo`: what a passed outcome or a correction is matched against. */
   readonly entities: readonly string[];
   readonly reconsolidate: boolean;
@@ -139,12 +167,22 @@ export interface RehearsalLifecycle {
   reconsolidating(limit: number, signal?: AbortSignal): Promise<readonly string[]>;
 }
 
+type CollisionCandidate = { readonly id: string; readonly kind: string; readonly text: string };
+
 export type RehearsalWriteResult =
   | { readonly ok: true; readonly id: string }
-  | { readonly ok: false; readonly reason: RehearsalRejection | "cue_limit" | "episode_excerpts_too_large"; readonly text: string };
+  | {
+      readonly ok: false;
+      readonly reason: RehearsalRejection | "cue_limit" | "episode_excerpts_too_large";
+      readonly text: string;
+      readonly invalidCause?: "cue_time" | "cues" | "key" | "applies_to" | "supersedes" | "content" | "remember";
+      readonly candidates?: readonly CollisionCandidate[];
+    };
 
 export interface RehearsalWriteContext {
   readonly session: string;
+  /** Descriptions of the STM records cited by this write, resolved by the worker. */
+  readonly sourceTexts: readonly string[];
   readonly secrets?: readonly (string | undefined)[];
   readonly signal?: AbortSignal;
 }
@@ -181,6 +219,12 @@ export interface CreateLtmRehearsalPortOptions {
 }
 
 const REDACTED_MARKER = "[REDACTED]";
+const COLLISION_WINDOW = 32;
+const SEMANTIC_KINDS = new Set<MemoryNoteKind>(["fact", "preference", "decision", "procedure"]);
+
+function subjectEntities(cues: MemoryNoteCues | undefined): string[] {
+  return [...new Set((cues?.entities ?? []).map((entity) => entity.trim().toLowerCase()))].sort();
+}
 
 export function createLtmRehearsalPort(options: CreateLtmRehearsalPortOptions): LtmRehearsalPort {
   let derivable: Promise<readonly DerivableSource[]> | undefined;
@@ -224,6 +268,7 @@ export function createLtmRehearsalPort(options: CreateLtmRehearsalPortOptions): 
         status,
         level: metadata.scope ?? level,
         ...(appliesTo === undefined ? {} : { appliesTo }),
+        ...(metadata.key === undefined ? {} : { key: metadata.key }),
         entities: [...new Set([...(metadata.cues?.entities ?? []), ...(appliesTo ?? [])])],
         reconsolidate: metadata.reconsolidate === true,
         harmful: metadata.harmful ?? 0,
@@ -276,26 +321,103 @@ export function createLtmRehearsalPort(options: CreateLtmRehearsalPortOptions): 
       const level: MemoryNoteScope = input.scope === "path" ? "project" : input.scope;
       if ((input.scope as string) === "agent" || !options.activeScopes.includes(level))
         return refuse("scope", `scope ${input.scope} is not a Rehearsal write target here`);
-      const scanned = [
-        input.text,
-        cueText(input.cues),
-        input.episode?.title ?? "",
-        ...(input.episode?.excerpts ?? []).map((excerpt) => excerpt.text),
-      ].join("\n");
-      const scan = scanScopedMemoryContent(scanned);
-      if (!scan.ok) return refuse("trust", `refused by the trust scan: ${scan.class}`);
-      if (scanned.includes(REDACTED_MARKER) || redactSecrets(scanned, context.secrets ?? []) !== scanned)
-        return refuse("secret", "the note holds a secret or a redacted value");
-      if (input.kind !== "episode") {
-        const ephemeral = ephemeralReason(input.text);
-        if (ephemeral !== undefined && input.explicit !== true) return refuse("ephemeral", `only true for a moment (${ephemeral})`);
-        const terms = lexicalTerms(input.text);
-        if (terms.size > 0 && (await derivableSources()).some((source) => lexicalCoverage(terms, source.terms) >= DERIVABLE_COVERAGE))
-          return refuse("derivable", "the repository's own documents already say this");
-      }
-      const overridden = input.overrides === undefined ? undefined : await wider(input.overrides, input.scope);
-      if (typeof overridden === "string") return refuse("exception", overridden);
+      let invalidCause: "cues" | "key" | "applies_to" | "remember" = "cues";
       try {
+        let cues = input.cues === undefined ? undefined : validateCuesInput(input.cues);
+        invalidCause = "remember";
+        const scanned = [
+          input.text,
+          cueText(cues),
+          input.key ?? "",
+          input.episode?.title ?? "",
+          ...(input.episode?.excerpts ?? []).map((excerpt) => excerpt.text),
+        ].join("\n");
+        const scan = scanScopedMemoryContent(scanned);
+        if (!scan.ok) return refuse("trust", `refused by the trust scan: ${scan.class}`);
+        if (scanned.includes(REDACTED_MARKER) || redactSecrets(scanned, context.secrets ?? []) !== scanned)
+          return refuse("secret", "the note holds a secret or a redacted value");
+        if (input.kind !== "episode") {
+          const ephemeral = ephemeralReason(input.text);
+          if (ephemeral !== undefined && input.explicit !== true) return refuse("ephemeral", `only true for a moment (${ephemeral})`);
+          const terms = lexicalTerms(input.text);
+          if (terms.size > 0 && (await derivableSources()).some((source) => lexicalCoverage(terms, source.terms) >= DERIVABLE_COVERAGE))
+            return refuse("derivable", "the repository's own documents already say this");
+        }
+        const overridden = input.overrides === undefined ? undefined : await wider(input.overrides, input.scope);
+        if (typeof overridden === "string") return refuse("exception", overridden);
+        if (input.kind !== "episode" && lexicalCoverage(groundingTerms(input.text), groundingTerms(context.sourceTexts.join("\n"))) !== 1)
+          return refuse("ungrounded", "every content term must appear in the cited STM records; narrow the claim or cite its evidence");
+        const target = memories.get(level);
+        const now = Date.now();
+        invalidCause = "applies_to";
+        if (input.appliesTo !== undefined) validateAppliesTo(input.appliesTo);
+        if ((input.scope === "path") !== (input.appliesTo !== undefined))
+          return { ok: false, reason: "invalid", invalidCause, text: 'appliesTo is required exactly when scope is "path"' };
+        const scope = noteScopeKey(input.scope, input.appliesTo);
+        invalidCause = "key";
+        let key = overridden?.key ?? (input.key === undefined ? undefined : validateNoteKey(input.key));
+        invalidCause = "remember";
+        if (input.supersedes !== undefined) {
+          if (!isMemoryId(input.supersedes))
+            return { ok: false, reason: "invalid", invalidCause: "supersedes", text: "supersedes must be a 12-hex note id" };
+          const row = await target?.getEntry(input.supersedes, { signal: context.signal });
+          const prior = row && parseMemoryNoteMetadata(row.metadata);
+          if (!prior || noteScopeKey(prior.scope ?? level, prior.appliesTo) !== scope)
+            return refuse("scope", "supersedes must name a note in the same write scope");
+          const sameSubject = key !== undefined && prior.key === key && SEMANTIC_KINDS.has(prior.kind);
+          if (
+            (prior.kind !== input.kind && !sameSubject) ||
+            prior.status === "retired" ||
+            prior.status === "archived" ||
+            !isMemoryNoteValidAt(prior, now)
+          )
+            return {
+              ok: false,
+              reason: "invalid",
+              invalidCause: "supersedes",
+              text: "supersedes must name a current semantic note of the same kind or subject key",
+            };
+          key ??= prior.key;
+          if (cues?.entities === undefined && prior.cues?.entities !== undefined) cues = { ...cues, entities: prior.cues.entities };
+        }
+        if (target !== undefined && input.kind !== "episode") {
+          const subject = [key ?? "", ...(cues?.entities ?? [])].join("\n");
+          if (redactSecrets(subject, context.secrets ?? []) !== subject)
+            return refuse("secret", "the note holds a secret or a redacted value");
+          const entities = subjectEntities(cues);
+          if (key !== undefined || entities.length > 0) {
+            // shortcut: use the bounded recall window, expand to a dedicated subject index if collisions saturate it.
+            const keyTerm = key === undefined ? "" : `prismnotekey${createHash("md5").update(key).digest("hex")}`;
+            const query = [keyTerm, ...entities].join(" ").trim();
+            const candidates = (
+              await recallIndexedCandidates(target, query, SEMANTIC_KINDS, now, COLLISION_WINDOW, {
+                recallWindow: COLLISION_WINDOW,
+                signal: context.signal,
+              })
+            ).filter(
+              ({ hit, metadata }) =>
+                hit.id !== input.supersedes &&
+                metadata.status !== "retired" &&
+                noteScopeKey(metadata.scope ?? level, metadata.appliesTo) === scope &&
+                ((key !== undefined && metadata.key === key) ||
+                  (metadata.kind === input.kind &&
+                    entities.length > 0 &&
+                    JSON.stringify(subjectEntities(metadata.cues)) === JSON.stringify(entities))),
+            );
+            if (candidates.length > 0 && !input.coexistReason?.trim()) {
+              return {
+                ok: false,
+                reason: "collision",
+                text: "Same-subject notes already exist. Retry with supersedes for a replacement, or explain in coexistReason why the remaining notes still apply.",
+                candidates: candidates.map(({ hit, metadata }) => ({
+                  id: hit.id,
+                  kind: metadata.kind,
+                  text: redactSecrets(hit.text, context.secrets ?? []).slice(0, 400),
+                })),
+              };
+            }
+          }
+        }
         const note = await options.remember(
           {
             kind: input.kind,
@@ -305,9 +427,10 @@ export function createLtmRehearsalPort(options: CreateLtmRehearsalPortOptions): 
             sourceEntryIds: [...new Set(input.sourceIds)],
             ...(input.appliesTo === undefined ? {} : { appliesTo: input.appliesTo }),
             ...(input.importance === undefined ? {} : { importance: input.importance }),
-            ...(input.cues === undefined ? {} : { cues: input.cues }),
+            ...(cues === undefined ? {} : { cues }),
             ...(input.episode === undefined ? {} : { episode: input.episode }),
-            ...(overridden === undefined ? {} : { key: overridden.key, overrides: overridden.id }),
+            ...(key === undefined ? {} : { key }),
+            ...(overridden === undefined ? {} : { overrides: overridden.id }),
             ...(input.supersedes === undefined ? {} : { supersedes: input.supersedes }),
           },
           {
@@ -326,7 +449,13 @@ export function createLtmRehearsalPort(options: CreateLtmRehearsalPortOptions): 
         if (code === "cue_limit" || code === "episode_excerpts_too_large") return { ok: false, reason: code, text: error.message };
         if (/trust scan/.test(error.message)) return refuse("trust", error.message);
         if (code === "scope") return refuse("scope", error.message);
-        return refuse("invalid", error.message);
+        const cause =
+          invalidCause === "cues" && error.message.startsWith("cues.when")
+            ? "cue_time"
+            : invalidCause === "remember" && code === "validation" && error.message.startsWith("content ")
+              ? "content"
+              : invalidCause;
+        return { ok: false, reason: "invalid", invalidCause: cause, text: error.message };
       }
     },
   };

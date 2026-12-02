@@ -147,7 +147,11 @@ export function verifyCleanupCriteria(value = CLEANUP_CRITERIA, files = {}) {
   const pins = value.pins ?? {};
   if (pins.robustnessCriteriaHash !== robustnessCriteriaHash()) fail("plan 202 robustness criteria changed");
   if (pins.threeTierCriteriaHash !== verifyThreeTierCriteria()) fail("plan 208 three-tier criteria changed");
-  if (pins.workOutcomeCriteriaHash !== robustnessCriteriaHash(workOutcome)) fail("plan 209 work-outcome criteria changed");
+  const workOutcomeHashes = [
+    ...(workOutcome.amendments ?? []).map((entry) => entry?.previousHash).filter((hash) => /^[0-9a-f]{64}$/.test(hash ?? "")),
+    robustnessCriteriaHash(workOutcome),
+  ];
+  if (!workOutcomeHashes.includes(pins.workOutcomeCriteriaHash)) fail("plan 209 work-outcome criteria changed");
 
   const gap = files.gapPredictions ?? readRepoJson(pins.gapPredictions?.path ?? "");
   if (gap.schemaVersion !== pins.gapPredictions.schemaVersion || gap.plan !== 210) fail("gap predictions schema changed");
@@ -589,6 +593,24 @@ export function verifyMemoryModelBaselines(record, { task4Started = false, resol
   if (record?.kind !== "memory-model-baselines" || record.memoryModelCriteriaHash !== memoryModelCriteriaHash(value))
     fail("the record must pin the memory-model criteria hash");
   if (record.P?.productHash !== value.baselines.P.productHash) fail("P is not plan 210's slimmed product");
+  // Plan 219.2 Task 16: P is either rebuilt from a pinned revision or re-pinned to today's LTM-only preset by an owner
+  // decision; a record that is neither names a product no run can build.
+  const p = record.P;
+  if (p.mode === "re-pinned") {
+    const repin = p.repin ?? {};
+    if (typeof repin.decision !== "string" || !/owner/i.test(repin.decision)) fail("a re-pinned P needs the owner's decision");
+    if (typeof repin.pinnedTo !== "string" || !Object.keys(repin.arms ?? {}).length)
+      fail("a re-pinned P must name what it is pinned to and its arms");
+    if (
+      repin.revisionHunt?.target !== p.productHash ||
+      !Array.isArray(repin.revisionHunt.candidates) ||
+      repin.revisionHunt.candidates.some((row) => row.matches)
+    )
+      fail("a re-pinned P records the revision hunt that found no match");
+    if (!repin.preservation?.files?.length) fail("a re-pinned P needs its preservation evidence");
+  } else if (!/^[0-9a-f]{40}$/.test(p.revision ?? "") || !resolve(p.revision)) {
+    fail("P must be rebuilt from a revision that resolves, or re-pinned by an owner decision");
+  }
   const om = record.omBefore ?? {};
   if (om.revision === null) {
     if (task4Started) fail("OM-before must be pinned once plan 216 Task 4 starts");
@@ -599,21 +621,33 @@ export function verifyMemoryModelBaselines(record, { task4Started = false, resol
   return { P: record.P.productHash, omBefore: om.revision };
 }
 
+/** What a gate record says about P (plan 219.2 Task 16): which way it is pinned, and to what. */
+export function pBaselineStatement(record) {
+  const p = record.P;
+  if (p.mode === "re-pinned")
+    return { mode: "re-pinned", pinnedTo: p.repin.pinnedTo, decision: p.repin.decision, productHash: p.productHash };
+  return { mode: "rebuilt", revision: p.revision, productHash: p.productHash };
+}
+
 const ciModels = (entry) => (Array.isArray(entry?.models) && entry.models.length ? entry.models : null);
 function gainOf(entry, stats) {
+  if (entry?.crossRoute === true || entry?.decisive === false) return null;
   const models = ciModels(entry);
-  if (!models || models.some((model) => typeof model.ciLow !== "number" || typeof model.ciHigh !== "number")) return null;
+  if (!models || models.some((model) => model.crossRoute === true || typeof model.ciLow !== "number" || typeof model.ciHigh !== "number"))
+    return null;
   return models.some((model) => model.ciLow > stats.gainCiLowAbove) && models.every((model) => model.ciHigh >= 0);
 }
 function nonInferiorOf(entry, stats) {
+  if (entry?.crossRoute === true || entry?.decisive === false) return null;
   const models = ciModels(entry);
-  if (!models || models.some((model) => typeof model.ciLow !== "number")) return null;
+  if (!models || models.some((model) => model.crossRoute === true || typeof model.ciLow !== "number")) return null;
   return models.every((model) => model.ciLow >= -stats.nonInferiorPoints);
 }
 const measured = (entry) => (entry && (typeof entry.value === "number" || typeof entry.value === "string") ? entry.value : null);
 
 function memoryModelTest(test, entry, stats) {
   if (entry === undefined || entry === null) return null;
+  if (entry.crossRoute === true || entry.decisive === false) return null;
   if (test.requiresPanelCalibrated && entry.panelCalibrated !== true) return null;
   switch (test.kind) {
     case "gain":

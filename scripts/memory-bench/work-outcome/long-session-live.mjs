@@ -11,8 +11,10 @@
  * counts and hashes only.
  */
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
+import { sourceFingerprint } from "../acceptance.mjs";
 import { requireAttemptReservation, stableHash } from "../journal.mjs";
+import { QUOTA_EXIT_CODE, QUOTA_FAILURE, QuotaExhausted, quotaStopFetch } from "../quota.mjs";
 import { liveProviders, loadEnv, refOf } from "../run.mjs";
 import { missingUsageCount } from "../usage.mjs";
 import { assertLongSessionArm, LONG_SESSION_ARMS, longSessionFaults, runLongSession } from "./long-session.mjs";
@@ -119,7 +121,7 @@ export async function runLongSessionLiveJob(options) {
     throw new Error("LongSessionArguments: --output does not match the reserved attempt");
   loadEnv();
   const stateDir = resolve(options.stateDir);
-  const wire = join(stateDir, "wire", reserved.attempt.attemptId.replace(/[^\w.+-]/g, "_"));
+  const wire = join(stateDir, "wire", basename(options.output, ".json"));
   await mkdir(wire, { recursive: true, mode: 0o700 });
   const usage = { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, usageComplete: true, usageMissingExchanges: 0 };
   let answer;
@@ -130,8 +132,14 @@ export async function runLongSessionLiveJob(options) {
     usage.outputTokens = rows.reduce((n, row) => n + (row.outputTokens ?? 0), 0);
     usage.usageMissingExchanges = missingUsageCount(rows);
     usage.usageComplete = usage.usageMissingExchanges === 0;
+    const { inputTokens, cacheReadTokens, outputTokens, usageMissingExchanges } = usage;
+    usage.byRoute = { answer: { inputTokens, cacheReadTokens, outputTokens, usageMissingExchanges, exchanges: rows.length } };
     if (usage.inputTokens >= options.maxInputTokens) throw new Error("LongSessionTokenCeiling");
   };
+  const quota = {};
+  const productHash =
+    process.env.PRISM_MEMORY_BENCH_PRODUCT_HASH ??
+    (await sourceFingerprint(["packages/memory/system/src", "packages/memory/core/src", "src"]));
   const sourceRevision = process.env.PRISM_MEMORY_BENCH_SOURCE ?? null;
   // Gate M-1's protocol is unchanged; a later gate's family and repeat are part of it, so repeats never share checkpoints.
   const protocol = stableHash({
@@ -140,6 +148,7 @@ export async function runLongSessionLiveJob(options) {
     arm: options.arm,
     partition: options.partition,
     sourceRevision,
+    productHash,
     ...(options.gate === "M-1"
       ? {}
       : { gate: options.gate, family: options.family, repeat: options.repeat, maxOutputTokens: options.maxOutputTokens }),
@@ -157,13 +166,18 @@ export async function runLongSessionLiveJob(options) {
     model: options.model,
     partition: options.partition,
     sourceRevision,
+    productHash,
     protocol,
     maxInputTokens: options.maxInputTokens,
     usageSource: "wire-proxy",
   };
   const write = (body) => writeFile(options.output, `${JSON.stringify(body, null, 2)}\n`);
   try {
-    answer = await liveProviders([refOf(options.model)], wire, { beforeAttempt: account, maxOutputTokens: options.maxOutputTokens });
+    answer = await liveProviders([refOf(options.model)], wire, {
+      beforeAttempt: account,
+      maxOutputTokens: options.maxOutputTokens,
+      fetch: quotaStopFetch(fetch, quota),
+    });
     const report = await runLongSession({
       family: options.family,
       partition: options.partition,
@@ -177,6 +191,7 @@ export async function runLongSessionLiveJob(options) {
     await account().catch((error) => {
       if (error.message !== "LongSessionTokenCeiling") throw error;
     });
+    if (quota.hit) throw new QuotaExhausted();
     const faults = longSessionFaults(report.usage);
     const codes = [...new Set(faults.map((row) => row.code ?? row.status))].sort();
     await write({
@@ -190,16 +205,16 @@ export async function runLongSessionLiveJob(options) {
     });
     return faults.length ? 1 : 0;
   } catch (error) {
-    const ceiling = /LongSessionTokenCeiling|CampaignBudgetBlocked/.test(`${error.name} ${error.message}`);
+    const ceiling = !quota.hit && /LongSessionTokenCeiling|CampaignBudgetBlocked/.test(`${error.name} ${error.message}`);
     await account().catch(() => {});
     await write({
       ...base,
       status: ceiling ? "token-ceiling" : "failed",
       ...usage,
       // Error names and messages only; they carry no persona text.
-      failure: { name: error.name, message: String(error.message).slice(0, 500) },
+      failure: quota.hit ? QUOTA_FAILURE : { name: error.name, message: String(error.message).slice(0, 500) },
     });
-    return 1;
+    return quota.hit ? QUOTA_EXIT_CODE : 1;
   } finally {
     for (const { proxy } of answer?.proxies ?? []) proxy.stop();
   }

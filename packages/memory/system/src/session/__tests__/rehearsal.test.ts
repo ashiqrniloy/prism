@@ -158,6 +158,41 @@ function fakeLog(data: JsonValue[]): SessionLog<JsonValue> {
 const typeOf = (value: JsonValue) => (value as { type?: string }).type;
 
 describe("Rehearsal worker", () => {
+  it("worker_loop_ends_on_a_no_op_round", async () => {
+    const records = [rec("routine"), rec("keep"), rec("also keep")];
+    let modelCalls = 0;
+    const client = clientFor({
+      id: "mock",
+      async *generate() {
+        modelCalls += 1;
+        if (modelCalls === 1) yield providerToolCall(call("judge", { release: [{ n: 1, reason: "done" }] }));
+        if (modelCalls === 2) {
+          yield providerToolCall(call("judge", { retain: [2], release: [{ n: 1, reason: "done" }] }));
+        }
+        if (modelCalls === 3) yield providerToolCall(call("judge", { release: [{ n: 3, reason: "done" }] }));
+        yield providerDone();
+      },
+    });
+    const { releases, report } = await runRehearsal(options(records, { client }));
+    expect(releases).toEqual([{ id: records[0]!.id, reason: "done" }]);
+    expect(report).toMatchObject({ modelCalls: 2, released: 1, retained: 2, undecided: 1 });
+  });
+
+  it("shows_priority_records_first_with_stable_source_ordinals", async () => {
+    const records = [
+      rec("Routine detail", { relevance: "low" }),
+      rec("Important outcome", { relevance: "high" }),
+      rec("User constraint", { durable: "constraint" }),
+      rec("User correction", { corrects: true }),
+    ];
+    const client = scripted((prompt) => {
+      expect([...prompt.matchAll(/^\[(\d+)\]/gm)].map((match) => match[1])).toEqual(["3", "4", "2", "1"]);
+      return [call("judge", { release: [{ n: 1, reason: "done" }] })];
+    });
+    const { releases } = await runRehearsal(options(records, { client }));
+    expect(releases).toEqual([{ id: records[0]!.id, reason: "done" }]);
+  });
+
   it("every_stm_record_retained_or_released", async () => {
     const records = [rec("read the README"), rec("ran the tests"), rec("noted the port")];
     const all = await runRehearsal(
@@ -221,7 +256,19 @@ describe("Rehearsal worker", () => {
     // `written` with no write behind it is refused by name.
     const unwritten: unknown[] = [];
     await runRehearsal(
-      options([rec("plain")], { client: scripted(() => [call("judge", { release: [{ n: 1, reason: "written" }] })], unwritten) }),
+      options([rec("plain"), rec("routine")], {
+        client: scripted(
+          () => [
+            call("judge", {
+              release: [
+                { n: 1, reason: "written" },
+                { n: 2, reason: "done" },
+              ],
+            }),
+          ],
+          unwritten,
+        ),
+      }),
     );
     expect(JSON.stringify(unwritten)).toContain('"reason":"not_written"');
   });
@@ -250,7 +297,11 @@ describe("Rehearsal worker", () => {
       root,
       prefixBlocks: () => [],
     });
-    const context = { session: "s1", secrets: ["sk-live-123"] };
+    const context = {
+      session: "s1",
+      sourceTexts: ["Ship it on 2026-12-01 as agreed.", "The client retries three times."],
+      secrets: ["sk-live-123"],
+    };
     const base = { kind: "fact" as const, scope: "project" as const, sourceIds: ["aaaaaaaaaaaa", "e1"] };
     const refused = async (input: Partial<RehearsalWriteInput>) =>
       port.write({ ...base, text: "x", ...input } as RehearsalWriteInput, context);
@@ -291,6 +342,32 @@ describe("Rehearsal worker", () => {
     expect(report.written).toEqual({ decision: 1 });
     expect(report.rejected).toEqual({ ephemeral: 1 });
     expect(writes[0]).toMatchObject({ kind: "decision", importance: 0.75, sourceIds: [expect.any(String), expect.stringMatching(/^e/)] });
+  });
+
+  it("invalid_rehearsal_writes_reported_by_cause", async () => {
+    const writer = createLtmRehearsalPort({
+      remember: async () => {
+        throw new Error("invalid writes must not reach storage");
+      },
+      activeScopes: ["project"],
+      prefixBlocks: () => [],
+    });
+    const text = "The gauge changed from amber to jade.";
+    const base = { kind: "fact", text, scope: "project", relevance: "high", sources: [1] };
+    const { report } = await runRehearsal(
+      options([rec(text)], {
+        writer,
+        client: scripted(() => [
+          call("write_note", { ...base, cues: { when: { from: "next step" } } }, "time"),
+          call("write_note", { ...base, cues: { entities: [""] } }, "shape"),
+          call("write_note", { ...base, scope: "path", appliesTo: ["../private-marker"] }, "path"),
+        ]),
+      }),
+    );
+    expect(report.rejected).toEqual({ invalid: 3 });
+    expect(report.invalidByCause).toEqual({ cue_time: 1, cues: 1, applies_to: 1 });
+    expect(report.written).toEqual({});
+    expect(JSON.stringify(report)).not.toMatch(/next step|private-marker/);
   });
 
   it("cues_stored_indexed_redacted_and_limits_refused_by_name", async () => {
@@ -351,9 +428,10 @@ describe("Rehearsal worker", () => {
         excerpts: [{ n: 1, text }],
       });
     const { port, writes } = fakeWriter();
-    const results: unknown[] = [];
+    const records = [record, rec("Routine detail")];
+    const release = call("judge", { release: [{ n: 2, reason: "done" }] });
     await runRehearsal(
-      options([record], { episodeEnd: true, episodes: true, entries, writer: port, client: scripted(() => [episode(said)], results) }),
+      options(records, { episodeEnd: true, episodes: true, entries, writer: port, client: scripted(() => [episode(said)]) }),
     );
     expect(writes[0]?.episode?.excerpts).toEqual([{ sourceId: "u1", text: said }]);
     expect(writes[0]?.sourceIds).toContain("u1");
@@ -361,19 +439,21 @@ describe("Rehearsal worker", () => {
     const refused: unknown[] = [];
     const { port: second, writes: none } = fakeWriter();
     await runRehearsal(
-      options([record], {
+      options(records, {
         episodeEnd: true,
         episodes: true,
         entries,
         writer: second,
-        client: scripted(() => [episode("Never push to main.")], refused),
+        client: scripted(() => [episode("Never push to main."), release], refused),
       }),
     );
     expect(JSON.stringify(refused)).toContain('"reason":"excerpt_not_verbatim"');
     expect(none).toHaveLength(0);
     // `rehearsal.episodes` off: no episode, named.
     const off: unknown[] = [];
-    await runRehearsal(options([record], { episodeEnd: true, entries, writer: port, client: scripted(() => [episode(said)], off) }));
+    await runRehearsal(
+      options(records, { episodeEnd: true, entries, writer: port, client: scripted(() => [episode(said), release], off) }),
+    );
     expect(JSON.stringify(off)).toContain('"reason":"episodes_off"');
     // Mid-episode passes are not offered the tool at all.
     const seen: string[] = [];
@@ -402,10 +482,48 @@ describe("Rehearsal worker", () => {
     const capped = createLtmRehearsalPort({ remember: fabric.remember, activeScopes: ["project"], prefixBlocks: () => [] });
     const capResults: unknown[] = [];
     const outcome = await runRehearsal(
-      options([record], { episodeEnd: true, episodes: true, entries, writer: capped, client: scripted(() => [episode(said)], capResults) }),
+      options(records, {
+        episodeEnd: true,
+        episodes: true,
+        entries,
+        writer: capped,
+        client: scripted(() => [episode(said), release], capResults),
+      }),
     );
     expect(JSON.stringify(capResults)).toContain('"reason":"episode_excerpts_too_large"');
     expect(outcome.report.rejected).toEqual({ episode_excerpts_too_large: 1 });
+  });
+
+  it("durable_skip_requires_reason", async () => {
+    const routine = rec("Routine detail");
+    const records = [rec("User prefers tabs", { durable: "preference" }), rec("Never use mocks", { durable: "constraint" }), routine];
+    const results: unknown[] = [];
+    const { releases, report } = await runRehearsal(
+      options(records, {
+        episodeEnd: true,
+        client: scripted(
+          () => [
+            call("skip", { n: 1 }, "missing"),
+            call("skip", { n: 2, reason: "ephemeral" }, "old"),
+            call(
+              "judge",
+              {
+                release: [
+                  { n: 1, reason: "done" },
+                  { n: 2, reason: "done" },
+                  { n: 3, reason: "done" },
+                ],
+              },
+              "release",
+            ),
+          ],
+          results,
+        ),
+      }),
+    );
+    expect(results.slice(0, 2)).toEqual(Array(2).fill({ ok: false, reason: "invalid_reason" }));
+    expect(releases).toEqual([{ id: routine.id, reason: "done" }]);
+    expect(report).toMatchObject({ durableSkipped: 0, durableUndecided: 2, retained: 2, protectedRefusals: 2 });
   });
 
   it("durable_record_gets_written_or_skipped_or_is_counted_undecided", async () => {
@@ -414,21 +532,36 @@ describe("Rehearsal worker", () => {
     const left = rec("User: never use mocks", { durable: "constraint", attribution: "user" });
     const { port } = fakeWriter();
     const skipResults: unknown[] = [];
-    const { report } = await runRehearsal(
-      options([written, skipped, left, rec("ran tests")], {
+    const alreadyStored = rec("User prefers British spelling", { durable: "preference" });
+    const superseded = rec("Use the old config", { durable: "constraint" });
+    const unsafe = rec("Keep the secret token", { durable: "constraint" });
+    const { releases, report } = await runRehearsal(
+      options([written, skipped, left, rec("ran tests"), alreadyStored, superseded, unsafe], {
         episodeEnd: true,
         writer: port,
         client: scripted(
           () => [
             call("write_note", { kind: "preference", text: "Indent with tabs.", scope: "user", relevance: "high", sources: [1] }, "w"),
-            call("skip", { n: 2, reason: "ephemeral" }, "s"),
-            call("skip", { n: 4, reason: "ephemeral" }, "x"),
+            call("skip", { n: 2, reason: "one_off" }, "s"),
+            call("skip", { n: 4, reason: "one_off" }, "x"),
+            call("skip", { n: 5, reason: "already_stored" }, "stored"),
+            call("skip", { n: 6, reason: "superseded" }, "superseded"),
+            call("skip", { n: 7, reason: "already_stored" }, "first-skip"),
+            call("skip", { n: 7, reason: "unsafe" }, "again"),
+            call("judge", { release: [{ n: 2, reason: "done" }] }, "release"),
           ],
           skipResults,
         ),
       }),
     );
-    expect(report).toMatchObject({ durableSkipped: 1, durableUndecided: 1, written: { preference: 1 } });
+    expect(report).toMatchObject({
+      durableSkipped: 4,
+      durableSkippedByReason: { one_off: 1, already_stored: 1, superseded: 1, unsafe: 1 },
+      durableUndecided: 1,
+      written: { preference: 1 },
+      protectedRefusals: 1,
+    });
+    expect(releases).toEqual([]);
     // `skip` is for durable records only.
     expect(JSON.stringify(skipResults)).toContain('"reason":"not_durable"');
     // Mid-episode passes do not count undecided durable records.
@@ -485,6 +618,26 @@ function stmEvents(mark: (text: string) => Record<string, unknown>) {
 }
 
 describe("Rehearsal in the flush", () => {
+  it("empty_episode_end_makes_no_call", async () => {
+    const entries: SessionEntry[] = [];
+    const { flush, session, data, rehearsalRequests } = flushHarness(entries, undefined, {
+      stm: stmEvents(() => ({ relevance: "high" })),
+      rehearsal: () => [call("judge", { retain: [1, 2] })],
+    });
+    const end = () => flush.rehearse(session, { trigger: "episode_end", episodeEnd: true });
+    expect(await end()).toMatchObject({ skipped: "empty", modelCalls: 0, judged: 0 });
+    expect(rehearsalRequests).toHaveLength(0);
+    entries.push(entry("u1", "user", "Keep this high priority detail"));
+    expect(await end()).toMatchObject({ modelCalls: 1, judged: 1, retained: 1 });
+    expect(await end()).toMatchObject({ skipped: "empty", modelCalls: 0, judged: 0, retained: 1 });
+    expect(rehearsalRequests).toHaveLength(1);
+    entries.push(entry("u2", "user", "Record a different high priority detail"));
+    expect(await end()).toMatchObject({ modelCalls: 1, judged: 2, retained: 2 });
+    expect(await flush.rehearse(session, { trigger: "api" })).toMatchObject({ modelCalls: 1, judged: 2 });
+    expect(await end()).toMatchObject({ skipped: "empty", modelCalls: 0, retained: 2 });
+    expect(foldObservationalMemoryLedger(data)).toMatchObject({ episodes: 5, rehearsals: 6 });
+  });
+
   it("backstop_and_api_and_command_trigger_one_pass", async () => {
     const entries = [entry("u1", "user", "Read the client module"), entry("u2", "user", "Now run the tests")];
     const below = flushHarness(
@@ -680,16 +833,22 @@ async function rehearsalAgent(
   rehearse: (prompt: string, request: ProviderRequest) => readonly ToolCallContent[] | Promise<readonly ToolCallContent[]>,
   rehearsal: Record<string, unknown> = {},
   reuse?: { readonly store: ReturnType<typeof createMemorySessionStore>; readonly root: string },
+  stm: Record<string, unknown> = {},
 ) {
   const root = reuse?.root ?? (await mkdtemp(join(tmpdir(), "prism-rehearsal-agent-")));
   if (!reuse) dirs.push(root);
   const store = reuse?.store ?? createMemorySessionStore();
   const events: { name?: string; data?: unknown }[] = [];
   let services: { system?: MemorySystemService; ltm?: MemoryLtmPort } = {};
+  const outputTokens: { readonly worker: string; readonly model: string; readonly maxTokens: unknown }[] = [];
   const provider: ModelProvider = {
     id: "mock",
+    // Only `mock/limited` is described: a `provider/model` ref learns its output limit from here (`client.resolve`).
+    models: async () => [{ provider: "mock", model: "limited", limits: { contextWindow: 64_000, maxOutputTokens: 6_000 } }],
     async *generate(request) {
       const tools = (request.tools ?? []).map((tool) => tool.name);
+      const worker = tools.includes("record_event") ? "stm" : tools.includes("judge") ? "rehearsal" : "main";
+      outputTokens.push({ worker, model: request.model.model, maxTokens: request.model.parameters?.maxTokens });
       if (request.messages.some((message) => message.role === "tool")) return yield providerDone();
       if (tools.includes("record_event")) {
         for (const item of stmEvents((text) => (text.includes("prefer") ? { durable: "preference" } : {}))(promptOf(request)))
@@ -732,7 +891,7 @@ async function rehearsalAgent(
     packages: [
       host,
       memorySystem({
-        stm: { model: "mock/stm", triggerTokens: 1_000_000, verbatimUserChars: 0 },
+        stm: { model: "mock/stm", triggerTokens: 1_000_000, verbatimUserChars: 0, ...stm },
         rehearsal: { model: "mock/rehearsal", ...rehearsal },
         ltm: { tools: { root } },
       }),
@@ -742,13 +901,115 @@ async function rehearsalAgent(
   });
   const session = await agent.session({ id: "s", create: !reuse });
   if (!reuse) await agent.commands.run("memory:session", {}, { session });
-  return { agent, session, events, services: () => services, root, store };
+  return { agent, session, events, services: () => services, root, store, outputTokens };
 }
 
 const rehearsed = (events: readonly { name?: string; data?: unknown }[]) =>
   events.filter((event) => event.name === "memory.rehearsal.completed").map((event) => event.data as RehearsalReport);
 
 describe("Rehearsal in the package", () => {
+  it("worker_requests_output_reserve_within_model_limit", async () => {
+    // Plan 219.2 Task 2 (gate M-3, LTM 2): the workers rode the route's 4,096-token output, which a reasoning model
+    // spent reasoning. Each worker asks for the 16,384 reserve, lowered to the model's declared limit only.
+    const run = async (rehearsal: Record<string, unknown>, stm: Record<string, unknown> = {}) => {
+      // STM's trigger is 1,000,000 here: its pass runs inside the dispose pass, so the requests are read after it.
+      const harness = await rehearsalAgent(() => [call("judge", { retain: [1] })], rehearsal, undefined, stm);
+      try {
+        await harness.session.run("I prefer short answers");
+      } finally {
+        await harness.agent.dispose();
+      }
+      const by = (worker: string) => [
+        ...new Set(harness.outputTokens.filter((item) => item.worker === worker).map((item) => item.maxTokens)),
+      ];
+      return { stm: by("stm"), rehearsal: by("rehearsal"), main: by("main") };
+    };
+    // Undeclared limit: the reserve; the main agent's request is untouched.
+    expect(await run({})).toEqual({ stm: [16_384], rehearsal: [16_384], main: [undefined] });
+    // A limit declared on the model object, and one the provider describes for a `provider/model` ref, lower it.
+    const declared = await run(
+      { model: { provider: "mock", model: "rehearsal", limits: { contextWindow: 64_000, maxOutputTokens: 8_000 } } },
+      { model: "mock/limited" },
+    );
+    expect(declared).toMatchObject({ stm: [6_000], rehearsal: [8_000] });
+    // The model ref's own small `maxTokens` (the bench route's 4,096) is replaced, not kept.
+    expect(await run({ model: { provider: "mock", model: "rehearsal", parameters: { maxTokens: 4_096 } } })).toMatchObject({
+      rehearsal: [16_384],
+    });
+  });
+
+  it("host_value_caps_the_reserve", async () => {
+    // Plan 239's rule: the host value is the cap, above or below the default; the declared limit still bounds it.
+    const run = async (rehearsal: Record<string, unknown>, stm: Record<string, unknown>) => {
+      const harness = await rehearsalAgent(() => [call("judge", { retain: [1] })], rehearsal, undefined, stm);
+      try {
+        await harness.session.run("I prefer short answers");
+      } finally {
+        await harness.agent.dispose();
+      }
+      return Object.fromEntries(
+        ["stm", "rehearsal"].map((worker) => [
+          worker,
+          [...new Set(harness.outputTokens.filter((item) => item.worker === worker).map((item) => item.maxTokens))],
+        ]),
+      );
+    };
+    expect(await run({ outputTokens: 2_048 }, { outputTokens: 40_000 })).toEqual({ stm: [40_000], rehearsal: [2_048] });
+    expect(await run({ outputTokens: 40_000 }, { model: "mock/limited", outputTokens: 40_000 })).toEqual({
+      stm: [6_000],
+      rehearsal: [40_000],
+    });
+    expect(() => resolveMemorySystemConfig({ rehearsal: { outputTokens: 0 } })).toThrow(/outputTokens/);
+    expect(resolveMemorySystemConfig({}).rehearsal.outputTokens).toBe(16_384);
+  });
+
+  it("capped_worker_call_counted_and_falls_back", async () => {
+    // Plan 219.2 Task 2 (gate M-3, LTM 2): a Rehearsal call that spends its whole output before any tool call must not
+    // read as a judgement to write nothing. It is counted, retried once with thinking off, then the pass falls back.
+    const levels: unknown[] = [];
+    const capped: ModelProvider = {
+      id: "mock",
+      async *generate(request) {
+        levels.push(request.options?.compat?.reasoning_effort);
+        yield providerDone(undefined, "max_output_tokens");
+      },
+    };
+    const model = { provider: "mock", model: "m", compat: { thinkingFamily: "reasoning_effort" } };
+    const records = [rec("User prefers short answers", { durable: "preference" }), rec("Ran the tests")];
+    const { report, releases } = await runRehearsal(
+      options(records, { client: clientFor(capped, model), thinkingLevel: "low", trigger: "episode_end", episodeEnd: true }),
+    );
+    expect(levels).toEqual(["low", "none"]);
+    expect(report).toMatchObject({ outputCapped: 2, skipped: "output_cap", modelCalls: 2, released: 0, retained: 2, undecided: 2 });
+    expect(releases).toEqual([]);
+
+    // A retry that judges counts the capped call but does not fall back.
+    let calls = 0;
+    const firstCapped: ModelProvider = {
+      id: "mock",
+      async *generate(request) {
+        calls += 1;
+        if (calls === 1) return yield providerDone(undefined, "max_output_tokens");
+        if (!request.messages.some((message) => message.role === "tool"))
+          yield providerToolCall(call("judge", { release: [{ n: 2, reason: "done" }] }));
+        yield providerDone();
+      },
+    };
+    const retried = await runRehearsal(options(records, { client: clientFor(firstCapped, model), thinkingLevel: "low" }));
+    expect(retried.report).toMatchObject({ outputCapped: 1, released: 1 });
+    expect(retried.report.skipped).toBeUndefined();
+
+    // A clean pass carries neither field, and the status sums the capped calls over passes.
+    const clean = await runRehearsal(options(records, { client: scripted(() => [call("judge", { retain: [1, 2] })]) }));
+    expect(clean.report.outputCapped).toBeUndefined();
+    expect(clean.report.skipped).toBeUndefined();
+    const log: JsonValue[] = [
+      { type: REHEARSAL_RECORDED, at: "2026-12-01T00:00:00.000Z", report: report as unknown as JsonValue },
+      { type: REHEARSAL_RECORDED, at: "2026-12-01T00:01:00.000Z", report: retried.report as unknown as JsonValue },
+    ];
+    expect(foldObservationalMemoryLedger(log).rehearsalOutputCapped).toBe(3);
+  });
+
   it("commands_and_service_run_passes_and_writes_are_ltm_candidates", async () => {
     const { agent, session, events, services } = await rehearsalAgent((prompt) => {
       const n = /\[(\d+)\][^\n]*durable=preference/.exec(prompt)?.[1];
@@ -756,7 +1017,7 @@ describe("Rehearsal in the package", () => {
         ? [
             call("write_note", {
               kind: "preference",
-              text: "The user wants British spelling in docs.",
+              text: "I prefer British spelling in docs.",
               scope: "project",
               relevance: "high",
               sources: [Number(n)],
@@ -781,8 +1042,10 @@ describe("Rehearsal in the package", () => {
       const status = (await agent.commands.run("memory:session:status", {}, { session })) as {
         rehearsal: { passes: number; episodes: number; last: RehearsalReport };
         thresholds: Record<string, unknown>;
+        outputCapped: unknown;
       };
       expect(status.rehearsal).toMatchObject({ passes: 3, episodes: 1, last: { trigger: "api" } });
+      expect(status.outputCapped).toEqual({ stmFallbackRecords: 0, rehearsalCalls: 0 });
       expect(status.thresholds).toMatchObject({ rehearsalTriggerTokens: 80_000, rehearsalTargetRatio: 0.2 });
       expect(await agent.commands.run("probe:end", {}, { session })).toMatchObject({ report: { trigger: "episode_end" } });
     } finally {
@@ -796,7 +1059,13 @@ describe("Rehearsal in the package", () => {
       const n = /\[(\d+)\][^\n]*durable=preference/.exec(prompt)?.[1];
       return n
         ? [
-            call("write_note", { kind: "preference", text: "The user wants short answers.", scope: "project", relevance: "high", sources: [Number(n)] }),
+            call("write_note", {
+              kind: "preference",
+              text: "I prefer short answers.",
+              scope: "project",
+              relevance: "high",
+              sources: [Number(n)],
+            }),
             call("judge", { release: [{ n: Number(n), reason: "written" }] }, "j"),
           ]
         : [call("judge", { retain: [1] })];
@@ -806,7 +1075,9 @@ describe("Rehearsal in the package", () => {
     await first.agent.dispose();
     const reopened = await rehearsalAgent(() => [], {}, { store: first.store, root: first.root });
     try {
-      const notes = (await reopened.services().ltm!.scanMetadata("project", { limit: 50 })).notes.filter((note) => note.kind === "preference");
+      const notes = (await reopened.services().ltm!.scanMetadata("project", { limit: 50 })).notes.filter(
+        (note) => note.kind === "preference",
+      );
       expect(notes).toHaveLength(1);
       expect(notes[0]).toMatchObject({ status: "candidate", generatedBy: "rehearsal" });
     } finally {
@@ -855,7 +1126,11 @@ describe("Rehearsal in the package", () => {
     });
     await short.session.run("I prefer short answers");
     await short.agent.dispose();
-    const disposed = (await lastReport(short)) as unknown as { passes: number; episodes: number; last: { trigger: string; judged: number } };
+    const disposed = (await lastReport(short)) as unknown as {
+      passes: number;
+      episodes: number;
+      last: { trigger: string; judged: number };
+    };
     expect(disposed.last.trigger).toBe("dispose");
     expect(disposed.last.judged).toBeGreaterThan(0);
     expect(disposed.episodes).toBe(1);

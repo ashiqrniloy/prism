@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { POST_210_CANDIDATES } from "./feature-ledger-features.mjs";
 import { buildPredictions, JSON_PATH, MD_PATH, predictionProblems, ROOT, renderMarkdown, validate } from "./gap-analysis.mjs";
 import { DEFERRED, ROWS } from "./gap-analysis-rows.mjs";
 
@@ -18,7 +19,8 @@ describe("plan 210 Task 3 gap analysis", () => {
   test("gap_predictions_schema_valid_and_reference_ledger_rows", () => {
     expect(throws({})).toBe("");
     const predictions = buildPredictions({ ledger });
-    const candidates = ledger.features.filter((f) => f.candidate).map((f) => f.id);
+    // Rows added after plan 210 froze its predictions are the memory-model criteria's (plan 219.2 Task 23.1).
+    const candidates = ledger.features.filter((f) => f.candidate && !Object.hasOwn(POST_210_CANDIDATES, f.id)).map((f) => f.id);
     // Every ledger candidate has exactly one row, and every entry names a ledger candidate.
     expect(new Set(ROWS.map((r) => r.id))).toEqual(new Set(candidates));
     for (const entry of predictions.predictions) {

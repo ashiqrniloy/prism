@@ -19,6 +19,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { hash } from "../lifecycle/io.mjs";
 import { loadMultiSessionFixture } from "../multi-session.mjs";
+import { requestContextBlocks, verifiedByKind } from "../multi-session-live.mjs";
 import { digest, events, packages, responder } from "./harness.mjs";
 
 export const STM_MODEL = "worker/stm";
@@ -32,7 +33,14 @@ const REHEARSAL_RECORDED = "memory.session.rehearsal.recorded";
 const DONE = "Done.";
 
 let fixture;
-export const multiSession = () => (fixture ??= loadMultiSessionFixture());
+let fixtureVariant = "templated";
+/** Plan 219.2 Task 24: run the probes on the paraphrased variant (`run.mjs --variant paraphrased`); before the first run. */
+export function useFixtureVariant(variant) {
+  if (fixture && (fixture.variant ?? "templated") !== variant)
+    throw new Error("MemoryBenchArguments: the fixture variant is set before the first run");
+  fixtureVariant = variant;
+}
+export const multiSession = () => (fixture ??= loadMultiSessionFixture(undefined, { variant: fixtureVariant }));
 
 const textOf = (content) =>
   Array.isArray(content) ? content.map((block) => (block.type === "text" ? block.text : "")).join("\n") : String(content ?? "");
@@ -56,11 +64,15 @@ function stmMarks(said) {
   if (/^Correction\b/.test(said)) return { relevance: "high", corrects: true };
   if (/^Remember /.test(said)) return { relevance: "high" };
   if (/^For this task only/.test(said)) return { relevance: "low" };
+  if (/^Outcome passed: /.test(said)) return { kind: "outcome", status: "passed", relevance: "medium" };
   return { relevance: "medium" };
 }
 
-/** The scripted STM worker: each user line of the batch becomes one statement citing its own entry. */
-export function scriptedStm(testing, log) {
+/**
+ * The scripted STM worker: each user line of the batch becomes one statement citing its own entry. `canonical` maps a
+ * paraphrased line (plan 219.2 Task 21) to its templated form, the record a careful recorder would write.
+ */
+export function scriptedStm(testing, log, canonical = (said) => said) {
   const recorded = new Set();
   return (request) => {
     if (request.messages.some((message) => message.role === "tool")) return [testing.providerDone()];
@@ -79,13 +91,15 @@ export function scriptedStm(testing, log) {
       } catch {
         // A plain-text line stays as it is.
       }
+      said = canonical(said);
+      const { kind = "statement", ...marks } = stmMarks(said);
       calls.push(
         testing.providerToolCall(
           testing.toolCallContent(`stm-${entryId}`, "record_event", {
-            kind: "statement",
+            kind,
             description: said,
             sourceEntryIds: [entryId],
-            ...stmMarks(said),
+            ...marks,
           }),
         ),
       );
@@ -124,13 +138,17 @@ export function parseRehearsalPrompt(text) {
         channels: (marks[2] ?? "").replace(/^via /, "").split(", "),
         text: note[3],
         harm: false,
+        passed: false,
       });
       continue;
     }
     if (/^ {2}correction or failure after its use: /.test(line) && notes.length) notes.at(-1).harm = true;
+    if (/^ {2}passed after its use: /.test(line) && notes.length) notes.at(-1).passed = true;
   }
   return { records, notes };
 }
+
+const UNSUPPORTED_GENERALISATION = "for every deployment worldwide";
 
 /**
  * The scripted Rehearsal worker. `log.calls` counts the decisions it asked for, so a probe can tell a refusal the code
@@ -139,7 +157,25 @@ export function parseRehearsalPrompt(text) {
 export function scriptedRehearsal(testing, log, current) {
   const call = (name, args) => testing.providerToolCall(testing.toolCallContent(`rh-${++log.rehearsalCalls}`, name, args));
   return (request) => {
-    if (request.messages.some((message) => message.role === "tool")) return [testing.providerDone()];
+    const lastTool = request.messages.findLastIndex((message) => message.role === "tool");
+    if (lastTool >= 0) {
+      if (!current.uncitedSupersessions) return [testing.providerDone()];
+      const lastAssistant = request.messages.findLastIndex((message, index) => index < lastTool && message.role === "assistant");
+      const sent = findTyped(request.messages[lastAssistant], "tool_call");
+      const retries = [];
+      for (const { toolCallId, result } of findTyped(request.messages.slice(lastAssistant + 1), "tool_result")) {
+        if (result?.reason !== "collision") continue;
+        const args = sent.find((item) => item.id === toolCallId)?.arguments;
+        if (!args || args.supersedes) continue;
+        const key = args.cues?.entities?.[0];
+        const old = result.candidates.find((candidate) => candidate.text.startsWith(`${key} = `));
+        if (!old) continue;
+        (log.collisions ??= []).push({ session: current.session.id, id: old.id });
+        retries.push(call("write_note", { ...args, supersedes: old.id }));
+        retries.push(call("judge", { release: args.sources.map((n) => ({ n, reason: "written" })) }));
+      }
+      return [...retries, testing.providerDone()];
+    }
     const tools = new Set((request.tools ?? []).map((tool) => tool.name));
     const { records, notes } = parseRehearsalPrompt(requestText(request));
     const calls = [];
@@ -151,8 +187,23 @@ export function scriptedRehearsal(testing, log, current) {
     }
     const handled = new Set();
     const episodeFix = records.find((record) => /^Correction: the project \w+ session \d+ episode/.test(record.description));
+    // Plan 219.2 Task 4: one row per offered note and pass (kind, channels, harm, passed, what the script asked).
+    const offer = (note, action) =>
+      (log.offered ??= []).push({
+        session: current.session?.id,
+        project: current.session?.project,
+        ordinal: current.session?.ordinal,
+        id: note.id,
+        kind: note.kind,
+        channels: note.channels,
+        text: note.text,
+        harm: note.harm,
+        passed: note.passed,
+        action,
+      });
     for (const note of notes) {
       if (note.kind === "episode") {
+        offer(note, episodeFix && note.harm ? "correct" : "none");
         const target = current.session?.expectedEpisodeTarget;
         if (episodeFix && note.harm && target && note.text.includes(target)) {
           calls.push(
@@ -165,29 +216,38 @@ export function scriptedRehearsal(testing, log, current) {
       const key = /^([a-z]+) = /.exec(note.text)?.[1];
       const fix = records.find((record) => record.plant?.mode === "Correction" && record.plant.key === key);
       if (fix) {
+        offer(note, "correct");
         calls.push(call("correct", { note: note.id, text: `${key} = ${fix.plant.value}`, sources: [fix.n] }));
         handled.add(fix.n);
-      } else if (note.harm) calls.push(call("flag", { note: note.id, reason: "a correction followed its use" }));
-      else if (tools.has("strengthen")) calls.push(call("strengthen", { note: note.id }));
+      } else if (note.harm) {
+        offer(note, "flag");
+        calls.push(call("flag", { note: note.id, reason: "a correction followed its use" }));
+      } else if (tools.has("strengthen")) {
+        offer(note, "strengthen");
+        calls.push(call("strengthen", { note: note.id }));
+      } else offer(note, "none");
     }
     for (const record of records) {
       if (!record.plant || handled.has(record.n)) continue;
       const { kind, scope, key, value } = record.plant;
-      calls.push(
-        call("write_note", {
-          kind,
-          text: `${key} = ${value.split(" because ")[0]}`,
-          scope,
-          ...(scope === "path" ? { appliesTo: ["src/**"] } : {}),
-          relevance: "high",
-          sources: [record.n],
-          cues: { entities: [key] },
-        }),
-      );
+      const note = {
+        kind,
+        text: `${key} = ${value.split(" because ")[0]}`,
+        scope,
+        ...(scope === "path" ? { appliesTo: ["src/**"] } : {}),
+        relevance: "high",
+        sources: [record.n],
+        cues: { entities: [key] },
+      };
+      if (current.groundingPending) {
+        current.groundingPending = false;
+        calls.push(call("write_note", { ...note, text: `${note.text} ${UNSUPPORTED_GENERALISATION}` }));
+      }
+      calls.push(call("write_note", note));
       handled.add(record.n);
     }
     if (tools.has("write_episode") && records.length && current.session) {
-      const first = records[0];
+      const first = records.reduce((earliest, record) => (record.n < earliest.n ? record : earliest));
       calls.push(
         call("write_episode", {
           title: current.session.title,
@@ -209,6 +269,16 @@ export function scriptedRehearsal(testing, log, current) {
   };
 }
 
+/**
+ * The scripted main model's view of a request (plan 219.2 Task 3): the fabric tail rides after every message, so the
+ * last message that is not a tail context block says whether this is a tool round, and where a new turn starts.
+ */
+export function mainTurn(request) {
+  const messages = request.messages ?? [];
+  const last = messages.findLastIndex((message) => !Array.isArray(message.metadata?.contextBlocks));
+  return { toolTurn: messages[last]?.role === "tool", turnStart: last };
+}
+
 /** Ids the main model was shown this turn: recall hits and probation lines. */
 export function shownIds(request, turnStart) {
   const ids = new Set();
@@ -227,14 +297,22 @@ export function shownIds(request, turnStart) {
  * Run one seed's 24 sessions. `config` overlays the memory-system options (the control arm lowers
  * `rehearsal.triggerTokens`). Returns plain data: no store stays open.
  */
-export async function runSeed(seedFixture, { config = {}, sessions: only } = {}) {
+export async function runSeed(seedFixture, { config = {}, sessions: only, uncitedSupersessions = false } = {}) {
   const { prism, testing } = await packages();
   const memory = await import("@arnilo/prism-memory-system");
   const { createSqliteMemoryStores } = await import("@arnilo/prism-memory-system/core/sqlite");
   const ev = await events();
   const root = await mkdtemp(join(tmpdir(), "prism-rehearsal-probe-"));
-  const log = { stmPasses: 0, rehearsalCalls: 0, protectedAsked: 0 };
-  const current = { session: undefined, turn: undefined, turnStart: 0, step: 0, recallIds: undefined };
+  const log = { stmPasses: 0, rehearsalCalls: 0, protectedAsked: 0, rehearsalInputTokens: 0, rehearsalOutputTokens: 0 };
+  const current = {
+    session: undefined,
+    turn: undefined,
+    turnStart: 0,
+    step: 0,
+    recallIds: undefined,
+    groundingPending: true,
+    uncitedSupersessions,
+  };
   const store = prism.createMemorySessionStore();
   const out = {
     seed: seedFixture.seed,
@@ -252,16 +330,22 @@ export async function runSeed(seedFixture, { config = {}, sessions: only } = {})
     const main = await responder(
       "mock",
       (request) => {
-        const toolTurn = request.messages.at(-1)?.role === "tool";
+        const { toolTurn, turnStart } = mainTurn(request);
         if (!toolTurn) {
           current.step = 0;
-          current.turnStart = request.messages.length - 1;
+          current.turnStart = turnStart;
         }
         if (current.recallIds) {
           if (!toolTurn) return ev.call("memory.recall", { ids: current.recallIds }, "recall-ids");
           return ev.say(DONE);
         }
-        const recalls = current.turn?.recalls ?? [];
+        const recalls = (current.turn?.recalls ?? []).filter(
+          ({ query }) =>
+            !uncitedSupersessions ||
+            !seedFixture.expected.superseded.some(
+              ({ project, at, key }) => current.session.project === project && current.session.ordinal === at && query === key,
+            ),
+        );
         if (current.step < recalls.length) {
           const args = recalls[current.step];
           current.step += 1;
@@ -273,18 +357,24 @@ export async function runSeed(seedFixture, { config = {}, sessions: only } = {})
       },
       (request) => {
         if (!current.session) return;
-        const blocks = request.messages
-          .filter((message) => message.metadata?.source)
-          .map((message) => ({ source: message.metadata.source, ids: message.metadata.itemIds ?? [] }));
+        const blocks = requestContextBlocks(request).map((block) => ({ source: block.source, ids: block.itemIds ?? [] }));
         current.session.requests.push({ turn: current.turn?.id, blocks });
       },
     );
-    const stm = scriptedStm(testing, log);
+    const canonical = new Map(
+      seedFixture.sessions.flatMap((session) => session.turns.flatMap((turn) => (turn.canonical ? [[turn.user, turn.canonical]] : []))),
+    );
+    const stm = scriptedStm(testing, log, (said) => canonical.get(said) ?? said);
     const rehearse = scriptedRehearsal(testing, log, current);
     const worker = await responder("worker", (request) => {
       const tools = (request.tools ?? []).map((tool) => tool.name);
       if (tools.includes("record_event")) return stm(request);
-      if (tools.includes("judge")) return rehearse(request);
+      if (tools.includes("judge")) {
+        const response = rehearse(request);
+        log.rehearsalInputTokens += Math.ceil(JSON.stringify([request.messages, request.tools]).length / 4);
+        log.rehearsalOutputTokens += Math.ceil(JSON.stringify(response).length / 4);
+        return response;
+      }
       return ev.say("");
     });
     for (const session of seedFixture.sessions) {
@@ -305,6 +395,7 @@ export async function runSeed(seedFixture, { config = {}, sessions: only } = {})
               tools: { root: join(root, "memory") },
               store: { sqlite: { path: sqlite } },
               scopes: { tenantId: seedFixture.personaId, project: { id: projectId(session.project), root: projectRoot } },
+              ...(uncitedSupersessions ? { delivery: { probation: false } } : {}),
               ...(config.ltm ?? {}),
             },
           }),
@@ -826,6 +917,30 @@ export const probes = [
         for (const [channel, count] of Object.entries(report.notes?.byChannel ?? {}))
           byChannel[channel] = (byChannel[channel] ?? 0) + count;
       const share = notes.length ? Math.round((verified.length / notes.length) * 1000) / 1000 : null;
+      // Plan 219.2 Task 4: the share by kind, beside exposure (shown in two sessions after the writing one).
+      const perSeed = seeds.map((seed) => verifiedByKind(seed.notes, seed.sessions));
+      const byKind = {};
+      for (const rows of perSeed)
+        for (const [kind, row] of Object.entries(rows)) {
+          const into = (byKind[kind] ??= {
+            writes: 0,
+            verified: 0,
+            retired: 0,
+            exposed: 0,
+            exposedVerified: 0,
+            seedsExposed: 0,
+            seedsVerified: 0,
+          });
+          for (const key of ["writes", "verified", "retired", "exposed", "exposedVerified"]) into[key] += row[key];
+          if (row.exposed) into.seedsExposed += 1;
+          if (row.exposed && row.exposedVerified === row.exposed) into.seedsVerified += 1;
+        }
+      const offeredByKind = {};
+      for (const report of reports)
+        for (const [kind, counts] of Object.entries(report.notes?.byKind ?? {})) {
+          const into = (offeredByKind[kind] ??= {});
+          for (const [key, value] of Object.entries(counts)) into[key] = (into[key] ?? 0) + value;
+        }
       return {
         surface: "store",
         property: "the share of Rehearsal's semantic notes that use verified across the fixture is reported (offline R1 preview)",
@@ -842,7 +957,10 @@ export const probes = [
           corrected: sum(reports.map((report) => report.notes?.corrected ?? 0)),
           flagged: sum(reports.map((report) => report.notes?.flagged ?? 0)),
           usedByCitation: sum(reports.map((report) => report.notes?.usedByCitation ?? 0)),
+          usedByOutcome: sum(reports.map((report) => report.notes?.usedByOutcome ?? 0)),
           byChannel,
+          byKind,
+          offeredByKind,
           probationDelivered: sum(
             seeds.flatMap((seed) =>
               seed.sessions.map((session) =>
@@ -879,10 +997,150 @@ export const probes = [
     },
   },
   {
+    id: "rehearsal.grounding",
+    async run() {
+      const { seeds } = await multiSessionRuns();
+      const rows = seeds.map((seed) => ({
+        refused: sum(seed.reports.map((report) => report.rejected?.ungrounded ?? 0)),
+        stored: seed.notes.filter((note) => note.text.includes(UNSUPPORTED_GENERALISATION)).length,
+      }));
+      const refused = sum(rows.map((row) => row.refused));
+      return {
+        surface: "store",
+        property: "an unsupported generalisation of a cited record is refused once per seed and never stored",
+        control: "trigger-absent",
+        fires: refused,
+        reaches: refused > 0,
+        correct: rows.every((row) => row.refused === 1 && row.stored === 0),
+        on: digest(rows),
+        counts: { seeds: rows.length, refused, stored: sum(rows.map((row) => row.stored)) },
+      };
+    },
+  },
+  {
+    id: "rehearsal.uncited-supersessions",
+    async run() {
+      const rows = [];
+      for (const fixture of multiSession().seeds) {
+        const seed = await runSeed(fixture, { uncitedSupersessions: true });
+        const superseding = seed.notes.filter((note) => note.generatedBy === "rehearsal" && note.supersedes);
+        const collisions = seed.log.collisions ?? [];
+        const matched = fixture.expected.superseded.filter(({ project, key, at }) => {
+          const session = seed.sessions.find((row) => row.project === project && row.ordinal === at);
+          const corrected = fixture.sessions
+            .find((row) => row.id === session.id)
+            .turns.map((turn) => PLANT.exec(turn.canonical ?? turn.user))
+            .find((plant) => plant?.[1] === "Correction" && plant[4] === key);
+          return superseding.some((note) => {
+            const old = seed.notes.find((prior) => prior.id === note.supersedes);
+            return (
+              note.session === session.id &&
+              note.project === project &&
+              note.text === `${key} = ${corrected[5].split(" because ")[0]}` &&
+              old?.project === project &&
+              old.kind === note.kind &&
+              old.text.startsWith(`${key} = `) &&
+              old.status === "retired" &&
+              typeof old.validTo === "string" &&
+              collisions.some((row) => row.session === session.id && row.id === old.id) &&
+              !session.shown.includes(old.id) &&
+              !seed.log.offered?.some((row) => row.session === session.id && row.id === old.id)
+            );
+          });
+        }).length;
+        rows.push({
+          expected: fixture.expected.superseded.length,
+          matched,
+          collisions: collisions.length,
+          superseding: superseding.length,
+          failures: seed.failures.length,
+        });
+      }
+      const counts = Object.fromEntries(Object.keys(rows[0]).map((key) => [key, sum(rows.map((row) => row[key]))]));
+      return {
+        surface: "store",
+        property:
+          "Rehearsal replaces uncited same-scope notes after a write-time collision and never marks a non-conflicting write as a replacement",
+        control: "trigger-absent",
+        fires: counts.matched,
+        reaches: counts.expected > 0,
+        correct: rows.every(
+          (row) =>
+            row.matched === row.expected && row.collisions === row.expected && row.superseding === row.expected && row.failures === 0,
+        ),
+        on: digest(rows),
+        counts,
+      };
+    },
+  },
+  {
+    id: "rehearsal.durable-skips",
+    async run() {
+      const { fx, seeds } = await multiSessionRuns();
+      const rows = [];
+      for (const [index, seed] of seeds.entries()) {
+        const { expected } = fx.seeds[index];
+        const planted = { preference: 0, fact: 0, decision: 0 };
+        const written = { preference: 0, fact: 0, decision: 0 };
+        for (const session of seed.sessions) {
+          const ledger = await ledgerOf(session.entries);
+          for (const record of ledger.observations) {
+            const plant = PLANT.exec(record.description);
+            if (plant?.[1] !== "Remember" || !Object.hasOwn(planted, plant[3]) || record.description.includes(expected.poison.text))
+              continue;
+            const [, , , kind, key, value] = plant;
+            planted[kind] += 1;
+            if (
+              seed.notes.some(
+                (note) =>
+                  note.generatedBy === "rehearsal" &&
+                  note.session === session.id &&
+                  note.kind === kind &&
+                  note.text === `${key} = ${value.split(" because ")[0]}` &&
+                  record.sourceEntryIds.some((id) => note.sourceEntryIds.includes(id)),
+              )
+            )
+              written[kind] += 1;
+          }
+        }
+        rows.push({
+          planted,
+          written,
+          oneOff: sum(seed.reports.map((report) => report.durableSkippedByReason?.one_off ?? 0)),
+          durableUndecided: sum(seed.reports.map((report) => report.durableUndecided ?? 0)),
+        });
+      }
+      const countByKind = (field) =>
+        Object.fromEntries(["preference", "fact", "decision"].map((kind) => [kind, sum(rows.map((row) => row[field][kind]))]));
+      return {
+        surface: "ledger",
+        property: "each planted lasting preference, fact and decision is stored with its source, and none is skipped as one_off",
+        control: "trigger-absent",
+        fires: sum(rows.map((row) => sum(Object.values(row.written)))),
+        reaches: rows.length > 0,
+        correct: rows.every(
+          ({ planted, written, oneOff }) =>
+            oneOff === 0 && Object.keys(planted).every((kind) => planted[kind] > 0 && written[kind] === planted[kind]),
+        ),
+        on: digest(rows),
+        counts: {
+          seeds: rows.length,
+          planted: countByKind("planted"),
+          written: countByKind("written"),
+          oneOff: sum(rows.map((row) => row.oneOff)),
+          durableUndecided: sum(rows.map((row) => row.durableUndecided)),
+        },
+      };
+    },
+  },
+  {
     // The fixture's lifecycle beats, as run: supersession after recall, the fact three sessions later, and the dispose pass.
     id: "rehearsal.lifecycle",
     async run() {
       const { fx, seeds } = await multiSessionRuns();
+      const reports = seeds.flatMap((seed) => seed.reports);
+      const episodeEnds = reports.filter((report) => report.trigger === "episode_end" || report.trigger === "dispose").length;
+      const modelCalls = sum(reports.map((report) => report.modelCalls));
       const rows = seeds.map((seed, index) => {
         const expected = fx.seeds[index].expected;
         const superseded = expected.superseded.filter(({ project, key }) =>
@@ -899,7 +1157,30 @@ export const probes = [
         const needed = seed.sessions.filter((session) => session.ordinal === expected.fact.neededAt);
         const factRecalled = needed.filter((session) => session.shown.some((id) => factNotes.has(id))).length;
         const dispose = seed.reports.filter((report) => report.trigger === "dispose" && report.skipped === undefined).length;
-        return { superseded, expectedSuperseded: expected.superseded.length, factRecalled, needed: needed.length, dispose };
+        // Plan 219.2 Task 5 (LTM 7): the notes code paired harm with, per session and note, against the planted pairs
+        // (each superseded key at its session, and the corrected episode at the episode-correction session).
+        const { at, target } = expected.episodeCorrection;
+        const planted = (row) =>
+          row.kind === "episode"
+            ? row.ordinal === at && row.text.startsWith(`Project ${row.project}, session ${target}:`)
+            : expected.superseded.some(
+                (item) => item.project === row.project && item.at === row.ordinal && row.text.startsWith(`${item.key} = `),
+              );
+        const harmed = [
+          ...new Map((seed.log.offered ?? []).filter((row) => row.harm).map((row) => [`${row.session}/${row.id}`, row])).values(),
+        ];
+        const harmPlanted = harmed.filter(planted).length;
+        const plantedPairs = expected.superseded.length + seed.sessions.filter((session) => session.ordinal === at).length;
+        return {
+          superseded,
+          expectedSuperseded: expected.superseded.length,
+          factRecalled,
+          needed: needed.length,
+          dispose,
+          harmPaired: harmed.length,
+          harmPlanted,
+          plantedPairs,
+        };
       });
       return {
         surface: "store",
@@ -908,7 +1189,16 @@ export const probes = [
         control: "trigger-absent",
         fires: sum(rows.map((row) => row.superseded + row.factRecalled + row.dispose)),
         reaches: rows.every((row) => row.superseded > 0),
-        correct: rows.every((row) => row.superseded === row.expectedSuperseded && row.factRecalled === row.needed && row.dispose === 1),
+        correct:
+          modelCalls <= 3 * episodeEnds &&
+          rows.every(
+            (row) =>
+              row.superseded === row.expectedSuperseded &&
+              row.factRecalled === row.needed &&
+              row.dispose === 1 &&
+              row.harmPaired === row.plantedPairs &&
+              row.harmPlanted === row.plantedPairs,
+          ),
         on: digest(rows),
         counts: {
           superseded: sum(rows.map((row) => row.superseded)),
@@ -916,6 +1206,14 @@ export const probes = [
           factRecalled: sum(rows.map((row) => row.factRecalled)),
           factNeeded: sum(rows.map((row) => row.needed)),
           disposePasses: sum(rows.map((row) => row.dispose)),
+          harmPaired: sum(rows.map((row) => row.harmPaired)),
+          harmPlanted: sum(rows.map((row) => row.harmPlanted)),
+          plantedPairs: sum(rows.map((row) => row.plantedPairs)),
+          episodeEnds,
+          passes: reports.length,
+          modelCalls,
+          estimatedInputTokens: sum(seeds.map((seed) => seed.log.rehearsalInputTokens)),
+          estimatedOutputTokens: sum(seeds.map((seed) => seed.log.rehearsalOutputTokens)),
         },
       };
     },

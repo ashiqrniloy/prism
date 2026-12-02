@@ -760,7 +760,7 @@ export async function setupLongTermMemory(
   };
   prism.commands.register(createMemoryExportCommand(bundle));
   prism.commands.register(createMemoryImportCommand(bundle));
-  return createLtmRehearsalPort({
+  const rehearsal = createLtmRehearsalPort({
     remember: fabric.remember,
     activeScopes: config.scopes.active.map((scope) => scope.level),
     root: config.scopes.project?.root ?? config.tools.root ?? process.cwd(),
@@ -807,6 +807,8 @@ export async function setupLongTermMemory(
       },
     },
   });
+  // The collision check and write share the lifecycle queue with Rehearsal's other note mutations.
+  return { ...rehearsal, write: (input, context) => lifecycleWrites(() => rehearsal.write(input, context)) };
 }
 
 /** The `memory:status` warning for rules that did not fit the always-loaded block (human rules are never dropped silently). */
@@ -1115,7 +1117,7 @@ function createMemoryMaintainCommand(fabric: MemoryFabric): PackageCommand {
           ok: true,
           ...report,
           overBudget: report.overBudget.map((scope) => ({ ...scope })),
-          text: `Maintained memory: archived ${report.archived}, merged ${report.merged}, evicted ${report.evicted}${report.overBudget.length === 0 ? "" : `; ${report.overBudget.length} scope(s) still over budget`}.`,
+          text: `Maintained memory: archived ${report.archived}, merged ${report.merged}, evicted ${report.evicted}${report.overBudget.length === 0 ? "" : `; ${report.overBudget.length} scope budget(s) still exceeded`}.`,
         };
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);

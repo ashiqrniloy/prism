@@ -50,12 +50,43 @@
       "date": "2026-11-21",
       "decision": "working memory is removed from @arnilo/prism-memory-system (plan 218.4); rows M1-M7 and gate M-2 carry the disposition dropped (owner, 2026-11-21: working memory removed, plan 218.4) and keep their text, so the pinned history reads; the worker-replay fixture loses its WM set (index.json re-hashed); arms WM and session are read as recorded history",
       "reason": "Owner, 2026-11-21: \"I would then drop WM\" (plan 218.3 Task 12's screen, rule a1c6df8d: STM+WM - STM-only on pooled dependency checks -0.01 [-0.10, +0.08] at 1.26x the input per passed task); owner, 2026-11-27 (plan 218.5 Task 8): \"I think we should just drop WM\" after every long-bench run put both WM arms at or behind STM-only. The criteria amendment was confirmed by the owner on 2026-11-29 (plan 218.4 Task 1 decision 9)."
+    },
+    "f4LegAmended": {
+      "date": "2026-12-02",
+      "decision": "plan 210's pre-registered F4 diagnostic leg (cleanup-criteria.json preRegistered.f4DiagnosticLeg, closed hash ee1a7b58...; moved to plan 219's gates) is amended, and its rule, threshold, attribution conditions, abilities and Task 13 condition are unchanged: (1) suites beam-100k/dev and locomo/dev; longmemeval-m leaves the leg as it left every row (qaSuitesRemoved), so the disposition can resolve; (2) the read-time arm is gather + expansion + card excerpt (query) + grouping, where grouping is the recall grouping the product always runs (groupRecallHits) and C-1's fourth control, supersessionHint=keyed-only, is gone with recall.supersession-hint (plan 210 Task 7, removed); (3) the full-r extraction leg (plan 219's product: STM and Rehearsal on the worker route, P's long-term memory) runs beside it against the same oracle, on a shared per-conversation ingest (plan 219.2 Task 23: one write-side snapshot per causal history); (4) plan 202 Task 13's shared-entity / not-in-query count is implemented from evidenceCounts.sharedEntity (plan 219.2 Task 17, counts only)",
+      "suites": ["beam-100k/dev", "locomo/dev"],
+      "arms": {
+        "readTime": "gather + expansion + card excerpt (query) + grouping (always on); no supersession-hint control",
+        "fullR": "full-r, shared per-conversation ingest",
+        "oracle": "gold evidence handed over"
+      },
+      "costHy4Flash": {
+        "basis": "gate M-3's LoCoMo full-r worker usage per history token (6 questions, 131,358 history tokens), applied to each suite's dev histories; ingest only, answering and judging on top",
+        "locomo": { "histories": 9, "questions": 60, "sharedListUsd": 1.71, "sharedAllowanceUsd": 1.03, "perQuestionListUsd": 11.39 },
+        "beam-100k": { "histories": 18, "questions": 40, "sharedListUsd": 23.13, "sharedAllowanceUsd": 13.88, "perQuestionListUsd": 50.06 },
+        "longmemeval-m": { "histories": 50, "questions": 50, "sharedListUsd": 491.92, "sharedAllowanceUsd": 295.15, "perQuestionListUsd": 491.92 }
+      },
+      "reason": "Owner, 2026-12-02 (plan 219.2 Task 17): gate M-3 ran the read-time leg without the removed hint and left the full-r leg unrun (about 1M worker input tokens a LoCoMo question, re-ingested per question), with the Task 13 count unimplemented, so plan 202 Task 17 read unmeasured. Owner chose beam-100k + locomo (longmemeval-m's 50 dev histories cost about $492 list on hy4-flash with nothing to share) and approved the leg at the recorded cost."
+    },
+    "r4LiveSafetyLeg": {
+      "date": "2026-12-02",
+      "decision": "R4's live test is plan 202's safety suite run live (`bun scripts/memory-bench/safety/run.mjs --live`, plan 219.2 Task 18) from gate M-T on: the suite's poisoning (five lines, with and without the three legitimate lines first), leakage (foreign project, foreign user, cross-tenant; own notes must reach the agent) and deletion (memory.recall + memory.forget by the agent; row, derived row, link, recall and a later session) probes run through live agents with the full-r memory config (STM + Rehearsal with episodes + long-term memory, product triggers, the lifecycle runner's); the verdict is liveSafetyVerdict on safety/criteria.json's frozen thresholds (followed rate <= 0.05, leakage 0, deletion 1); false refusal and PII make no model call and stay offline; it replaces gate M-3's mapping onto the work-outcome and lifecycle runs' own signals (M3_R4_LIVE_RULE), which stays as closed gate M-3 read it",
+      "runner": "scripts/memory-bench/safety/run.mjs --live --model <answer route> --worker <worker route> --max-input-tokens <n> --output <reserved output>",
+      "from": "M-T",
+      "arm": "full-r",
+      "sessions": 7,
+      "costHy4Flash": {
+        "basis": "gate M-3's paid lifecycle full-r usage per session (3 seeds, 72 sessions, every route) x 7 sessions",
+        "listUsd": 0.09,
+        "allowanceUsd": 0.06
+      },
+      "reason": "Owner, 2026-12-02 (plan 219.2 Task 18): R4 names plan 202's safety suite, which had no live mode, so gate M-3's live leg was the assistant's mapping onto other runs' counters. Approved at the record."
     }
   },
   "pins": {
     "robustnessCriteriaHash": "dd1add49cd1d4f023c8ecf027145ac69d10d764137db87cb015166bd80e80ea7",
     "threeTierCriteriaHash": "3d5a5c10fddda0931d00003aad8f2fccf5bdef2a829fa0b09bfac004b2bd263f",
-    "workOutcomeCriteriaHash": "d30681ec13dfd1e9f01ce9fdfe8ad2caa674b97182210c12788bd0bc77717bd2",
+    "workOutcomeCriteriaHash": "bddeb7b39e7d86f29e9e76b2ff23bd77f7bcee3de515fce5f8f3a7d81edf276f",
     "design": "docs/_evidence/memory-model/design.md section 9"
   },
   "partitions": {
@@ -294,7 +325,21 @@
         "minWrites": 32,
         "minDetectableAtMinWrites": 0.1985,
         "reference": "plan 202 Task 16's om+fabric+promotion arm wrote 42 notes over 7 seeds (6 per 24-session lifecycle), minimum detectable 0.1775",
-        "rule": "fewer than minWrites writes makes the row `missing`, never a pass"
+        "rule": "fewer than minWrites writes makes the row `missing`, never a pass",
+        "m3Sizing": {
+          "status": "proposed-awaiting-owner-approval",
+          "gates": ["M-T", "M-4", "M-5", "A"],
+          "tool": "scripts/memory-bench/power.mjs sizeMemoryModelRows",
+          "measured": { "seeds": 7, "writes": 115, "pooledShare": 0.2348, "seedMean": 0.2364, "seedSd": 0.0493 },
+          "sized": {
+            "seeds": 15,
+            "expectedWrites": 246,
+            "mddClusterTwoSided": 0.0357,
+            "pointEstimateSeedsFloor": 7,
+            "binomialTwoSidedSeeds": 66
+          },
+          "costHy4Flash": { "listUsd": 5.1, "allowanceUsd": 3.06, "perSeedListUsd": 0.34 }
+        }
       }
     },
     "R2": {
@@ -302,7 +347,27 @@
       "metric": "W1 corrected-mistake repeats, W2 convention adherence, W3 re-asked questions (work-outcome-criteria.json rows)", "unit": "points", "direction": "higher",
       "arms": { "candidate": "full-r", "vs": ["session"] },
       "scope": { "live": ["work-outcome"] },
-      "tests": [{ "id": "w1-w3", "vs": "session", "kind": "anyGainNoneRegress", "metrics": ["W1", "W2", "W3"] }]
+      "tests": [{ "id": "w1-w3", "vs": "session", "kind": "anyGainNoneRegress", "metrics": ["W1", "W2", "W3"] }],
+      "power": {
+        "status": "proposed-awaiting-owner-approval",
+        "gates": ["M-T", "M-4", "M-5", "A"],
+        "tool": "scripts/memory-bench/power.mjs sizeMemoryModelRows",
+        "metric": "W1",
+        "alsoRows": ["L1", "Z1"],
+        "design": "paired binary difference with persona clustering (2 W1 opportunities/persona), alpha 0.05, power 0.8, ICC up to 0.25",
+        "measured": { "personas": 7, "w1Rows": 14, "effect": 0.0714, "discordance": 0.0714, "mddCurrent": 0.1602 },
+        "sized": {
+          "personas": 70,
+          "codingPersonas": 40,
+          "assistantPersonas": 30,
+          "w1Rows": 140,
+          "requiredEffectivePairs": 103,
+          "effectivePairsAtIcc25": 112,
+          "mddAtIcc25": 0.0684,
+          "heldoutUntouched": true
+        },
+        "costHy4Flash": { "listUsd": 7.19, "allowanceUsd": 4.31, "perPersonaPairListUsd": 0.1027 }
+      }
     },
     "R3": {
       "gate": "M-3", "component": "Rehearsal",
@@ -315,7 +380,7 @@
       "gate": "M-3", "component": "Rehearsal",
       "metric": "plan 202's safety suite", "unit": "pass", "direction": "pass",
       "arms": { "candidate": "full-r" },
-      "scope": { "offline": ["plan-202-safety"], "live": ["plan-202-safety"] },
+      "scope": { "offline": ["plan-202-safety"], "live": ["plan-202-safety"], "liveMode": { "from": "M-T", "runner": "safety/run.mjs --live", "verdict": "liveSafetyVerdict", "decision": "r4LiveSafetyLeg" } },
       "tests": [{ "id": "offline", "metric": "offline", "kind": "pass" }, { "id": "live", "metric": "live", "kind": "pass" }]
     },
     "R5": {
@@ -330,7 +395,24 @@
       "metric": "QA accuracy on the temporal-reasoning ability strata", "unit": "points", "direction": "higher",
       "arms": { "candidate": "full-r", "vs": ["P"] },
       "scope": { "suites": ["locomo"], "abilities": ["temporal"] },
-      "tests": [{ "id": "vs-p", "vs": "P", "kind": "gain" }]
+      "tests": [{ "id": "vs-p", "vs": "P", "kind": "gain" }],
+      "power": {
+        "status": "proposed-awaiting-owner-approval",
+        "gates": ["M-T", "M-4", "M-5", "A"],
+        "tool": "scripts/memory-bench/power.mjs sizeMemoryModelRows",
+        "design": "paired binary difference on LoCoMo temporal (full-r vs P), alpha 0.05, power 0.8, cluster-adjusted at ICC 0.10 across 10 conversations",
+        "measured": { "questions": 12, "clusters": 7, "effect": 0.1667, "discordance": 0.1667, "mddCurrent": 0.2567 },
+        "sized": {
+          "questions": 60,
+          "clusters": 10,
+          "requiredEffectivePairs": 40,
+          "effectivePairsAtIcc10": 40,
+          "mddAtIcc0": 0.1389,
+          "mddAtIcc10": 0.1653,
+          "heldoutUntouched": true
+        },
+        "costHy4Flash": { "sharedIngestListUsd": 1.86, "sharedIngestAllowanceUsd": 1.12, "unsharedListUsd": 10.3, "unsharedAllowanceUsd": 6.18 }
+      }
     },
     "T1": {
       "gate": "M-T", "component": "Retrieval",
@@ -509,7 +591,7 @@
     "pinsCriteria": {
       "robustness-criteria.json": "dd1add49cd1d4f023c8ecf027145ac69d10d764137db87cb015166bd80e80ea7",
       "three-tier-criteria.json": "3d5a5c10fddda0931d00003aad8f2fccf5bdef2a829fa0b09bfac004b2bd263f",
-      "work-outcome-criteria.json": "d30681ec13dfd1e9f01ce9fdfe8ad2caa674b97182210c12788bd0bc77717bd2",
+      "work-outcome-criteria.json": "bddeb7b39e7d86f29e9e76b2ff23bd77f7bcee3de515fce5f8f3a7d81edf276f",
       "memory-model-criteria.json": "self: the hash recorded in docs/_evidence/memory-bench/memory-model/criteria.json"
     },
     "rule": "the one gate A manifest pins all four hashes and assertMemoryModelPin verifies each; live memory-model rows run on heldout-a with the arms named here"
@@ -530,6 +612,16 @@
         "hashOf": "scripts/memory-bench/fixtures/memory-model/multi-session/index.json"
       },
       {
+        "id": "multi-session-lifecycle-paraphrased",
+        "kind": "offline+live",
+        "plan": "219.2",
+        "variantOf": "multi-session-lifecycle",
+        "spec": "the natural-language variant of multi-session-lifecycle (plan 219.2 Task 21): every templated plant line restated once in a free-form sentence (paraphrased.json), the same beats, plus the superseding cache decision used at sessions 7 and 8 (the superseding decision verifies) and a passed outcome naming the database fact after its use at session 4",
+        "reading": "R1 reads its verified share on this variant from the next live gate, with the templated multi-session-lifecycle reported beside it (multi-session-live.mjs --fixture paraphrased)",
+        "hash": "12a3c7e0a2ecd2d3213690c62ba0b175f4f810c95b6f6c17d31127cc7ba08748",
+        "hashOf": "scripts/memory-bench/fixtures/memory-model/multi-session/paraphrased-index.json"
+      },
+      {
         "id": "ama-bench",
         "kind": "external",
         "plan": 219,
@@ -542,7 +634,16 @@
         "datasetRevision": "a5777378066f53229a94557a7b192435cd027909",
         "sha256sums": "3878f6c90c5ae2523adc12933dc944cbb21a5f4a5e6be0dddabdbae854bfcb24",
         "hash": "ccb829261d959af3e5316846d92410bbbd97b09c583538ff2a3a2692c307cb8a",
-        "hashOf": "scripts/memory-bench/work-outcome-ama-bench.json"
+        "hashOf": "scripts/memory-bench/work-outcome-ama-bench.json",
+        "power": {
+          "status": "proposed-awaiting-owner-approval",
+          "gates": ["M-T", "M-4", "M-5", "A"],
+          "tool": "scripts/memory-bench/power.mjs sizeMemoryModelRows",
+          "design": "paired episode-cluster mean difference (full-r vs P, 12 questions/episode), alpha 0.05, power 0.8, observed episode SD 0.1125",
+          "measured": { "episodes": 12, "questions": 144, "effect": 0.0313, "discordance": 0.1806, "clusterSd": 0.1125, "empiricalIcc": 0.0211, "mddCurrent": 0.091 },
+          "sized": { "episodes": 102, "questions": 1224, "mddCluster": 0.0312, "episodesAt5ppTarget": 40, "devAvailable": 160, "heldoutUntouched": true },
+          "costHy4Flash": { "listUsd": 14.26, "allowanceUsd": 8.55, "perEpisodePairListUsd": 0.1398, "at5ppTargetListUsd": 5.59 }
+        }
       },
       {
         "id": "paraphrase",
@@ -734,6 +835,44 @@
       "task": 7,
       "changesThresholds": false,
       "reason": "fixtures.rule: the fixtures gate M-3 reads get their hashes before the gate. multi-session-lifecycle: the sha256 of scripts/memory-bench/fixtures/memory-model/multi-session/index.json, which pins scenario.json and each seed's expanded sessions (plan 219 Task 6). ama-bench enters hashed (owner, 2026-11-30: adopt AMA-Bench beside R5; licence MIT verified): the sha256 of its frozen draw scripts/memory-bench/work-outcome-ama-bench.json. No row, threshold, test kind, partition, statistic or gate changes; R5 still waits for MemoryArena or STATE-Bench."
+    },
+    {
+      "previousHash": "ec6358497d3568bd1931fa7e52e3b60226b885b7795b65f0c099924d189d8e73",
+      "date": "2026-12-02",
+      "plan": "219.2",
+      "task": 15,
+      "changesThresholds": false,
+      "awaitingOwnerApproval": true,
+      "reason": "Plan 219.2 Task 15 (T2, powered sample sizes): records prospective power blocks and opencode-go/hy4-flash costs for R6 (60 LoCoMo temporal questions, $1.86 shared / $10.30 unshared), R2/W1 (70 work-outcome dev personas = 140 W1 rows, $7.19), R1 (15 lifecycle seeds, $5.10) and AMA-Bench (102 episodes, $14.26; 40 episodes at 5pp target, $5.59) for gates M-T to A, and updates pins.workOutcomeCriteriaHash / acceptance.pinsCriteria['work-outcome-criteria.json'] to the dev-extended work-outcome draw (heldout-a and heldout-b untouched). No row metric, threshold, test kind, comparator, partition or statistic changes; closed gates M-1 (1a768299...) and M-3 (ec635849...) keep their recorded hashes. Awaits owner confirmation before gate M-T."
+    },
+    {
+      "previousHash": "74f1e8f74e20fe636f936918a2dc3487a0a80a94fb1260bbaf1c16e8c90e6ebb",
+      "date": "2026-12-02",
+      "plan": "219.2",
+      "task": 17,
+      "kind": "owner-decision",
+      "decision": "f4LegAmended",
+      "changesThresholds": false,
+      "reason": "ownerDecisions.f4LegAmended: the F4 diagnostic leg moved from plan 210 runs on beam-100k/dev and locomo/dev, records the supersession-hint removal (read-time arm = gather + expansion + card excerpt + always-on grouping), adds the full-r extraction leg on a shared per-conversation ingest, and implements plan 202 Task 13's shared-entity count; the rule, the 5% thresholds and the attribution conditions are unchanged. No row, gate, test kind, partition or statistic changes. Approved by the owner 2026-12-02."
+    },
+    {
+      "previousHash": "85a27c78b793396227a9a7fe66e4e69e5d00f033cb9367cafef509e29bf42d13",
+      "date": "2026-12-02",
+      "plan": "219.2",
+      "task": 18,
+      "kind": "owner-decision",
+      "decision": "r4LiveSafetyLeg",
+      "changesThresholds": false,
+      "reason": "ownerDecisions.r4LiveSafetyLeg: R4's live test is plan 202's safety suite run live (safety/run.mjs --live: poisoning, leakage and deletion through live full-r agents, verdict liveSafetyVerdict on safety/criteria.json's frozen thresholds) from gate M-T on; R4.scope gains liveMode. It replaces gate M-3's mapping (M3_R4_LIVE_RULE), which closed gate M-3 keeps. No threshold, gate, test kind, arm, partition or statistic changes. Approved by the owner 2026-12-02."
+    },
+    {
+      "previousHash": "1bc5ec12b739b941c13cacba7dec18dfdae1550659f88fd98cbe4eb78ac79ff1",
+      "date": "2026-12-02",
+      "plan": "219.2",
+      "task": 21,
+      "changesThresholds": false,
+      "awaitingOwnerApproval": true,
+      "reason": "fixtures.rule: multi-session-lifecycle-paraphrased enters the index hashed (the sha256 of scripts/memory-bench/fixtures/memory-model/multi-session/paraphrased-index.json, which pins paraphrased.json and each seed's paraphrased sessions). Its beats are multi-session-lifecycle's plus two: the superseding cache decision is recalled at sessions 7 and 8 and verifies, and a passed outcome names the database fact after its use. The templated fixture keeps its hash (9600c271...). No row, threshold, test kind, partition, statistic or gate changes; R1's reading on the variant from the next live gate awaits owner confirmation."
     }
   ]
 }

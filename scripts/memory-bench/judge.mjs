@@ -196,17 +196,30 @@ export function normalizeMab(text) {
     .trim()
     .replace(/\s+/g, " ");
 }
+function runLocomoF1(python, { ability, answers }, response) {
+  return execFileSync(python, [fileURLToPath(new URL("./locomo-f1.py", import.meta.url))], {
+    input: JSON.stringify({ ability, answers, response }),
+    timeout: 30_000,
+    stdio: ["pipe", "pipe", "pipe"],
+  })
+    .toString()
+    .trim();
+}
+
+export function preflightLocomoF1(python) {
+  try {
+    if (runLocomoF1(python, { ability: "single-hop", answers: ["testing"] }, "test") === "1.0") return;
+  } catch {
+    // A missing interpreter, module or version all need the same preflight fix.
+  }
+  throw new Error(
+    "MemoryBenchPython: configure PRISM_MEMORY_BENCH_PYTHON with a working interpreter and install scripts/memory-bench/requirements.txt",
+  );
+}
+
 export function locomoF1(question, response) {
   try {
-    return Number(
-      execFileSync(process.env.PRISM_MEMORY_BENCH_PYTHON ?? "python3", [fileURLToPath(new URL("./locomo-f1.py", import.meta.url))], {
-        input: JSON.stringify({ ability: question.ability, answers: question.answers, response }),
-        timeout: 30_000,
-        stdio: ["pipe", "pipe", "pipe"],
-      })
-        .toString()
-        .trim(),
-    );
+    return Number(runLocomoF1(process.env.PRISM_MEMORY_BENCH_PYTHON ?? "python3", question, response));
   } catch {
     throw new Error("MemoryBenchF1Error: install benchmark requirements.txt");
   }

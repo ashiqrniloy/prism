@@ -209,12 +209,17 @@ export interface RehearsalReport {
   readonly undecided: number;
   /** Notes written, by kind. */
   readonly written: Readonly<Record<string, number>>;
-  /** Writes the gates refused, by reason (`trust`, `secret`, `ephemeral`, `derivable`, `scope`, `invalid`, …). */
+  /** Writes the gates refused, by reason (`trust`, `secret`, `ephemeral`, `derivable`, `scope`, `ungrounded`, `invalid`, …). */
   readonly rejected: Readonly<Record<string, number>>;
+  /** Stable cause codes and counts for invalid writes; absent when none were classified. */
+  readonly invalidByCause?: Readonly<Record<string, number>>;
   /** Releases refused by a protection. */
   readonly protectedRefusals: number;
-  /** `durable` user records the pass decided not to write (`skip`), and those left undecided at an episode end. */
+  /** `durable` user records the pass decided not to write (`skip`). */
   readonly durableSkipped: number;
+  /** Skipped records by their last accepted reason, absent when none were skipped. */
+  readonly durableSkippedByReason?: Readonly<Partial<Record<"one_off" | "already_stored" | "superseded" | "unsafe", number>>>;
+  /** `durable` records with neither a write nor an accepted skip at an episode end. */
   readonly durableUndecided: number;
   readonly tokensBefore: number;
   readonly tokensAfter: number;
@@ -225,8 +230,17 @@ export interface RehearsalReport {
   readonly modelCalls: number;
   /** Estimated tokens (4 characters each) of the cues the pass's written notes carry. */
   readonly cueTokens: number;
-  /** Present when the pass did not finish: the dispose pass timed out, or a pass failed. */
-  readonly skipped?: "timeout" | "error";
+  /**
+   * Worker calls that ended on the model's output limit with no tool call (plan 219.2 Task 2); absent when none did.
+   * Raise the section's `outputTokens`, or lower its `thinkingLevel`, when it is present.
+   */
+  readonly outputCapped?: number;
+  /**
+   * Present when the pass did not finish: the dispose pass timed out, a pass failed, or every model call ended on the
+   * output limit before any tool call (`output_cap`: nothing judged, every record retained).
+   * An episode end with no new STM records is recorded as `empty`.
+   */
+  readonly skipped?: "timeout" | "error" | "output_cap" | "empty";
   /** Long-term notes the pass judged (plan 219 Task 5); absent when it was offered none. */
   readonly notes?: RehearsalNotesReport;
 }
@@ -249,14 +263,41 @@ export interface RehearsalNotesReport {
   readonly flagged: number;
   /** Cited candidates no decision covered, counted as the session's use at an episode end or dispose (verify by citation). */
   readonly usedByCitation: number;
-  /** Strengthen calls refused because a correction or a failed outcome followed the note's use. */
+  /** Shown or delivered candidates no decision covered whose use a passed outcome naming their entities proved (plan 219.2 Task 4). Absent when 0. */
+  readonly usedByOutcome?: number;
+  /** Notes whose strengthen was refused because a correction or a failed outcome followed their use (plan 219.2 Task 5: per note, a retried strengthen counts once). */
+  readonly contradicted: number;
+  /** The same counts per note kind (plan 219.2 Task 4): where each kind's offered notes stood. */
+  readonly byKind: Readonly<Record<string, RehearsalNotesKindReport>>;
+}
+
+/** One note kind's offered notes in a pass (plan 219.2 Task 4). A note in two states counts in both. */
+export interface RehearsalNotesKindReport {
+  readonly offered: number;
+  /** The agent cited it. */
+  readonly cited: number;
+  /** A passed outcome after its use names one of its entities. */
+  readonly passed: number;
+  /** A correction or a failed outcome followed its use. */
+  readonly harmed: number;
+  /** Counted as this session's use: strengthened, or used by citation or by outcome. */
+  readonly used: number;
+  /** Notes whose strengthen was refused as contradicted. */
   readonly contradicted: number;
 }
+
+/**
+ * How code paired a correction or a failed outcome with a note (plan 219.2 Task 5): the note's `key`, one of its cue
+ * entities or `appliesTo` paths, an episode's whole title, or shared terms outside the generic workflow words.
+ */
+export type RehearsalHarmPairing = "key" | "entity" | "title" | "terms";
 
 /** One note decision kept in the ledger, so a note is judged once per session. */
 export interface RehearsalNoteVerdict {
   readonly id: string;
   readonly decision: RehearsalNoteDecision;
+  /** How the harm that followed the note's use was paired with it (plan 219.2 Task 5). Absent when no harm was paired. */
+  readonly harm?: readonly RehearsalHarmPairing[];
 }
 
 export interface RehearsalRecordedData {

@@ -1,0 +1,25 @@
+{
+  "method": "POST",
+  "path": "/openai/v1/chat/completions",
+  "requestBody": {
+    "model": "openai.gpt-oss-120b-1:0",
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Say hello in one sentence."
+          }
+        ]
+      }
+    ],
+    "stream": true,
+    "stream_options": {
+      "include_usage": true
+    }
+  },
+  "status": 200,
+  "contentType": "text/event-stream",
+  "responseBody": "data: {\"id\":\"chatcmpl-brk-txt-01\",\"object\":\"chat.completion.chunk\",\"created\":1760775000,\"model\":\"openai.gpt-oss-120b-1:0\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-brk-txt-01\",\"object\":\"chat.completion.chunk\",\"created\":1760775000,\"model\":\"openai.gpt-oss-120b-1:0\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hello! How can I assist you today?\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-brk-txt-01\",\"object\":\"chat.completion.chunk\",\"created\":1760775000,\"model\":\"openai.gpt-oss-120b-1:0\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: {\"id\":\"chatcmpl-brk-txt-01\",\"object\":\"chat.completion.chunk\",\"created\":1760775000,\"model\":\"openai.gpt-oss-120b-1:0\",\"choices\":[],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":9,\"total_tokens\":21}}\n\ndata: [DONE]\n\n"
+}

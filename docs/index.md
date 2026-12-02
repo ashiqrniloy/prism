@@ -34,6 +34,8 @@ Each native package documents itself in its README; the kernel pages above cover
 
 ### Providers
 
+- [`@arnilo/prism-ai/anthropic`](../packages/providers/anthropic/README.md): Anthropic Claude API provider package for Prism.
+- [`@arnilo/prism-ai/bedrock`](../packages/providers/bedrock/README.md): Amazon Bedrock provider package for Prism.
 - [`@arnilo/prism-ai/commandcode`](../packages/providers/commandcode/README.md): Command Code Provider API (Chat, Responses, Messages) for Prism.
 - [`@arnilo/prism-ai/kilo`](../packages/providers/kilo/README.md): Kilo AI Gateway (Chat, Responses, Messages) with API-key and device login.
 - [`@arnilo/prism-ai/litellm`](../packages/providers/litellm/README.md): any model behind a LiteLLM Proxy, with per-call LiteLLM telemetry and spend-log reconciliation.

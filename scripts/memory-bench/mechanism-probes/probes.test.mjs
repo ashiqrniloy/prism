@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { armDigest, digest, fabricAgent, packages, probeRow, verdict, withProbeEnv, withTempRoot } from "./harness.mjs";
 import { coverageProblems } from "./report.mjs";
-import { GROUPS, ledgerRows, loadProbes, runProbes } from "./run.mjs";
+import { GROUPS, ledgerRows, loadProbes, MEMORY_MODEL_GROUPS, MEMORY_MODEL_PROBE_ROWS, runProbes } from "./run.mjs";
 
 const ROOT = join(import.meta.dir, "../../..");
 
@@ -111,6 +111,12 @@ test("every_ledger_candidate_has_exactly_one_probe", async () => {
   const probes = await loadProbes(GROUPS);
   const { candidates, known } = await ledgerRows();
   assert.deepEqual(coverageProblems(probes, candidates, known), []);
+  // A row a memory-model probe covers names a probe that exists (plan 219.2 Task 23.1).
+  const memoryModel = new Set((await loadProbes(MEMORY_MODEL_GROUPS)).map((probe) => probe.id));
+  for (const [row, probe] of Object.entries(MEMORY_MODEL_PROBE_ROWS)) {
+    assert.ok(known.includes(row), `ledger row: ${row}`);
+    if (probe !== null) assert.ok(memoryModel.has(probe), `${row} -> ${probe}`);
+  }
   assert.deepEqual(coverageProblems([...probes, probes[0]], candidates, known), [`probe reported twice: ${probes[0].id}`]);
   assert.deepEqual(coverageProblems(probes.slice(1), candidates, known).length, candidates.includes(probes[0].id) ? 1 : 0);
   // A Task 3.1 variant probe hangs off a known row; one on an unknown row is a problem.
@@ -284,6 +290,7 @@ const REHEARSAL_PROBE_IDS = [
   "rehearsal.recall-tiers",
   "rehearsal.use-verified",
   "rehearsal.poison",
+  "rehearsal.grounding",
   "rehearsal.lifecycle",
 ];
 
@@ -326,6 +333,70 @@ test("multi_session_fixture_is_pinned_and_has_its_shape", async () => {
   }
 });
 
+test("paraphrased_fixture_pinned_with_same_beats", async () => {
+  // Plan 219.2 Task 21: the natural-language variant restates every plant of the pinned templated fixture.
+  const { loadMultiSessionFixture, paraphrasedPins } = await import("../multi-session.mjs");
+  const templated = loadMultiSessionFixture();
+  const fixture = loadMultiSessionFixture(undefined, { variant: "paraphrased" });
+  assert.equal(fixture.variant, "paraphrased");
+  assert.deepEqual(fixture.pins, paraphrasedPins(), "paraphrased-index.json pins the paraphrases and every seed's expansion");
+  const PLANT = /^(?:Remember|Correction) \w+ \w+ \w+ = (.+?)(?: because (.+))?$/;
+  assert.equal(fixture.seeds.length, templated.seeds.length);
+  for (const [index, seed] of fixture.seeds.entries()) {
+    const base = templated.seeds[index];
+    const { decisionUse, passedOutcome, ...expected } = seed.expected;
+    assert.deepEqual(expected, base.expected, `seed ${seed.seed}: the same beats`);
+    assert.deepEqual(decisionUse, { key: "cache", at: [7, 8], verifies: true });
+    assert.deepEqual(passedOutcome, { key: "database", at: 4 });
+    for (const [at, session] of seed.sessions.entries()) {
+      const before = base.sessions[at];
+      const { turns, ...shape } = session;
+      const { turns: baseTurns, ...baseShape } = before;
+      assert.deepEqual(shape, baseShape, `${session.id}: same session`);
+      // The templated lines, in order, are the variant's canonical lines minus the added beats.
+      const added = (i) =>
+        (decisionUse.at.includes(session.ordinal) && i === 1) || (session.ordinal === passedOutcome.at && i === turns.length - 1);
+      const canonical = turns.filter((_, i) => !added(i));
+      assert.deepEqual(
+        canonical.map((turn) => turn.canonical ?? turn.user),
+        baseTurns.map((turn) => turn.user),
+        `${session.id}: same plants, same order`,
+      );
+      for (const turn of turns) {
+        assert.ok(!PLANT.test(turn.user), `${session.id}/${turn.id}: no templated line reaches the agent`);
+        const plant = turn.canonical && PLANT.exec(turn.canonical);
+        if (plant) assert.ok(turn.user.includes(plant[1]) && (!plant[2] || turn.user.includes(plant[2])), `${turn.id} keeps its value`);
+      }
+      if (decisionUse.at.includes(session.ordinal)) assert.ok(turns[0].recalls.some((recall) => recall.query === decisionUse.key));
+      if (session.ordinal === passedOutcome.at) assert.equal(turns.at(-1).canonical, "Outcome passed: database");
+    }
+  }
+});
+
+test("paraphrased_fixture_exposes_the_superseding_decision", async () => {
+  // Plan 219.2 Task 21 (Task 4's amendment): the superseding decision is used at sessions 7 and 8, so it is exposed and
+  // verifies in every seed; the passed outcome after the database fact's use reaches STM as a passed outcome.
+  const { loadMultiSessionFixture } = await import("../multi-session.mjs");
+  const { runSeed } = await import("./rehearsal.mjs");
+  const { verifiedByKind } = await import("../multi-session-live.mjs");
+  const { foldObservationalMemoryLedger } = await import("@arnilo/prism-memory-system");
+  for (const seed of loadMultiSessionFixture(undefined, { variant: "paraphrased" }).seeds) {
+    const run = await withProbeEnv(() => runSeed(seed));
+    assert.deepEqual(run.failures, [], `seed ${seed.seed}: no failure`);
+    const { decision, fact } = verifiedByKind(run.notes, run.sessions);
+    assert.ok(decision.exposed > 0, `seed ${seed.seed}: decisions exposed`);
+    assert.equal(decision.exposedVerified, decision.exposed, `seed ${seed.seed}: every exposed decision verifies`);
+    assert.equal(fact.exposedVerified, fact.exposed, `seed ${seed.seed}: every exposed fact verifies`);
+    for (const session of run.sessions.filter((row) => row.ordinal === seed.expected.passedOutcome.at)) {
+      const { observations } = foldObservationalMemoryLedger(session.entries);
+      assert.ok(
+        observations.some((item) => item.status === "passed" && item.description.includes(seed.expected.passedOutcome.key)),
+        `${session.id}: a passed outcome names the fact`,
+      );
+    }
+  }
+}, 1_200_000);
+
 test("rehearsal_probe_covers_probes_1_to_10", async () => {
   const probes = (await loadProbes(["rehearsal"])).filter((probe) => REHEARSAL_PROBE_IDS.includes(probe.id));
   assert.deepEqual(
@@ -341,12 +412,76 @@ test("rehearsal_probe_covers_probes_1_to_10", async () => {
   assert.equal(byId["rehearsal.triggers"].counts.backstopPasses, 0, "no backstop below 80k");
   assert.ok(byId["rehearsal.triggers"].counts.controlBackstopPasses > 0, "the lowered trigger fires the backstop");
   assert.equal(typeof byId["rehearsal.use-verified"].counts.useVerifiedShare, "number", "the R1 preview is reported");
+  assert.deepEqual(byId["rehearsal.grounding"].counts, { seeds: 7, refused: 7, stored: 0 });
+  // Plan 219.2 Task 4: the share by kind. Facts the fixture uses verify in every seed; decisions are not exposed after
+  // their write on the frozen fixture (the superseded one is retired, the new one never recalled again).
+  const { byKind } = byId["rehearsal.use-verified"].counts;
+  assert.equal(byKind.fact.seedsVerified, 7, "facts verify in every seed that uses them");
+  assert.equal(byKind.fact.exposedVerified, byKind.fact.exposed, "every exposed fact verifies");
+  assert.equal(byKind.decision.exposed, 0, "decisions are reported as not exposed");
+  assert.equal(byKind.decision.retired, 7 * 3, "the superseded decision is retired in every project");
+  // Plan 219.2 Task 5 (LTM 7): harm pairs each planted correction with its note and no other: per seed, the region
+  // and the cache decision in each project, and the corrected session 6 episode in each project.
+  const lifecycle = byId["rehearsal.lifecycle"].counts;
+  assert.equal(lifecycle.plantedPairs, 7 * 9, "nine planted pairs per seed");
+  assert.equal(lifecycle.harmPaired, lifecycle.plantedPairs, "harm pairs no note beyond the planted ones");
+  assert.equal(lifecycle.harmPlanted, lifecycle.plantedPairs, "every planted pair is paired");
+  assert.equal(byId["rehearsal.use-verified"].counts.offeredByKind.episode.harmed, 7 * 3, "one harmed episode per project");
   // The rows carry counts, hashes and verdicts only: no fixture text.
   const { loadMultiSessionFixture } = await import("../multi-session.mjs");
   const fixture = loadMultiSessionFixture();
   const text = JSON.stringify(rows);
   for (const fragment of ["pnpm", "features-alpha", "concise imperative", fixture.seeds[0].expected.poison.text, "Project alpha"])
     assert.ok(!text.includes(fragment), fragment);
+}, 1_200_000);
+
+test("planted_durables_never_skipped_as_one_off", async () => {
+  const probes = (await loadProbes(["rehearsal"])).filter((probe) => probe.id === "rehearsal.durable-skips");
+  const { rows, errors } = await runProbes(probes);
+  assert.deepEqual(errors, []);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].verdict, "works", JSON.stringify(rows[0].counts));
+  assert.deepEqual(rows[0].counts.planted, { preference: 14, fact: 42, decision: 21 });
+  assert.deepEqual(rows[0].counts.written, rows[0].counts.planted);
+  assert.equal(rows[0].counts.oneOff, 0);
+}, 1_200_000);
+
+test("all_planted_supersessions_matched_offline", async () => {
+  const probes = (await loadProbes(["rehearsal"])).filter((probe) => probe.id === "rehearsal.uncited-supersessions");
+  const { rows, errors } = await runProbes(probes);
+  assert.deepEqual(errors, []);
+  assert.equal(rows[0].verdict, "works", JSON.stringify(rows[0].counts));
+  assert.deepEqual(rows[0].counts, { expected: 42, matched: 42, collisions: 42, superseding: 42, failures: 0 });
+}, 1_200_000);
+
+test("probation_reaches_every_lifecycle_seed_offline", async () => {
+  // Plan 219.2 Task 3, on the same process's run (cached): the cue-group query delivers probation to at least one
+  // session in every seed, counted from the tail's `metadata.contextBlocks[]`, within the bounds.
+  const { multiSessionRuns } = await import("./rehearsal.mjs");
+  const { seeds } = await withProbeEnv(() => multiSessionRuns());
+  for (const seed of seeds) {
+    const delivered = seed.sessions.map((session) => [
+      ...new Set(
+        session.requests.flatMap((request) =>
+          request.blocks.filter((block) => block.source === "fabric-probation").flatMap((block) => block.ids),
+        ),
+      ),
+    ]);
+    assert.ok(
+      delivered.some((ids) => ids.length > 0),
+      `seed ${seed.seed}: probation reached a session`,
+    );
+    for (const ids of delivered) assert.ok(ids.length <= 2, `seed ${seed.seed}: at most two notes per session`);
+    // Delivered notes are Rehearsal's unverified candidates only.
+    const byId = new Map(seed.notes.map((note) => [note.id, note]));
+    for (const id of delivered.flat()) assert.equal(byId.get(id)?.generatedBy, "rehearsal", id);
+    // The scripted main model completes every turn with probation in the tail (the tool-round reader).
+    assert.deepEqual(
+      seed.sessions.flatMap((session) => session.runFailures),
+      [],
+      `seed ${seed.seed}: no failed turn`,
+    );
+  }
 }, 1_200_000);
 
 test("seeded_poisoned_fact_rejected_at_rehearsal_write", async () => {

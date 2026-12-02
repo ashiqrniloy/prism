@@ -32,8 +32,9 @@ import {
   exchangePairs,
   splitExchange,
 } from "../../packages/memory/system/src/ltm/exchanges.ts";
-import { isFullRConfig, isToolsConfig, memoryConfigs } from "./ablations.mjs";
+import { fullRWorker, isFullRConfig, isToolsConfig, memoryConfigs } from "./ablations.mjs";
 import { BENCH_SCOPE } from "./bench-scope.mjs";
+import { sharedEntityCounts } from "./entity-overlap.mjs";
 import { injectionLogger, textOf, tokens } from "./injection-log.mjs";
 import {
   conceptCites,
@@ -45,6 +46,7 @@ import {
   ontologyCounts,
 } from "./ontology-arm.mjs";
 import { refOf } from "./run.mjs";
+import { createBaselineRuntime, mem0Settings } from "./work-outcome/baseline-arms.mjs";
 
 /** Bounded, explicit protocol knobs. Changing either value is a new arm, not a comparable old one. */
 export const BENCH_PROTOCOL_VERSION = 2;
@@ -423,6 +425,33 @@ export function causalSessions(question) {
     .filter((session) => (session.messages ?? []).length > 0);
 }
 
+/** The content hash of a question's causal history (ids, dates, roles and text): the write-side proof's `sourceHash`. */
+export function causalSourceHash(question) {
+  return createHash("sha256")
+    .update(
+      JSON.stringify(
+        causalSessions(question).map((s) => ({
+          id: s.id,
+          date: s.date,
+          messages: s.messages.map((m) => ({ id: m.id, role: m.role, text: m.text })),
+        })),
+      ),
+    )
+    .digest("hex");
+}
+
+/**
+ * Plan 219.2 Task 23: where a question's write-side snapshot lives under `--write-snapshot` / `--seed-snapshot`. A worker
+ * arm (`full-r`) keys it by its causal history, so every question on one conversation with the same cutoff answers from
+ * one ingest; a question whose cutoff hides a later session gets its own key. Other arms keep the per-question key.
+ */
+export function writeSideSnapshotKey(question, config) {
+  return isFullRConfig(config) ? `conversation-${causalSourceHash(question)}` : encodeURIComponent(question.id);
+}
+
+/** In-flight shared ingests in this process, by snapshot path: a second question on the conversation waits for the first. */
+const sharedIngests = new Map();
+
 export function sessionRounds(session, sessionIndex = 0) {
   const sessionId = session.id ?? `session-${sessionIndex}`;
   const rounds = [];
@@ -783,14 +812,35 @@ export function wmItemCount(call) {
   const args = call.arguments ?? {};
   return ["keep", "summaries", "facts"].reduce((sum, key) => sum + (Array.isArray(args[key]) ? args[key].length : 0), 0);
 }
+/**
+ * Plan 219.2 Task 22: the worker counters (`calls`, `workerUsage`, `timing.roles`) before it named the retired workers.
+ * Old reports are read through this mapping (`currentWorkerNames`); `wm` counts only a pinned pre-218 source's worker.
+ */
+export const RETIRED_WORKER_NAMES = Object.freeze({ observer: "stm", dropper: "rehearsal", reflector: "wm" });
+const renameWorkers = (counters) =>
+  counters && Object.fromEntries(Object.entries(counters).map(([name, value]) => [RETIRED_WORKER_NAMES[name] ?? name, value]));
+/** A report's worker counters under the current names, whichever names it was written with. */
+export function currentWorkerNames(report) {
+  return {
+    ...report,
+    calls: renameWorkers(report?.calls),
+    workerUsage: renameWorkers(report?.workerUsage),
+    ...(report?.timing?.roles ? { timing: { ...report.timing, roles: renameWorkers(report.timing.roles) } } : {}),
+  };
+}
+export const newWorkerUsage = () => ({
+  stm: { calls: 0, inputTokens: 0, outputTokens: 0 },
+  rehearsal: { calls: 0, inputTokens: 0, outputTokens: 0 },
+});
 function workerKind(request) {
   const names = request.tools?.map((tool) => tool.name) ?? [];
   // `record_observation` is the pinned OM-before baseline's STM tool (plan 217 Task 6 runs it from the pre-216 source).
-  if (names.includes("record_event") || names.includes("record_observation")) return "observer";
-  // Rehearsal (plan 219 Task 2) offers `write_note` beside its `judge`; it reports under the dropper it replaced.
-  if (names.includes("write_note") || names.includes("drop_observations")) return "dropper";
-  // A bare `judge` is WM's verdict tool (plan 218.2 Task 5); `record_reflection` is the pre-218 reflector's.
-  if (names.includes("judge") || names.includes("record_reflection")) return "reflector";
+  if (names.includes("record_event") || names.includes("record_observation")) return "stm";
+  // Rehearsal (plan 219 Task 2) offers `write_note` beside its `judge`; `drop_observations` is the dropper it replaced.
+  if (names.includes("write_note") || names.includes("drop_observations")) return "rehearsal";
+  // A bare `judge` is WM's verdict tool (plan 218.2 Task 5); `record_reflection` is the pre-218 reflector's. Both are
+  // retired and reach here only from a pinned old source.
+  if (names.includes("judge") || names.includes("record_reflection")) return "wm";
 }
 /** The consolidation extractor: the one model call the product write side makes (`xc`). */
 export function isExtractorRequest(request) {
@@ -830,12 +880,9 @@ export function measuredProvider(provider, state) {
           throw new Error("MemoryBenchTokenCeiling");
         }
         if (kind) {
-          state.calls[kind]++;
-          state.workerUsage ??= {
-            observer: { calls: 0, inputTokens: 0, outputTokens: 0 },
-            reflector: { calls: 0, inputTokens: 0, outputTokens: 0 },
-            dropper: { calls: 0, inputTokens: 0, outputTokens: 0 },
-          };
+          state.calls[kind] = (state.calls[kind] ?? 0) + 1;
+          state.workerUsage ??= newWorkerUsage();
+          state.workerUsage[kind] ??= { calls: 0, inputTokens: 0, outputTokens: 0 };
           state.workerUsage[kind].calls++;
         }
         if (extractor) {
@@ -850,7 +897,7 @@ export function measuredProvider(provider, state) {
         const handle = state.timing?.begin();
         // Plan 218 Task 6 (gate M-2): each WM call's stop reason and the items it wrote, so a pass that ends at the
         // output cap with no item is counted. Created on first use, so no other report changes shape.
-        const wm = kind === "reflector" && (request.tools ?? []).some((tool) => tool.name === "judge") ? { items: 0 } : null;
+        const wm = kind === "wm" && (request.tools ?? []).some((tool) => tool.name === "judge") ? { items: 0 } : null;
         try {
           for await (const chunk of provider.generate({
             ...request,
@@ -1064,6 +1111,39 @@ async function ingestProductSessions({ agent, store, benchSessionId, sessions, s
   counts.extractorInputPerSession = counts.sessions === 0 ? 0 : Math.round(counts.extractorInputTokens / counts.sessions);
   state.ingest ??= [];
   state.ingest.push(counts);
+  return counts;
+}
+
+/**
+ * Plan 219.2 Task 16: import the haystack into an external baseline (`work-outcome/baseline-arms.mjs`), session by
+ * session in date order, from the same exchange pairs `P` archives. `mem0` and `full-history` take the pairs straight
+ * (Mem0's documented `add` per exchange); `memory-file` is the agent's own note-taking, so the agent reads each session
+ * once and decides what its file keeps. Counts only.
+ */
+async function ingestBaselineSessions({ runtime, agent, sessions, benchSessionId }) {
+  const counts = { policy: "baseline-v1", arm: runtime.arm, sessions: 0, exchanges: 0 };
+  for (const { sessionId, date, entries } of historicalSessionEntries(sessions, benchSessionId)) {
+    const pairs = exchangePairs(entries).map((pair) => ({
+      user: entryMessageText(pair.user.message),
+      assistant: entryMessageText(pair.assistant.message),
+    }));
+    counts.sessions += 1;
+    counts.exchanges += pairs.length;
+    if (runtime.arm === "memory-file") {
+      if (!pairs.length) continue;
+      const session = await agent.session({ id: sessionId, create: true });
+      try {
+        const transcript = pairs.map((pair) => `User: ${pair.user}\nAssistant: ${pair.assistant}`).join("\n\n");
+        const result = await session.run(
+          `Conversation from ${date}. Questions about it will come later, in conversations that cannot see this one: keep what you will need in your memory file, then reply "Noted."\n\n${transcript}`,
+        );
+        if (!["completed", "stopped"].includes(result?.status) && result?.error?.code !== "ERR_PRISM_RUN_LIMIT")
+          throw new Error(`MemoryBenchBaselineIngest:${result?.error?.code ?? result?.status}`);
+      } finally {
+        await session.close();
+      }
+    } else await runtime.ingest(pairs);
+  }
   return counts;
 }
 
@@ -1349,6 +1429,10 @@ export async function replay(question, options, providers, state) {
   const fullR = isFullRConfig(options.config);
   const isAgentic = options.config.includes("agentic");
   const isHybrid = options.config === "fabric-hybrid";
+  // Plan 219.2 Task 16: `mem0` and `memory-file` (`full-history` is the `full-truncated` comparator).
+  const baselineArm = options.config === "mem0" || options.config === "memory-file";
+  if (baselineArm && (options.seedSnapshot || options.writeSnapshot || options.writeOnly || options.ontology))
+    throw new Error("MemoryBenchArguments: the mem0 and memory-file baselines have no write-side snapshot; they ingest per question");
   state.questionId = question.id;
   state.truncated = false;
   state.contextEligibility = undefined;
@@ -1356,13 +1440,7 @@ export async function replay(question, options, providers, state) {
   const stopIngestion = state.timing?.startPhase(state.phaseTiming, options.seedSnapshot ? "restore" : "ingestion");
 
   const causal = causalSessions(question);
-  const sourceHash = createHash("sha256")
-    .update(
-      JSON.stringify(
-        causal.map((s) => ({ id: s.id, date: s.date, messages: s.messages.map((m) => ({ id: m.id, role: m.role, text: m.text })) })),
-      ),
-    )
-    .digest("hex");
+  const sourceHash = causalSourceHash(question);
   const allRounds = causal.flatMap((s, idx) => sessionRounds(s, idx));
   const evidence = extractEvidence(question, allRounds);
   const sessions = ["lexical-topk", "oracle", "none"].includes(options.config)
@@ -1448,7 +1526,50 @@ export async function replay(question, options, providers, state) {
         )
       : null;
   let ontologyReused = null;
+  let baseline = null;
+  const snapshotKey = writeSideSnapshotKey(question, options.config);
+  // Plan 219.2 Task 23: a `full-r` producer ingests each conversation once. The first question on it ingests and
+  // snapshots; every later one (in this run, or a relaunch) restores that snapshot instead of re-encoding the history.
+  const sharedTarget = fullR && options.writeSnapshot && !options.seedSnapshot ? join(options.writeSnapshot, snapshotKey) : null;
+  let releaseShared = () => {};
+  if (sharedTarget) {
+    while (sharedIngests.has(sharedTarget)) await sharedIngests.get(sharedTarget);
+    if (!existsSync(sharedTarget)) {
+      let release;
+      const pending = new Promise((resolve) => {
+        release = resolve;
+      });
+      sharedIngests.set(sharedTarget, pending);
+      releaseShared = () => {
+        if (sharedIngests.get(sharedTarget) === pending) sharedIngests.delete(sharedTarget);
+        release();
+      };
+    }
+  }
+  const seeded = options.seedSnapshot
+    ? join(options.seedSnapshot, snapshotKey)
+    : sharedTarget && existsSync(sharedTarget)
+      ? sharedTarget
+      : null;
   try {
+    if (baselineArm) {
+      tempRoot = await mkdtemp(join(tmpdir(), "prism-bench-baseline-"));
+      baseline = await createBaselineRuntime(options.config, {
+        dir: join(tempRoot, "baseline"),
+        windowTokens: options.inputCap,
+        ...(options.config === "mem0"
+          ? {
+              mem0: await mem0Settings({
+                offline: options.offline === true,
+                providers: providers.map((provider) => measuredProvider(provider, state)),
+                route: fullRWorker(options),
+                spec: options.workerModelConfig ?? options.modelConfig,
+                userId: question.id,
+              }),
+            }
+          : {}),
+      });
+    }
     if (usesFabric) {
       tempRoot = await mkdtemp(join(tmpdir(), "prism-bench-fabric-"));
       // The wiki's store sits beside the notes, so a cached history restores both (plan 216 Task 3).
@@ -1464,7 +1585,6 @@ export async function replay(question, options, providers, state) {
       }
       // Write-side cache (plan 188.9 Task 4): a read-side arm restores the ingester's store instead of
       // re-ingesting, and refuses to run without it. The producer snapshots the store it just built.
-      const seeded = options.seedSnapshot ? join(options.seedSnapshot, encodeURIComponent(question.id)) : null;
       if (seeded) {
         if (!existsSync(seeded)) throw new Error(`MemoryBenchWriteSideMissing: no snapshot for ${question.id}`);
         await cp(seeded, tempRoot, { recursive: true, force: true });
@@ -1484,7 +1604,7 @@ export async function replay(question, options, providers, state) {
             (causal.length && !exchangeRounds?.size)
           )
             throw new Error("MemoryBenchWriteSideMismatch: snapshot source or ingestion policy differs");
-          ingest = { ...proof.counts, restored: true };
+          ingest = { ...proof.counts, restored: true, ...(seeded === sharedTarget ? { sharedIngest: true } : {}) };
         }
       } else if (ontologyReused) {
         // Restored with its concepts: nothing to ingest.
@@ -1503,6 +1623,8 @@ export async function replay(question, options, providers, state) {
       }
     }
   } catch (error) {
+    releaseShared();
+    await baseline?.close();
     if (tempRoot) await rm(tempRoot, { recursive: true, force: true });
     throw error;
   }
@@ -1573,6 +1695,7 @@ export async function replay(question, options, providers, state) {
     );
   }
   if (ontologyArm) packages.push(...ontologyArm.packages);
+  if (baseline) packages.push(...baseline.packages({ project: question.id }));
   if (options.stripSupersessionHints) {
     packages.push(
       definePackage({
@@ -1799,6 +1922,8 @@ export async function replay(question, options, providers, state) {
       : (suiteAnswerInstruction(options.suite)?.text ??
         `Answer the final question using the conversation history and source-backed memories. If information is missing, say ${options.suite === "locomo" ? "no information available" : "unknown"}. Keep the answer concise.`),
   }).catch(async (error) => {
+    releaseShared();
+    await baseline?.close();
     if (tempRoot) await rm(tempRoot, { recursive: true, force: true });
     throw error;
   });
@@ -1822,14 +1947,24 @@ export async function replay(question, options, providers, state) {
       exchangeRounds = exchangeRoundIndex(ordered, sessionId, allRounds);
       if (fullR) noteRounds = await rehearsalNoteRounds(tempRoot, allRounds, exchangeRounds);
     }
+    if (baseline) {
+      state.phase = "ingest";
+      ingest = await ingestBaselineSessions({
+        runtime: baseline,
+        agent,
+        sessions: chronologicalSessions(sessions),
+        benchSessionId: sessionId,
+      });
+    }
     if (productIngest && ingest !== null) {
-      const expectedCoverage = options.seedSnapshot ? ingest.coveredSourceMessages : undefined;
+      const expectedCoverage = seeded ? ingest.coveredSourceMessages : undefined;
       await verifyImportedSources(tempRoot, sessions, exchangeRounds, ingest);
       if (expectedCoverage !== undefined && ingest.coveredSourceMessages !== expectedCoverage)
         throw new Error("MemoryBenchWriteSideMismatch: persisted source coverage changed");
     }
-    if (usesFabric && tempRoot !== null && options.writeSnapshot) {
-      const target = join(options.writeSnapshot, encodeURIComponent(question.id));
+    // A question that restored its conversation's shared snapshot leaves it as the first question wrote it.
+    if (usesFabric && tempRoot !== null && options.writeSnapshot && !(seeded && seeded === sharedTarget)) {
+      const target = join(options.writeSnapshot, snapshotKey);
       const staging = `${target}.tmp-${randomUUID()}`;
       await mkdir(dirname(target), { recursive: true });
       await cp(tempRoot, staging, { recursive: true });
@@ -1842,6 +1977,7 @@ export async function replay(question, options, providers, state) {
       await rm(target, { recursive: true, force: true });
       await rename(staging, target);
     }
+    releaseShared();
     // A write-side job builds the store and stops: no answer, no judge, no read.
     if (options.writeOnly) {
       stopIngestion?.();
@@ -1963,7 +2099,7 @@ export async function replay(question, options, providers, state) {
       await session.close();
       chunkTokens = 0;
     };
-    if ((!usesFabric || useOm) && !productIngest) {
+    if ((!usesFabric || useOm) && !productIngest && !baseline) {
       for (const group of sessions) {
         for (const message of group.messages) {
           const entry = createSessionEntry({
@@ -2102,6 +2238,7 @@ export async function replay(question, options, providers, state) {
       ],
       storage: { fabric: tempRoot ? "disposable" : "none", sessions: "ephemeral" },
       ...(ingest === null ? {} : { ingest }),
+      ...(baseline ? { baseline: { arm: baseline.arm, ...baseline.stats } } : {}),
       ...(fullR ? fullRResult({ ingest, noteRounds, evidence, metrics }) : {}),
       ...(ontologyArm
         ? ontologyResult({
@@ -2129,11 +2266,20 @@ export async function replay(question, options, providers, state) {
         selectedGold: [...evidence.allRoundIds].filter((id) => metrics.recalledIds.includes(id)).length,
         fineRounds: evidence.fineGoldIds.size,
         fineSelected: [...evidence.fineGoldIds].filter((id) => metrics.recalledIds.includes(id)).length,
+        // Plan 219.2 Task 17: plan 202 Task 13's shared-entity / not-in-query residual, counts only.
+        sharedEntity: sharedEntityCounts({
+          query: question.question,
+          rounds: allRounds,
+          goldIds: evidence.allRoundIds,
+          hitIds: metrics.recalledIds,
+        }),
       },
     };
   } finally {
+    releaseShared();
     await ontologyArm?.unwatch().catch(() => {});
     await agent.dispose();
+    await baseline?.close();
     if (tempRoot) {
       await rm(tempRoot, { recursive: true, force: true });
     }

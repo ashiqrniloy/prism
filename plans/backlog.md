@@ -2133,3 +2133,38 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Source: plans/218.4-Phase-11-Part-O19.4-Memory-System-Remove-Working-Memory.md
 - What: measure a focused extraction pass over user messages for rules, preferences and values (recorded `durable`) against unchanged STM-only on the screen's D2-failing sessions.
 - Why: plan 218.3's D2 replay showed every failure was a recording miss. Plan 218.5 Task 1 shipped the deterministic fix (verbatim user messages); the extraction-pass candidate is unmeasured.
+
+## Owner word on the gate M-T criteria amendments
+- Section: Further Actions
+- Priority: P1
+- Source: plans/219.2-Phase-11-Part-O20.2-Memory-System-Gate-M-3-Fixes-Long-Term-Memory-Defects-And-Test-Harness-Repairs.md
+- What: approve or reject memory-model amendment 14 and work-outcome amendment 1 (powered sample sizes), and memory-model amendment 17 (R1 read on the paraphrased lifecycle fixture, with the templated one beside it).
+- Why: these amendments are `awaitingOwnerApproval`, and plan 219.1's gate M-T reads its sizes and R1 fixture from them.
+
+## Gate M-T reads the gate M-3 fixes live
+- Section: Further Actions
+- Priority: P1
+- Source: plans/219.2-Phase-11-Part-O20.2-Memory-System-Gate-M-3-Fixes-Long-Term-Memory-Defects-And-Test-Harness-Repairs.md
+- What: plan 219.1 Task 9 runs the probation and `tiered` pairs on one route, R1 on both lifecycle variants, the F4 leg (`f4LegJobs`) and the R4 live safety leg. It also reads `usedByOutcome`, `durableSkippedByReason` and `invalidByCause` live.
+- Why: plan 219.2 proved every fix offline only (`docs/_evidence/memory-bench/219.2/offline.json`). Use by outcome is 0 offline, because the scripted main model always cites.
+
+## Scripted main models that read the last message
+- Section: Further Actions
+- Priority: P2
+- Source: plans/219.2-Phase-11-Part-O20.2-Memory-System-Gate-M-3-Fixes-Long-Term-Memory-Defects-And-Test-Harness-Repairs.md
+- What: move `mechanism-probes/stm.mjs`, `mechanism-probes/harness.mjs` (`isToolTurn`) and `prefix-probe.mjs` to `mainTurn` (`mechanism-probes/rehearsal.mjs`).
+- Why: a tail block on a tool round makes `messages.at(-1)` the block, which restarts the script (plan 219.2 Task 3). These three are safe until a tail rides a tool round there.
+
+## Per-conversation ingest for the mem0 and memory-file arms
+- Section: Further Actions
+- Priority: P2
+- Source: plans/219.2-Phase-11-Part-O20.2-Memory-System-Gate-M-3-Fixes-Long-Term-Memory-Defects-And-Test-Harness-Repairs.md
+- What: key the `mem0` and `memory-file` LoCoMo ingest per conversation, as plan 219.2 Task 23 did for the worker arms.
+- Why: they still ingest once per question, which multiplies the ingest cost of plan 223 Task 1.1's external screen.
+
+## Owner confirmation of the plan 219.2 Task 23.1 defaults
+- Section: Compromises Made
+- Priority: P2
+- Source: plans/219.2-Phase-11-Part-O20.2-Memory-System-Gate-M-3-Fixes-Long-Term-Memory-Defects-And-Test-Harness-Repairs.md
+- Compromise: `stm.cost` fails when no OM-before cache exists. The plan 202 Task 5 harness is pinned at `2fd3c592` instead of retired.
+- Implications: a fresh checkout reads `stm.cost` as a fail until the cache is built. Retiring the Task 5 harness would remove `task5-comparison.test.mjs` and its fixture worktree.

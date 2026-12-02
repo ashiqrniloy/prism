@@ -271,6 +271,8 @@ Each route binds a wire protocol codec:
 - **Anthropic Messages (`anthropic-messages`)**:
   - `anthropicMessagesBody(request, hooks)`: builds Anthropic `/v1/messages` JSON payload with effort, thinking, and message mapping.
   - `anthropicMessagesEvents(body, options)`: parses SSE events into `ProviderEvent` stream, normalizing usage via `normalizeUsage` and mapping stop reasons.
+  - `structuredOutput` hook (default off): sends `options.structuredOutput` as `output_config.format` (`json_schema`). Only the first-party Claude API documents the field, so without the hook the codec throws `unsupported_model` instead of sending a schema a gateway may drop.
+  - Route `auth`: `"x-api-key"` sends `x-api-key` and `anthropic-version: 2023-06-01` only (the first-party API, `@arnilo/prism-ai/anthropic`). `"x-api-key+bearer"` also sends `Authorization: Bearer`, which gateways expect.
 
 ### 4. Catalog
 

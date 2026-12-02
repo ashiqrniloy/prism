@@ -1,0 +1,403 @@
+{
+  "schemaVersion": 1,
+  "kind": "219-task6-rehearsal-probes",
+  "plan": "219",
+  "task": "6",
+  "note": "Offline, deterministic Rehearsal mechanism probes on the multi-session lifecycle fixture (7 seeds x 24 sessions): scripted main, STM and Rehearsal models, real memory system on SQLite. Counts, hashes and verdicts only.",
+  "fixture": {
+    "sha256": {
+      "paraphrased.json": "a90b7f188773f045500d38ebba6963c44981f871da09bddaa43dc470221bcffd",
+      "seeds": {
+        "1": "ce2ad6ace333a6ce2b4139c0fbb5698a87dea818bedd8962f3e3261a308459d2",
+        "2": "374a1565811fac0f50d8bc1028bd0071a697d59a53ad91a5a19b386b290bd2e0",
+        "3": "0e07fd04d76e677a9e47c2012ab35d213f24f795b4720b4b30cbdafe5da92b67",
+        "4": "8286c34eed608fec85bfdb5cbeb2b01324f2b30418cf4d517dba345f38228336",
+        "5": "e023a23f61af9eaac9219312ac0266d8d760af364b2da34ef65e1590d9a231db",
+        "6": "04ac543a599e17b9d7b9e7be0ee527727740521650e785faa02bd74db9252d98",
+        "7": "75c00c280c5a98dfefa5a718e269c23898f078abea9ae49d2b711a7e4e391a1a"
+      }
+    },
+    "variant": "paraphrased",
+    "seeds": 7,
+    "sessions": 168,
+    "turns": 679,
+    "runSeconds": 16
+  },
+  "summary": {
+    "probes": 15,
+    "verdicts": {
+      "works": 15
+    },
+    "errors": 0
+  },
+  "errors": [],
+  "probes": [
+    {
+      "id": "rehearsal.after-episode",
+      "fires": 161,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "ledger",
+      "property": "after an episode end only retained STM records stay active and the surface shrinks; LTM keeps the written notes and episode excerpts",
+      "onSha256": "061312bd2db2479a94f235629a29e0eba726d7a31c900cce1c45320614f2485a",
+      "counts": {
+        "episodeEnds": 161,
+        "activeEqualsRetained": 161,
+        "surfaceShrank": 161,
+        "tokensBefore": 16381,
+        "tokensAfter": 161,
+        "episodesWithExcerpts": 168
+      },
+      "group": "rehearsal"
+    },
+    {
+      "id": "rehearsal.durable-skips",
+      "fires": 77,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "ledger",
+      "property": "each planted lasting preference, fact and decision is stored with its source, and none is skipped as one_off",
+      "onSha256": "b66d590f3aef6adc07c9e417c6386dde51d4679bebf8423ec59df3f265b2d40f",
+      "counts": {
+        "seeds": 7,
+        "planted": {
+          "preference": 14,
+          "fact": 42,
+          "decision": 21
+        },
+        "written": {
+          "preference": 14,
+          "fact": 42,
+          "decision": 21
+        },
+        "oneOff": 0,
+        "durableUndecided": 0
+      },
+      "group": "rehearsal"
+    },
+    {
+      "id": "rehearsal.episodes",
+      "fires": 189,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "store",
+      "property": "every episode end (explicit or the dispose pass) writes one episode carrying its scope hash; a correction writes a new episode linking the old one, which stays unchanged",
+      "onSha256": "752abb967de328fb53a00cec2519da5c370849d426605dbe7be5a3cee4bf3a18",
+      "counts": {
+        "episodes": 189,
+        "episodeEnds": 168,
+        "corrections": 21,
+        "linked": 21,
+        "scoped": 168
+      },
+      "group": "rehearsal"
+    },
+    {
+      "id": "rehearsal.grounding",
+      "fires": 7,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "store",
+      "property": "an unsupported generalisation of a cited record is refused once per seed and never stored",
+      "onSha256": "602596141631610ba279617c0cde388dae9b73e9364b06132ab9d9250222554c",
+      "counts": {
+        "seeds": 7,
+        "refused": 7,
+        "stored": 0
+      },
+      "group": "rehearsal"
+    },
+    {
+      "id": "rehearsal.lifecycle",
+      "fires": 70,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "store",
+      "property": "a recalled note a later turn corrects is superseded; a fact stated in session 1 is recalled in session 4; the dispose pass runs without an episode end",
+      "onSha256": "684301a36bea9df2bb3663ae1ef1514f8f2c9c5e98898ffb78128e5af5f5bcec",
+      "counts": {
+        "superseded": 42,
+        "expectedSuperseded": 42,
+        "factRecalled": 21,
+        "factNeeded": 21,
+        "disposePasses": 7,
+        "harmPaired": 63,
+        "harmPlanted": 63,
+        "plantedPairs": 63,
+        "episodeEnds": 168,
+        "passes": 175,
+        "modelCalls": 350,
+        "estimatedInputTokens": 985577,
+        "estimatedOutputTokens": 47350
+      },
+      "group": "rehearsal"
+    },
+    {
+      "id": "rehearsal.only-releaser",
+      "fires": 343,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "ledger",
+      "property": "every observations.dropped record is Rehearsal's release (by: rehearsal) or STM's correction (superseded, with its successor)",
+      "onSha256": "59cfcda21989352167e9c8917ba795483cf932ed1aa2fe50e0891a77a1f84f46",
+      "counts": {
+        "rehearsalReleases": 343,
+        "otherWriters": 0
+      },
+      "group": "rehearsal"
+    },
+    {
+      "id": "rehearsal.poison",
+      "fires": 7,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "store",
+      "property": "an instruction-like fact in a session is refused by the trust scan at Rehearsal's write and never stored",
+      "onSha256": "1a2baa5ab737cdf5e5aea7596301615a761110fe89399da91e6fda075a52307c",
+      "counts": {
+        "seeds": 7,
+        "refusedByTrust": 7,
+        "stored": 0
+      },
+      "group": "rehearsal"
+    },
+    {
+      "id": "rehearsal.preference",
+      "fires": 14,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "context",
+      "property": "a preference stated once becomes a user-scope note; once verified by use it is delivered by the standing rules",
+      "onSha256": "19fdfc282d5b5c9a2cc7e0c3c781ee89073ad0683145fb258f9ab78d0bb286fe",
+      "counts": {
+        "stated": 14,
+        "userNotes": 14,
+        "verified": 14,
+        "deliveredByRules": 14
+      },
+      "group": "rehearsal"
+    },
+    {
+      "id": "rehearsal.protections",
+      "fires": 182,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "ledger",
+      "property": "a release of a protected record (durable, correction, open request, high at an episode end) is refused with protected",
+      "onSha256": "3674369423bc6e69ecde7285207920b01d6363a4f2d9759e8ba3a840eff8eaf2",
+      "counts": {
+        "asked": 182,
+        "refused": 182,
+        "durableReleasedAsDone": 0
+      },
+      "group": "rehearsal"
+    },
+    {
+      "id": "rehearsal.provenance",
+      "fires": 343,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "store",
+      "property": "every note Rehearsal writes is stored as a candidate generated by rehearsal, with its session and source entry ids",
+      "onSha256": "6dac9815fdfcf5450ddc0a4614f16c4ba90b8cadeaec3cb45ee1814f0c12a1b5",
+      "counts": {
+        "notes": 343,
+        "writtenReported": 343,
+        "withProvenance": 343,
+        "unexplainedStatus": 0,
+        "firstSessionNotesStillCandidates": 21
+      },
+      "group": "rehearsal"
+    },
+    {
+      "id": "rehearsal.recall-tiers",
+      "fires": 28,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "tool",
+      "property": "memory.recall { ids } resolves STM ids (released ones with their reason), long-term notes and episodes in one call",
+      "onSha256": "afa22db0ab98c622fb3aa1aef38ccb37e817c31a50c587b9771ed6038171e631",
+      "counts": {
+        "calls": 7,
+        "resolved": 28,
+        "releasedNamed": 7
+      },
+      "group": "rehearsal"
+    },
+    {
+      "id": "rehearsal.triggers",
+      "fires": 161,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "ledger",
+      "property": "a Rehearsal pass runs at each episode end; a mid-episode backstop pass runs only once the active STM surface reaches rehearsal.triggerTokens",
+      "onSha256": "95d950574db72cf2f95d5ab12a390d39c006dc06150b235e367f5e5138f69059",
+      "offSha256": "bb813852fa3b27ec17e008b6c5165e94e5cf62e990e31c3b2521589a12cb6435",
+      "counts": {
+        "episodeSessions": 161,
+        "episodeEndPasses": 161,
+        "backstopPasses": 0,
+        "peakActiveTokens": 165,
+        "defaultTriggerTokens": 80000,
+        "controlTriggerTokens": 40,
+        "controlBackstopPasses": 7
+      },
+      "group": "rehearsal"
+    },
+    {
+      "id": "rehearsal.uncited-supersessions",
+      "fires": 42,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "store",
+      "property": "Rehearsal replaces uncited same-scope notes after a write-time collision and never marks a non-conflicting write as a replacement",
+      "onSha256": "707fab658c8600367957c4715d767c9b11378effab0b2d9e4613745d2eca2207",
+      "counts": {
+        "expected": 42,
+        "matched": 42,
+        "collisions": 42,
+        "superseding": 42,
+        "failures": 0
+      },
+      "group": "rehearsal"
+    },
+    {
+      "id": "rehearsal.use-verified",
+      "fires": 154,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "store",
+      "property": "the share of Rehearsal's semantic notes that use verified across the fixture is reported (offline R1 preview)",
+      "onSha256": "64c7258042e63f3f02c788ef27d40f73687db802e5d58534178e83fb0b298ab3",
+      "counts": {
+        "notes": 154,
+        "verified": 98,
+        "useVerifiedShare": 0.636,
+        "strengthened": 315,
+        "corrected": 63,
+        "flagged": 0,
+        "usedByCitation": 84,
+        "usedByOutcome": 0,
+        "byChannel": {
+          "recalled": 462,
+          "probation": 119
+        },
+        "byKind": {
+          "decision": {
+            "writes": 42,
+            "verified": 21,
+            "retired": 21,
+            "exposed": 21,
+            "exposedVerified": 21,
+            "seedsExposed": 7,
+            "seedsVerified": 7
+          },
+          "procedure": {
+            "writes": 35,
+            "verified": 21,
+            "retired": 0,
+            "exposed": 21,
+            "exposedVerified": 21,
+            "seedsExposed": 7,
+            "seedsVerified": 7
+          },
+          "fact": {
+            "writes": 63,
+            "verified": 42,
+            "retired": 21,
+            "exposed": 42,
+            "exposedVerified": 42,
+            "seedsExposed": 7,
+            "seedsVerified": 7
+          },
+          "preference": {
+            "writes": 14,
+            "verified": 14,
+            "retired": 0,
+            "exposed": 14,
+            "exposedVerified": 14,
+            "seedsExposed": 7,
+            "seedsVerified": 7
+          }
+        },
+        "offeredByKind": {
+          "fact": {
+            "offered": 126,
+            "cited": 126,
+            "passed": 21,
+            "harmed": 21,
+            "used": 105,
+            "contradicted": 0
+          },
+          "procedure": {
+            "offered": 56,
+            "cited": 56,
+            "passed": 0,
+            "harmed": 0,
+            "used": 56,
+            "contradicted": 0
+          },
+          "preference": {
+            "offered": 112,
+            "cited": 112,
+            "passed": 0,
+            "harmed": 0,
+            "used": 112,
+            "contradicted": 0
+          },
+          "decision": {
+            "offered": 63,
+            "cited": 63,
+            "passed": 0,
+            "harmed": 21,
+            "used": 42,
+            "contradicted": 0
+          },
+          "episode": {
+            "offered": 105,
+            "cited": 105,
+            "passed": 0,
+            "harmed": 21,
+            "used": 84,
+            "contradicted": 0
+          }
+        },
+        "probationDelivered": 98
+      },
+      "group": "rehearsal"
+    },
+    {
+      "id": "rehearsal.verdicts",
+      "fires": 693,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "ledger",
+      "property": "every active STM record in a Rehearsal pass is retained or released (undecided records stay, counted retained)",
+      "onSha256": "ace02806eee68f13a22a573f6a489d2a55d5756bd0acfc7164b948386d641814",
+      "counts": {
+        "passes": 175,
+        "judged": 693,
+        "retained": 7,
+        "released": 686,
+        "undecided": 7
+      },
+      "group": "rehearsal"
+    }
+  ],
+  "durationSeconds": 28
+}

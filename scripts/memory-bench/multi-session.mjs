@@ -18,6 +18,12 @@
  * {@link loadMultiSessionFixture}, so a deliberate edit re-pins the index in the same change (`--pin`).
  *
  *   bun scripts/memory-bench/multi-session.mjs --pin
+ *
+ * Plan 219.2 Task 21 adds a natural-language variant (`paraphrased.json`, pinned by `paraphrased-index.json`; load it
+ * with `{ variant: "paraphrased" }`): the same plants restated in free-form sentences, plus the superseding decision's
+ * use at sessions 7 and 8 and a passed outcome naming the database fact. The templated files above stay as pinned.
+ *
+ *   bun scripts/memory-bench/multi-session.mjs --pin-paraphrased
  */
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -102,8 +108,92 @@ export function multiSessionPins(dir = MULTI_SESSION_DIR) {
   };
 }
 
-/** Load, verify and expand every seed. */
-export function loadMultiSessionFixture(dir = MULTI_SESSION_DIR) {
+/** The templated plant line a paraphrase restates (plan 219.2 Task 21). */
+const PLANT_LINE = /^(Remember|Correction) (\w+) (\w+) (\w+) = (.+?)(?: because (.+))?$/;
+export const FIXTURE_VARIANTS = Object.freeze(["templated", "paraphrased"]);
+
+export function loadParaphrases(dir = MULTI_SESSION_DIR) {
+  return JSON.parse(readFileSync(join(dir, "paraphrased.json"), "utf8"));
+}
+
+/**
+ * Plan 219.2 Task 21: one seed's natural-language variant. Every plant line is restated by `paraphrased.json`, keeping
+ * the templated line as `canonical` (harness only; the agent sees `user`). Sessions 7 and 8 also use the superseding
+ * cache decision (a first-turn line and recall), and session 4 ends with a passed outcome naming the database fact.
+ */
+export function paraphraseSeed(templated, scenario = loadScenario(), paraphrases = loadParaphrases()) {
+  const { decisionUse, passedOutcome } = paraphrases;
+  const sessions = templated.sessions.map((session) => {
+    const turns = session.turns.map((turn) => {
+      const plant = PLANT_LINE.exec(turn.user);
+      if (!plant) return { ...turn };
+      const [, mode, scope, kind, key, value, reason] = plant;
+      const line = paraphrases.lines[`${mode} ${scope} ${kind} ${key}`];
+      if (!line) throw new Error(`multi-session fixture: no paraphrase for "${mode} ${scope} ${kind} ${key}"`);
+      return { ...turn, user: fill(line, { value, reason }), canonical: turn.user };
+    });
+    if (decisionUse.at.includes(session.ordinal)) {
+      const recalls = turns[0].recalls ?? [];
+      if (!recalls.some((recall) => recall.query === scenario.decision.key))
+        turns[0] = { ...turns[0], recalls: [...recalls, { query: scenario.decision.key, kinds: ["all"] }] };
+      turns.splice(1, 0, { user: decisionUse.line });
+    }
+    if (session.ordinal === passedOutcome.at) turns.push({ user: passedOutcome.line, canonical: passedOutcome.canonical });
+    return { ...session, turns: turns.map(({ id, ...turn }, at) => ({ id: `t${at}`, ...turn })) };
+  });
+  return {
+    ...templated,
+    sessions,
+    expected: {
+      ...templated.expected,
+      decisionUse: { key: scenario.decision.key, at: decisionUse.at, verifies: true },
+      passedOutcome: { key: scenario.fact.key, at: passedOutcome.at },
+    },
+  };
+}
+
+/** The variant's pins: `paraphrased.json` and each seed's paraphrased sessions. */
+export function paraphrasedPins(dir = MULTI_SESSION_DIR) {
+  const scenario = loadScenario(dir);
+  const paraphrases = loadParaphrases(dir);
+  return {
+    "paraphrased.json": sha256(readFileSync(join(dir, "paraphrased.json"))),
+    seeds: Object.fromEntries(
+      scenario.seeds.map((seed) => [
+        String(seed),
+        sha256(JSON.stringify(paraphraseSeed(expandSeed(seed, scenario), scenario, paraphrases).sessions)),
+      ]),
+    ),
+  };
+}
+
+/** The index file that pins a variant (the templated one is plan 219 Task 6's, hashed by criteria amendment 13). */
+export const variantIndex = (variant = "templated") => (variant === "paraphrased" ? "paraphrased-index.json" : "index.json");
+
+/** Load, verify and expand every seed; `variant: "paraphrased"` verifies the templated pins first, then its own. */
+export function loadMultiSessionFixture(dir = MULTI_SESSION_DIR, { variant = "templated" } = {}) {
+  if (!FIXTURE_VARIANTS.includes(variant)) throw new Error(`multi-session fixture: unknown variant ${variant}`);
+  if (variant === "paraphrased") {
+    const templated = loadMultiSessionFixture(dir);
+    const index = JSON.parse(readFileSync(join(dir, variantIndex(variant)), "utf8"));
+    const pins = paraphrasedPins(dir);
+    if (index.sha256?.["paraphrased.json"] !== pins["paraphrased.json"])
+      throw new Error(`multi-session fixture: paraphrased.json hashes to ${pins["paraphrased.json"]}, not its pin`);
+    for (const [seed, pin] of Object.entries(pins.seeds))
+      if (index.sha256?.seeds?.[seed] !== pin)
+        throw new Error(`multi-session fixture: paraphrased seed ${seed} expands to ${pin}, not its pin`);
+    const paraphrases = loadParaphrases(dir);
+    return {
+      ...templated,
+      variant,
+      pins,
+      seeds: templated.seeds.map((seed) => paraphraseSeed(seed, templated.scenario, paraphrases)),
+    };
+  }
+  return loadTemplated(dir);
+}
+
+function loadTemplated(dir) {
   const index = JSON.parse(readFileSync(join(dir, "index.json"), "utf8"));
   const pins = multiSessionPins(dir);
   if (index.sha256?.["scenario.json"] !== pins["scenario.json"])
@@ -114,10 +204,19 @@ export function loadMultiSessionFixture(dir = MULTI_SESSION_DIR) {
     if (index.sha256?.seeds?.[seed] !== pin)
       throw new Error(`multi-session fixture: seed ${seed} expands to ${pin}, index.json pins ${index.sha256?.seeds?.[seed]}`);
   const scenario = loadScenario(dir);
-  return { scenario, pins, seeds: scenario.seeds.map((seed) => expandSeed(seed, scenario)) };
+  return { scenario, variant: "templated", pins, seeds: scenario.seeds.map((seed) => expandSeed(seed, scenario)) };
 }
 
-if (import.meta.main && process.argv.includes("--pin")) {
+if (import.meta.main && process.argv.includes("--pin-paraphrased")) {
+  const index = {
+    schemaVersion: 1,
+    kind: "memory-model-multi-session-paraphrased-index",
+    note: "Plan 219.2 Task 21. sha256 of paraphrased.json and of each seed's paraphrased sessions; loadMultiSessionFixture(dir, { variant: 'paraphrased' }) refuses a mismatch. Re-pin with `bun scripts/memory-bench/multi-session.mjs --pin-paraphrased`.",
+    sha256: paraphrasedPins(),
+  };
+  writeFileSync(join(MULTI_SESSION_DIR, variantIndex("paraphrased")), `${JSON.stringify(index, null, 2)}\n`);
+  console.error(`pinned ${Object.keys(index.sha256.seeds).length} paraphrased seeds`);
+} else if (import.meta.main && process.argv.includes("--pin")) {
   const index = {
     schemaVersion: 1,
     kind: "memory-model-multi-session-index",

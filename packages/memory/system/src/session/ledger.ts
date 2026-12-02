@@ -52,6 +52,10 @@ export interface ObservationalMemoryLedger {
   /** The latest Rehearsal pass's report, and how many passes ran. */
   readonly lastRehearsal?: RehearsalReport;
   readonly rehearsals?: number;
+  /** New STM records have arrived since the last completed Rehearsal pass. */
+  readonly unrehearsedObservations?: true;
+  /** Rehearsal worker calls that ended on the output limit with no tool call, over every pass (plan 219.2 Task 2). */
+  readonly rehearsalOutputCapped?: number;
   /** Long-term notes this session used (plan 219 Task 5), first use per channel, in ledger order. */
   readonly recalledNotes?: readonly RecalledNote[];
   /** What Rehearsal decided for a note this session; a decided note is not offered again. */
@@ -101,15 +105,21 @@ export function foldObservationalMemoryLedger(sources: readonly unknown[]): Obse
   let episodes = 0;
   let lastRehearsal: RehearsalReport | undefined;
   let rehearsals = 0;
+  let unrehearsedObservations = false;
+  let rehearsalOutputCapped = 0;
   const recalled = new Map<string, Partial<Record<NotesRecalledVia, RecalledNoteUse>>>();
   const noteDecisions: Record<string, RehearsalNoteDecision> = {};
+  const addObservation = (observation: unknown): void => {
+    if (!isMemoryObservation(observation) || observations.has(observation.id)) return;
+    observations.set(observation.id, observation);
+    unrehearsedObservations = true;
+  };
 
   for (const source of sources) {
     if (isSessionEntry(source)) {
       const folded = foldedMemoryFromEntry(source);
       if (folded) {
-        for (const observation of folded.observations)
-          if (isMemoryObservation(observation) && !observations.has(observation.id)) observations.set(observation.id, observation);
+        for (const observation of folded.observations) addObservation(observation);
         for (const id of folded.droppedObservationIds ?? []) dropped.add(id);
       }
     }
@@ -118,8 +128,7 @@ export function foldObservationalMemoryLedger(sources: readonly unknown[]): Obse
     if (isTaskStateRecordedData(data)) {
       taskState = data.taskState;
     } else if (isObservationsRecordedData(data)) {
-      for (const observation of data.observations)
-        if (isMemoryObservation(observation) && !observations.has(observation.id)) observations.set(observation.id, observation);
+      for (const observation of data.observations) addObservation(observation);
       latestObservationCoverageId = data.coversUpToId ?? latestObservationCoverageId;
     } else if (isObservationsDroppedData(data)) {
       for (const id of data.observationIds) {
@@ -145,6 +154,9 @@ export function foldObservationalMemoryLedger(sources: readonly unknown[]): Obse
     } else if (isRehearsalRecordedData(data)) {
       lastRehearsal = data.report;
       rehearsals += 1;
+      if (data.report.skipped === undefined) unrehearsedObservations = false;
+      const capped = data.report.outputCapped;
+      if (typeof capped === "number" && Number.isSafeInteger(capped) && capped > 0) rehearsalOutputCapped += capped;
       for (const verdict of rehearsalNoteVerdicts(data)) noteDecisions[verdict.id] = verdict.decision;
     } else if (isNotesRecalledData(data)) {
       for (const id of data.noteIds) {
@@ -178,6 +190,8 @@ export function foldObservationalMemoryLedger(sources: readonly unknown[]): Obse
     ...(taskState ? { taskState } : {}),
     ...(latestEpisodeEnd ? { latestEpisodeEnd, episodes } : {}),
     ...(lastRehearsal ? { lastRehearsal, rehearsals } : {}),
+    ...(unrehearsedObservations ? { unrehearsedObservations: true } : {}),
+    ...(rehearsalOutputCapped ? { rehearsalOutputCapped } : {}),
     ...(recalled.size ? { recalledNotes: [...recalled].map(([id, via]) => ({ id, via })) } : {}),
     ...(Object.keys(noteDecisions).length ? { noteDecisions } : {}),
     latestObservationCoverageId,

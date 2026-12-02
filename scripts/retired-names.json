@@ -113,6 +113,7 @@
     "@arnilo/prism-workflows"
   ],
   "successors": {
+    "@arnilo/prism-provider-anthropic": "@arnilo/prism-ai/anthropic",
     "@arnilo/prism-provider-commandcode": "@arnilo/prism-ai/commandcode",
     "@arnilo/prism-provider-hyper": "@arnilo/prism-ai/hyper",
     "@arnilo/prism-provider-kilo": "@arnilo/prism-ai/kilo",
@@ -799,32 +800,6 @@
       ]
     },
     {
-      "name": "anthropic",
-      "from": [
-        "@arnilo/prism-provider-anthropic"
-      ]
-    },
-    {
-      "name": "ANTHROPIC_API_VERSION",
-      "from": [
-        "@arnilo/prism-provider-anthropic",
-        "@arnilo/prism-providers"
-      ]
-    },
-    {
-      "name": "ANTHROPIC_DEFAULT_API_KEY_REF",
-      "from": [
-        "@arnilo/prism-provider-anthropic"
-      ]
-    },
-    {
-      "name": "ANTHROPIC_DEFAULT_BASE_URL",
-      "from": [
-        "@arnilo/prism-provider-anthropic",
-        "@arnilo/prism-providers"
-      ]
-    },
-    {
       "name": "ANTHROPIC_LEGACY_THINKING_DEFAULT_BUDGET",
       "from": [
         "@arnilo/prism-provider-anthropic",
@@ -846,27 +821,6 @@
       ]
     },
     {
-      "name": "AnthropicModelConfig",
-      "from": [
-        "@arnilo/prism-provider-anthropic",
-        "@arnilo/prism-providers"
-      ]
-    },
-    {
-      "name": "AnthropicModelEntry",
-      "from": [
-        "@arnilo/prism-provider-anthropic",
-        "@arnilo/prism-providers"
-      ]
-    },
-    {
-      "name": "anthropicModels",
-      "from": [
-        "@arnilo/prism-provider-anthropic",
-        "@arnilo/prism-providers"
-      ]
-    },
-    {
       "name": "anthropicOwnedHeaders",
       "from": [
         "@arnilo/prism-provider-anthropic",
@@ -875,13 +829,6 @@
     },
     {
       "name": "anthropicPreserveThinking",
-      "from": [
-        "@arnilo/prism-provider-anthropic",
-        "@arnilo/prism-providers"
-      ]
-    },
-    {
-      "name": "anthropicThinking",
       "from": [
         "@arnilo/prism-provider-anthropic",
         "@arnilo/prism-providers"
@@ -6527,13 +6474,6 @@
       "name": "defineAlibabaModel",
       "from": [
         "@arnilo/prism-provider-alibaba",
-        "@arnilo/prism-providers"
-      ]
-    },
-    {
-      "name": "defineAnthropicModel",
-      "from": [
-        "@arnilo/prism-provider-anthropic",
         "@arnilo/prism-providers"
       ]
     },
@@ -12358,20 +12298,6 @@
       ]
     },
     {
-      "name": "listAnthropicModels",
-      "from": [
-        "@arnilo/prism-provider-anthropic",
-        "@arnilo/prism-providers"
-      ]
-    },
-    {
-      "name": "ListAnthropicModelsOptions",
-      "from": [
-        "@arnilo/prism-provider-anthropic",
-        "@arnilo/prism-providers"
-      ]
-    },
-    {
       "name": "listDeepSeekModels",
       "from": [
         "@arnilo/prism-provider-deepseek",
@@ -12811,13 +12737,6 @@
       "name": "mapAlibabaModel",
       "from": [
         "@arnilo/prism-provider-alibaba",
-        "@arnilo/prism-providers"
-      ]
-    },
-    {
-      "name": "mapAnthropicModel",
-      "from": [
-        "@arnilo/prism-provider-anthropic",
         "@arnilo/prism-providers"
       ]
     },

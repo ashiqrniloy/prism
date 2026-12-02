@@ -17,13 +17,14 @@ import memorySystem, { memoryFabricConfigSchema, parseMemoryNoteMetadata } from 
 import { validateAgainstJsonSchema } from "@arnilo/prism-memory-system/core";
 import { createSqliteMemoryStores } from "@arnilo/prism-memory-system/core/sqlite";
 import { canonicalArm, historicalVariants, memoryConfigs, resolvedMemoryConfigs } from "../ablations.mjs";
+import { memoryProductHash } from "../acceptance.mjs";
 import { textOf, tokens } from "../injection-log.mjs";
 import { createAdmission, requireAttemptReservation, stableHash } from "../journal.mjs";
 import { METRIC_DEFINITIONS, METRIC_VERSION } from "../metrics.mjs";
-import { measuredProvider } from "../replay.mjs";
+import { measuredProvider, newWorkerUsage } from "../replay.mjs";
 import { summarize, writeReport } from "../report.mjs";
 import { liveProviders, loadEnv, refOf } from "../run.mjs";
-import { missingUsageCount } from "../usage.mjs";
+import { missingUsageCount, usageByRoute } from "../usage.mjs";
 import { variantProvenance } from "../variants.mjs";
 import { hash } from "./io.mjs";
 import { createPersona } from "./persona.mjs";
@@ -401,7 +402,12 @@ export async function runLifecycle(input = {}) {
       "One in-flight request can cross the token ceiling. Mock tokens are character estimates.",
     ],
   };
+  report.productHash = await memoryProductHash();
+  report.byRoute = {};
+  report.usageComplete = true;
+  report.usageMissingExchanges = 0;
   report.protocolHash = stableHash({
+    productHash: report.productHash,
     suite: report.suite,
     config: report.config,
     provider: report.provider,
@@ -438,13 +444,9 @@ export async function runLifecycle(input = {}) {
     turns: 0,
     mockInputTokens: 0,
     mockOutputTokens: 0,
-    calls: { observer: 0, reflector: 0, dropper: 0, embedding: 0, gatewayRetries: 0 },
+    calls: { stm: 0, rehearsal: 0, embedding: 0, gatewayRetries: 0 },
     workerErrors: [],
-    workerUsage: {
-      observer: { calls: 0, inputTokens: 0, outputTokens: 0 },
-      reflector: { calls: 0, inputTokens: 0, outputTokens: 0 },
-      dropper: { calls: 0, inputTokens: 0, outputTokens: 0 },
-    },
+    workerUsage: newWorkerUsage(),
     promotion: {
       sessions: 0,
       promoted: 0,
@@ -466,12 +468,12 @@ export async function runLifecycle(input = {}) {
       report.inputTokens = await replayUsage(live?.proxies ?? [], Number.MAX_SAFE_INTEGER);
       const rows = (
         await Promise.all(
-          (live?.proxies ?? []).map(async ({ usageLog }) => {
+          (live?.proxies ?? []).map(async ({ usageLog, provider }) => {
             try {
               return (await readFile(usageLog, "utf8"))
                 .split("\n")
                 .filter(Boolean)
-                .map((line) => JSON.parse(line));
+                .map((line) => ({ ...JSON.parse(line), provider }));
             } catch (error) {
               if (error.code === "ENOENT") return [];
               throw error;
@@ -479,6 +481,7 @@ export async function runLifecycle(input = {}) {
           }),
         )
       ).flat();
+      report.byRoute = usageByRoute(rows);
       report.cacheReadTokens = rows.reduce((n, row) => n + row.cacheReadTokens, 0);
       report.outputTokens = rows.reduce((n, row) => n + row.outputTokens, 0);
       const missing = missingUsageCount(rows);
@@ -796,7 +799,7 @@ export async function runLifecycle(input = {}) {
     outputTokens: report.outputTokens ?? 0,
     extractorCalls: report.consolidation.modelCalls,
     correctionCalls: report.consolidation.correctionCalls,
-    workerCalls: report.calls.observer + report.calls.reflector + report.calls.dropper,
+    workerCalls: Object.values(report.workerUsage ?? {}).reduce((n, row) => n + row.calls, 0),
     embeddingCalls: report.calls.embedding,
     retries: report.calls.gatewayRetries,
   };

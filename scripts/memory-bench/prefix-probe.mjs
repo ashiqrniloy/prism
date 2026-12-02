@@ -382,7 +382,7 @@ export async function captureAnswerPaths({ dump } = {}) {
     for (const raw of fixture.questions) {
       const state = {
         phase: "ingest",
-        calls: { observer: 0, reflector: 0, dropper: 0, embedding: 0, decider: 0 },
+        calls: { stm: 0, rehearsal: 0, embedding: 0 },
         turns: 0,
         injections: [],
         injectionText: new Map(),

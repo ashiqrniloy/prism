@@ -2,9 +2,9 @@ import { quoteIdentifier, validateIdentifier } from "../postgres/postgres-identi
 
 /**
  * Schema v3 (plan 188.4 Task 2): the lifecycle scan reads `status`/`storage`/`last_use_ordinal` as
- * columns instead of parsing every record's JSON, and `memory_scope_counter` holds the scope clock.
+ * columns instead of parsing every record's JSON. Schema v4 backfills lexical note keys.
  */
-export const SQLITE_MEMORY_SCHEMA_VERSION = 3;
+export const SQLITE_MEMORY_SCHEMA_VERSION = 4;
 export const SQLITE_MEMORY_APPLICATION_ID = 1347571021;
 
 /** Applied verbatim to a v2 index; idempotent except for the ALTERs, which the version gate runs once. */
@@ -24,7 +24,7 @@ CREATE TABLE ${quoteIdentifier("memory_scope_counter")} (
   tenant_id TEXT NOT NULL, resource_id TEXT NOT NULL, name TEXT NOT NULL, value INTEGER NOT NULL,
   PRIMARY KEY (tenant_id, resource_id, name)
 );
-PRAGMA user_version = ${SQLITE_MEMORY_SCHEMA_VERSION};
+PRAGMA user_version = 3;
 `;
 }
 

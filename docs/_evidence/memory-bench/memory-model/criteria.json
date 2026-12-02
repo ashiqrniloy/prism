@@ -4,11 +4,11 @@
   "task": 2,
   "file": "scripts/memory-bench/memory-model-criteria.json",
   "frozen": "2026-11-08",
-  "memoryModelCriteriaHash": "ec6358497d3568bd1931fa7e52e3b60226b885b7795b65f0c099924d189d8e73",
+  "memoryModelCriteriaHash": "a978e5df37abb53e7cc307fbde99e257ad86c113c105bdc740bd90d6ff27b848",
   "pins": {
     "robustness-criteria.json": "dd1add49cd1d4f023c8ecf027145ac69d10d764137db87cb015166bd80e80ea7",
     "three-tier-criteria.json": "3d5a5c10fddda0931d00003aad8f2fccf5bdef2a829fa0b09bfac004b2bd263f",
-    "work-outcome-criteria.json": "d30681ec13dfd1e9f01ce9fdfe8ad2caa674b97182210c12788bd0bc77717bd2"
+    "work-outcome-criteria.json": "bddeb7b39e7d86f29e9e76b2ff23bd77f7bcee3de515fce5f8f3a7d81edf276f"
   },
   "amendments": [
     {
@@ -120,6 +120,43 @@
       "task": 7,
       "date": "2026-11-30",
       "reason": "fixture hashes for multi-session-lifecycle and ama-bench (fixtures.rule; ama-bench adopted by the owner 2026-11-30); no row changes"
+    },
+    {
+      "previousHash": "ec6358497d3568bd1931fa7e52e3b60226b885b7795b65f0c099924d189d8e73",
+      "hash": "74f1e8f74e20fe636f936918a2dc3487a0a80a94fb1260bbaf1c16e8c90e6ebb",
+      "plan": "219.2",
+      "task": 15,
+      "date": "2026-12-02",
+      "reason": "prospective power blocks and hy4-flash costs for R6 (60 LoCoMo temporal), R2/W1 (70 work-outcome dev personas), R1 (15 lifecycle seeds) and AMA-Bench (102 episodes) for gates M-T to A, plus refreshed work-outcome-criteria.json pin for the dev persona extension (heldout-a and heldout-b untouched); no row threshold changes; awaits owner approval"
+    },
+    {
+      "previousHash": "74f1e8f74e20fe636f936918a2dc3487a0a80a94fb1260bbaf1c16e8c90e6ebb",
+      "hash": "85a27c78b793396227a9a7fe66e4e69e5d00f033cb9367cafef509e29bf42d13",
+      "plan": "219.2",
+      "task": 17,
+      "date": "2026-12-02",
+      "kind": "owner-decision",
+      "decision": "f4LegAmended",
+      "reason": "the F4 diagnostic leg (moved from plan 210) runs on beam-100k/dev and locomo/dev, records the supersession-hint removal, adds the full-r extraction leg on a shared per-conversation ingest and implements plan 202 Task 13's shared-entity count; rule and thresholds unchanged; approved by the owner 2026-12-02"
+    },
+    {
+      "previousHash": "85a27c78b793396227a9a7fe66e4e69e5d00f033cb9367cafef509e29bf42d13",
+      "hash": "1bc5ec12b739b941c13cacba7dec18dfdae1550659f88fd98cbe4eb78ac79ff1",
+      "plan": "219.2",
+      "task": 18,
+      "date": "2026-12-02",
+      "kind": "owner-decision",
+      "decision": "r4LiveSafetyLeg",
+      "reason": "R4's live test is plan 202's safety suite run live (safety/run.mjs --live: poisoning, leakage and deletion through live full-r agents, liveSafetyVerdict on the frozen safety thresholds) from gate M-T on, replacing gate M-3's mapping; no threshold changes; approved by the owner 2026-12-02"
+    },
+    {
+      "previousHash": "1bc5ec12b739b941c13cacba7dec18dfdae1550659f88fd98cbe4eb78ac79ff1",
+      "hash": "a978e5df37abb53e7cc307fbde99e257ad86c113c105bdc740bd90d6ff27b848",
+      "plan": "219.2",
+      "task": 21,
+      "date": "2026-12-02",
+      "awaitingOwnerApproval": true,
+      "reason": "multi-session-lifecycle-paraphrased enters the fixture index hashed (paraphrased-index.json): the natural-language variant of the lifecycle fixture with the same beats plus the superseding decision's use at sessions 7 and 8 and a passed outcome naming the database fact; the templated fixture keeps its hash; no row or threshold changes; R1's reading on the variant from the next live gate awaits owner confirmation"
     }
   ],
   "rule": "An amendment adds an `amendments` entry with `previousHash` to the criteria file, then replaces memoryModelCriteriaHash here and appends {previousHash, hash, plan, task, date} to `amendments`. Amendments add hashes or fitted values and change no row, except by a recorded owner decision (`kind` owner-decision, `decision`), as amendment 6 does."

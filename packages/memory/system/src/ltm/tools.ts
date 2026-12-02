@@ -20,7 +20,15 @@ import { type FabricDirectoryHandle, pageFabricDirectory, renderFabricDirectory 
 import { queryExcerpt } from "./excerpt.js";
 import { createFabricFileJail, type FabricFileJail } from "./files.js";
 import { EvidenceNotFoundError, LessonRequiresEvidenceError } from "./lessons.js";
-import { DEFAULT_RECALL_WINDOW, groupRecallHits, hitConfidence, noteTime, parseRecallKinds, RECALL_NO_MATCH_CONFIDENCE } from "./recall.js";
+import {
+  DEFAULT_RECALL_WINDOW,
+  groupRecallHits,
+  hitConfidence,
+  noteTime,
+  parseRecallKinds,
+  preferSemanticNotes,
+  RECALL_NO_MATCH_CONFIDENCE,
+} from "./recall.js";
 import { selectWithScopeReserve } from "./scope/recall.js";
 import {
   estimateNoteTokens,
@@ -291,6 +299,9 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
   const replaceName = "memory.replace";
   const recallName = "memory.recall";
   const forgetName = "memory.forget";
+  type RecallMemo = { queries: Map<string, number | Promise<{ count: number; result: ToolResult }>>; empty: number };
+  const recallRuns = new Map<string, RecallMemo>();
+  const answerAfterMisses = "Three searches returned no matches. Answer from what you have.";
 
   return function tools(options: MemoryFabricToolsOptions = {}): readonly ToolDefinition[] {
     const jail: FabricFileJail | undefined =
@@ -930,121 +941,179 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
             ...(context.signal === undefined ? {} : { signal: context.signal }),
             ...(deps.touchedPaths === undefined ? {} : { touchedPaths: deps.touchedPaths(context.sessionId) }),
           };
-          const results = await Promise.all(queries.map((query) => deps.recall(query, options)));
-          // RRF over the per-query rankings, deduplicated by id; the first occurrence keeps the hit.
-          const fused = new Map<string, { readonly hit: MemoryNoteHit; score: number }>();
-          for (const result of results) {
-            // A gather pages a whole history into context, so a quarantined (flagged) note is left out rather than shown
-            // with its flag the way a relevance page shows it. The default call is unchanged.
-            (gather ? result.hits.filter((hit) => (hit.flags?.length ?? 0) === 0) : result.hits).forEach((hit, index) => {
-              const contribution = 1 / (60 + index + 1);
-              const existing = fused.get(hit.id);
-              if (existing) existing.score += contribution;
-              else fused.set(hit.id, { hit, score: contribution });
-            });
-          }
           const budget = typeof args.budget === "number" ? args.budget : gather ? GATHER_BUDGET_TOKENS : 1200;
-          const ranked = groupRecallHits([...fused.values()].sort((a, b) => b.score - a.score).map(({ hit }) => hit)).slice(
-            0,
-            recallWindow,
-          );
-          const queryTerms = new Set<string>();
-          for (const query of queries) for (const term of lexicalTerms(query)) queryTerms.add(term);
-          const pageRanked = ranked.slice(pageStart, pageStart + pageSize);
-          // Render before selecting: the budget counts what the model reads, header, path, snippet and summary included.
-          const rendered = new Map(
-            pageRanked.map((hit) => {
-              const matched = lexicalMatches(
-                queryTerms,
-                lexicalTerms([hit.content, ...(hit.keywords ?? []), ...(hit.tags ?? []), hit.context ?? "", hit.path ?? ""].join("\n")),
-              );
-              const flagged = hit.flags?.length ? ` [flagged: ${hit.flags.join(", ")}]` : "";
-              const lifecycle = hit.status === "candidate" ? " (candidate)" : hit.status === "archived" ? " [archived]" : "";
-              const superseded = hit.supersededBy ? ` superseded by ${hit.supersededBy.id} on ${hit.supersededBy.at.slice(0, 10)}?` : "";
-              const dates = hit.dates?.length
-                ? ` dates=${hit.dates.map((date) => `${date.resolved.slice(0, 10)}/${date.precision}`).join(",")}`
-                : "";
-              const line = `${hit.id} ${hit.level ?? "project"} [${hit.kind}]${episodeLabel(hit.episode)}${lifecycle}${flagged}${superseded} path=${notePathOf(hit)} date=${hit.ingestedAt.slice(0, 10)}${dates}${hit.session ? ` session=${hit.session}` : ""} matched=[${matched.join(", ")}] ${queryExcerpt(hit.content, queryTerms, SNIPPET_CHARS)}`;
-              return [hit.id, line] as const;
-            }),
-          );
-          const tokensOf = (hit: MemoryNoteHit): number => Math.max(1, Math.ceil((rendered.get(hit.id) ?? "").length / 4));
-          const summaryInput = { hits: ranked, total: ranked.length, showing: 0, page, query: queries[0] ?? "" };
-          const summaryReserve = Math.ceil((renderRecallSummary(summaryInput).join("\n").length || 0) / 4);
-          let hits = selectWithScopeReserve(pageRanked, {
-            budget: Math.max(0, budget - summaryReserve),
-            tokens: tokensOf,
-            level: (hit) => hit.level ?? "project",
-          });
-          const top = hits.length === 0 ? 0 : Math.max(...hits.map(hitConfidence));
-          let summaryLines: string[] = [];
-          if (hits.length > 0 && top >= RECALL_NO_MATCH_CONFIDENCE) {
-            summaryLines = renderRecallSummary({ ...summaryInput, showing: hits.length });
-            while (
-              summaryLines.length > 0 &&
-              hits.length > 1 &&
-              hits.reduce((sum, hit) => sum + tokensOf(hit), 0) + Math.ceil(summaryLines.join("\n").length / 4) > budget
-            ) {
-              hits = hits.slice(0, -1);
-              summaryLines = renderRecallSummary({ ...summaryInput, showing: hits.length });
-            }
-            if (hits.reduce((sum, hit) => sum + tokensOf(hit), 0) + Math.ceil(summaryLines.join("\n").length / 4) > budget)
-              summaryLines = [];
+          const analyzed = queries.map(lexicalTerms);
+          const searchKey = createHash("sha256")
+            .update(
+              JSON.stringify([
+                analyzed.map((terms) => JSON.stringify([...terms].sort())).sort(),
+                [...kinds].sort(),
+                options.asOf,
+                options.from,
+                options.to,
+                options.includeArchived,
+                options.touchedPaths,
+                args.tier !== "ltm" && activeSession(context) !== undefined,
+                gather,
+                page,
+                pageSize,
+                Number.isFinite(budget) ? budget : String(budget),
+              ]),
+            )
+            .digest("hex");
+          const runKey = JSON.stringify([context.sessionId, context.runId]);
+          const memo: RecallMemo = recallRuns.get(runKey) ?? { queries: new Map(), empty: 0 };
+          recallRuns.delete(runKey);
+          recallRuns.set(runKey, memo);
+          // shortcut: retain the 128 most recent runs, add lifecycle cleanup if more runs overlap.
+          if (recallRuns.size > 128) {
+            const oldest = recallRuns.keys().next();
+            if (!oldest.done) recallRuns.delete(oldest.value);
           }
-          // P5 can add an abstention; a sufficient/abstained/error answer keeps the incumbent floor.
-          if (hits.length > 0 && deps.decisions?.enabled("P5")) {
-            const sufficient = await deps.decisions.sufficient({
-              query: queries.join(" | "),
-              evidence: hits.map((hit) => ({ id: hit.id, text: hit.content })),
+          const prior = memo.queries.get(searchKey);
+          if (prior !== undefined) {
+            const count = typeof prior === "number" ? prior : (await prior).count;
+            const outcome = count === 0 ? "no matches" : `${count} match${count === 1 ? "" : "es"}`;
+            const advice = count === 0 && memo.empty >= 3 ? `\n${answerAfterMisses}` : "";
+            return ok(
+              recallName,
+              context,
+              { hits: [], explain: [], page, repeated: true },
+              `Already searched; nothing new. Earlier search returned ${outcome}.${advice}`,
+            );
+          }
+
+          const pending = search();
+          memo.queries.set(searchKey, pending);
+          try {
+            const { count, result } = await pending;
+            memo.queries.set(searchKey, count);
+            return result;
+          } catch (error) {
+            memo.queries.delete(searchKey);
+            throw error;
+          }
+
+          async function search() {
+            const results = await Promise.all(queries.map((query) => deps.recall(query, options)));
+            // RRF over the per-query rankings, deduplicated by id; the first occurrence keeps the hit.
+            const fused = new Map<string, { readonly hit: MemoryNoteHit; score: number }>();
+            for (const result of results) {
+              // A gather pages a whole history into context, so a quarantined (flagged) note is left out rather than shown
+              // with its flag the way a relevance page shows it. The default call is unchanged.
+              (gather ? result.hits.filter((hit) => (hit.flags?.length ?? 0) === 0) : result.hits).forEach((hit, index) => {
+                const contribution = 1 / (60 + index + 1);
+                const existing = fused.get(hit.id);
+                if (existing) existing.score += contribution;
+                else fused.set(hit.id, { hit, score: contribution });
+              });
+            }
+            const fusedHits = [...fused.values()].sort((a, b) => b.score - a.score).map(({ hit }) => hit);
+            if (!gather && kinds.includes("episode") && kinds.length > 1) preferSemanticNotes(fusedHits, (hit) => hit);
+            const ranked = groupRecallHits(fusedHits).slice(0, recallWindow);
+            const queryTerms = new Set(analyzed.flatMap((terms) => [...terms]));
+            const pageRanked = ranked.slice(pageStart, pageStart + pageSize);
+            // Render before selecting: the budget counts what the model reads, header, path, snippet and summary included.
+            const rendered = new Map(
+              pageRanked.map((hit) => {
+                const matched = lexicalMatches(
+                  queryTerms,
+                  lexicalTerms([hit.content, ...(hit.keywords ?? []), ...(hit.tags ?? []), hit.context ?? "", hit.path ?? ""].join("\n")),
+                );
+                const flagged = hit.flags?.length ? ` [flagged: ${hit.flags.join(", ")}]` : "";
+                const lifecycle = hit.status === "candidate" ? " (candidate)" : hit.status === "archived" ? " [archived]" : "";
+                const superseded = hit.supersededBy ? ` superseded by ${hit.supersededBy.id} on ${hit.supersededBy.at.slice(0, 10)}?` : "";
+                const dates = hit.dates?.length
+                  ? ` dates=${hit.dates.map((date) => `${date.resolved.slice(0, 10)}/${date.precision}`).join(",")}`
+                  : "";
+                const line = `${hit.id} ${hit.level ?? "project"} [${hit.kind}]${episodeLabel(hit.episode)}${lifecycle}${flagged}${superseded} path=${notePathOf(hit)} date=${hit.ingestedAt.slice(0, 10)}${dates}${hit.session ? ` session=${hit.session}` : ""} matched=[${matched.join(", ")}] ${queryExcerpt(hit.content, queryTerms, SNIPPET_CHARS)}`;
+                return [hit.id, line] as const;
+              }),
+            );
+            const tokensOf = (hit: MemoryNoteHit): number => Math.max(1, Math.ceil((rendered.get(hit.id) ?? "").length / 4));
+            const summaryInput = { hits: ranked, total: ranked.length, showing: 0, page, query: queries[0] ?? "" };
+            const summaryReserve = Math.ceil((renderRecallSummary(summaryInput).join("\n").length || 0) / 4);
+            let hits = selectWithScopeReserve(pageRanked, {
+              budget: Math.max(0, budget - summaryReserve),
+              tokens: tokensOf,
+              level: (hit) => hit.level ?? "project",
             });
-            if (sufficient === false) {
+            const top = hits.length === 0 ? 0 : Math.max(...hits.map(hitConfidence));
+            let summaryLines: string[] = [];
+            if (hits.length > 0 && top >= RECALL_NO_MATCH_CONFIDENCE) {
+              summaryLines = renderRecallSummary({ ...summaryInput, showing: hits.length });
+              while (
+                summaryLines.length > 0 &&
+                hits.length > 1 &&
+                hits.reduce((sum, hit) => sum + tokensOf(hit), 0) + Math.ceil(summaryLines.join("\n").length / 4) > budget
+              ) {
+                hits = hits.slice(0, -1);
+                summaryLines = renderRecallSummary({ ...summaryInput, showing: hits.length });
+              }
+              if (hits.reduce((sum, hit) => sum + tokensOf(hit), 0) + Math.ceil(summaryLines.join("\n").length / 4) > budget)
+                summaryLines = [];
+            }
+            // P5 can add an abstention; a sufficient/abstained/error answer keeps the incumbent floor.
+            if (hits.length > 0 && deps.decisions?.enabled("P5")) {
+              const sufficient = await deps.decisions.sufficient({
+                query: queries.join(" | "),
+                evidence: hits.map((hit) => ({ id: hit.id, text: hit.content })),
+              });
+              if (sufficient === false) {
+                hits = [];
+                summaryLines = [];
+              }
+            }
+            // A weak-only result is an abstention, not a guess: terms and scopes remain in the line.
+            if (top < RECALL_NO_MATCH_CONFIDENCE) {
               hits = [];
               summaryLines = [];
             }
-          }
-          // A weak-only result is an abstention, not a guess: terms and scopes remain in the line.
-          if (top < RECALL_NO_MATCH_CONFIDENCE) {
-            hits = [];
-            summaryLines = [];
-          }
-          if (context.sessionId && hits.length > 0) {
-            deps.tracker?.show(
-              context.sessionId,
-              hits.map((hit) => hit.id),
-            );
-          }
-          const lines = [...summaryLines, ...hits.map((hit) => rendered.get(hit.id) ?? "")];
-          if (lines.length === 0) lines.push(noMatchingMemory(queries, recallScopeNames(deps)));
-          if (hits.length > 0) lines.push("Cite [id] for notes you use.");
-          const matchedTerms = new Set(
-            hits.flatMap((hit) =>
-              lexicalMatches(
-                queryTerms,
-                lexicalTerms([hit.content, ...(hit.keywords ?? []), ...(hit.tags ?? []), hit.context ?? "", hit.path ?? ""].join("\n")),
+            if (context.sessionId && hits.length > 0) {
+              deps.tracker?.show(
+                context.sessionId,
+                hits.map((hit) => hit.id),
+              );
+            }
+            const lines = [...summaryLines, ...hits.map((hit) => rendered.get(hit.id) ?? "")];
+            if (lines.length === 0) lines.push(noMatchingMemory(queries, recallScopeNames(deps)));
+            if (hits.length > 0) lines.push("Cite [id] for notes you use.");
+            const matchedTerms = new Set(
+              hits.flatMap((hit) =>
+                lexicalMatches(
+                  queryTerms,
+                  lexicalTerms([hit.content, ...(hit.keywords ?? []), ...(hit.tags ?? []), hit.context ?? "", hit.path ?? ""].join("\n")),
+                ),
               ),
-            ),
-          );
-          const unmatchedTerms = [...queryTerms].filter((term) => !matchedTerms.has(term));
-          if (unmatchedTerms.length && hits.length > 0)
-            lines.push(`Unmatched terms in returned notes: ${unmatchedTerms.join(", ")}. Try another phrasing.`);
-          // This session's matching records, in their own section after the ranked notes: never fused, ranked or counted
-          // toward confidence (plan 219 Task 4). `tier: "ltm"` leaves the section out.
-          const session = args.tier === "ltm" ? undefined : await sessionSection(queries, context);
-          if (session !== undefined) lines.push("", ...session.lines);
-          return ok(
-            recallName,
-            context,
-            {
-              hits,
-              explain: [],
-              unmatchedTerms,
-              page,
-              total: ranked.length,
-              ...(summaryLines.length === 0 ? {} : { summary: summaryLines.join("\n") }),
-              ...(session === undefined ? {} : { session: session.hits }),
-            },
-            lines.join("\n"),
-          );
+            );
+            const unmatchedTerms = [...queryTerms].filter((term) => !matchedTerms.has(term));
+            if (unmatchedTerms.length && hits.length > 0)
+              lines.push(`Unmatched terms in returned notes: ${unmatchedTerms.join(", ")}. Try another phrasing.`);
+            // This session's matching records, in their own section after the ranked notes: never fused, ranked or counted
+            // toward confidence (plan 219 Task 4). `tier: "ltm"` leaves the section out.
+            const session = args.tier === "ltm" ? undefined : await sessionSection(queries, context);
+            if (session !== undefined) lines.push("", ...session.lines);
+            const count = hits.length + (session?.hits.length ?? 0);
+            if (count === 0) {
+              memo.empty += 1;
+              if (memo.empty >= 3) lines.push(answerAfterMisses);
+            }
+            const result = ok(
+              recallName,
+              context,
+              {
+                hits,
+                explain: [],
+                unmatchedTerms,
+                page,
+                total: ranked.length,
+                ...(summaryLines.length === 0 ? {} : { summary: summaryLines.join("\n") }),
+                ...(session === undefined ? {} : { session: session.hits }),
+              },
+              lines.join("\n"),
+            );
+            return { count, result };
+          }
         },
       },
       {

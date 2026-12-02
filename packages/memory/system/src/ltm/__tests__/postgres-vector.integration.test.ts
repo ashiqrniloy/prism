@@ -1,7 +1,7 @@
-import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import { afterAll as after, describe, it } from "bun:test";
-import { Pool } from "pg";
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import { createMemory } from "@arnilo/prism-memory-system";
 import { MemoryValidationError, type MemoryVectorRecord } from "@arnilo/prism-memory-system/core";
 import {
   buildMemoryDdl,
@@ -10,8 +10,8 @@ import {
   createPostgresVectorStore,
   queryPostgres,
 } from "@arnilo/prism-memory-system/core/postgres";
+import { Pool } from "pg";
 import { validateIdentifier } from "../../../../core/src/postgres/postgres-identifiers.js";
-import { createMemory } from "@arnilo/prism-memory-system";
 
 const postgresUrl = process.env.PRISM_TEST_POSTGRES_URL;
 const describeIntegration = postgresUrl ? describe : describe.skip;
@@ -276,7 +276,10 @@ describeIntegration("createPostgresVectorStore integration", () => {
           sequence: 1,
           text: "approval policy requires current authorization",
           embedding: [1, 0],
-          metadata: { _rag: { sourceId: "policy", citationId: "policy#0001", chunkIndex: 0, start: 0, end: 5 } },
+          metadata: {
+            _rag: { sourceId: "policy", citationId: "policy#0001", chunkIndex: 0, start: 0, end: 5 },
+            fabric: { key: "a", cues: { entities: ["deployment calendar"] } },
+          },
         }),
         baseRecord({
           id: "food#0001",
@@ -292,6 +295,13 @@ describeIntegration("createPostgresVectorStore integration", () => {
         ["policy#0001"],
       );
       assert.ok(Number.isFinite(hits[0]?.score));
+      for (const text of [`prismnotekey${createHash("md5").update("a").digest("hex")}`, "deployment calendar"]) {
+        const bySubject = await store.lexicalQuery!({ tenantId: "t1", resourceId: "r1", threadId: "th1", text, topK: 5 });
+        assert.deepEqual(
+          bySubject.map((entry) => entry.id),
+          ["policy#0001"],
+        );
+      }
       assert.equal(
         (await store.lexicalQuery!({ tenantId: "foreign", resourceId: "r1", threadId: "th1", text: "approval policy", topK: 5 })).length,
         0,

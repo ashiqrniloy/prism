@@ -52,8 +52,8 @@
       "reason": "[2026-11-26] Release 0.14.1: the plan 218.5 Task 3/7 memory work already on main (context.eviction, MemorySystemEviction and the WM fixes). 1153 -> 1157 (+4). [2026-11-22] Plan 240 Task 4: 1152 -> 1153 (+1, MEMORY_SYSTEM_EXPERIMENTAL_SECTIONS). [2026-11-22] 1124 -> 1152 (+28) counted source exports from the uncommitted Phase 19 work consolidated onto main (plans 226-237 and 239: tool dispatch, provider retry, event delivery, workable defaults, session stores, run recovery, sub-agents, coding safety, MCP, structured output, interop, guardrails, host-configurable limits and long-running jobs) and the memory track (plans 218.3 and 218.5 Task 1). 0.13.0-experimental.1: +65 counted source exports from the committed plan 217/218 memory work (experimental package, outside the stability promise). Plan 224 seven-bundle proof was 1059. Plan 224 consolidation: source export count at the seven-bundle proof, no export/signature additions."
     },
     "@arnilo/prism-ai": {
-      "baseline": 322,
-      "reason": "Plan 224 consolidation: source export count at the seven-bundle proof, no export/signature additions."
+      "baseline": 359,
+      "reason": "[2026-12-02] New ./bedrock provider subpath (Amazon Bedrock): 342 -> 359 (+17). [2026-12-02] New ./anthropic provider subpath (first-party Claude API): 322 -> 342 (+20). Plan 224 consolidation: source export count at the seven-bundle proof, no export/signature additions."
     },
     "@arnilo/prism-tools": {
       "baseline": 1873,

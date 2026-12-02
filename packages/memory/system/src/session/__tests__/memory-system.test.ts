@@ -358,6 +358,7 @@ describe("memory-system session tiers", () => {
           toolCallContent("d1", "judge", { release: [{ n: 9, reason: "done" }] }),
           toolCallContent("d2", "skip", { n: 1, reason: "duplicate" }),
           toolCallContent("d3", "write_note", { kind: "fact", text: "x", scope: "project", relevance: "low", sources: [1] }),
+          toolCallContent("d4", "judge", { release: [{ n: 1, reason: "done" }] }),
         ]),
       ),
       records: [observation],
@@ -370,11 +371,11 @@ describe("memory-system session tiers", () => {
       entries: [],
       session: "s",
     });
-    const text = JSON.stringify(results);
+    const text = JSON.stringify(results.slice(0, 6));
     for (const reason of ["empty_description", "no_valid_ids", "invalid_task_state", "nothing_applied", "not_durable", "ltm_off"])
       expect(text).toContain(`"reason":"${reason}"`);
     expect(text).not.toContain('"ok":true');
-    assert.equal(results.length, 6);
+    assert.equal(results.length, 7);
   });
 
   // Moved from the deleted wm.test.ts (plan 218.4 Task 3).

@@ -1,6 +1,6 @@
 /**
  * One maintenance pass (plan 188.4 Tasks 4-5): archive, capacity — in that
- * order, once per active scope, metadata-only except for the opt-in episode merge.
+ * order, once per active scope.
  *
  * The pass is where the lifecycle's slow work happens: no turn waits for it, nothing here runs on
  * the read path, and every step stops where the store says it cannot go.
@@ -29,6 +29,7 @@ import {
   type CapacityNote,
   capacityForLevel,
   capacityUsage,
+  DEFAULT_EPISODE_CAPACITY,
   evictionOrder,
   exchangeDemotionOrder,
   overCapacity,
@@ -111,7 +112,9 @@ async function capacityNotes(memory: Memory, rows: readonly ActiveRow[], signal?
       metadata: row.metadata,
       status: row.status,
       ...(body === undefined ? {} : { text: body }),
-      tokens: body === undefined ? 0 : estimateNoteTokens(body),
+      tokens:
+        (body === undefined ? 0 : estimateNoteTokens(body)) +
+        (row.metadata.episode?.excerpts?.reduce((sum, excerpt) => sum + estimateNoteTokens(excerpt.text), 0) ?? 0),
     };
   });
 }
@@ -234,9 +237,9 @@ export async function runMaintenance(
     }
     const limits = capacityForLevel(level, lifecycle?.capacity);
     const notes = await capacityNotes(memory, survivors, signal);
-    // Raw exchanges have their own size-only tier. They never consume the fact/procedure budget,
-    // and a demotion keeps the note text in the searchable archive.
-    const regularNotes = notes.filter((note) => note.metadata.kind !== "exchange");
+    // The episode and exchange tiers each spend their own budget.
+    const regularNotes = notes.filter((note) => note.metadata.kind !== "exchange" && note.metadata.kind !== "episode");
+    const episodes = notes.filter((note) => note.metadata.kind === "episode");
     let exchanges = notes.filter((note) => note.metadata.kind === "exchange");
     let usage = capacityUsage(regularNotes);
     let kept: readonly CapacityNote[] = regularNotes;
@@ -253,6 +256,31 @@ export async function runMaintenance(
       evicted += result.evicted;
       kept = result.kept;
       usage = capacityUsage(kept);
+    }
+    const episodeLimits = lifecycle?.episodeCapacity ?? DEFAULT_EPISODE_CAPACITY;
+    let episodeUsage = capacityUsage(episodes);
+    if (overCapacity(episodeUsage, episodeLimits)) {
+      const evictable = episodes
+        .filter((note) => note.text !== undefined && note.metadata.pinned !== true)
+        .sort((a, b) => Date.parse(a.metadata.episode!.endedAt) - Date.parse(b.metadata.episode!.endedAt) || a.id.localeCompare(b.id));
+      for (const note of evictable) {
+        if (!overCapacity(episodeUsage, episodeLimits)) break;
+        if (!(await deps.lifecycles[index]!.archive(note.id, { now, auditVerb: "evicted", signal }))) continue;
+        episodeUsage = { notes: episodeUsage.notes - 1, tokens: episodeUsage.tokens - note.tokens };
+        evicted += 1;
+      }
+      if (overCapacity(episodeUsage, episodeLimits)) {
+        overBudget.push({
+          scope: memory.scope.resourceId,
+          notes: episodeUsage.notes,
+          tokens: episodeUsage.tokens,
+          limitNotes: episodeLimits.notes,
+          limitTokens: episodeLimits.tokens,
+        });
+        deps.notify?.(
+          `memory-fabric: ${memory.scope.resourceId} stays over its episode capacity budget: remaining episodes are pinned or unavailable for eviction`,
+        );
+      }
     }
     const hotTokens = lifecycle?.exchangeCapacity.hotTokens;
     if (hotTokens !== undefined) {

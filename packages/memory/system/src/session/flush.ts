@@ -247,6 +247,7 @@ async function rehearsalPass(
   const entries = await session.entries();
   const ledger = ledgerOf(deps.log.entries(session));
   const active = activeObservations(ledger);
+  const empty = episodeEnd && !ledger.unrehearsedObservations;
   const endedAt = ledger.latestEpisodeEnd?.at;
   const episodeTimes = active
     .map((record) => record.observedAt ?? record.timestamp)
@@ -261,7 +262,7 @@ async function rehearsalPass(
   const pending = (ledger.recalledNotes ?? []).filter((note) => decided[note.id] === undefined).map((note) => note.id);
   const reconsolidating = episodeEnd ? MAX_RECONSOLIDATING_NOTES : 0;
   const found =
-    writer?.notes !== undefined && (pending.length > 0 || reconsolidating > 0)
+    !empty && writer?.notes !== undefined && (pending.length > 0 || reconsolidating > 0)
       ? await writer.notes(pending.slice(0, MAX_REHEARSAL_NOTES * 4), { reconsolidating, ...signalOf(signal) })
       : undefined;
   const notes =
@@ -279,6 +280,7 @@ async function rehearsalPass(
     records: active,
     trigger,
     episodeEnd,
+    empty,
     policy: config.rehearsal.policy,
     targetRatio: config.rehearsal.targetRatio,
     episodes: config.rehearsal.episodes,
@@ -291,7 +293,7 @@ async function rehearsalPass(
     ...(writer ? { writer } : {}),
     ...(notes.length ? { notes } : {}),
     session: session.id,
-    ...(config.rehearsal.policy === "model" ? { client: deps.clientFor(session, "rehearsal") } : {}),
+    ...(!empty && config.rehearsal.policy === "model" ? { client: deps.clientFor(session, "rehearsal") } : {}),
     ...limits,
     ...workerPrompt(config.rehearsal),
     secrets,

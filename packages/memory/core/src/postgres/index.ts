@@ -1,18 +1,16 @@
-import { resolveDirectoryAsOf, resolveDirectoryLimit } from "../directory.js";
 import type { JsonObject } from "@arnilo/prism";
 import type { Pool, PoolClient, PoolConfig } from "pg";
 import { assertAccessConstraint, assertAccessGrants, assertAuthorizationTenant } from "../acl.js";
+import { resolveDirectoryAsOf, resolveDirectoryLimit } from "../directory.js";
 import { MemoryValidationError } from "../errors.js";
+import { lexicalCoverage, lexicalTerms, recordLexicalTerms } from "../lexical.js";
 import { assertInvalidationBatch, assertShareGrant, HARD_LINEAGE_EDGES } from "../lineage.js";
 import { decodeMemoryCursor, decodeMetadataCursor, encodeMemoryCursor, encodeMetadataCursor } from "../pagination.js";
-import { lexicalCoverage, lexicalTerms, recordLexicalTerms } from "../lexical.js";
-import { buildMemoryDdl, buildVectorSearchDdl, DEFAULT_MEMORY_SCHEMA, DEFAULT_VECTOR_TABLE } from "./postgres-ddl.js";
-import { qualifyTable, quoteIdentifier, validateIdentifier } from "./postgres-identifiers.js";
 import { normalizeImportance } from "../scoring.js";
 import type {
   MemoryConsent,
-  MemoryScope,
   MemoryInvalidationRecord,
+  MemoryScope,
   MemoryShareGrant,
   MemoryVectorHit,
   MemoryVectorMetadataPage,
@@ -29,12 +27,14 @@ import type {
 } from "../types.js";
 import {
   assertFiniteVector,
-  assertRecordEmbedding,
   assertNotAborted,
+  assertRecordEmbedding,
   assertTextLimit,
   requireNonEmptyString,
   requireScope,
 } from "../util.js";
+import { buildMemoryDdl, buildVectorSearchDdl, DEFAULT_MEMORY_SCHEMA, DEFAULT_VECTOR_TABLE } from "./postgres-ddl.js";
+import { qualifyTable, quoteIdentifier, validateIdentifier } from "./postgres-identifiers.js";
 
 const DEFAULT_MAX_ENTRY_TEXT_CHARS = 64_384;
 const DEFAULT_POOL_MAX = 10;
@@ -141,7 +141,7 @@ export async function createPostgresMemoryStores(options: PostgresMemoryStoresOp
     scopeCounterTable: `${quoteIdentifier(schema)}.${quoteIdentifier(`${DEFAULT_VECTOR_TABLE}_scope_counter`)}`,
     maxEntryTextChars,
     dimensions,
-    lexical: await textTsvAvailable(pool, schema, DEFAULT_VECTOR_TABLE).catch(() => false),
+    lexical: await lexicalIndex(pool, schema, DEFAULT_VECTOR_TABLE).catch(() => false as const),
   });
 
   return {
@@ -208,8 +208,14 @@ interface VectorTableDeps {
   readonly scopeCounterTable: string;
   readonly maxEntryTextChars: number;
   readonly dimensions?: number;
-  /** Whether the text_tsv column exists — gates the lexical leg declaration. */
-  readonly lexical: boolean;
+  /** The lexical columns present, including on a store opened with migrations disabled. */
+  readonly lexical: false | "body" | "body-and-subject";
+}
+
+function lexicalMatch(deps: VectorTableDeps, parameter: string): string {
+  const query = `websearch_to_tsquery('english', ${parameter})`;
+  const body = `text_tsv @@ ${query}`;
+  return deps.lexical === "body-and-subject" ? `(${body} OR note_subject_tsv @@ ${query})` : body;
 }
 
 /** The grant predicate itself, so the reporting statement can negate it without rewriting it. */
@@ -325,7 +331,7 @@ async function reportDeniedSources(options: DeniedSourcesQuery): Promise<readonl
   if (text !== undefined) {
     requireNonEmptyString(text, "text");
     params.push(text);
-    search = `\n           AND text_tsv @@ websearch_to_tsquery('english', $${params.length})`;
+    search = `\n           AND ${lexicalMatch(deps, `$${params.length}`)}`;
   }
   // `authorizationExists` pushed exactly [principal, groups, version] last, so the CASE reuses its indices.
   const acl = authorizationExists(authorization, deps.aclTable, scope.tenantId, params);
@@ -869,11 +875,16 @@ function createVectorMethods(q: Queryable, deps: VectorTableDeps): PostgresVecto
       const acl = authorizationPredicate(lexicalQuery.authorization, deps.aclTable, scope.tenantId, params);
       const ids = idsPredicate(lexicalQuery.ids, params);
       const inv = invalidationPredicate(deps.invalidationTable);
+      const bodyRank = "ts_rank(text_tsv, websearch_to_tsquery('english', $4))";
+      const rank =
+        deps.lexical === "body-and-subject"
+          ? `GREATEST(${bodyRank}, ts_rank(note_subject_tsv, websearch_to_tsquery('english', $4)))`
+          : bodyRank;
       const result = await q.query(
-        `SELECT ${VECTOR_COLUMNS}, ts_rank(text_tsv, websearch_to_tsquery('english', $4)) AS score
+        `SELECT ${VECTOR_COLUMNS}, ${rank} AS score
          FROM ${table} t
          WHERE tenant_id = $1 AND resource_id = $2 AND thread_id = $3
-           AND text_tsv @@ websearch_to_tsquery('english', $4)
+           AND ${lexicalMatch(deps, "$4")}
            AND (generation IS NULL OR generation = COALESCE(
                  (SELECT current_generation FROM ${deps.generationsTable}
                   WHERE tenant_id = $1 AND resource_id = $2 AND thread_id = $3), generation))
@@ -953,12 +964,13 @@ function assembleVectorStore(pool: Pool, deps: VectorTableDeps): PostgresVectorS
   };
 }
 
-async function textTsvAvailable(pool: Pool, schema: string, table: string): Promise<boolean> {
+async function lexicalIndex(pool: Pool, schema: string, table: string): Promise<VectorTableDeps["lexical"]> {
   const result = await pool.query(
-    "SELECT 1 FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2 AND column_name = 'text_tsv' LIMIT 1",
+    "SELECT column_name FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2 AND column_name IN ('text_tsv', 'note_subject_tsv')",
     [schema, table],
   );
-  return (result.rowCount ?? 0) > 0;
+  if (!result.rows.some((row) => row.column_name === "text_tsv")) return false;
+  return result.rows.some((row) => row.column_name === "note_subject_tsv") ? "body-and-subject" : "body";
 }
 
 /** Standalone durable pgvector knowledge store over an existing (or newly created) pool. */
@@ -1009,7 +1021,7 @@ export async function createPostgresVectorStore(
       scopeCounterTable: `${quoteIdentifier(schema)}.${quoteIdentifier(`${table}_scope_counter`)}`,
       maxEntryTextChars,
       dimensions: dimension,
-      lexical: await textTsvAvailable(pool, schema, table).catch(() => false),
+      lexical: await lexicalIndex(pool, schema, table).catch(() => false as const),
     }),
     {
       pool,

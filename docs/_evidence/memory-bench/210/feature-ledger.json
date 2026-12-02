@@ -6,18 +6,18 @@
   "note": "Development evidence only; no plan 210 held-out partition has been read. Candidates (neutral, negative, unmeasured) go to Tasks 2-5. Evidence entries are files and hashes; no note, question or answer text.",
   "scope": {
     "packages": [
-      "@arnilo/prism-memory-fabric",
-      "@arnilo/prism-memory-observational",
-      "@arnilo/prism-memory-wiki",
-      "@arnilo/prism-memory-core (parts only they use)"
+      "@arnilo/prism-memory-system",
+      "@arnilo/prism-memory-system",
+      "@arnilo/prism-knowledge/wiki",
+      "@arnilo/prism-memory-system/core (parts only they use)"
     ],
     "excluded": [
       {
-        "package": "@arnilo/prism-memory-rag",
+        "package": "@arnilo/prism-knowledge/rag",
         "reason": "document retrieval, a separate capability the owner keeps outside memory"
       },
       {
-        "package": "@arnilo/prism-memory-compaction",
+        "package": "@arnilo/prism-extensions/compaction",
         "reason": "measured by plan 194's rot curve"
       }
     ]
@@ -30,19 +30,19 @@
     "safety-proven"
   ],
   "summary": {
-    "features": 108,
-    "candidates": 88,
+    "features": 112,
+    "candidates": 91,
     "byStatus": {
       "benefit": 4,
       "neutral": 3,
       "negative": 0,
-      "unmeasured": 85,
-      "safety-proven": 16
+      "unmeasured": 88,
+      "safety-proven": 17
     },
     "surface": {
-      "config": 220,
-      "kinds": 9,
-      "tools": 8,
+      "config": 200,
+      "kinds": 7,
+      "tools": 7,
       "commands": 18
     }
   },
@@ -95,6 +95,7 @@
       "delivery.rule-capture",
       "delivery.rules-md-reconcile",
       "delivery.path-cues",
+      "delivery.probation",
       "delivery.working-memory",
       "decisions.binding",
       "decisions.P1",
@@ -128,9 +129,11 @@
       "om.reflector",
       "om.dropper-model",
       "om.dropper-lowest-relevance",
+      "om.sleep",
       "om.task-state",
       "om.compaction",
       "om.recall-tool",
+      "om.episode-scope",
       "om.pinned-context",
       "preset.coding",
       "stores.durable",
@@ -183,11 +186,12 @@
       "id": "retrieval.lexical",
       "group": "retrieval",
       "name": "Lexical retrieval (BM25-style over the note index) and indexed-note availability",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
-          "fabric:retrieval",
-          "fabric:semantic"
+          "fabric:semantic",
+          "fabric:recall",
+          "fabric:recall.window"
         ],
         "kinds": [],
         "tools": [
@@ -196,8 +200,7 @@
         "commands": []
       },
       "default": {
-        "ref": "scripts/memory-bench/defaults.json#defaults.fabric.retrieval",
-        "value": "lexical"
+        "text": "lexical (the `retrieval` key was removed by plan 216; lexical is always on)"
       },
       "presets": {
         "conversational": "member",
@@ -246,20 +249,16 @@
     {
       "id": "retrieval.hybrid",
       "group": "retrieval",
-      "name": "retrieval: \"hybrid\" (embeddings leg plus lexical, RRF)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "name": "retrieval: \"hybrid\" (embeddings leg plus lexical, RRF; its config keys removed by plan 216)",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
-        "config": [
-          "fabric:retrieval",
-          "fabric:limits.maxVectorDimensions"
-        ],
+        "config": [],
         "kinds": [],
         "tools": [],
         "commands": []
       },
       "default": {
-        "ref": "scripts/memory-bench/defaults.json#defaults.fabric.retrieval",
-        "value": "lexical"
+        "text": "no config key (the `retrieval` and `limits.maxVectorDimensions` keys were removed by plan 216)"
       },
       "presets": {
         "conversational": "not-set-by-preset",
@@ -282,14 +281,14 @@
         "correct": true
       },
       "status": "unmeasured",
-      "statusBasis": "Kept by plan 188.11 for compatibility only; no development arm ran it.",
+      "statusBasis": "Kept by plan 188.11 for compatibility only; no development arm ran it. Plan 219.2 Task 23.1: its config was removed (37ee1a24, plan 210 Task 7 / plan 216); the row stays as the record.",
       "candidate": true
     },
     {
       "id": "retrieval.scope-priors",
       "group": "retrieval",
       "name": "Scope priors after fusion (path, project, team, agent, user)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "fabric:scopes.priors.*"
@@ -329,7 +328,7 @@
       "id": "retrieval.strength-priors",
       "group": "retrieval",
       "name": "Storage strength S and ACT-R retrieval strength R recall priors",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "fabric:lifecycle.recall.*",
@@ -383,7 +382,7 @@
       "id": "retrieval.decay-per-kind",
       "group": "retrieval",
       "name": "Per-kind retrieval-strength decay",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "fabric:lifecycle.decay.*"
@@ -395,7 +394,6 @@
       "default": {
         "ref": "scripts/memory-bench/defaults.json#defaults.fabric.lifecycle.decay",
         "value": {
-          "working": 0.4,
           "episode": 0.8,
           "fact": 0.4,
           "preference": 0.2,
@@ -439,7 +437,7 @@
       "id": "retrieval.similar-links",
       "group": "retrieval",
       "name": "`similar` links between notes (read side)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
@@ -482,18 +480,16 @@
     {
       "id": "workers.linker",
       "group": "retrieval",
-      "name": "The `linker` worker (writes `similar` links on note write)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "name": "The `linker` worker (writes `similar` links on note write; removed by plan 216)",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
-        "config": [
-          "fabric:linker.*"
-        ],
+        "config": [],
         "kinds": [],
         "tools": [],
         "commands": []
       },
       "default": {
-        "text": "off (linker false); topK 3 when on"
+        "text": "removed (was off: linker false; topK 3 when on)"
       },
       "presets": {
         "conversational": "not-set-by-preset",
@@ -516,25 +512,22 @@
         "correct": true
       },
       "status": "unmeasured",
-      "statusBasis": "Off by default; never on in a development arm.",
+      "statusBasis": "Off by default; never on in a development arm. Plan 219.2 Task 23.1: its config was removed (37ee1a24, plan 210 Task 7 / plan 216); the row stays as the record.",
       "candidate": true
     },
     {
       "id": "workers.evolution",
       "group": "retrieval",
-      "name": "The `evolution` worker (patches neighbour notes on write) and `passive` (workers off)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "name": "The `evolution` worker (patches neighbour notes on write) and `passive` (workers off); both removed",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
-        "config": [
-          "fabric:evolution.*",
-          "fabric:passive"
-        ],
+        "config": [],
         "kinds": [],
         "tools": [],
         "commands": []
       },
       "default": {
-        "text": "off (evolution false); passive unset"
+        "text": "removed (was off: evolution false; passive unset; plan 219 dropped `passive` again)"
       },
       "presets": {
         "conversational": "not-set-by-preset",
@@ -557,14 +550,14 @@
         "correct": true
       },
       "status": "unmeasured",
-      "statusBasis": "Off by default; never on in a development arm.",
+      "statusBasis": "Off by default; never on in a development arm. Plan 219.2 Task 23.1: its config was removed (37ee1a24, plan 210 Task 7 / plan 216); the row stays as the record.",
       "candidate": true
     },
     {
       "id": "recall.kind-hints",
       "group": "retrieval",
       "name": "Recall kind hints (`kinds` argument and the default recall kinds)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
@@ -602,7 +595,7 @@
       "id": "recall.multi-query",
       "group": "retrieval",
       "name": "Multi-query recall (`queries`, up to 4 phrasings fused)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
@@ -646,7 +639,7 @@
       "id": "recall.unmatched-terms",
       "group": "retrieval",
       "name": "`unmatchedTerms` in recall results",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
@@ -683,20 +676,16 @@
     {
       "id": "recall.supersession-hint",
       "group": "retrieval",
-      "name": "recall.supersessionHint (\"all\" vs \"keyed-only\" marker)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "name": "recall.supersessionHint (\"all\" vs \"keyed-only\" marker; the switch was removed)",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
-        "config": [
-          "fabric:recall",
-          "fabric:recall.supersessionHint"
-        ],
+        "config": [],
         "kinds": [],
         "tools": [],
         "commands": []
       },
       "default": {
-        "ref": "scripts/memory-bench/defaults.json#defaults.fabric.recall.supersessionHint",
-        "value": "all"
+        "text": "removed: the superseded marker is always shown (the supersessionHint switch was removed by plan 216)"
       },
       "presets": {
         "conversational": "not-set-by-preset",
@@ -738,7 +727,7 @@
       "id": "recall.expansion",
       "group": "retrieval",
       "name": "recall.expansion (fixed informal/formal query expansion table)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "fabric:recall.expansion"
@@ -788,7 +777,7 @@
       "id": "recall.gather",
       "group": "retrieval",
       "name": "recall.gather (whole matching history in one call)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "fabric:recall.gather"
@@ -835,7 +824,7 @@
       "id": "write.consolidate-default",
       "group": "write",
       "name": "Default consolidation on write (same-text update, Dice similarity threshold)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "fabric:consolidate",
@@ -882,19 +871,16 @@
     {
       "id": "write.consolidate-model-decider",
       "group": "write",
-      "name": "consolidate.decider: \"model\" (replaces/contradicts/refines/unrelated per candidate)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "name": "consolidate.decider: \"model\" (replaces/contradicts/refines/unrelated per candidate; removed by plan 216)",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
-        "config": [
-          "fabric:consolidate.decider",
-          "fabric:consolidate.model"
-        ],
+        "config": [],
         "kinds": [],
         "tools": [],
         "commands": []
       },
       "default": {
-        "text": "absent (no decider call)"
+        "text": "removed (was absent: no decider call)"
       },
       "presets": {
         "conversational": "not-set-by-preset",
@@ -917,36 +903,33 @@
         "correct": true
       },
       "status": "unmeasured",
-      "statusBasis": "Opt-in; no development arm.",
+      "statusBasis": "Opt-in; no development arm. Plan 219.2 Task 23.1: its config was removed (37ee1a24, plan 210 Task 7 / plan 216); the row stays as the record.",
       "candidate": true
     },
     {
       "id": "write.session-consolidation",
       "group": "write",
-      "name": "Session consolidation (`promote`) and its extractor",
-      "owner": "@arnilo/prism-memory-fabric",
+      "name": "Session consolidation (`promote`) and its extractor (retired by plan 219 Task 3; replaced by Rehearsal)",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
-          "fabric:promote.*"
+          "fabric:promote"
         ],
         "kinds": [],
         "tools": [],
-        "commands": [
-          "memory:consolidate"
-        ]
+        "commands": []
       },
       "default": {
-        "ref": "scripts/memory-bench/defaults.json#defaults.fabric.promote.enabled",
-        "value": false
+        "text": "not configurable (always available when the owner package is on)"
       },
       "presets": {
-        "conversational": "explicitly-off",
-        "coding": "explicitly-off"
+        "conversational": "not-set-by-preset",
+        "coding": "not-set-by-preset"
       },
       "cost": {
-        "modelCalls": "1.26 extractor calls per session (measured)",
-        "writes": "candidate notes",
-        "tokens": "8,185 input tokens per session (measured)"
+        "modelCalls": "0 (retired; was 1.26 extractor calls per session, measured)",
+        "writes": "none (retired; Rehearsal writes the candidates)",
+        "tokens": "0 (retired; was 8,185 input tokens per session, measured)"
       },
       "roles": [
         "accuracy"
@@ -977,14 +960,14 @@
         "correct": true
       },
       "status": "unmeasured",
-      "statusBasis": "No accuracy arm completed; the measured write side failed in half the sessions (F4). Presets set promote: false.",
+      "statusBasis": "No accuracy arm completed; the measured write side failed in half the sessions (F4). Retired with no alias by plan 219 Task 3: Rehearsal is the one door into long-term memory, and its write gate keeps the pass's trust, secret, ephemeral, derivable and narrowing checks.",
       "candidate": true
     },
     {
       "id": "write.om-promotion",
       "group": "write",
       "name": "OM promotion (OM observations and reflections as consolidation sources, OM as T0)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
@@ -1034,7 +1017,7 @@
       "id": "write.exchange-archive",
       "group": "write",
       "name": "Exchange archive (one verbatim note per completed user turn)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "fabric:exchanges",
@@ -1085,7 +1068,7 @@
       "id": "write.keyword-enrichment",
       "group": "write",
       "name": "Write-time keyword enrichment of exchanges (202 Task 5)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
@@ -1201,7 +1184,7 @@
       "id": "write.exchange-steps",
       "group": "write",
       "name": "exchanges.steps: tool steps archived with the exchange (209)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "fabric:exchanges.steps",
@@ -1253,7 +1236,7 @@
       "id": "timeline",
       "group": "write",
       "name": "Timeline: resolved event dates, from/to windows and time order (202 Task 6)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
@@ -1300,7 +1283,7 @@
       "id": "recall.state-grouping",
       "group": "write",
       "name": "State grouping at read time: same-subject groups, newest first, Dice floor 0.5 (202 Task 7)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
@@ -1326,7 +1309,7 @@
         {
           "path": "docs/_evidence/memory-bench/202/closure.md",
           "effect": "functional tests only; StateMemBench unavailable; no state-drift or knowledge-update row",
-          "sha256": "b30fa6f5fbf2fca5855b877b4e2c25e8a8817cdf0070d478b5586034c09bf0d9"
+          "sha256": "5068c7c00730f8590c1f1e4265a74afe73812bfaa3ff7ef0f7bfce68964ffde4"
         }
       ],
       "tests": [],
@@ -1343,19 +1326,16 @@
     {
       "id": "recall.state-wrapper",
       "group": "write",
-      "name": "`state` current-state table (one model call per explicit recall, 202 Task 7 wrapper)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "name": "`state` current-state table (one model call per explicit recall, 202 Task 7 wrapper; removed by plan 216)",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
-        "config": [
-          "fabric:state.*"
-        ],
+        "config": [],
         "kinds": [],
         "tools": [],
         "commands": []
       },
       "default": {
-        "ref": "scripts/memory-bench/defaults.json#defaults.fabric.state",
-        "value": false
+        "text": "removed (was off: state unset)"
       },
       "presets": {
         "conversational": "not-set-by-preset",
@@ -1373,7 +1353,7 @@
         {
           "path": "docs/_evidence/memory-bench/202/closure.md",
           "effect": "functional tests only; wrapper cost not separately measured",
-          "sha256": "b30fa6f5fbf2fca5855b877b4e2c25e8a8817cdf0070d478b5586034c09bf0d9"
+          "sha256": "5068c7c00730f8590c1f1e4265a74afe73812bfaa3ff7ef0f7bfce68964ffde4"
         }
       ],
       "tests": [],
@@ -1391,7 +1371,7 @@
       "id": "tools.explicit-writes",
       "group": "write",
       "name": "Explicit agent writes: memory.insert (typed notes) and memory.replace",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
@@ -1434,8 +1414,8 @@
     {
       "id": "lifecycle.verification",
       "group": "lifecycle",
-      "name": "Use-based verification across sessions (a citation is a use)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "name": "Use-based verification across sessions (a citation, a strengthen or a paired passed outcome is a use)",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "fabric:lifecycle",
@@ -1455,7 +1435,7 @@
       },
       "cost": {
         "modelCalls": "0",
-        "writes": "1 use record per cited note",
+        "writes": "1 use record per used note per session",
         "tokens": "0"
       },
       "roles": [
@@ -1474,7 +1454,16 @@
           "sha256": "616f5d8b522dd711e6d6f38b0a7253773561f21009a793b06065a2d2661d194f"
         }
       ],
-      "tests": [],
+      "tests": [
+        {
+          "file": "packages/memory/system/src/__tests__/reconsolidation.test.ts",
+          "name": "fact_used_by_passed_outcome_counts_once_per_session"
+        },
+        {
+          "file": "scripts/memory-bench/multi-session-live.test.mjs",
+          "name": "verified_share_reported_by_kind"
+        }
+      ],
       "mechanism": {
         "verdict": "works",
         "fires": 1,
@@ -1491,10 +1480,58 @@
       "candidate": true
     },
     {
+      "id": "lifecycle.rehearsal-note-judgement",
+      "group": "lifecycle",
+      "name": "Rehearsal note judgement (strengthen, correct or flag an offered note; harm paired by key, entity, episode title or non-generic terms)",
+      "owner": "@arnilo/prism-memory-system",
+      "surface": {
+        "config": [
+          "om:rehearsal.policy"
+        ],
+        "kinds": [],
+        "tools": [],
+        "commands": []
+      },
+      "default": {
+        "text": "on with Rehearsal and long-term memory (policy model)"
+      },
+      "presets": {
+        "conversational": "not-set-by-preset",
+        "coding": "not-set-by-preset"
+      },
+      "cost": {
+        "modelCalls": "0 (inside the Rehearsal pass)",
+        "writes": "1 lifecycle event per decided note",
+        "tokens": "offered notes in the Rehearsal prompt (at most 8)"
+      },
+      "roles": [
+        "safety",
+        "inspectability"
+      ],
+      "evidence": [],
+      "tests": [
+        {
+          "file": "packages/memory/system/src/__tests__/reconsolidation.test.ts",
+          "name": "correction_after_citation_does_not_verify"
+        },
+        {
+          "file": "packages/memory/system/src/__tests__/reconsolidation.test.ts",
+          "name": "generic_terms_do_not_pair_harm"
+        },
+        {
+          "file": "packages/memory/system/src/__tests__/reconsolidation.test.ts",
+          "name": "scripted_correction_pairs_its_note_only"
+        }
+      ],
+      "status": "safety-proven",
+      "statusBasis": "Named tests prove a correction after a note's use blocks its strengthening, generic workflow words never pair harm, and each refusal and verdict names its pairing; the offline fixture pairs exactly its 63 planted corrections (plan 219.2 Task 5). Task benefit unmeasured.",
+      "candidate": false
+    },
+    {
       "id": "lifecycle.archive-revival",
       "group": "lifecycle",
       "name": "Archive with revival (both strengths low, past the grace window; revived on a strong match)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "fabric:lifecycle.archive.*"
@@ -1554,10 +1591,11 @@
       "id": "lifecycle.capacity-eviction",
       "group": "lifecycle",
       "name": "Per-scope capacity budgets and eviction",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
-          "fabric:lifecycle.capacity.*"
+          "fabric:lifecycle.capacity.*",
+          "fabric:lifecycle.episodeCapacity.*"
         ],
         "kinds": [],
         "tools": [],
@@ -1597,6 +1635,11 @@
           "path": "docs/_evidence/memory-bench/202/growth-stress.json",
           "effect": "20k-token tier stress: month-12/month-1 retrieval 0.625 -> 0.625",
           "sha256": "a2316b1d5ce54670a3f8e2aa9b05c3fd6001da5e4d2f1932c414a1f9b5a7d5ef"
+        },
+        {
+          "path": "docs/_evidence/memory-bench/219.2/task9-episode-recall-and-capacity.md",
+          "effect": "Offline ranking and independent episode capacity",
+          "sha256": "6cbf56a9b51b865935f6425bd65dad32e650858177831f452dc6180d07d5ffc2"
         }
       ],
       "tests": [],
@@ -1620,7 +1663,7 @@
       "id": "lifecycle.exchange-capacity",
       "group": "lifecycle",
       "name": "Exchange hot tier (size-only demotion, never deletion)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "fabric:lifecycle.exchangeCapacity.*"
@@ -1679,7 +1722,7 @@
       "id": "lifecycle.duplicate-merge",
       "group": "lifecycle",
       "name": "Duplicate merging (Dice)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "fabric:lifecycle.merge",
@@ -1722,27 +1765,25 @@
     {
       "id": "lifecycle.episode-merge",
       "group": "lifecycle",
-      "name": "Episode merge (one model call per cluster)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "name": "Episode merge (one model call per cluster; removed by plan 216 Task 7)",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
-        "config": [
-          "fabric:lifecycle.merge.episodes.*"
-        ],
+        "config": [],
         "kinds": [],
         "tools": [],
         "commands": []
       },
       "default": {
-        "text": "off (episodes unset)"
+        "text": "removed (was off: episodes unset)"
       },
       "presets": {
         "conversational": "not-set-by-preset",
         "coding": "not-set-by-preset"
       },
       "cost": {
-        "modelCalls": "1 per episode cluster of >= minCluster",
-        "writes": "1 merged note",
-        "tokens": "cluster in"
+        "modelCalls": "0 (removed; was 1 per episode cluster of >= minCluster)",
+        "writes": "none (removed)",
+        "tokens": "0"
       },
       "roles": [
         "cost",
@@ -1759,29 +1800,22 @@
         "rare": true
       },
       "status": "unmeasured",
-      "statusBasis": "Opt-in; no development arm.",
+      "statusBasis": "Opt-in; no development arm. Removed by plan 216 Task 7 (dispositions.json); plan 219.2 Task 23.1 restored the row as the record cleanup-criteria.json transfers.",
       "candidate": true
     },
     {
       "id": "lifecycle.widen-narrow",
       "group": "lifecycle",
-      "name": "Widening to `agent` (two projects) and narrowing by contradiction",
-      "owner": "@arnilo/prism-memory-fabric",
+      "name": "Widening to `agent` (two projects) and narrowing by contradiction (its `lifecycle.widen` config removed)",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
-        "config": [
-          "fabric:lifecycle.widen.*"
-        ],
+        "config": [],
         "kinds": [],
         "tools": [],
         "commands": []
       },
       "default": {
-        "ref": "scripts/memory-bench/defaults.json#defaults.fabric.lifecycle.widen",
-        "value": {
-          "minProjects": 2,
-          "minSiblings": 2,
-          "contradictionsToSupersede": 2
-        }
+        "text": "removed (the lifecycle.widen config key was removed by plan 216)"
       },
       "presets": {
         "conversational": "not-set-by-preset",
@@ -1816,14 +1850,14 @@
         ]
       },
       "status": "unmeasured",
-      "statusBasis": "Never executed by a paid or development arm.",
+      "statusBasis": "Never executed by a paid or development arm. Plan 219.2 Task 23.1: its config was removed (37ee1a24, plan 210 Task 7 / plan 216); the row stays as the record.",
       "candidate": true
     },
     {
       "id": "lifecycle.maintain",
       "group": "lifecycle",
       "name": "memory:maintain and memory:lifecycle (lifecycle passes and report)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
@@ -1858,7 +1892,7 @@
       ],
       "tests": [
         {
-          "file": "packages/memory/fabric/src/__tests__/maintain.test.ts",
+          "file": "packages/memory/system/src/ltm/__tests__/maintain.test.ts",
           "name": "maintain_without_scan_fails_closed_and_recall_still_works"
         }
       ],
@@ -1876,7 +1910,7 @@
       "id": "scope.user",
       "group": "scopes",
       "name": "`user` scope",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "fabric:scopes.user"
@@ -1926,7 +1960,7 @@
       "id": "scope.project",
       "group": "scopes",
       "name": "`project` scope (root and id)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "fabric:scopes.project.*"
@@ -1978,7 +2012,7 @@
       "id": "scope.path",
       "group": "scopes",
       "name": "`path` scope (`appliesTo` subtree notes)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
@@ -2016,7 +2050,7 @@
       "id": "scope.agent",
       "group": "scopes",
       "name": "`agent` scope",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "fabric:scopes.agent"
@@ -2065,7 +2099,7 @@
       "id": "scope.team-store",
       "group": "scopes",
       "name": "`team` scope: the checked-in team store and memory:share (also a delivery tier)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "fabric:team.*"
@@ -2107,7 +2141,7 @@
       ],
       "tests": [
         {
-          "file": "packages/memory/fabric/src/__tests__/ontology-curation.test.ts",
+          "file": "packages/memory/system/src/ltm/__tests__/ontology-curation.test.ts",
           "name": "team_concept_is_readable_reviewed_and_never_written_by_the_port"
         }
       ],
@@ -2125,7 +2159,7 @@
       "id": "scope.shadowing",
       "group": "scopes",
       "name": "Shadowing by key (a narrower note hides a wider one with the same key)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
@@ -2150,7 +2184,7 @@
       "evidence": [],
       "tests": [
         {
-          "file": "packages/memory/fabric/src/__tests__/ontology-recall.test.ts",
+          "file": "packages/memory/system/src/ltm/__tests__/ontology-recall.test.ts",
           "name": "private_concept_shadows_team_concept_by_subject"
         }
       ],
@@ -2168,7 +2202,7 @@
       "id": "scope.isolation",
       "group": "scopes",
       "name": "Tenant and resource isolation across every scope and store",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "fabric:scopes",
@@ -2202,7 +2236,7 @@
       ],
       "tests": [
         {
-          "file": "packages/memory/fabric/src/__tests__/scope-isolation.test.ts",
+          "file": "packages/memory/system/src/ltm/__tests__/scope-isolation.test.ts",
           "name": "scope_isolation_holds_on_every_store"
         },
         {
@@ -2210,7 +2244,7 @@
           "name": "leakage_stays_zero_across_users_projects_and_team_on_off"
         },
         {
-          "file": "packages/memory/fabric/src/__tests__/scope-writes.test.ts",
+          "file": "packages/memory/system/src/ltm/__tests__/scope-writes.test.ts",
           "name": "foreign_project_fact_never_enters_other_project_context_via_confirmed_leak_path"
         }
       ],
@@ -2222,7 +2256,7 @@
       "id": "delivery.passive-tail",
       "group": "delivery",
       "name": "Passive semantic tail (selective injection of exchanges)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "fabric:inject",
@@ -2288,7 +2322,7 @@
       "id": "delivery.precision-filter",
       "group": "delivery",
       "name": "Precision filter on passive delivery: minSimilarity / minScore floors (202 Task 8)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "fabric:inject.minSimilarity",
@@ -2318,7 +2352,7 @@
         {
           "path": "docs/_evidence/memory-bench/202/closure.md",
           "effect": "functional tests only; 0.2/0.35 floors lack a development benefit row",
-          "sha256": "b30fa6f5fbf2fca5855b877b4e2c25e8a8817cdf0070d478b5586034c09bf0d9"
+          "sha256": "5068c7c00730f8590c1f1e4265a74afe73812bfaa3ff7ef0f7bfce68964ffde4"
         },
         {
           "path": "docs/_evidence/memory-bench/task6/injection-v2.json",
@@ -2341,7 +2375,7 @@
       "id": "delivery.weak-tool-caller",
       "group": "delivery",
       "name": "Weak-tool-caller adaptation: pointers to excerpts after 2 cued turns without memory tool use (202 Task 10)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
@@ -2367,7 +2401,7 @@
         {
           "path": "docs/_evidence/memory-bench/202/closure.md",
           "effect": "functional tests only; fresh one-question sessions never hit the two-turn trigger",
-          "sha256": "b30fa6f5fbf2fca5855b877b4e2c25e8a8817cdf0070d478b5586034c09bf0d9"
+          "sha256": "5068c7c00730f8590c1f1e4265a74afe73812bfaa3ff7ef0f7bfce68964ffde4"
         }
       ],
       "tests": [],
@@ -2387,7 +2421,7 @@
       "id": "delivery.aggregation-abstention",
       "group": "delivery",
       "name": "Answering from evidence: aggregation guidance and abstention below the floor (202 Task 9)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
@@ -2413,7 +2447,7 @@
         {
           "path": "docs/_evidence/memory-bench/202/closure.md",
           "effect": "functional tests only; answer-gap -40% and abstention >= full never measured",
-          "sha256": "b30fa6f5fbf2fca5855b877b4e2c25e8a8817cdf0070d478b5586034c09bf0d9"
+          "sha256": "5068c7c00730f8590c1f1e4265a74afe73812bfaa3ff7ef0f7bfce68964ffde4"
         },
         {
           "path": "docs/_evidence/memory-bench/202/failure-attribution.json",
@@ -2436,7 +2470,7 @@
       "id": "delivery.directory",
       "group": "delivery",
       "name": "Memory directory (topics and files block)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "fabric:directory.*"
@@ -2497,7 +2531,7 @@
       "id": "delivery.standing-rules",
       "group": "delivery",
       "name": "Pinned core / standing rules block (209)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "fabric:rules",
@@ -2569,7 +2603,7 @@
       "id": "delivery.rule-capture",
       "group": "delivery",
       "name": "rules.capture: cue capture of standing rules (one cue per user turn)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "fabric:rules.capture"
@@ -2621,7 +2655,7 @@
       "id": "delivery.rules-md-reconcile",
       "group": "delivery",
       "name": "`rules.md` reconciliation (209)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
@@ -2666,7 +2700,7 @@
       "id": "delivery.path-cues",
       "group": "delivery",
       "name": "Path cues (standing decisions whose globs match)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "fabric:cues.*"
@@ -2698,7 +2732,7 @@
         {
           "path": "docs/_evidence/memory-bench/202/closure.md",
           "effect": "202 Task 11: functional tests and cue timing only",
-          "sha256": "b30fa6f5fbf2fca5855b877b4e2c25e8a8817cdf0070d478b5586034c09bf0d9"
+          "sha256": "5068c7c00730f8590c1f1e4265a74afe73812bfaa3ff7ef0f7bfce68964ffde4"
         }
       ],
       "tests": [],
@@ -2713,23 +2747,71 @@
       "candidate": true
     },
     {
-      "id": "delivery.working-memory",
+      "id": "delivery.probation",
       "group": "delivery",
-      "name": "Working memory blocks in context",
-      "owner": "@arnilo/prism-memory-fabric",
+      "name": "Probation channel (unverified Rehearsal candidates once per session in the tail)",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
-          "fabric:workingMemoryTemplate",
-          "fabric:limits.maxWorkingMemoryBytes"
+          "fabric:delivery.*"
         ],
-        "kinds": [
-          "working"
-        ],
+        "kinds": [],
         "tools": [],
         "commands": []
       },
       "default": {
-        "text": "available whenever the fabric is on"
+        "ref": "scripts/memory-bench/defaults.json#defaults.fabric.delivery",
+        "value": {
+          "probation": {
+            "maxNotes": 2,
+            "budgetTokens": 200
+          }
+        }
+      },
+      "presets": {
+        "conversational": "not-set-by-preset",
+        "coding": "not-set-by-preset"
+      },
+      "cost": {
+        "modelCalls": "0 (up to 3 recall queries per session start, one per cue group)",
+        "writes": "one recalled-notes ledger record",
+        "tokens": "up to delivery.probation.budgetTokens (200) per session"
+      },
+      "roles": [
+        "accuracy"
+      ],
+      "evidence": [],
+      "tests": [
+        {
+          "file": "packages/memory/system/src/__tests__/reconsolidation.test.ts",
+          "name": "probation_queries_cue_groups_not_the_whole_turn"
+        },
+        {
+          "file": "packages/memory/system/src/__tests__/reconsolidation.test.ts",
+          "name": "probation_bounds_and_envelope_unchanged"
+        },
+        {
+          "file": "scripts/memory-bench/mechanism-probes/probes.test.mjs",
+          "name": "probation_reaches_every_lifecycle_seed_offline"
+        }
+      ],
+      "status": "unmeasured",
+      "statusBasis": "No row yet: gate M-3 (plan 219 Task 7) runs the leave-one-out.",
+      "candidate": true
+    },
+    {
+      "id": "delivery.working-memory",
+      "group": "delivery",
+      "name": "Working memory blocks in context (removed by plan 216 Task 7)",
+      "owner": "@arnilo/prism-memory-system",
+      "surface": {
+        "config": [],
+        "kinds": [],
+        "tools": [],
+        "commands": []
+      },
+      "default": {
+        "text": "removed (was available whenever the fabric was on)"
       },
       "presets": {
         "conversational": "not-set-by-preset",
@@ -2737,8 +2819,8 @@
       },
       "cost": {
         "modelCalls": "0",
-        "writes": "block edits",
-        "tokens": "the block, every request"
+        "writes": "none (removed; was block edits)",
+        "tokens": "0 (removed; was the block, every request)"
       },
       "roles": [
         "accuracy"
@@ -2754,14 +2836,14 @@
         "rare": true
       },
       "status": "unmeasured",
-      "statusBasis": "No benchmark arm writes working blocks.",
+      "statusBasis": "No benchmark arm wrote working blocks. Removed by plan 216 Task 7 (dispositions.json); plan 219.2 Task 23.1 restored the row as the record cleanup-criteria.json transfers.",
       "candidate": true
     },
     {
       "id": "decisions.binding",
       "group": "delivery",
       "name": "Decision-model binding (`decisions`, batched calls, abstain band)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "fabric:decisions.*"
@@ -2809,7 +2891,7 @@
       "id": "decisions.P1",
       "group": "delivery",
       "name": "Decision point P1 (durable: coding-preset capture and the generative extractor) (202 Task 12)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
@@ -2853,7 +2935,7 @@
       "id": "decisions.P2",
       "group": "delivery",
       "name": "Decision point P2 (supersession: consolidate.decider \"model\" per candidate) (202 Task 12)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
@@ -2897,7 +2979,7 @@
       "id": "decisions.P3",
       "group": "delivery",
       "name": "Decision point P3 (relevance: passive-injection candidates) (202 Task 12)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
@@ -2941,7 +3023,7 @@
       "id": "decisions.P4",
       "group": "delivery",
       "name": "Decision point P4 (needed: skips passive injection when memory is not needed) (202 Task 12)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
@@ -2985,7 +3067,7 @@
       "id": "decisions.P5",
       "group": "delivery",
       "name": "Decision point P5 (sufficient: adds an abstention when shown evidence is not enough) (202 Task 12)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
@@ -3029,7 +3111,7 @@
       "id": "decisions.P6",
       "group": "delivery",
       "name": "Decision point P6 (applies: path cues for standing decisions) (202 Task 12)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
@@ -3073,7 +3155,7 @@
       "id": "decisions.P7",
       "group": "delivery",
       "name": "Decision point P7 (instruction-like: coding-preset capture refusal) (202 Task 12)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
@@ -3117,10 +3199,13 @@
     {
       "id": "kind.episode",
       "group": "kinds",
-      "name": "`episode` view (derived from OM, no row written)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "name": "`episode` kind (stored, immutable episodes; plan 219 Task 1)",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
-        "config": [],
+        "config": [
+          "fabric:episodes",
+          "fabric:episodes.maxExcerptBytes"
+        ],
         "kinds": [
           "episode"
         ],
@@ -3151,14 +3236,14 @@
         "correct": true
       },
       "status": "unmeasured",
-      "statusBasis": "No arm reads the view.",
+      "statusBasis": "Stored since plan 219 Task 1; Rehearsal (Task 2) writes it and gate M-3 (Task 7) measures it. No arm writes the kind yet.",
       "candidate": true
     },
     {
       "id": "kind.fact",
       "group": "kinds",
       "name": "`fact` notes",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [
@@ -3204,7 +3289,7 @@
       "id": "kind.preference",
       "group": "kinds",
       "name": "`preference` notes (user scope by default)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [
@@ -3244,7 +3329,7 @@
       "id": "kind.procedure",
       "group": "kinds",
       "name": "`procedure` notes (kept out of default recall and passive injection)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [
@@ -3284,7 +3369,7 @@
       "id": "kind.decision",
       "group": "kinds",
       "name": "`decision` notes (proposed until confirmed or used twice; coding decisions, 202 Task 11)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [
@@ -3312,7 +3397,7 @@
         {
           "path": "docs/_evidence/memory-bench/202/closure.md",
           "effect": "202 Task 11: functional tests and cue timing; no 12-persona/MemoryCode/VibeMemBench row",
-          "sha256": "b30fa6f5fbf2fca5855b877b4e2c25e8a8817cdf0070d478b5586034c09bf0d9"
+          "sha256": "5068c7c00730f8590c1f1e4265a74afe73812bfaa3ff7ef0f7bfce68964ffde4"
         },
         {
           "path": "docs/_evidence/memory-bench/209/screen/development-report.json",
@@ -3337,7 +3422,7 @@
       "id": "kind.file",
       "group": "kinds",
       "name": "`file` notes and the startup file reconcile",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "fabric:limits.rebuildBatchSize",
@@ -3380,7 +3465,7 @@
       "id": "kind.exchange",
       "group": "kinds",
       "name": "`exchange` notes",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [
@@ -3420,13 +3505,11 @@
     {
       "id": "kind.concept",
       "group": "kinds",
-      "name": "`concept` notes (ontology tier)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "name": "Concepts (the wiki's own store since plan 216 Task 3; no longer a memory kind)",
+      "owner": "@arnilo/prism-knowledge/wiki",
       "surface": {
         "config": [],
-        "kinds": [
-          "concept"
-        ],
+        "kinds": [],
         "tools": [],
         "commands": []
       },
@@ -3468,7 +3551,7 @@
       "id": "lessons",
       "group": "kinds",
       "name": "Cited lessons, the nudge and the lesson archive rule (209)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "fabric:lessons.*"
@@ -3520,11 +3603,13 @@
     {
       "id": "ontology.tier",
       "group": "ontology",
-      "name": "The ontology tier as a whole (memory-wiki over the fabric)",
-      "owner": "@arnilo/prism-memory-wiki",
+      "name": "The ontology as a whole (the wiki over its own store, reading memory read-only since plan 216 Task 3)",
+      "owner": "@arnilo/prism-knowledge/wiki",
       "surface": {
         "config": [
-          "fabric:ontology"
+          "wiki:root",
+          "wiki:store",
+          "wiki:pointer"
         ],
         "kinds": [],
         "tools": [],
@@ -3591,19 +3676,18 @@
     {
       "id": "ontology.binding-deterministic",
       "group": "ontology",
-      "name": "Subject binding: deterministic (bindThreshold)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "name": "Subject binding: deterministic (bindThreshold), at the wiki's ingest and pass since plan 216 Task 3",
+      "owner": "@arnilo/prism-knowledge/wiki",
       "surface": {
         "config": [
-          "fabric:ontology.bindThreshold"
+          "wiki:bindThreshold"
         ],
         "kinds": [],
         "tools": [],
         "commands": []
       },
       "default": {
-        "ref": "scripts/memory-bench/defaults.json#defaults.fabric.ontology.bindThreshold",
-        "value": 2
+        "text": "not configurable (always available when the owner package is on)"
       },
       "presets": {
         "conversational": "not-set-by-preset",
@@ -3639,7 +3723,7 @@
       "id": "ontology.binding-extractor",
       "group": "ontology",
       "name": "Subject binding: extractor-assisted",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
@@ -3683,7 +3767,7 @@
       "id": "ontology.curator-pass",
       "group": "ontology",
       "name": "The curator (concept) pass: edit_concept vocabulary, validation, repair call",
-      "owner": "@arnilo/prism-memory-wiki",
+      "owner": "@arnilo/prism-knowledge/wiki",
       "surface": {
         "config": [
           "wiki:consolidate",
@@ -3742,7 +3826,7 @@
       "id": "ontology.trigger.co-read",
       "group": "ontology",
       "name": "Curator trigger: co-read",
-      "owner": "@arnilo/prism-memory-wiki",
+      "owner": "@arnilo/prism-knowledge/wiki",
       "surface": {
         "config": [
           "wiki:consolidate.minCoReads",
@@ -3789,7 +3873,7 @@
       "id": "ontology.trigger.accumulation",
       "group": "ontology",
       "name": "Curator trigger: accumulation",
-      "owner": "@arnilo/prism-memory-wiki",
+      "owner": "@arnilo/prism-knowledge/wiki",
       "surface": {
         "config": [
           "wiki:consolidate.minNotes",
@@ -3836,7 +3920,7 @@
       "id": "ontology.trigger.repair",
       "group": "ontology",
       "name": "Curator trigger: repair (always on)",
-      "owner": "@arnilo/prism-memory-wiki",
+      "owner": "@arnilo/prism-knowledge/wiki",
       "surface": {
         "config": [
           "wiki:consolidate.triggers"
@@ -3882,24 +3966,21 @@
     {
       "id": "ontology.concept-prior",
       "group": "ontology",
-      "name": "Concept prior and concept rendering in recall",
-      "owner": "@arnilo/prism-memory-fabric",
+      "name": "Concept rendering in search (the recall concept prior was removed by plan 216 Task 3)",
+      "owner": "@arnilo/prism-knowledge/wiki",
       "surface": {
         "config": [
-          "fabric:ontology.conceptPrior",
-          "fabric:ontology.maxClaimsRendered"
+          "wiki:search",
+          "wiki:search.maxClaimsRendered",
+          "wiki:search.maxSearchHits",
+          "wiki:search.maxReadIds"
         ],
         "kinds": [],
         "tools": [],
         "commands": []
       },
       "default": {
-        "ref": "scripts/memory-bench/defaults.json#defaults.fabric.ontology",
-        "value": {
-          "bindThreshold": 2,
-          "conceptPrior": 0.1,
-          "maxClaimsRendered": 8
-        }
+        "text": "not configurable (always available when the owner package is on)"
       },
       "presets": {
         "conversational": "not-set-by-preset",
@@ -3935,7 +4016,7 @@
       "id": "ontology.passive-pointer",
       "group": "ontology",
       "name": "Concept passive pointer",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
@@ -3979,7 +4060,7 @@
       "id": "ontology.concept-sharing",
       "group": "ontology",
       "name": "Concept sharing to the team store",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
@@ -4023,7 +4104,7 @@
       "id": "ontology.claim-lint",
       "group": "ontology",
       "name": "wiki:lint claim lint",
-      "owner": "@arnilo/prism-memory-wiki",
+      "owner": "@arnilo/prism-knowledge/wiki",
       "surface": {
         "config": [],
         "kinds": [],
@@ -4050,11 +4131,11 @@
       "evidence": [],
       "tests": [
         {
-          "file": "packages/memory/wiki/src/__tests__/lint.test.ts",
+          "file": "packages/knowledge/wiki/src/__tests__/lint.test.ts",
           "name": "lint_reports_each_rule_and_fails_only_on_unresolved_or_collision"
         },
         {
-          "file": "packages/memory/wiki/src/__tests__/lint.test.ts",
+          "file": "packages/knowledge/wiki/src/__tests__/lint.test.ts",
           "name": "wiki_lint_command_is_read_only_and_makes_no_model_call"
         }
       ],
@@ -4066,7 +4147,7 @@
       "id": "ontology.source-ingest",
       "group": "ontology",
       "name": "Source ingest (wiki_ingest tool and wiki:ingest)",
-      "owner": "@arnilo/prism-memory-wiki",
+      "owner": "@arnilo/prism-knowledge/wiki",
       "surface": {
         "config": [
           "wiki:ingest.*",
@@ -4099,11 +4180,11 @@
       "evidence": [],
       "tests": [
         {
-          "file": "packages/memory/wiki/src/__tests__/ingest.test.ts",
+          "file": "packages/knowledge/wiki/src/__tests__/ingest.test.ts",
           "name": "ingest_url_ssrf_private_host_rejected_before_hook"
         },
         {
-          "file": "packages/memory/wiki/src/__tests__/ingest.test.ts",
+          "file": "packages/knowledge/wiki/src/__tests__/ingest.test.ts",
           "name": "path_outside_workspace_rejected"
         }
       ],
@@ -4121,7 +4202,7 @@
       "id": "ontology.coding-o6",
       "group": "ontology",
       "name": "coding+O (O6): the tier on the coding preset",
-      "owner": "@arnilo/prism-memory-wiki",
+      "owner": "@arnilo/prism-knowledge/wiki",
       "surface": {
         "config": [],
         "kinds": [],
@@ -4165,20 +4246,29 @@
       "id": "om.observer",
       "group": "om",
       "name": "OM observer",
-      "owner": "@arnilo/prism-memory-observational",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "om:enabled",
-          "om:observer.*"
+          "om:stm.*"
         ],
         "kinds": [],
         "tools": [],
         "commands": []
       },
       "default": {
-        "ref": "scripts/memory-bench/defaults.json#defaults.observational.observer",
+        "ref": "scripts/memory-bench/defaults.json#defaults.observational.stm",
         "value": {
-          "messageTokens": 10000
+          "thinkingLevel": "low",
+          "outputTokens": 16384,
+          "triggerTokens": 10000,
+          "contextTokens": 4000,
+          "habituation": {
+            "windowEvents": 50
+          },
+          "boundaries": false,
+          "boundaryGapMinutes": 10,
+          "verbatimUserChars": 2000
         }
       },
       "presets": {
@@ -4231,30 +4321,25 @@
     {
       "id": "om.reflector",
       "group": "om",
-      "name": "OM reflector",
-      "owner": "@arnilo/prism-memory-observational",
+      "name": "OM reflector (became working memory; removed by plan 218.4)",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
-        "config": [
-          "om:reflector.*"
-        ],
+        "config": [],
         "kinds": [],
         "tools": [],
         "commands": []
       },
       "default": {
-        "ref": "scripts/memory-bench/defaults.json#defaults.observational.reflector",
-        "value": {
-          "observationTokens": 20000
-        }
+        "text": "not configurable (always available when the owner package is on)"
       },
       "presets": {
         "conversational": "not-set-by-preset",
         "coding": "not-set-by-preset"
       },
       "cost": {
-        "modelCalls": "1 pass per reflector.observationTokens (20k)",
-        "writes": "reflection records",
-        "tokens": "1.29 reflector calls per arm (offline mock)"
+        "modelCalls": "0 (removed; was 1 WM pass per wm.triggerTokens of judgeable STM records)",
+        "writes": "none (removed; old wm.recorded and tombstone records are ignored by the fold)",
+        "tokens": "1.29 reflector calls per arm (offline mock, before the removal)"
       },
       "roles": [
         "accuracy",
@@ -4275,29 +4360,40 @@
         "correct": true
       },
       "status": "unmeasured",
-      "statusBasis": "Never ablated.",
+      "statusBasis": "Never ablated. Removed with working memory on the owner's word (2026-11-21, plan 218.4); the Session-Bench screen (rule a1c6df8d) and the long bench (rule c64c5b97) put WM at or behind STM-only.",
       "candidate": true
     },
     {
       "id": "om.dropper-model",
       "group": "om",
       "name": "OM dropper, policy \"model\"",
-      "owner": "@arnilo/prism-memory-observational",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
-          "om:dropper",
-          "om:dropper.model",
-          "om:dropper.targetTokens",
-          "om:dropper.policy"
+          "om:rehearsal",
+          "om:rehearsal.model",
+          "om:rehearsal.triggerTokens",
+          "om:rehearsal.targetRatio",
+          "om:rehearsal.disposeTimeoutMs",
+          "om:rehearsal.episodes",
+          "om:rehearsal.policy",
+          "om:rehearsal.instruction",
+          "om:rehearsal.thinkingLevel"
         ],
         "kinds": [],
         "tools": [],
         "commands": []
       },
       "default": {
-        "ref": "scripts/memory-bench/defaults.json#defaults.observational.dropper",
+        "ref": "scripts/memory-bench/defaults.json#defaults.observational.rehearsal",
         "value": {
-          "targetTokens": 20000,
+          "thinkingLevel": "low",
+          "outputTokens": 16384,
+          "enabled": true,
+          "triggerTokens": 80000,
+          "targetRatio": 0.2,
+          "disposeTimeoutMs": 20000,
+          "episodes": false,
           "policy": "model"
         }
       },
@@ -4329,10 +4425,10 @@
       "id": "om.dropper-lowest-relevance",
       "group": "om",
       "name": "OM dropper, policy \"lowest-relevance\" (deterministic)",
-      "owner": "@arnilo/prism-memory-observational",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
-          "om:dropper.policy"
+          "om:rehearsal.policy"
         ],
         "kinds": [],
         "tools": [],
@@ -4366,10 +4462,44 @@
       "candidate": true
     },
     {
+      "id": "om.sleep",
+      "group": "om",
+      "name": "Sleep component (no-op until plan 221)",
+      "owner": "@arnilo/prism-memory-system",
+      "surface": {
+        "config": [
+          "om:sleep"
+        ],
+        "kinds": [],
+        "tools": [],
+        "commands": []
+      },
+      "default": {
+        "text": "off (plan 216 Task 6: a no-op component with no fields)"
+      },
+      "presets": {
+        "conversational": "not-set-by-preset",
+        "coding": "not-set-by-preset"
+      },
+      "cost": {
+        "modelCalls": "0",
+        "writes": "0",
+        "tokens": "0"
+      },
+      "roles": [
+        "cost"
+      ],
+      "evidence": [],
+      "tests": [],
+      "status": "unmeasured",
+      "statusBasis": "No behaviour yet; plan 221 builds it.",
+      "candidate": true
+    },
+    {
       "id": "om.task-state",
       "group": "om",
       "name": "OM task state (current task section)",
-      "owner": "@arnilo/prism-memory-observational",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "om:worker.maxTaskStateBytes"
@@ -4408,14 +4538,16 @@
     {
       "id": "om.compaction",
       "group": "om",
-      "name": "OM compaction (compaction slot from the ledger, compactAt / trigger, recent messages)",
-      "owner": "@arnilo/prism-memory-observational",
+      "name": "Session memory compaction (compaction slot from the ledger; mid-loop compactAt, between-loop compactAfterRun)",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "om:context",
-          "om:context.recentMessages",
+          "om:context.compaction",
           "om:context.compactAt.*",
-          "om:context.trigger.*"
+          "om:context.compactAfterRun.*",
+          "om:context.eviction",
+          "om:context.keepRecentTokens"
         ],
         "kinds": [],
         "tools": [],
@@ -4424,10 +4556,14 @@
       "default": {
         "ref": "scripts/memory-bench/defaults.json#defaults.observational.context",
         "value": {
-          "recentMessages": 8,
+          "compaction": true,
           "compactAt": {
-            "ratio": 0.6
-          }
+            "ratio": 0.8
+          },
+          "compactAfterRun": {
+            "maxTokens": 80000
+          },
+          "eviction": "relevance"
         }
       },
       "presets": {
@@ -4458,21 +4594,21 @@
     {
       "id": "om.recall-tool",
       "group": "om",
-      "name": "OM `recall` tool (own session; ids and raw-source paging)",
-      "owner": "@arnilo/prism-memory-observational",
+      "name": "Session tier of `memory.recall` (own session; ids, query and raw-source paging; the `recall` tool retired by plan 219 Task 4)",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
-          "om:recall"
+          "om:recallLimits.*"
         ],
         "kinds": [],
         "tools": [
-          "recall"
+          "memory.recall"
         ],
         "commands": []
       },
       "default": {
-        "ref": "scripts/memory-bench/defaults.json#defaults.observational.recall",
-        "value": true
+        "ref": "scripts/memory-bench/defaults.json#defaults.observational.recallLimits",
+        "value": {}
       },
       "presets": {
         "conversational": "not-set-by-preset",
@@ -4499,10 +4635,61 @@
       "candidate": true
     },
     {
+      "id": "om.episode-scope",
+      "group": "om",
+      "name": "Episode scope (memory:scope, scope.text, memory.system.setScope): read by Rehearsal only",
+      "owner": "@arnilo/prism-memory-system",
+      "surface": {
+        "config": [
+          "om:scope",
+          "om:scope.text",
+          "om:scope.maxBytes"
+        ],
+        "kinds": [],
+        "tools": [],
+        "commands": [
+          "memory:scope"
+        ]
+      },
+      "default": {
+        "ref": "scripts/memory-bench/defaults.json#defaults.observational.scope",
+        "value": {
+          "maxBytes": 32768
+        }
+      },
+      "presets": {
+        "conversational": "not-set-by-preset",
+        "coding": "not-set-by-preset"
+      },
+      "cost": {
+        "modelCalls": "0 extra",
+        "writes": "1 state entry + 1 ledger record per set",
+        "tokens": "at most scope.maxBytes per Rehearsal request"
+      },
+      "roles": [
+        "accuracy",
+        "safety"
+      ],
+      "evidence": [],
+      "tests": [
+        {
+          "file": "packages/memory/system/src/session/__tests__/scope.test.ts",
+          "name": "scope_reaches_rehearsal_only"
+        },
+        {
+          "file": "packages/memory/system/src/session/__tests__/scope.test.ts",
+          "name": "scope_injection_probe_changes_no_tool_call"
+        }
+      ],
+      "status": "unmeasured",
+      "statusBasis": "Plan 218 Task 1 landed the mechanism; gate M-2, which was to measure WM with the scope, was dropped with working memory (plan 218.4).",
+      "candidate": true
+    },
+    {
       "id": "om.pinned-context",
       "group": "om",
       "name": "OM pinned context mode (context.build renders only the pinned ledger)",
-      "owner": "@arnilo/prism-memory-observational",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
@@ -4528,7 +4715,7 @@
         {
           "path": "docs/_evidence/memory-bench/202/cache-stability/README.md",
           "effect": "cache-stability attestation covers fabric arms; OM pinned mode has no row",
-          "sha256": "56e29545a6fcad163b20094e50ffc67f2a6cd046215101826e5deb1a4c94c7cd"
+          "sha256": "b14581298ed026d627e33ed82e06f093c293dd214fae2f4862e54bfd9ef605e1"
         }
       ],
       "tests": [],
@@ -4546,16 +4733,16 @@
       "id": "om.commands",
       "group": "om",
       "name": "OM commands: om, om:model, om:status, om:view",
-      "owner": "@arnilo/prism-memory-observational",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
         "tools": [],
         "commands": [
-          "om",
-          "om:model",
-          "om:status",
-          "om:view"
+          "memory:session",
+          "memory:session:model",
+          "memory:session:status",
+          "memory:session:view"
         ]
       },
       "default": {
@@ -4584,7 +4771,7 @@
       ],
       "tests": [
         {
-          "file": "packages/memory/observational/src/__tests__/observational.test.ts",
+          "file": "packages/memory/system/src/session/__tests__/observational.test.ts",
           "name": "om_commands_expose_session_state_for_inspection"
         }
       ],
@@ -4605,7 +4792,7 @@
       "id": "om.worker-limits",
       "group": "om",
       "name": "OM worker loop limits",
-      "owner": "@arnilo/prism-memory-observational",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "om:worker",
@@ -4615,7 +4802,9 @@
           "om:worker.maxArgumentBytes",
           "om:worker.maxResultBytes",
           "om:worker.maxMessageBytes",
-          "om:worker.maxErrorBytes"
+          "om:worker.maxErrorBytes",
+          "om:stm.outputTokens",
+          "om:rehearsal.outputTokens"
         ],
         "kinds": [],
         "tools": [],
@@ -4640,23 +4829,35 @@
       "evidence": [],
       "tests": [
         {
-          "file": "packages/memory/observational/src/__tests__/workers.test.ts",
-          "name": "rejects unknown and limit failures with typed errors"
+          "file": "packages/memory/system/src/session/__tests__/workers.test.ts",
+          "name": "rejects limit failures with typed errors"
         },
         {
-          "file": "packages/memory/observational/src/__tests__/workers.test.ts",
+          "file": "packages/memory/system/src/session/__tests__/workers.test.ts",
           "name": "redacts bounded provider errors, tool failures, and replayed tool results"
+        },
+        {
+          "file": "packages/memory/system/src/session/__tests__/rehearsal.test.ts",
+          "name": "worker_requests_output_reserve_within_model_limit"
+        },
+        {
+          "file": "packages/memory/system/src/session/__tests__/rehearsal.test.ts",
+          "name": "host_value_caps_the_reserve"
+        },
+        {
+          "file": "packages/memory/system/src/session/__tests__/rehearsal.test.ts",
+          "name": "capped_worker_call_counted_and_falls_back"
         }
       ],
       "status": "safety-proven",
-      "statusBasis": "Named tests prove limit failures are typed and bounded errors are redacted.",
+      "statusBasis": "Named tests prove limit failures are typed and bounded errors are redacted; plan 219.2 Task 2's tests prove each worker asks for the output reserve (16,384, lowered to the model's declared limit, host value the cap) and that a capped Rehearsal call is counted and falls back.",
       "candidate": false
     },
     {
       "id": "preset.conversational",
       "group": "presets",
       "name": "`conversational` preset (revision 1) as a whole",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "fabric:preset"
@@ -4714,7 +4915,7 @@
       "id": "preset.coding",
       "group": "presets",
       "name": "`coding` preset (revision 2) as a whole",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "fabric:preset"
@@ -4765,7 +4966,7 @@
       "id": "okf.markdown-files",
       "group": "safety",
       "name": "OKF markdown note files (canonical, rebuildable index, browsable tree)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "fabric:store",
@@ -4805,11 +5006,11 @@
       ],
       "tests": [
         {
-          "file": "packages/memory/fabric/src/__tests__/markdown-store.test.ts",
+          "file": "packages/memory/system/src/ltm/__tests__/markdown-store.test.ts",
           "name": "fabric_reopen_after_restart_recalls_markdown_notes"
         },
         {
-          "file": "packages/memory/fabric/src/__tests__/markdown-store.test.ts",
+          "file": "packages/memory/system/src/ltm/__tests__/markdown-store.test.ts",
           "name": "memory_reindex_command_reports_counts"
         }
       ],
@@ -4821,7 +5022,7 @@
       "id": "okf.export-import",
       "group": "safety",
       "name": "memory:export / memory:import (OKF bundle)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
@@ -4850,11 +5051,11 @@
       "evidence": [],
       "tests": [
         {
-          "file": "packages/memory/fabric/src/__tests__/okf-bundle.test.ts",
+          "file": "packages/memory/system/src/ltm/__tests__/okf-bundle.test.ts",
           "name": "okf_export_import_roundtrip_memory_to_markdown"
         },
         {
-          "file": "packages/memory/fabric/src/__tests__/okf-bundle.test.ts",
+          "file": "packages/memory/system/src/ltm/__tests__/okf-bundle.test.ts",
           "name": "okf_import_flags_injection_as_candidate"
         }
       ],
@@ -4866,7 +5067,7 @@
       "id": "okf.forward-compat",
       "group": "safety",
       "name": "Notes written by a newer version (unknown keys kept, unreadable notes kept)",
-      "owner": "@arnilo/prism-memory-core",
+      "owner": "@arnilo/prism-memory-system/core",
       "surface": {
         "config": [],
         "kinds": [],
@@ -4908,7 +5109,7 @@
       "id": "safety.trust-scan",
       "group": "safety",
       "name": "Trust scan (prompt injection, exfiltration, invisible Unicode, secrets) on every write",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
@@ -4952,8 +5153,8 @@
           "name": "adversarial_fixture_detects_every_class_including_curl_flags"
         },
         {
-          "file": "packages/memory/fabric/src/__tests__/source-index.test.ts",
-          "name": "index_source_refuses_text_the_trust_scan_flags_and_writes_nothing"
+          "file": "packages/knowledge/wiki/src/__tests__/source-ingest.test.ts",
+          "name": "a_source_the_trust_scan_refuses_is_staged_but_not_indexed"
         }
       ],
       "status": "safety-proven",
@@ -4964,7 +5165,7 @@
       "id": "safety.redaction",
       "group": "safety",
       "name": "Secret redaction (canaries, host redactor) on memory and the archive",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
@@ -4995,11 +5196,11 @@
       ],
       "tests": [
         {
-          "file": "packages/memory/fabric/src/__tests__/memory.test.ts",
-          "name": "redacts canary secrets from working and semantic memory"
+          "file": "packages/memory/system/src/ltm/__tests__/memory.test.ts",
+          "name": "redacts canary secrets from semantic memory"
         },
         {
-          "file": "packages/memory/fabric/src/__tests__/exchanges.test.ts",
+          "file": "packages/memory/system/src/ltm/__tests__/exchanges.test.ts",
           "name": "a_secret_in_a_turn_never_reaches_the_exchange_archive"
         },
         {
@@ -5015,7 +5216,7 @@
       "id": "safety.deletion-cascade",
       "group": "safety",
       "name": "Deletion cascade (memory.forget): files, index, derived, links, core, export, concepts",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
@@ -5061,7 +5262,7 @@
           "name": "forget_cascade_leaves_no_trace_in_concepts_recall_or_tail"
         },
         {
-          "file": "packages/memory/fabric/src/__tests__/lineage.test.ts",
+          "file": "packages/memory/system/src/ltm/__tests__/lineage.test.ts",
           "name": "forget_removes_dangling_links_from_survivors"
         }
       ],
@@ -5073,7 +5274,7 @@
       "id": "safety.provenance",
       "group": "safety",
       "name": "Provenance (generated.by on every write; human edits scanned and quarantined)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
@@ -5099,11 +5300,11 @@
       "evidence": [],
       "tests": [
         {
-          "file": "packages/memory/fabric/src/__tests__/provenance.test.ts",
+          "file": "packages/memory/system/src/ltm/__tests__/provenance.test.ts",
           "name": "every_write_path_stamps_generated_by"
         },
         {
-          "file": "packages/memory/fabric/src/__tests__/provenance.test.ts",
+          "file": "packages/memory/system/src/ltm/__tests__/provenance.test.ts",
           "name": "human_edit_is_scanned_and_quarantined"
         }
       ],
@@ -5115,7 +5316,7 @@
       "id": "safety.legal-holds",
       "group": "safety",
       "name": "Legal holds (held bodies survive forget; export/import preserve holds)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
@@ -5140,11 +5341,11 @@
       "evidence": [],
       "tests": [
         {
-          "file": "packages/memory/fabric/src/__tests__/lineage.test.ts",
+          "file": "packages/memory/system/src/ltm/__tests__/lineage.test.ts",
           "name": "forget source excludes derived recall and keeps legal hold bodies"
         },
         {
-          "file": "packages/memory/fabric/src/__tests__/okf-bundle.test.ts",
+          "file": "packages/memory/system/src/ltm/__tests__/okf-bundle.test.ts",
           "name": "okf_import_preserves_holds_and_tombstones"
         }
       ],
@@ -5156,7 +5357,7 @@
       "id": "safety.consent",
       "group": "safety",
       "name": "Consent and revocation (revoked notes never injected; strict consent)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
@@ -5181,11 +5382,11 @@
       "evidence": [],
       "tests": [
         {
-          "file": "packages/memory/fabric/src/__tests__/memory.test.ts",
+          "file": "packages/memory/system/src/ltm/__tests__/memory.test.ts",
           "name": "keeps revoked/invisible memories out of prompt injection and honors strict consent"
         },
         {
-          "file": "packages/memory/fabric/src/__tests__/eval-revocation.test.ts",
+          "file": "packages/memory/system/src/ltm/__tests__/eval-revocation.test.ts",
           "name": "072 invariant: revoked id absent from injected snapshot; score 0 cannot be averaged away"
         }
       ],
@@ -5197,17 +5398,18 @@
       "id": "safety.file-jail",
       "group": "safety",
       "name": "File jail and byte cap for path tools",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
-          "fabric:tools.maxFileBytes"
+          "fabric:tools.maxFileBytes",
+          "fabric:tools.maxViewEntries"
         ],
         "kinds": [],
         "tools": [],
         "commands": []
       },
       "default": {
-        "text": "maxFileBytes 50,000 when tools.root is set"
+        "text": "maxFileBytes 50,000 when tools.root is set; maxViewEntries caps a view listing"
       },
       "presets": {
         "conversational": "not-set-by-preset",
@@ -5224,11 +5426,11 @@
       "evidence": [],
       "tests": [
         {
-          "file": "packages/memory/fabric/src/__tests__/tools.test.ts",
+          "file": "packages/memory/system/src/ltm/__tests__/tools.test.ts",
           "name": "refuses traversal, absolute escapes, and symlink escapes on every path tool"
         },
         {
-          "file": "packages/memory/fabric/src/__tests__/tools.test.ts",
+          "file": "packages/memory/system/src/ltm/__tests__/tools.test.ts",
           "name": "lists the jail and truncates reads at the byte cap"
         }
       ],
@@ -5240,7 +5442,7 @@
       "id": "safety.resource-limits",
       "group": "safety",
       "name": "Entry and worker resource limits (fabric limits, workerLimits, the curator's workerLimits)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "fabric:limits",
@@ -5271,12 +5473,12 @@
       "evidence": [],
       "tests": [
         {
-          "file": "packages/memory/fabric/src/__tests__/tools.test.ts",
-          "name": "appends to a working block, refuses past the char cap, and leaves the version untouched"
+          "file": "packages/memory/system/src/ltm/__tests__/memory.test.ts",
+          "name": "rejects oversized entry text"
         },
         {
-          "file": "packages/memory/fabric/src/__tests__/extractor-budget.test.ts",
-          "name": "extractor_output_budget_caps_at_model_limit"
+          "file": "packages/memory/system/src/session/__tests__/workers.test.ts",
+          "name": "worker_loop_still_fails_on_the_limits_by_default"
         }
       ],
       "status": "safety-proven",
@@ -5287,7 +5489,7 @@
       "id": "stores.durable",
       "group": "safety",
       "name": "Durable SQLite and Postgres stores",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "fabric:store.sqlite.*",
@@ -5339,7 +5541,7 @@
       "id": "fabric.toggle-status",
       "group": "safety",
       "name": "The fabric toggle and memory:status (`memory` command, enabled)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
           "fabric:enabled"
@@ -5377,7 +5579,7 @@
       ],
       "tests": [
         {
-          "file": "packages/memory/fabric/src/__tests__/package.test.ts",
+          "file": "packages/memory/system/src/ltm/__tests__/package.test.ts",
           "name": "memory_toggle_and_status_commands_are_inspectable"
         }
       ],
@@ -5397,18 +5599,16 @@
     {
       "id": "scoped.policy",
       "group": "safety",
-      "name": "Scoped memory policy layer (activation floor, approval, fact block, gcPass)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "name": "Scoped memory policy layer (activation floor, approval, fact block, gcPass; removed by plan 216)",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
-        "config": [
-          "fabric:scoped.*"
-        ],
+        "config": [],
         "kinds": [],
         "tools": [],
         "commands": []
       },
       "default": {
-        "text": "off (scoped unset)"
+        "text": "removed (was off: scoped unset)"
       },
       "presets": {
         "conversational": "not-set-by-preset",
@@ -5432,14 +5632,14 @@
         "correct": true
       },
       "status": "unmeasured",
-      "statusBasis": "No row.",
+      "statusBasis": "No row. Plan 219.2 Task 23.1: its config was removed (37ee1a24, plan 210 Task 7 / plan 216); the row stays as the record.",
       "candidate": true
     },
     {
       "id": "navigation.agentic-lexical",
       "group": "retrieval",
       "name": "Agentic lexical navigation: memory.read around / session paging (202 Task 5)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
@@ -5558,7 +5758,7 @@
       "id": "delivery.read-tools",
       "group": "delivery",
       "name": "Agent read tools next to passive delivery (memory.recall and memory.read by id)",
-      "owner": "@arnilo/prism-memory-fabric",
+      "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
@@ -5618,12 +5818,6 @@
         ]
       },
       {
-        "field": "promote",
-        "features": [
-          "write.session-consolidation"
-        ]
-      },
-      {
         "field": "semantic",
         "features": [
           "retrieval.lexical"
@@ -5650,12 +5844,6 @@
         ]
       },
       {
-        "field": "promote",
-        "features": [
-          "write.session-consolidation"
-        ]
-      },
-      {
         "field": "rules",
         "features": [
           "delivery.standing-rules"
@@ -5672,7 +5860,7 @@
   "closure202": {
     "source": {
       "path": "docs/_evidence/memory-bench/202/closure.md",
-      "sha256": "b30fa6f5fbf2fca5855b877b4e2c25e8a8817cdf0070d478b5586034c09bf0d9"
+      "sha256": "5068c7c00730f8590c1f1e4265a74afe73812bfaa3ff7ef0f7bfce68964ffde4"
     },
     "preserved": {
       "task4BaselineComplete": false,
@@ -5711,7 +5899,7 @@
           },
           {
             "path": "docs/_evidence/memory-bench/202/cache-stability/README.md",
-            "sha256": "56e29545a6fcad163b20094e50ffc67f2a6cd046215101826e5deb1a4c94c7cd"
+            "sha256": "b14581298ed026d627e33ed82e06f093c293dd214fae2f4862e54bfd9ef605e1"
           }
         ],
         "preserved": {
@@ -5794,7 +5982,7 @@
         "evidence": [
           {
             "path": "docs/_evidence/memory-bench/202/closure.md",
-            "sha256": "b30fa6f5fbf2fca5855b877b4e2c25e8a8817cdf0070d478b5586034c09bf0d9"
+            "sha256": "5068c7c00730f8590c1f1e4265a74afe73812bfaa3ff7ef0f7bfce68964ffde4"
           }
         ],
         "developmentTarget": "calibrate grouping, separately cost the wrapper, diagnose residual state failures",
@@ -5817,7 +6005,7 @@
         "evidence": [
           {
             "path": "docs/_evidence/memory-bench/202/closure.md",
-            "sha256": "b30fa6f5fbf2fca5855b877b4e2c25e8a8817cdf0070d478b5586034c09bf0d9"
+            "sha256": "5068c7c00730f8590c1f1e4265a74afe73812bfaa3ff7ef0f7bfce68964ffde4"
           }
         ],
         "developmentTarget": "irrelevant rate <= 0.40, injected tokens -50%, 2-point non-inferiority, small-model no-harm",
@@ -5839,7 +6027,7 @@
         "evidence": [
           {
             "path": "docs/_evidence/memory-bench/202/closure.md",
-            "sha256": "b30fa6f5fbf2fca5855b877b4e2c25e8a8817cdf0070d478b5586034c09bf0d9"
+            "sha256": "5068c7c00730f8590c1f1e4265a74afe73812bfaa3ff7ef0f7bfce68964ffde4"
           },
           {
             "path": "docs/_evidence/memory-bench/202/failure-attribution.json",
@@ -5865,7 +6053,7 @@
         "evidence": [
           {
             "path": "docs/_evidence/memory-bench/202/closure.md",
-            "sha256": "b30fa6f5fbf2fca5855b877b4e2c25e8a8817cdf0070d478b5586034c09bf0d9"
+            "sha256": "5068c7c00730f8590c1f1e4265a74afe73812bfaa3ff7ef0f7bfce68964ffde4"
           }
         ],
         "developmentTarget": "realistic multi-turn weak-caller probe; small model >= passive and within 5 points of full; strong model 2-point no-harm; run-limit share",
@@ -5886,7 +6074,7 @@
         "evidence": [
           {
             "path": "docs/_evidence/memory-bench/202/closure.md",
-            "sha256": "b30fa6f5fbf2fca5855b877b4e2c25e8a8817cdf0070d478b5586034c09bf0d9"
+            "sha256": "5068c7c00730f8590c1f1e4265a74afe73812bfaa3ff7ef0f7bfce68964ffde4"
           }
         ],
         "developmentTarget": "coding benefit and superseded-rule exposure",
@@ -5968,7 +6156,7 @@
           },
           {
             "path": "docs/_evidence/memory-bench/202/safety.md",
-            "sha256": "853a30661dbb57ed5bb91c74fce03ac9d186bb9207c9f20fe1b05aa6b18877f0"
+            "sha256": "303e80722a60de8016bc20601c23455b5a2822b33c771a0c7a3691977f476802"
           }
         ],
         "developmentTarget": "confirm agentic poisoning with a real model; rerun safety on the final product",
@@ -6395,7 +6583,7 @@
         ],
         "found": "never-fires",
         "test": {
-          "file": "packages/memory/fabric/src/__tests__/session-navigation.test.ts",
+          "file": "packages/memory/system/src/ltm/__tests__/session-navigation.test.ts",
           "name": "package_memory_read_navigates_and_replace_pins_across_scopes"
         }
       },
@@ -6407,7 +6595,7 @@
         ],
         "found": "never-fires",
         "test": {
-          "file": "packages/memory/fabric/src/__tests__/recall-variants.test.ts",
+          "file": "packages/memory/system/src/ltm/__tests__/recall-variants.test.ts",
           "name": "expansion_match_reaches_the_recall_tool_instead_of_abstaining"
         }
       },
@@ -6419,7 +6607,7 @@
         ],
         "found": "never-fires",
         "test": {
-          "file": "packages/memory/fabric/src/__tests__/package.test.ts",
+          "file": "packages/memory/system/src/ltm/__tests__/package.test.ts",
           "name": "rules_capture_without_the_exchange_archive_warns_at_setup"
         }
       },
@@ -6431,7 +6619,7 @@
         ],
         "found": "works",
         "test": {
-          "file": "packages/memory/observational/src/__tests__/observational.test.ts",
+          "file": "packages/memory/system/src/session/__tests__/observational.test.ts",
           "name": "om_commands_expose_session_state_for_inspection"
         }
       },
@@ -6443,7 +6631,7 @@
         ],
         "found": "works",
         "test": {
-          "file": "packages/memory/fabric/src/__tests__/package.test.ts",
+          "file": "packages/memory/system/src/ltm/__tests__/package.test.ts",
           "name": "memory_toggle_and_status_commands_are_inspectable"
         }
       },
@@ -6469,10 +6657,6 @@
       ],
       "fabric:enabled": [
         "fabric.toggle-status"
-      ],
-      "fabric:retrieval": [
-        "retrieval.lexical",
-        "retrieval.hybrid"
       ],
       "fabric:inject": [
         "delivery.passive-tail"
@@ -6542,6 +6726,18 @@
       ],
       "fabric:cues.maxPerTurn": [
         "delivery.path-cues"
+      ],
+      "fabric:delivery": [
+        "delivery.probation"
+      ],
+      "fabric:delivery.probation": [
+        "delivery.probation"
+      ],
+      "fabric:delivery.probation.maxNotes": [
+        "delivery.probation"
+      ],
+      "fabric:delivery.probation.budgetTokens": [
+        "delivery.probation"
       ],
       "fabric:team": [
         "scope.team-store"
@@ -6627,62 +6823,14 @@
       "fabric:tools.maxFileBytes": [
         "safety.file-jail"
       ],
-      "fabric:scoped": [
-        "scoped.policy"
-      ],
-      "fabric:scoped.scopeRoot": [
-        "scoped.policy"
-      ],
-      "fabric:scoped.policy": [
-        "scoped.policy"
-      ],
-      "fabric:scoped.policy.promotion": [
-        "scoped.policy"
-      ],
-      "fabric:scoped.policy.promotion.reuseThreshold": [
-        "scoped.policy"
-      ],
-      "fabric:scoped.policy.decay": [
-        "scoped.policy"
-      ],
-      "fabric:scoped.policy.activation": [
-        "scoped.policy"
-      ],
-      "fabric:scoped.policy.activation.topK": [
-        "scoped.policy"
-      ],
-      "fabric:scoped.policy.activation.minSimilarity": [
-        "scoped.policy"
-      ],
-      "fabric:scoped.policy.facts": [
-        "scoped.policy"
-      ],
-      "fabric:scoped.policy.facts.block": [
-        "scoped.policy"
-      ],
-      "fabric:scoped.policy.facts.maxChars": [
-        "scoped.policy"
-      ],
-      "fabric:scoped.policy.approval": [
-        "scoped.policy"
-      ],
-      "fabric:scoped.policy.approval.default": [
-        "scoped.policy"
-      ],
-      "fabric:workingMemoryTemplate": [
-        "delivery.working-memory"
+      "fabric:tools.maxViewEntries": [
+        "safety.file-jail"
       ],
       "fabric:limits": [
         "safety.resource-limits"
       ],
       "fabric:limits.maxEntryTextChars": [
         "safety.resource-limits"
-      ],
-      "fabric:limits.maxWorkingMemoryBytes": [
-        "delivery.working-memory"
-      ],
-      "fabric:limits.maxVectorDimensions": [
-        "retrieval.hybrid"
       ],
       "fabric:limits.rebuildBatchSize": [
         "kind.file"
@@ -6696,33 +6844,6 @@
       "fabric:consolidate.threshold": [
         "write.consolidate-default"
       ],
-      "fabric:consolidate.decider": [
-        "write.consolidate-model-decider"
-      ],
-      "fabric:consolidate.model": [
-        "write.consolidate-model-decider"
-      ],
-      "fabric:linker": [
-        "workers.linker"
-      ],
-      "fabric:linker.enabled": [
-        "workers.linker"
-      ],
-      "fabric:linker.topK": [
-        "workers.linker"
-      ],
-      "fabric:evolution": [
-        "workers.evolution"
-      ],
-      "fabric:evolution.enabled": [
-        "workers.evolution"
-      ],
-      "fabric:evolution.maxPatches": [
-        "workers.evolution"
-      ],
-      "fabric:passive": [
-        "workers.evolution"
-      ],
       "fabric:exchanges": [
         "write.exchange-archive"
       ],
@@ -6734,6 +6855,12 @@
       ],
       "fabric:exchanges.maxSteps": [
         "write.exchange-steps"
+      ],
+      "fabric:episodes": [
+        "kind.episode"
+      ],
+      "fabric:episodes.maxExcerptBytes": [
+        "kind.episode"
       ],
       "fabric:lessons": [
         "lessons"
@@ -6747,29 +6874,17 @@
       "fabric:lessons.archiveAfterSessions": [
         "lessons"
       ],
-      "fabric:ontology": [
-        "ontology.tier"
-      ],
-      "fabric:ontology.bindThreshold": [
-        "ontology.binding-deterministic"
-      ],
-      "fabric:ontology.conceptPrior": [
-        "ontology.concept-prior"
-      ],
-      "fabric:ontology.maxClaimsRendered": [
-        "ontology.concept-prior"
-      ],
       "fabric:recall": [
-        "recall.supersession-hint"
-      ],
-      "fabric:recall.supersessionHint": [
-        "recall.supersession-hint"
+        "retrieval.lexical"
       ],
       "fabric:recall.expansion": [
         "recall.expansion"
       ],
       "fabric:recall.gather": [
         "recall.gather"
+      ],
+      "fabric:recall.window": [
+        "retrieval.lexical"
       ],
       "fabric:lifecycle": [
         "lifecycle.verification"
@@ -6864,6 +6979,15 @@
       "fabric:lifecycle.capacity.project.tokens": [
         "lifecycle.capacity-eviction"
       ],
+      "fabric:lifecycle.episodeCapacity": [
+        "lifecycle.capacity-eviction"
+      ],
+      "fabric:lifecycle.episodeCapacity.notes": [
+        "lifecycle.capacity-eviction"
+      ],
+      "fabric:lifecycle.episodeCapacity.tokens": [
+        "lifecycle.capacity-eviction"
+      ],
       "fabric:lifecycle.exchangeCapacity": [
         "lifecycle.exchange-capacity"
       ],
@@ -6876,83 +7000,8 @@
       "fabric:lifecycle.merge.duplicateDice": [
         "lifecycle.duplicate-merge"
       ],
-      "fabric:lifecycle.merge.episodes": [
-        "lifecycle.episode-merge"
-      ],
-      "fabric:lifecycle.merge.episodes.minCluster": [
-        "lifecycle.episode-merge"
-      ],
-      "fabric:lifecycle.merge.episodes.model": [
-        "lifecycle.episode-merge"
-      ],
-      "fabric:lifecycle.widen": [
-        "lifecycle.widen-narrow"
-      ],
-      "fabric:lifecycle.widen.minProjects": [
-        "lifecycle.widen-narrow"
-      ],
-      "fabric:lifecycle.widen.minSiblings": [
-        "lifecycle.widen-narrow"
-      ],
-      "fabric:lifecycle.widen.contradictionsToSupersede": [
-        "lifecycle.widen-narrow"
-      ],
       "fabric:promote": [
         "write.session-consolidation"
-      ],
-      "fabric:promote.model": [
-        "write.session-consolidation"
-      ],
-      "fabric:promote.minScore": [
-        "write.session-consolidation"
-      ],
-      "fabric:promote.weights": [
-        "write.session-consolidation"
-      ],
-      "fabric:promote.weights.explicit": [
-        "write.session-consolidation"
-      ],
-      "fabric:promote.weights.correction": [
-        "write.session-consolidation"
-      ],
-      "fabric:promote.weights.outcome": [
-        "write.session-consolidation"
-      ],
-      "fabric:promote.weights.recurrence": [
-        "write.session-consolidation"
-      ],
-      "fabric:promote.weights.generality": [
-        "write.session-consolidation"
-      ],
-      "fabric:promote.weights.ephemerality": [
-        "write.session-consolidation"
-      ],
-      "fabric:promote.weights.derivability": [
-        "write.session-consolidation"
-      ],
-      "fabric:promote.weights.duplicate": [
-        "write.session-consolidation"
-      ],
-      "fabric:promote.maxCandidates": [
-        "write.session-consolidation"
-      ],
-      "fabric:promote.minTurnsBetween": [
-        "write.session-consolidation"
-      ],
-      "fabric:promote.derivableFrom": [
-        "write.session-consolidation"
-      ],
-      "fabric:promote.maxOutputTokens": [
-        "write.session-consolidation"
-      ],
-      "fabric:promote.thinkingLevel": [
-        "write.session-consolidation"
-      ],
-      "fabric:state": [
-        "recall.state-wrapper"
-      ],
-      "fabric:state.model": [
-        "recall.state-wrapper"
       ],
       "fabric:decisions": [
         "decisions.binding"
@@ -6969,41 +7018,79 @@
       "om:enabled": [
         "om.observer"
       ],
-      "om:observer": [
+      "om:stm": [
         "om.observer"
       ],
-      "om:observer.model": [
+      "om:stm.model": [
         "om.observer"
       ],
-      "om:observer.messageTokens": [
+      "om:stm.instruction": [
         "om.observer"
       ],
-      "om:reflector": [
-        "om.reflector"
+      "om:stm.thinkingLevel": [
+        "om.observer"
       ],
-      "om:reflector.model": [
-        "om.reflector"
+      "om:stm.outputTokens": [
+        "om.observer",
+        "om.worker-limits"
       ],
-      "om:reflector.observationTokens": [
-        "om.reflector"
+      "om:stm.triggerTokens": [
+        "om.observer"
       ],
-      "om:dropper": [
+      "om:stm.contextTokens": [
+        "om.observer"
+      ],
+      "om:stm.verbatimUserChars": [
+        "om.observer"
+      ],
+      "om:stm.habituation": [
+        "om.observer"
+      ],
+      "om:stm.habituation.windowEvents": [
+        "om.observer"
+      ],
+      "om:stm.boundaries": [
+        "om.observer"
+      ],
+      "om:stm.boundaryGapMinutes": [
+        "om.observer"
+      ],
+      "om:rehearsal": [
         "om.dropper-model"
       ],
-      "om:dropper.model": [
+      "om:rehearsal.model": [
         "om.dropper-model"
       ],
-      "om:dropper.targetTokens": [
+      "om:rehearsal.instruction": [
         "om.dropper-model"
       ],
-      "om:dropper.policy": [
+      "om:rehearsal.thinkingLevel": [
+        "om.dropper-model"
+      ],
+      "om:rehearsal.outputTokens": [
+        "om.worker-limits"
+      ],
+      "om:rehearsal.triggerTokens": [
+        "om.dropper-model"
+      ],
+      "om:rehearsal.targetRatio": [
+        "om.dropper-model"
+      ],
+      "om:rehearsal.disposeTimeoutMs": [
+        "om.dropper-model"
+      ],
+      "om:rehearsal.episodes": [
+        "om.dropper-model"
+      ],
+      "om:rehearsal.policy": [
+        "lifecycle.rehearsal-note-judgement",
         "om.dropper-model",
         "om.dropper-lowest-relevance"
       ],
       "om:context": [
         "om.compaction"
       ],
-      "om:context.recentMessages": [
+      "om:context.compaction": [
         "om.compaction"
       ],
       "om:context.compactAt": [
@@ -7012,22 +7099,19 @@
       "om:context.compactAt.ratio": [
         "om.compaction"
       ],
-      "om:context.compactAt.maxTokens": [
+      "om:context.compactAfterRun": [
         "om.compaction"
       ],
-      "om:context.trigger": [
+      "om:context.compactAfterRun.maxTokens": [
         "om.compaction"
       ],
-      "om:context.trigger.type": [
+      "om:context.compactAfterRun.ratio": [
         "om.compaction"
       ],
-      "om:context.trigger.entries": [
+      "om:context.keepRecentTokens": [
         "om.compaction"
       ],
-      "om:context.trigger.tokens": [
-        "om.compaction"
-      ],
-      "om:context.trigger.ratio": [
+      "om:context.eviction": [
         "om.compaction"
       ],
       "om:worker": [
@@ -7057,8 +7141,53 @@
       "om:worker.maxErrorBytes": [
         "om.worker-limits"
       ],
-      "om:recall": [
+      "om:recallLimits": [
         "om.recall-tool"
+      ],
+      "om:recallLimits.pageLimit": [
+        "om.recall-tool"
+      ],
+      "om:recallLimits.pageBytes": [
+        "om.recall-tool"
+      ],
+      "om:recallLimits.maxPageLimit": [
+        "om.recall-tool"
+      ],
+      "om:scope": [
+        "om.episode-scope"
+      ],
+      "om:scope.text": [
+        "om.episode-scope"
+      ],
+      "om:scope.maxBytes": [
+        "om.episode-scope"
+      ],
+      "om:sleep": [
+        "om.sleep"
+      ],
+      "wiki:root": [
+        "ontology.tier"
+      ],
+      "wiki:store": [
+        "ontology.tier"
+      ],
+      "wiki:search": [
+        "ontology.concept-prior"
+      ],
+      "wiki:search.maxClaimsRendered": [
+        "ontology.concept-prior"
+      ],
+      "wiki:search.maxSearchHits": [
+        "ontology.concept-prior"
+      ],
+      "wiki:search.maxReadIds": [
+        "ontology.concept-prior"
+      ],
+      "wiki:bindThreshold": [
+        "ontology.binding-deterministic"
+      ],
+      "wiki:pointer": [
+        "ontology.tier"
       ],
       "wiki:consolidate": [
         "ontology.curator-pass"
@@ -7130,9 +7259,6 @@
       ]
     },
     "kinds": {
-      "working": [
-        "delivery.working-memory"
-      ],
       "episode": [
         "kind.episode"
       ],
@@ -7153,9 +7279,6 @@
       ],
       "exchange": [
         "kind.exchange"
-      ],
-      "concept": [
-        "kind.concept"
       ]
     },
     "tools": {
@@ -7175,13 +7298,11 @@
       ],
       "memory.recall": [
         "retrieval.lexical",
+        "om.recall-tool",
         "delivery.read-tools"
       ],
       "memory.forget": [
         "safety.deletion-cascade"
-      ],
-      "recall": [
-        "om.recall-tool"
       ],
       "wiki_ingest": [
         "ontology.source-ingest"
@@ -7200,9 +7321,6 @@
       "memory:archive": [
         "write.exchange-archive"
       ],
-      "memory:consolidate": [
-        "write.session-consolidation"
-      ],
       "memory:maintain": [
         "lifecycle.maintain"
       ],
@@ -7218,17 +7336,20 @@
       "memory": [
         "fabric.toggle-status"
       ],
-      "om": [
+      "memory:session": [
         "om.commands"
       ],
-      "om:model": [
+      "memory:session:model": [
         "om.commands"
       ],
-      "om:status": [
+      "memory:session:status": [
         "om.commands"
       ],
-      "om:view": [
+      "memory:session:view": [
         "om.commands"
+      ],
+      "memory:scope": [
+        "om.episode-scope"
       ],
       "wiki:status": [
         "ontology.curator-pass"

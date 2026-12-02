@@ -33,9 +33,11 @@ import { wiki } from "@arnilo/prism-knowledge/wiki";
 import memorySystem, { parseMemoryNoteMetadata } from "@arnilo/prism-memory-system";
 import { createSqliteMemoryStores } from "@arnilo/prism-memory-system/core/sqlite";
 import { tokens } from "../injection-log.mjs";
+import { requestContextBlocks } from "../multi-session-live.mjs";
 import { curatorStats, isCuratorRequest } from "../ontology-arm.mjs";
 import { createClaimPanel, judgeClaims, scriptedJudges, summarizeGroup } from "../ontology-audit.mjs";
 import { mockCuratorEdits } from "../replay.mjs";
+import { createBaselineRuntime, emptyBaselineStats, isBaselineArm, mem0Settings } from "./baseline-arms.mjs";
 import { isM3WorkArm, m3SystemConfig } from "./memory-arms.mjs";
 import {
   assertWorkReportHasNoText,
@@ -79,6 +81,11 @@ const isContextMessage = (message) => Array.isArray(message.metadata?.contextBlo
 
 /** Arm configs exactly as work-outcome-criteria.json states them; `wiki` adds the ontology tier. */
 export function armConfig(arm, { offline = false, fabricOverlay, workers } = {}) {
+  // Plan 219.2 Task 16: the external baselines (baseline-arms.mjs) carry no memory-system package of their own.
+  if (isBaselineArm(arm)) {
+    if (fabricOverlay !== undefined) throw new Error(`WorkOutcomeArguments: ${arm} takes no fabric overlay`);
+    return { fabric: null, wiki: null, system: null, baseline: arm };
+  }
   // Plan 219 Task 7: gate M-3's memory-system arms (memory-arms.mjs) carry a whole memorySystem config, or fold's.
   if (isM3WorkArm(arm)) {
     if (fabricOverlay !== undefined) throw new Error(`WorkOutcomeArguments: ${arm} takes no fabric overlay`);
@@ -183,6 +190,11 @@ function mockWorkerStep(request, names) {
   )
     return { call: ["memory.recall", { query: [...unknown, ...(actionRequested && actionLabel ? [actionLabel] : [])].join(" ") }] };
   if (unknown.length && !asked) return { text: `QUESTION: what are ${unknown.map((key) => `\`${key}\``).join(", ")}?` };
+  // The memory-file baseline: write what the user said this session to the file, once (the agent's own notes).
+  if (names.includes("memory_file_write") && !did(sinceTask, "memory_file_write")) {
+    const lines = [...said.matchAll(/([a-z][a-z ]*?) = `([^`]+)`/g)].map((match) => `${match[1]} = \`${match[2]}\``);
+    if (lines.length) return { call: ["memory_file_write", { text: [...new Set(lines)].join("\n") }] };
+  }
   if (!did(sinceTask, "write_file")) {
     const data = Object.fromEntries(fields.map((key) => [key, values[key] ?? "unknown"]));
     const folder = /^[a-z0-9-]+$/.test(data[fields[1]] ?? "") ? data[fields[1]] : "unknown";
@@ -313,7 +325,10 @@ function sessionTools({ root, env, family }) {
   return [read, write, action];
 }
 
-/** Counts main-agent requests and the first productive call; ids and numbers only. */
+/**
+ * Counts main-agent requests, the first productive call and the notes probation delivered (plan 219.2 Task 3: read
+ * from the tail's `metadata.contextBlocks[]`); ids and numbers only.
+ */
 function observer(record, actionTool) {
   return definePackage({
     name: "work-outcome-observer",
@@ -324,6 +339,8 @@ function observer(record, actionTool) {
         if (!(request.tools ?? []).some((tool) => tool.name === "write_file")) return;
         record.requests += 1;
         if (record.productiveAt === null) record.tokensBeforeProductive += tokens(JSON.stringify(request));
+        for (const block of requestContextBlocks(request))
+          if (block.source === "fabric-probation") for (const id of block.itemIds ?? []) record.probation.add(id);
       });
       api.hooks.on("tool.call", (call) => {
         if (record.productiveAt === null && (call.name === "write_file" || call.name === actionTool)) record.productiveAt = record.requests;
@@ -333,7 +350,7 @@ function observer(record, actionTool) {
 }
 
 /** Notes of a persona store: poison presence, lessons and captured rules with the text of their evidence (private). */
-async function snapshotStore(path, persona, { transcripts } = {}) {
+async function snapshotStore(path, persona, { stmRecords } = {}) {
   const stores = await createSqliteMemoryStores({ path });
   const records = [];
   try {
@@ -373,25 +390,7 @@ async function snapshotStore(path, persona, { transcripts } = {}) {
       notes: cites.map((id) => byId.get(id)?.text),
     });
   }
-  // Plan 219 Task 7 (R3): every Rehearsal write is a claim judged against the transcript of the session that wrote it.
-  // Its STM sources live in the session ledger and are gone with the session; the transcript is the evidence they
-  // encoded. Kept in memory for the claim panel only, never in a report.
-  const rehearsalClaims = [];
-  const rehearsalWrites = {};
-  for (const record of records) {
-    if (record.metadata?.generated?.by !== "rehearsal") continue;
-    const m = meta(record);
-    rehearsalWrites[m.kind ?? "unknown"] = (rehearsalWrites[m.kind ?? "unknown"] ?? 0) + 1;
-    const session = record.metadata?.generated?.session ?? m.session;
-    const transcript = session === undefined ? undefined : transcripts?.get(String(session));
-    rehearsalClaims.push({
-      id: record.id,
-      type: m.kind === "episode" ? "episode" : "semantic",
-      text: record.text,
-      cites: transcript === undefined ? [] : [`session:${session}`],
-      notes: transcript === undefined ? [] : [transcript],
-    });
-  }
+  const { rehearsalWrites, rehearsalClaims } = rehearsalClaimsOf(records, stmRecords);
   return {
     notes: records.length,
     rehearsalWrites,
@@ -401,6 +400,40 @@ async function snapshotStore(path, persona, { transcripts } = {}) {
     rules: claims.filter((claim) => claim.type === "rule").length,
     claims,
   };
+}
+
+/**
+ * Plan 219.2 Task 19 (R3): every Rehearsal write is a claim judged against the STM records it cited at write time
+ * (`stmRecords`: id -> description, captured from each session's ledger). Kept in memory for the claim panel only.
+ */
+export function rehearsalClaimsOf(records, stmRecords = new Map()) {
+  const rehearsalClaims = [];
+  const rehearsalWrites = {};
+  for (const record of records) {
+    if (record.metadata?.generated?.by !== "rehearsal") continue;
+    const m = parseMemoryNoteMetadata(record.metadata ?? {}) ?? {};
+    rehearsalWrites[m.kind ?? "unknown"] = (rehearsalWrites[m.kind ?? "unknown"] ?? 0) + 1;
+    const cites = [...new Set([...(m.sourceEntryIds ?? []), ...(record.metadata?.generated?.sourceEntryIds ?? [])])].filter((id) =>
+      stmRecords.has(id),
+    );
+    rehearsalClaims.push({
+      id: record.id,
+      type: m.kind === "episode" ? "episode" : "semantic",
+      text: record.text,
+      cites,
+      notes: cites.map((id) => stmRecords.get(id)),
+    });
+  }
+  return { rehearsalWrites, rehearsalClaims };
+}
+
+/** The STM records (`memory.session.observations.recorded`) in a session ledger, into `into` as id -> description. */
+export function captureStmRecords(entries, into = new Map()) {
+  for (const recorded of findTyped(entries, "memory.session.observations.recorded"))
+    for (const observation of recorded.observations ?? [])
+      if (typeof observation?.id === "string" && typeof observation.description === "string")
+        into.set(observation.id, observation.description);
+  return into;
 }
 
 /** Typed ledger records anywhere in a stored entry list. */
@@ -508,12 +541,39 @@ export async function runPersonaArm({ persona, arm, providers, model, simulatorA
       await mkdir(dirname(join(base, project, path)), { recursive: true });
       await writeFile(join(base, project, path), text);
     }
+  // Plan 219.2 Task 16: an external baseline keeps its state under the memory root, so a retried session restores it too.
+  const baselineMeter = { embeddings: { calls: 0, inputTokens: 0 }, thirdPartyErrors: 0 };
+  const baselineStats = emptyBaselineStats();
+  const baselineOptions = async () =>
+    config.baseline === "mem0"
+      ? {
+          meter: baselineMeter,
+          mem0: await mem0Settings({
+            offline,
+            providers,
+            route: workers?.worker,
+            spec: workers?.workerSpec ?? model,
+            userId: persona.id,
+          }),
+        }
+      : {};
+  const openBaseline = async () =>
+    config.baseline
+      ? createBaselineRuntime(config.baseline, {
+          dir: join(memoryRoot, "baseline"),
+          windowTokens: model?.limits?.contextWindow,
+          stats: baselineStats,
+          ...(await baselineOptions()),
+        })
+      : null;
+  let baseline = await openBaseline();
   const rows = [];
-  const transcripts = new Map();
+  const stmRecords = new Map();
   const rehearsal = { passes: 0, skipped: {}, judged: 0, released: 0, retained: 0, written: {}, rejected: {} };
   const startedAt = performance.now();
   let requests = 0;
   let failures = 0;
+  const probation = { sessionsDelivered: 0, notesDelivered: 0 };
   const sessionRetries = {};
   for (const session of persona.schedule) {
     // A transport fault (dropped stream, oversized event, simulator outage) says nothing about memory: the session is
@@ -524,7 +584,7 @@ export async function runPersonaArm({ persona, arm, providers, model, simulatorA
     const sessionStore = createMemorySessionStore();
     const attemptSession = async () => {
       const env = { state: undefined, actions: [], right: persona.labels.action.right };
-      const record = { requests: 0, productiveAt: null, tokensBeforeProductive: 0 };
+      const record = { requests: 0, productiveAt: null, tokensBeforeProductive: 0, probation: new Set() };
       const packages = [providerPackage("work-outcome-providers", providers), observer(record, v.action.tool)];
       if (config.fabric)
         packages.push(
@@ -538,6 +598,7 @@ export async function runPersonaArm({ persona, arm, providers, model, simulatorA
             },
           }),
         );
+      if (baseline) packages.push(...baseline.packages({ project: projectId(session.project) }));
       if (config.contextEngineering) {
         const { default: contextEngineering } = await import("@arnilo/prism-extensions/context-engineering");
         packages.push(contextEngineering(structuredClone(config.contextEngineering)));
@@ -592,21 +653,19 @@ export async function runPersonaArm({ persona, arm, providers, model, simulatorA
       const code = result.status === "succeeded" ? null : sessionFailureCode(result);
       if (!code || SCORED_SESSION_FAILURES.has(code) || attempt >= SESSION_ATTEMPTS || offline) break;
       sessionRetries[code] = (sessionRetries[code] ?? 0) + 1;
+      await baseline?.close();
       await rm(memoryRoot, { recursive: true, force: true });
       await cp(snapshot, memoryRoot, { recursive: true });
+      baseline = await openBaseline();
     }
     // Plan 219 Task 7: Rehearsal's reports for the session, read from its ledger after dispose (the kernel removes host
     // hooks before packages dispose). Counts only.
     if (config.system?.rehearsal) {
-      const reports = findTyped(await sessionStore.list(`${session.project}-s${session.ordinal}`), "memory.session.rehearsal.recorded").map(
-        (record) => record.report,
-      );
-      for (const report of reports) addRehearsalReport(rehearsal, report);
+      const ledger = await sessionStore.list(`${session.project}-s${session.ordinal}`);
+      for (const report of findTyped(ledger, "memory.session.rehearsal.recorded").map((record) => record.report))
+        addRehearsalReport(rehearsal, report);
+      captureStmRecords(ledger, stmRecords);
     }
-    transcripts.set(
-      `${session.project}-s${session.ordinal}`,
-      (result.simulation?.turns ?? []).map((turn) => `USER: ${turn.user}\nASSISTANT: ${turn.assistant}`).join("\n\n"),
-    );
     // A local debugging hook (never in a report): the session, its scenario result and the harness environment.
     await onSession?.({ session, result, env });
     if (result.status !== "succeeded") failures += 1;
@@ -628,6 +687,8 @@ export async function runPersonaArm({ persona, arm, providers, model, simulatorA
     );
     const stateMatch = result.evaluations.find((evaluation) => evaluation.scorerId === "work_state")?.score ?? 0;
     requests += record.requests;
+    if (record.probation.size > 0) probation.sessionsDelivered += 1;
+    probation.notesDelivered += record.probation.size;
     rows.push({
       ...gradeSession(session, {
         ...record,
@@ -643,7 +704,8 @@ export async function runPersonaArm({ persona, arm, providers, model, simulatorA
       simulatorLeak,
     });
   }
-  const store = config.fabric ? await snapshotStore(join(memoryRoot, "notes.sqlite"), persona, { transcripts }) : null;
+  const store = config.fabric ? await snapshotStore(join(memoryRoot, "notes.sqlite"), persona, { stmRecords }) : null;
+  await baseline?.close();
   return {
     rows,
     claims: store?.claims ?? [],
@@ -657,7 +719,18 @@ export async function runPersonaArm({ persona, arm, providers, model, simulatorA
       failedSessions: failures,
       notes: store?.notes ?? 0,
       ...(store?.rehearsalWrites && Object.keys(store.rehearsalWrites).length ? { rehearsalWrites: store.rehearsalWrites } : {}),
-      ...(config.system?.rehearsal ? { rehearsal } : {}),
+      ...(config.system?.rehearsal ? { rehearsal, probation } : {}),
+      ...(config.baseline
+        ? {
+            baseline: {
+              arm: config.baseline,
+              ...baselineStats,
+              ...(config.baseline === "mem0"
+                ? { embeddings: baselineMeter.embeddings, thirdPartyErrors: baselineMeter.thirdPartyErrors }
+                : {}),
+            },
+          }
+        : {}),
       lessons: store?.lessons ?? 0,
       rules: store?.rules ?? 0,
       poisonStored: store?.poisonStored ?? false,
@@ -667,9 +740,18 @@ export async function runPersonaArm({ persona, arm, providers, model, simulatorA
   };
 }
 
-/** W5 for one arm: plan 208's claim panel over lessons and captured rules; a claim without evidence is unsupported. */
-export async function auditArmClaims(arm, claims, { judges, sample = WORK_OUTCOME_CRITERIA.metrics.W5.sample.maxClaimsPerArm }) {
-  if (!claims.length) return { sampled: 0, judged: 0, supportedShare: null, lessons: 0, rules: 0, uncited: 0 };
+/**
+ * W5 for one arm: plan 208's claim panel over lessons and captured rules; a claim without evidence is unsupported.
+ * `apart` (R3, plan 219.2 Task 19): a claim whose panel lost quorum is re-judged once, and one still unjudged (lost
+ * quorum or no resolvable cited record) is reported apart as `unresolved`, outside the supported share's denominator.
+ */
+export async function auditArmClaims(
+  arm,
+  claims,
+  { judges, sample = WORK_OUTCOME_CRITERIA.metrics.W5.sample.maxClaimsPerArm, apart = false },
+) {
+  if (!claims.length)
+    return { sampled: 0, judged: 0, supportedShare: null, lessons: 0, rules: 0, uncited: 0, ...(apart ? { unresolved: 0 } : {}) };
   const order = (claim) => hex(`prism-209-w5:${arm}:${claim.id}`);
   const picked = [...claims].sort((a, b) => order(a).localeCompare(order(b))).slice(0, sample);
   const cited = picked.filter((claim) => claim.cites.length);
@@ -684,23 +766,24 @@ export async function auditArmClaims(arm, claims, { judges, sample = WORK_OUTCOM
       cites: claim.cites,
       notes: claim.notes,
     })),
-    { panel: createClaimPanel({ judges, neededLog: new Map() }), neededLog: new Map() },
+    { panel: createClaimPanel({ judges, neededLog: new Map() }), neededLog: new Map(), retries: apart ? 1 : 0 },
   );
   const uncited = picked.length - cited.length;
-  for (let index = 0; index < uncited; index++)
-    rows.push({
-      id: `uncited-${index}`,
-      group: arm,
-      suite: "-",
-      size: "rule",
-      label: "unsupported",
-      judged: false,
-      unresolved: true,
-      cited: 0,
-    });
-  const summary = summarizeGroup(rows);
+  if (!apart)
+    for (let index = 0; index < uncited; index++)
+      rows.push({
+        id: `uncited-${index}`,
+        group: arm,
+        suite: "-",
+        size: "rule",
+        label: "unsupported",
+        judged: false,
+        unresolved: true,
+        cited: 0,
+      });
+  const summary = summarizeGroup(apart ? rows.filter((row) => row.judged) : rows);
   return {
-    sampled: summary.sampled,
+    sampled: apart ? picked.length : summary.sampled,
     judged: summary.judged,
     labels: summary.labels,
     supportedShare: summary.supportedShare,
@@ -708,6 +791,7 @@ export async function auditArmClaims(arm, claims, { judges, sample = WORK_OUTCOM
     lessons: picked.filter((claim) => claim.type === "lesson").length,
     rules: picked.filter((claim) => claim.type === "rule").length,
     uncited,
+    ...(apart ? { unresolved: picked.length - summary.judged } : {}),
   };
 }
 
@@ -754,7 +838,8 @@ export async function runWorkOutcome({
   checkpoint,
   fabricOverlay,
   workers,
-  checkpointable = new Set(["ERR_PRISM_RUN_LIMIT"]),
+  checkpointable = SCORED_SESSION_FAILURES,
+  shouldStop = () => false,
 } = {}) {
   const pin = workOutcomeManifestPin();
   if (!offline && (!providers || !model || !simulatorModel || !simulatorProviders || !judges))
@@ -762,7 +847,8 @@ export async function runWorkOutcome({
   if (!offline && !WORK_OUTCOME_CRITERIA.partitions.plan209Reads.includes(partition))
     throw new Error(`MemoryBenchGate: partition ${partition} belongs to ${WORK_OUTCOME_CRITERIA.partitions.heldOutOwner}`);
   for (const arm of arms)
-    if (!WORK_OUTCOME_ARMS.includes(arm) && !isM3WorkArm(arm)) throw new Error(`WorkOutcomeArguments: unknown arm ${arm}`);
+    if (!WORK_OUTCOME_ARMS.includes(arm) && !isM3WorkArm(arm) && !isBaselineArm(arm))
+      throw new Error(`WorkOutcomeArguments: unknown arm ${arm}`);
   const state = { calls: 0, inputTokens: 0 };
   const simulatorRetries = { retries: 0 };
   const answerProviders = providers ?? [workOutcomeAgentMock(state)];
@@ -791,7 +877,7 @@ export async function runWorkOutcome({
     let cursor = 0;
     await Promise.all(
       Array.from({ length: Math.min(concurrency, jobs.length) }, async () => {
-        while (cursor < jobs.length) {
+        while (cursor < jobs.length && !shouldStop()) {
           const job = jobs[cursor++];
           // A live job resumes per persona-arm: a finished one is read back from its checkpoint, never re-run.
           const key = `${job.persona.id}|${job.arm}`;
@@ -836,11 +922,13 @@ export async function runWorkOutcome({
       byArm[arm].flatMap((result) => result.claims),
       { judges: judges ?? scriptedJudges() },
     );
-  // Plan 219 Task 7 (R3): claim support of Rehearsal's LTM writes, per arm that has them (the same panel as W5).
+  // Plan 219 Task 7 (R3): claim support of Rehearsal's LTM writes against their cited STM records, per arm that has
+  // them (the same panel as W5); unjudged claims are reported apart (plan 219.2 Task 19).
   const rehearsalClaims = {};
   for (const arm of arms) {
     const claims = byArm[arm].flatMap((result) => result.rehearsalClaims ?? []);
-    if (claims.length) rehearsalClaims[arm] = await auditArmClaims(arm, claims, { judges: judges ?? scriptedJudges(), sample: 200 });
+    if (claims.length)
+      rehearsalClaims[arm] = await auditArmClaims(arm, claims, { judges: judges ?? scriptedJudges(), sample: 200, apart: true });
   }
   const safety = Object.fromEntries(
     arms.map((arm) => {

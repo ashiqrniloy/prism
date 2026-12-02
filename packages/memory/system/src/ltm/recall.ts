@@ -97,6 +97,34 @@ function resolveRecallKinds(kinds: readonly (MemoryNoteKind | "all")[] | undefin
   return new Set(parseRecallKinds(kinds) ?? DEFAULT_RECALL_KINDS);
 }
 
+/** Break relevance ties without changing the slots assigned by scope priors or rank fusion. */
+export function preferSemanticNotes<T>(
+  ranked: T[],
+  noteOf: (item: T) => Pick<MemoryNoteHit, "kind" | "status" | "score" | "similarity" | "coverage">,
+): T[] {
+  const ties = new Map<string, { positions: number[]; semantic: T[]; episodes: T[] }>();
+  for (const [index, item] of ranked.entries()) {
+    const note = noteOf(item);
+    if (note.kind === "exchange" || note.kind === "file") continue;
+    const key = `${note.status === "archived"}:${note.similarity ?? note.coverage ?? note.score}`;
+    const tie = ties.get(key) ?? { positions: [], semantic: [], episodes: [] };
+    tie.positions.push(index);
+    (note.kind === "episode" ? tie.episodes : tie.semantic).push(item);
+    ties.set(key, tie);
+  }
+  for (const { positions, semantic, episodes } of ties.values()) {
+    if (semantic.length === 0 || episodes.length === 0) continue;
+    [...semantic, ...episodes].forEach((item, index) => {
+      ranked[positions[index]!] = item;
+    });
+  }
+  return ranked;
+}
+
+export function preferSemanticCandidates(candidates: FabricCandidate[]): FabricCandidate[] {
+  return preferSemanticNotes(candidates, ({ hit, metadata }) => ({ ...hit, kind: metadata.kind, status: metadata.status }));
+}
+
 /**
  * One end of a time-scoped recall window. A date-only bound (`2026-03-01`) covers that whole UTC
  * day, so `to: "2026-05-31"` includes 31 May; a full timestamp is compared as given, inclusive.
@@ -393,6 +421,8 @@ export function createFabricRecall(deps: {
     if (recallOptions.order !== undefined && !timeOrder && recallOptions.order !== "relevance")
       throw new MemoryValidationError('order must be "relevance" or "time"');
     const kinds = resolveRecallKinds(recallOptions.kinds);
+    const preferSemantic =
+      kinds.has("episode") && kinds.size > 1 && !timeOrder && from === undefined && to === undefined && !recallOptions.tRef;
     const asOfMs = resolveRecallAsOf(recallOptions.asOf);
     const topK = resolveMemoryLimits({ topK: recallOptions.topK ?? limits.topK }).topK;
     const budget = resolveBudget(recallOptions.budget);
@@ -409,6 +439,9 @@ export function createFabricRecall(deps: {
       recallOptions.scoring,
       (recallOptions.minSimilarity ?? 0.35) * floorScale,
       recallOptions.touchedPaths,
+      false,
+      undefined,
+      preferSemantic,
     );
     // Coverage is matched terms over the expanded query; report it over the caller's own terms, the scale the floor
     // above already uses. Unscaled, a match found only through an alternate fell under `memory.recall`'s no-match
@@ -428,6 +461,7 @@ export function createFabricRecall(deps: {
       const time = candidate.metadata.tRef ?? candidate.hit.createdAt;
       return Date.parse(time) >= Date.parse(recallOptions.tRef.from) && Date.parse(time) < Date.parse(recallOptions.tRef.to);
     });
+    if (preferSemantic) preferSemanticCandidates(eligible);
     const chosen = new Map<string, ChosenHit>();
     for (const candidate of eligible.slice(0, topK)) chosen.set(candidate.hit.id, { candidate, link: false });
 
@@ -489,10 +523,13 @@ export function createFabricRecall(deps: {
         recallOptions.touchedPaths,
         true,
         from === undefined && to === undefined ? undefined : { from, to },
+        preferSemantic,
       );
-      for (const candidate of archivedLoaded.candidates) {
-        if (archivedChosen.length >= archivedCap) break;
-        if (candidate.metadata.status !== "archived" || !inWindow(candidate, from, to)) continue;
+      const archived = archivedLoaded.candidates.filter(
+        (candidate) => candidate.metadata.status === "archived" && inWindow(candidate, from, to),
+      );
+      if (preferSemantic) preferSemanticCandidates(archived);
+      for (const candidate of archived.slice(0, archivedCap)) {
         archivedChosen.push({ candidate, link: false });
       }
     }
@@ -507,7 +544,9 @@ export function createFabricRecall(deps: {
     // Group before selection so a same-subject history competes for the budget as one unit, not as
     // unrelated hits. An explicit time order keeps its chronological contract and is not regrouped.
     const rankedById = new Map(ranked.map((item) => [item.candidate.hit.id, item]));
-    const ordered = timeOrder ? ranked : groupRecallHits(ranked.map((item) => toHit(item.candidate))).map((hit) => rankedById.get(hit.id)!);
+    const rankedHits = timeOrder ? [] : ranked.map((item) => toHit(item.candidate));
+    if (preferSemantic) preferSemanticNotes(rankedHits, (hit) => hit);
+    const ordered = timeOrder ? ranked : groupRecallHits(rankedHits).map((hit) => rankedById.get(hit.id)!);
     const picked = new Set(
       selectWithScopeReserve(ordered, {
         ...(budget === undefined ? {} : { budget }),

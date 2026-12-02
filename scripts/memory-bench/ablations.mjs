@@ -42,6 +42,8 @@ export const ARM_ALIASES = Object.freeze({
   "ltm-agentic": "fabric-agentic",
   "ltm-x": "fabric-x",
   "ltm-x-tools": "fabric-x-tools",
+  // Plan 219.2 Task 16: the external `full-history` baseline is the existing comparator (one implementation).
+  "full-history": "full-truncated",
 });
 
 /** The historical arm id for a component-named arm; any other id is returned unchanged. */
@@ -119,8 +121,11 @@ export function isToolsConfig(config) {
  * with exchange step traces. The replay ends one episode per haystack session (`replay.mjs`).
  */
 export const FULL_R_CONFIG = "full-r";
-/** The replay semantics of `full-r` (one episode per session, settled before the next); a change is a new protocol. */
-export const FULL_R_REPLAY_VERSION = 1;
+/**
+ * The replay semantics of `full-r` (one episode per session, settled before the next); a change is a new protocol.
+ * 2 (plan 219.2 Task 23): a producer ingests each conversation once and its questions answer from a copy.
+ */
+export const FULL_R_REPLAY_VERSION = 2;
 /** Rehearsal's dispose budget on a live arm (the work-outcome arms' `M3_DISPOSE_TIMEOUT_MS`). */
 export const FULL_R_DISPOSE_TIMEOUT_MS = 300_000;
 export function isFullRConfig(config) {
@@ -157,7 +162,9 @@ export function memoryConfigs(options, { lifecycle = false, policy = {} } = {}) 
     throw new Error("MemoryBenchAblation: fabric-hybrid was removed with retrieval hybrid (plan 210 Task 7)");
   if (RETIRED_XC_ARMS.includes(options.config)) throw new Error(`MemoryBenchAblation: ${XC_RETIRED}`);
   const fullR = isFullRConfig(options.config);
-  if (options.worker !== undefined && !fullR) throw new Error("MemoryBenchArguments: --worker sets the full-r arm's STM/Rehearsal route");
+  const baselineArm = options.config === "mem0" || options.config === "memory-file";
+  if (options.worker !== undefined && !fullR && !baselineArm)
+    throw new Error("MemoryBenchArguments: --worker sets the full-r arm's STM/Rehearsal route (or the mem0 baseline's model)");
   // `full-r`'s long-term memory is `P`'s: it takes the `fabric-x-tools` shape below, then adds exchange step traces.
   const shape = fullR ? "fabric-x-tools" : options.config;
   const worker = fullR ? fullRWorker(options) : undefined;

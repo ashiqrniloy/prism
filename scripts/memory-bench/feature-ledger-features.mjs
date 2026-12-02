@@ -138,9 +138,11 @@ export const FEATURES = [
     group: "retrieval",
     name: "Lexical retrieval (BM25-style over the note index) and indexed-note availability",
     owner: FABRIC,
-    config: ["fabric:retrieval", "fabric:semantic"],
+    // Plan 219.2 Task 23.1: `recall.window` (plan 218.3) is the ranked candidate window lexical recall pages from.
+    config: ["fabric:semantic", "fabric:recall", "fabric:recall.window"],
     tools: ["memory.recall"],
-    defaultRef: "fabric.retrieval",
+    // The `retrieval` key was removed (37ee1a24, plan 216): lexical is the only configured leg.
+    defaultText: "lexical (the `retrieval` key was removed by plan 216; lexical is always on)",
     presetKeys: ["semantic"],
     cost: { modelCalls: "0", writes: "0", tokens: "1 index query per recall; 0 embeddings" },
     roles: ["accuracy", "cost"],
@@ -165,15 +167,15 @@ export const FEATURES = [
   {
     id: "retrieval.hybrid",
     group: "retrieval",
-    name: 'retrieval: "hybrid" (embeddings leg plus lexical, RRF)',
+    name: 'retrieval: "hybrid" (embeddings leg plus lexical, RRF; its config keys removed by plan 216)',
     owner: FABRIC,
-    config: ["fabric:retrieval", "fabric:limits.maxVectorDimensions"],
-    defaultRef: "fabric.retrieval",
+    defaultText: "no config key (the `retrieval` and `limits.maxVectorDimensions` keys were removed by plan 216)",
     cost: { modelCalls: "0", writes: "1 embedding per typed write or changed file", tokens: "1 embedding per recall query" },
     roles: ["compatibility"],
     evidence: [],
     status: "unmeasured",
-    statusBasis: "Kept by plan 188.11 for compatibility only; no development arm ran it.",
+    statusBasis:
+      "Kept by plan 188.11 for compatibility only; no development arm ran it. Plan 219.2 Task 23.1: its config was removed (37ee1a24, plan 210 Task 7 / plan 216); the row stays as the record.",
   },
   {
     id: "retrieval.scope-priors",
@@ -228,23 +230,22 @@ export const FEATURES = [
   {
     id: "workers.linker",
     group: "retrieval",
-    name: "The `linker` worker (writes `similar` links on note write)",
+    name: "The `linker` worker (writes `similar` links on note write; removed by plan 216)",
     owner: FABRIC,
-    config: ["fabric:linker.*"],
-    defaultText: "off (linker false); topK 3 when on",
+    defaultText: "removed (was off: linker false; topK 3 when on)",
     cost: { modelCalls: "0", writes: "up to linker.topK link writes per note write", tokens: "1 neighbour query per write" },
     roles: ["accuracy"],
     evidence: [],
     status: "unmeasured",
-    statusBasis: "Off by default; never on in a development arm.",
+    statusBasis:
+      "Off by default; never on in a development arm. Plan 219.2 Task 23.1: its config was removed (37ee1a24, plan 210 Task 7 / plan 216); the row stays as the record.",
   },
   {
     id: "workers.evolution",
     group: "retrieval",
-    name: "The `evolution` worker (patches neighbour notes on write) and `passive` (workers off)",
+    name: "The `evolution` worker (patches neighbour notes on write) and `passive` (workers off); both removed",
     owner: FABRIC,
-    config: ["fabric:evolution.*", "fabric:passive"],
-    defaultText: "off (evolution false); passive unset",
+    defaultText: "removed (was off: evolution false; passive unset; plan 219 dropped `passive` again)",
     cost: {
       modelCalls: "1 worker loop per note write",
       writes: "up to evolution.maxPatches note patches",
@@ -253,7 +254,8 @@ export const FEATURES = [
     roles: ["accuracy"],
     evidence: [],
     status: "unmeasured",
-    statusBasis: "Off by default; never on in a development arm.",
+    statusBasis:
+      "Off by default; never on in a development arm. Plan 219.2 Task 23.1: its config was removed (37ee1a24, plan 210 Task 7 / plan 216); the row stays as the record.",
   },
   {
     id: "recall.kind-hints",
@@ -291,10 +293,9 @@ export const FEATURES = [
   {
     id: "recall.supersession-hint",
     group: "retrieval",
-    name: 'recall.supersessionHint ("all" vs "keyed-only" marker)',
+    name: 'recall.supersessionHint ("all" vs "keyed-only" marker; the switch was removed)',
     owner: FABRIC,
-    config: ["fabric:recall", "fabric:recall.supersessionHint"],
-    defaultRef: "fabric.recall.supersessionHint",
+    defaultText: "removed: the superseded marker is always shown (the supersessionHint switch was removed by plan 216)",
     cost: free,
     roles: ["accuracy"],
     evidence: [
@@ -355,15 +356,15 @@ export const FEATURES = [
   {
     id: "write.consolidate-model-decider",
     group: "write",
-    name: 'consolidate.decider: "model" (replaces/contradicts/refines/unrelated per candidate)',
+    name: 'consolidate.decider: "model" (replaces/contradicts/refines/unrelated per candidate; removed by plan 216)',
     owner: FABRIC,
-    config: ["fabric:consolidate.decider", "fabric:consolidate.model"],
-    defaultText: "absent (no decider call)",
+    defaultText: "removed (was absent: no decider call)",
     cost: { modelCalls: "1 per typed write with candidates", writes: "0", tokens: "up to 5 candidates in" },
     roles: ["accuracy"],
     evidence: [],
     status: "unmeasured",
-    statusBasis: "Opt-in; no development arm.",
+    statusBasis:
+      "Opt-in; no development arm. Plan 219.2 Task 23.1: its config was removed (37ee1a24, plan 210 Task 7 / plan 216); the row stays as the record.",
   },
   {
     id: "write.session-consolidation",
@@ -499,10 +500,9 @@ export const FEATURES = [
   {
     id: "recall.state-wrapper",
     group: "write",
-    name: "`state` current-state table (one model call per explicit recall, 202 Task 7 wrapper)",
+    name: "`state` current-state table (one model call per explicit recall, 202 Task 7 wrapper; removed by plan 216)",
     owner: FABRIC,
-    config: ["fabric:state.*"],
-    defaultRef: "fabric.state",
+    defaultText: "removed (was off: state unset)",
     cost: { modelCalls: "1 per explicit memory.recall", writes: "0", tokens: "at most 2,000 input tokens per call" },
     roles: ["accuracy"],
     evidence: [e(EV.closure202, "functional tests only; wrapper cost not separately measured")],
@@ -526,18 +526,47 @@ export const FEATURES = [
   {
     id: "lifecycle.verification",
     group: "lifecycle",
-    name: "Use-based verification across sessions (a citation is a use)",
+    // Plan 219.2 Task 4: one rule for every kind; a passed outcome naming a note's entities is a use too.
+    name: "Use-based verification across sessions (a citation, a strengthen or a paired passed outcome is a use)",
     owner: FABRIC,
     config: ["fabric:lifecycle", "fabric:lifecycle.verifyAfterSessions"],
     defaultRef: "fabric.lifecycle.verifyAfterSessions",
-    cost: { modelCalls: "0", writes: "1 use record per cited note", tokens: "0" },
+    cost: { modelCalls: "0", writes: "1 use record per used note per session", tokens: "0" },
     roles: ["accuracy", "safety"],
     evidence: [
       e(EV.omRole202, "verified share 0 in every arm of the offline lifecycle suite"),
       e(EV.replayExercise1887, "replay mechanism exercise (offline)"),
     ],
+    tests: [
+      t("packages/memory/system/src/__tests__/reconsolidation.test.ts", "fact_used_by_passed_outcome_counts_once_per_session"),
+      t("scripts/memory-bench/multi-session-live.test.mjs", "verified_share_reported_by_kind"),
+    ],
     status: "unmeasured",
     statusBasis: "No task benefit measured; the offline suite verified nothing (verified share 0), a Task 2 never-fires lead.",
+  },
+  {
+    id: "lifecycle.rehearsal-note-judgement",
+    group: "lifecycle",
+    // Plan 219.2 Task 5 (gate M-3, LTM 7): the row gate M-3 found missing.
+    name: "Rehearsal note judgement (strengthen, correct or flag an offered note; harm paired by key, entity, episode title or non-generic terms)",
+    owner: OM,
+    config: ["om:rehearsal.policy"],
+    defaultText: "on with Rehearsal and long-term memory (policy model)",
+    cost: {
+      modelCalls: "0 (inside the Rehearsal pass)",
+      writes: "1 lifecycle event per decided note",
+      tokens: "offered notes in the Rehearsal prompt (at most 8)",
+    },
+    roles: ["safety", "inspectability"],
+    evidence: [],
+    tests: [
+      t("packages/memory/system/src/__tests__/reconsolidation.test.ts", "correction_after_citation_does_not_verify"),
+      t("packages/memory/system/src/__tests__/reconsolidation.test.ts", "generic_terms_do_not_pair_harm"),
+      t("packages/memory/system/src/__tests__/reconsolidation.test.ts", "scripted_correction_pairs_its_note_only"),
+    ],
+    status: "safety-proven",
+    statusBasis:
+      "Named tests prove a correction after a note's use blocks its strengthening, generic workflow words never pair harm, and each refusal and verdict names its pairing; the offline fixture pairs exactly its 63 planted corrections (plan 219.2 Task 5). Task benefit unmeasured.",
   },
   {
     id: "lifecycle.archive-revival",
@@ -564,11 +593,14 @@ export const FEATURES = [
     group: "lifecycle",
     name: "Per-scope capacity budgets and eviction",
     owner: FABRIC,
-    config: ["fabric:lifecycle.capacity.*"],
+    config: ["fabric:lifecycle.capacity.*", "fabric:lifecycle.episodeCapacity.*"],
     defaultRef: "fabric.lifecycle.capacity",
     cost: { modelCalls: "0", writes: "archive/evict flags", tokens: "0" },
     roles: ["cost"],
-    evidence: [e(EV.growthStress202, "20k-token tier stress: month-12/month-1 retrieval 0.625 -> 0.625")],
+    evidence: [
+      e(EV.growthStress202, "20k-token tier stress: month-12/month-1 retrieval 0.625 -> 0.625"),
+      e(`${MB}/219.2/task9-episode-recall-and-capacity.md`, "Offline ranking and independent episode capacity"),
+    ],
     roleStatus: { cost: "measured offline", accuracy: "unmeasured" },
     status: "unmeasured",
     statusBasis: "Offline retrieval stress only; no model-answer confirmation.",
@@ -604,17 +636,30 @@ export const FEATURES = [
     statusBasis: "No development row.",
   },
   {
+    id: "lifecycle.episode-merge",
+    group: "lifecycle",
+    name: "Episode merge (one model call per cluster; removed by plan 216 Task 7)",
+    owner: FABRIC,
+    defaultText: "removed (was off: episodes unset)",
+    cost: { modelCalls: "0 (removed; was 1 per episode cluster of >= minCluster)", writes: "none (removed)", tokens: "0" },
+    roles: ["cost", "accuracy"],
+    evidence: [],
+    status: "unmeasured",
+    statusBasis:
+      "Opt-in; no development arm. Removed by plan 216 Task 7 (dispositions.json); plan 219.2 Task 23.1 restored the row as the record cleanup-criteria.json transfers.",
+  },
+  {
     id: "lifecycle.widen-narrow",
     group: "lifecycle",
-    name: "Widening to `agent` (two projects) and narrowing by contradiction",
+    name: "Widening to `agent` (two projects) and narrowing by contradiction (its `lifecycle.widen` config removed)",
     owner: FABRIC,
-    config: ["fabric:lifecycle.widen.*"],
-    defaultRef: "fabric.lifecycle.widen",
+    defaultText: "removed (the lifecycle.widen config key was removed by plan 216)",
     cost: free,
     roles: ["accuracy", "safety"],
     evidence: [e(EV.findings1887, "F1/F2 fixed by deterministic tests; the paid arm does not execute widening")],
     status: "unmeasured",
-    statusBasis: "Never executed by a paid or development arm.",
+    statusBasis:
+      "Never executed by a paid or development arm. Plan 219.2 Task 23.1: its config was removed (37ee1a24, plan 210 Task 7 / plan 216); the row stays as the record.",
   },
   {
     id: "lifecycle.maintain",
@@ -887,11 +932,34 @@ export const FEATURES = [
     owner: FABRIC,
     config: ["fabric:delivery.*"],
     defaultRef: "fabric.delivery",
-    cost: { modelCalls: "0", writes: "one recalled-notes ledger record", tokens: "up to delivery.probation.budgetTokens (200) per session" },
+    cost: {
+      // Plan 219.2 Task 3: one recall per cue group of the opening turn.
+      modelCalls: "0 (up to 3 recall queries per session start, one per cue group)",
+      writes: "one recalled-notes ledger record",
+      tokens: "up to delivery.probation.budgetTokens (200) per session",
+    },
+    roles: ["accuracy"],
+    evidence: [],
+    tests: [
+      t("packages/memory/system/src/__tests__/reconsolidation.test.ts", "probation_queries_cue_groups_not_the_whole_turn"),
+      t("packages/memory/system/src/__tests__/reconsolidation.test.ts", "probation_bounds_and_envelope_unchanged"),
+      t("scripts/memory-bench/mechanism-probes/probes.test.mjs", "probation_reaches_every_lifecycle_seed_offline"),
+    ],
+    status: "unmeasured",
+    statusBasis: "No row yet: gate M-3 (plan 219 Task 7) runs the leave-one-out.",
+  },
+  {
+    id: "delivery.working-memory",
+    group: "delivery",
+    name: "Working memory blocks in context (removed by plan 216 Task 7)",
+    owner: FABRIC,
+    defaultText: "removed (was available whenever the fabric was on)",
+    cost: { modelCalls: "0", writes: "none (removed; was block edits)", tokens: "0 (removed; was the block, every request)" },
     roles: ["accuracy"],
     evidence: [],
     status: "unmeasured",
-    statusBasis: "No row yet: gate M-3 (plan 219 Task 7) runs the leave-one-out.",
+    statusBasis:
+      "No benchmark arm wrote working blocks. Removed by plan 216 Task 7 (dispositions.json); plan 219.2 Task 23.1 restored the row as the record cleanup-criteria.json transfers.",
   },
   {
     id: "decisions.binding",
@@ -1176,7 +1244,8 @@ export const FEATURES = [
     group: "ontology",
     name: "Concept rendering in search (the recall concept prior was removed by plan 216 Task 3)",
     owner: WIKI,
-    config: ["wiki:search", "wiki:search.maxClaimsRendered"],
+    // Plan 219.2 Task 23.1: the Phase 19 search caps (hits per search, ids per read) render under the same surface.
+    config: ["wiki:search", "wiki:search.maxClaimsRendered", "wiki:search.maxSearchHits", "wiki:search.maxReadIds"],
     cost: free,
     roles: ["accuracy"],
     evidence: [e(EV.dev208, "no ablation arm in the development screen")],
@@ -1364,7 +1433,15 @@ export const FEATURES = [
     group: "om",
     name: "Session memory compaction (compaction slot from the ledger; mid-loop compactAt, between-loop compactAfterRun)",
     owner: OM,
-    config: ["om:context", "om:context.compaction", "om:context.compactAt.*", "om:context.compactAfterRun.*", "om:context.eviction"],
+    // Plan 219.2 Task 23.1: `keepRecentTokens` (plan 218.3/219) is the compaction's kept tail.
+    config: [
+      "om:context",
+      "om:context.compaction",
+      "om:context.compactAt.*",
+      "om:context.compactAfterRun.*",
+      "om:context.eviction",
+      "om:context.keepRecentTokens",
+    ],
     defaultRef: "observational.context",
     cost: { modelCalls: "0 extra (summarizes from the ledger)", writes: "compaction entry", tokens: "replaces the transcript prefix" },
     roles: ["accuracy", "cost"],
@@ -1451,6 +1528,8 @@ export const FEATURES = [
       "om:worker.maxResultBytes",
       "om:worker.maxMessageBytes",
       "om:worker.maxErrorBytes",
+      "om:stm.outputTokens",
+      "om:rehearsal.outputTokens",
     ],
     defaultRef: "observational.worker",
     cost: free,
@@ -1459,9 +1538,13 @@ export const FEATURES = [
     tests: [
       t(`${OT}/workers.test.ts`, "rejects limit failures with typed errors"),
       t(`${OT}/workers.test.ts`, "redacts bounded provider errors, tool failures, and replayed tool results"),
+      t(`${OT}/rehearsal.test.ts`, "worker_requests_output_reserve_within_model_limit"),
+      t(`${OT}/rehearsal.test.ts`, "host_value_caps_the_reserve"),
+      t(`${OT}/rehearsal.test.ts`, "capped_worker_call_counted_and_falls_back"),
     ],
     status: "safety-proven",
-    statusBasis: "Named tests prove limit failures are typed and bounded errors are redacted.",
+    statusBasis:
+      "Named tests prove limit failures are typed and bounded errors are redacted; plan 219.2 Task 2's tests prove each worker asks for the output reserve (16,384, lowered to the model's declared limit, host value the cap) and that a capped Rehearsal call is counted and falls back.",
   },
 
   // ---------------------------------------------------------------- presets
@@ -1670,8 +1753,9 @@ export const FEATURES = [
     group: "safety",
     name: "File jail and byte cap for path tools",
     owner: FABRIC,
-    config: ["fabric:tools.maxFileBytes"],
-    defaultText: "maxFileBytes 50,000 when tools.root is set",
+    // Plan 219.2 Task 23.1: `maxViewEntries` (plan 218.3) caps a memory.view listing the same way.
+    config: ["fabric:tools.maxFileBytes", "fabric:tools.maxViewEntries"],
+    defaultText: "maxFileBytes 50,000 when tools.root is set; maxViewEntries caps a view listing",
     cost: free,
     roles: ["safety"],
     evidence: [],
@@ -1733,15 +1817,15 @@ export const FEATURES = [
   {
     id: "scoped.policy",
     group: "safety",
-    name: "Scoped memory policy layer (activation floor, approval, fact block, gcPass)",
+    name: "Scoped memory policy layer (activation floor, approval, fact block, gcPass; removed by plan 216)",
     owner: FABRIC,
-    config: ["fabric:scoped.*"],
-    defaultText: "off (scoped unset)",
+    defaultText: "removed (was off: scoped unset)",
     cost: { modelCalls: "0", writes: "policy ledger", tokens: "facts block up to maxChars" },
     roles: ["accuracy", "safety"],
     evidence: [],
     status: "unmeasured",
-    statusBasis: "No row.",
+    statusBasis:
+      "No row. Plan 219.2 Task 23.1: its config was removed (37ee1a24, plan 210 Task 7 / plan 216); the row stays as the record.",
   },
 ];
 
@@ -1946,6 +2030,18 @@ export const CLOSURE_202 = [
 export const MANDATORY_CANDIDATE_TASKS = [6, 7, 8, 9, 10, 11, 12];
 
 /** Out of scope for this plan, listed so their absence is explicit. */
+/**
+ * Plan 219.2 Task 23.1: ledger candidates added after plan 210's probes, gap analysis and cleanup criteria were frozen
+ * (plans 216 to 219). Each names the memory-model probe (`mechanism-probes/run.mjs` `MEMORY_MODEL_GROUPS`) that covers
+ * its mechanism, or `null` with no mechanism yet. Plan 210's probe groups and gap analysis leave them out; the memory-model
+ * criteria measure them.
+ */
+export const POST_210_CANDIDATES = Object.freeze({
+  "delivery.probation": "rehearsal.use-verified",
+  "om.episode-scope": "stm.scope-blind",
+  "om.sleep": null, // a no-op component until plan 221 builds it
+});
+
 export const EXCLUDED = [
   { package: "@arnilo/prism-knowledge/rag", reason: "document retrieval, a separate capability the owner keeps outside memory" },
   { package: "@arnilo/prism-extensions/compaction", reason: "measured by plan 194's rot curve" },

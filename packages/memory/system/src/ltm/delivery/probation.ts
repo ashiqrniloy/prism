@@ -5,10 +5,16 @@
  * in the tail only: the cached prefix, the standing rules and the directory stay verified-only.
  *
  * Only candidates Rehearsal wrote in the project or user scope, that pass the trust scan, carry no flag, no harmful
- * evidence and no reconsolidation mark. One bounded query per session; no model call.
+ * evidence and no reconsolidation mark. No model call.
+ *
+ * The query is the opening turn's cues, not the whole line (plan 219.2 Task 3). Lexical confidence is matched query
+ * terms over query terms, so a 16–20-term opening line put any one note below the floor. The cues (keys, paths and
+ * entities, else the turn's longest content terms) are packed into at most {@link PROBATION_MAX_CUE_GROUPS} groups of
+ * {@link PROBATION_GROUP_TERMS} terms, one bounded recall each; a candidate is delivered when one group's recall clears
+ * the floor.
  */
 import type { ContextBlock, SessionContext } from "@arnilo/prism";
-import { MemoryValidationError, scanScopedMemoryContent } from "@arnilo/prism-memory-system/core";
+import { lexicalTerms, MemoryValidationError, scanScopedMemoryContent } from "@arnilo/prism-memory-system/core";
 import { UNTRUSTED_ENVELOPE } from "../context.js";
 import { hitConfidence, RECALL_NO_MATCH_CONFIDENCE } from "../recall.js";
 import type { MemoryFabric, MemoryNoteHit, MemoryNoteKind } from "../types.js";
@@ -26,8 +32,14 @@ export interface ResolvedFabricProbationOptions {
 }
 
 export const DEFAULT_PROBATION_OPTIONS: ResolvedFabricProbationOptions = Object.freeze({ maxNotes: 2, budgetTokens: 200 });
-/** Hits the one probation query asks for before the filter. */
+/** Hits each probation query asks for before the filter. */
 export const PROBATION_QUERY_TOP_K = 8;
+/** Recalls one session start may run: one per cue group. */
+export const PROBATION_MAX_CUE_GROUPS = 3;
+/** Terms per cue group: one shared term then scores 1/2, above the 0.34 recall floor; three would score 0.33. */
+export const PROBATION_GROUP_TERMS = 2;
+/** A fallback term (no explicit cue in the turn) is at least this long: short words are the noise the floor keeps out. */
+const PROBATION_FALLBACK_MIN_CHARS = 4;
 /** The writers whose candidates may enter probation. Sleep (plan 222) joins when it writes. */
 const PROBATION_WRITERS: ReadonlySet<string> = new Set(["rehearsal"]);
 const PROBATION_SCOPES: ReadonlySet<string> = new Set(["project", "path", "user"]);
@@ -65,10 +77,70 @@ export function probationEligible(hit: MemoryNoteHit): boolean {
   );
 }
 
+/**
+ * The opening turn's cue groups, in query order: keys (backticked spans, `key=` names, the items of a colon list),
+ * then paths (file name, then its directory), then entities (capitalised words inside a sentence, identifiers with
+ * digits, `-`, `_` or inner capitals). With no cue, the turn's longest content terms. Each group holds the surface
+ * words of distinct lexical terms, so the store analyses them exactly as it analyses the notes.
+ */
+export function probationCueGroups(turn: string): string[][] {
+  const text = turn.slice(0, 2_000);
+  const keys: string[] = [];
+  const paths: string[] = [];
+  const entities: string[] = [];
+  for (const match of text.matchAll(/`([^`\n]{1,80})`/g)) keys.push(match[1]!);
+  for (const match of text.matchAll(/([\p{L}\p{N}_.-]+)\s*=/gu)) keys.push(match[1]!);
+  for (const match of text.matchAll(/:\s*([^:.!?\n]+)/g)) {
+    const items = match[1]!
+      .split(/,|\band\b|\bor\b/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+    if (items.length >= 2 && items.every((item) => item.split(/\s+/).length <= 3)) keys.push(...items);
+  }
+  for (const match of text.matchAll(/(?:[\w@.-]+\/)+[\w@.-]+|\b[\w-]{2,}\.[a-z][a-z0-9]{0,4}\b/g)) {
+    const segments = match[0].replace(/\.+$/, "").split("/").filter(Boolean);
+    const file = segments.at(-1)!.replace(/\.[a-z][a-z0-9]{0,4}$/, "");
+    paths.push(file, ...segments.slice(0, -1).reverse());
+  }
+  for (const sentence of text.split(/[.!?](?:\s+|$)|\n+/)) {
+    const words = sentence.split(/\s+/).map((word) => word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""));
+    words.forEach((word, index) => {
+      if (!word || word.includes("/")) return;
+      const named = index > 0 && /^\p{Lu}/u.test(word);
+      const identifier = /\p{N}|\p{Ll}\p{Lu}|[_-]/u.test(word) && /\p{L}/u.test(word);
+      if (named || identifier) entities.push(word);
+    });
+  }
+  const seen = new Set<string>();
+  const words: string[] = [];
+  const take = (word: string, minChars = 0) => {
+    for (const raw of word.match(/[\p{L}\p{N}]+/gu) ?? []) {
+      const [term] = lexicalTerms(raw);
+      if (term === undefined || seen.has(term) || raw.length < minChars) continue;
+      seen.add(term);
+      words.push(raw.toLowerCase());
+    }
+  };
+  for (const cue of [...keys, ...paths, ...entities]) take(cue);
+  if (words.length === 0) {
+    const content = (text.match(/[\p{L}\p{N}]+/gu) ?? []).filter((word) => word.length >= PROBATION_FALLBACK_MIN_CHARS);
+    // Longest first, the turn's order on a tie: a long word is the rarer one.
+    for (const word of content
+      .map((value, index) => ({ value, index }))
+      .sort((a, b) => b.value.length - a.value.length || a.index - b.index))
+      take(word.value, PROBATION_FALLBACK_MIN_CHARS);
+  }
+  const groups: string[][] = [];
+  for (let index = 0; index < words.length && groups.length < PROBATION_MAX_CUE_GROUPS; index += PROBATION_GROUP_TERMS)
+    groups.push(words.slice(index, index + PROBATION_GROUP_TERMS));
+  return groups;
+}
+
 export interface FabricProbation {
   /**
-   * The session's probation block for the turn `turnKey`: built on the session's first turn (one query), the same
-   * block again on a rebuild of that turn, and nothing after it. `fresh` is true only when it was just built.
+   * The session's probation block for the turn `turnKey`: built on the session's first turn (one query per cue
+   * group, at most {@link PROBATION_MAX_CUE_GROUPS}), the same block again on a rebuild of that turn, and nothing after
+   * it. `fresh` is true only when it was just built.
    */
   block(
     session: SessionContext,
@@ -87,20 +159,36 @@ export function createFabricProbation(recall: MemoryFabric["recall"], options: R
       if (seen !== undefined) return seen.key === turnKey && seen.block !== undefined ? { block: seen.block, fresh: false } : undefined;
       // Claim the session before the query: a concurrent build never delivers a second block.
       sessions.set(session.id, { key: turnKey });
-      if (!query.trim()) return undefined;
-      const result = await recall(query.slice(0, 2_000), {
-        kinds: PROBATION_KINDS,
-        topK: PROBATION_QUERY_TOP_K,
-        archiveSearch: false,
-        ...(signal === undefined ? {} : { signal }),
-      });
+      const groups = probationCueGroups(query);
+      if (groups.length === 0) return undefined;
+      const results: MemoryNoteHit[][] = [];
+      for (const group of groups) {
+        const result = await recall(group.join(" "), {
+          kinds: PROBATION_KINDS,
+          topK: PROBATION_QUERY_TOP_K,
+          archiveSearch: false,
+          ...(signal === undefined ? {} : { signal }),
+        });
+        // Eligibility reads each hit's confidence on its own group: one group clearing the floor delivers it.
+        results.push(result.hits.filter(probationEligible));
+      }
+      // Round robin over the groups by rank: two cues each get their best candidate before one cue gets two.
+      const ranked: MemoryNoteHit[] = [];
+      const taken = new Set<string>();
+      for (let rank = 0; rank < PROBATION_QUERY_TOP_K; rank++)
+        for (const hits of results) {
+          const hit = hits[rank];
+          if (hit !== undefined && !taken.has(hit.id)) {
+            taken.add(hit.id);
+            ranked.push(hit);
+          }
+        }
       const budget = options.budgetTokens * 4 - PROBATION_HEADER.length - 1;
       const lines: string[] = [];
       const ids: string[] = [];
       let used = 0;
-      for (const hit of result.hits) {
+      for (const hit of ranked) {
         if (ids.length >= options.maxNotes) break;
-        if (!probationEligible(hit)) continue;
         const head = `- [${hit.id}] (unverified ${hit.kind}) `;
         const room = budget - used - head.length - 1;
         if (room < 24) break;

@@ -274,3 +274,24 @@ test("loca_provider_faults_are_retried_not_scored", async () => {
   // LOCA's own 500-tool budget is an outcome of the task: it stays a row.
   for (const code of ["ERR_PRISM_RUN_LIMIT", "turn_limit", "", undefined]) assert.ok(!isProviderFault(code), String(code));
 });
+
+test("seam_servers_run_outside_the_checkout", () => {
+  // Plan 219.2 Task 23.1: a server naming no `cwd` runs in the agent workspace, so a relative write (upstream's email
+  // export) never lands in the pinned checkout; an upstream `uv --directory` root and an explicit `cwd` are kept.
+  const dir = mkdtempSync(join(tmpdir(), "prism-loca-seam-"));
+  try {
+    mkdirSync(join(dir, "bin"));
+    writeFileSync(join(dir, "bin", "python"), "");
+    const script = `import json, sys
+sys.path.insert(0, sys.argv[1])
+import seam
+d = sys.argv[2]
+servers = [{"command": "python", "args": ["x.py"]}, {"command": "uv", "args": ["--directory", "/root", "run", "python", "s.py"]},
+  {"command": "python", "args": ["x.py"], "cwd": "/own"}]
+print(json.dumps([seam.pin_server("s", server, d, d, d, "/agent") ["cwd"] for server in servers]))`;
+    const out = execFileSync("python3", ["-I", "-c", script, import.meta.dir, dir], { encoding: "utf8", timeout: 30_000 });
+    assert.deepEqual(JSON.parse(out), ["/agent", "/root", "/own"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

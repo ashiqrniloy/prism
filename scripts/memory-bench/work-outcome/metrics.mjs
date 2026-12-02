@@ -44,7 +44,13 @@ export function verifyWorkOutcomeCriteria(value = WORK_OUTCOME_CRITERIA) {
     const file = WORK_OUTCOME_PARTITIONS[family];
     const pinned = value.pins.partitionIdsHash?.[family];
     if (!pinned || file.idsHash !== pinned || robustnessIdsHash(file.abilities) !== pinned) fail(`${family} partition ids changed`);
-    if (drawWorkOutcomePartitions(family).idsHash !== pinned) fail(`${family} partition no longer re-derives from its ids`);
+    const redrawn = drawWorkOutcomePartitions(family);
+    if (redrawn.idsHash !== pinned) fail(`${family} partition no longer re-derives from its ids`);
+    if (file.extension?.baseIdsHash && file.extension.baseIdsHash !== redrawn.baseIdsHash) fail(`${family} base partition draw changed`);
+  }
+  for (const amendment of value.amendments ?? []) {
+    if (!/^[0-9a-f]{64}$/.test(amendment?.previousHash ?? "") || !amendment.date || !amendment.reason)
+      fail("an amendment needs a previousHash, a date and a reason");
   }
   const ontology = value.rows?.["ontology-work"];
   if (!ontology) fail("row ontology-work is missing");

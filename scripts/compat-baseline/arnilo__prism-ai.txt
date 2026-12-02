@@ -1,3 +1,41 @@
+./anthropic ANTHROPIC_API_VERSION	const ANTHROPIC_API_VERSION = "2023-06-01"
+./anthropic ANTHROPIC_DEFAULT_API_KEY_REF	const ANTHROPIC_DEFAULT_API_KEY_REF = "env:ANTHROPIC_API_KEY"
+./anthropic ANTHROPIC_DEFAULT_BASE_URL	const ANTHROPIC_DEFAULT_BASE_URL = "https://api.anthropic.com/v1"
+./anthropic ANTHROPIC_DEFAULT_THINKING_BUDGET	const ANTHROPIC_DEFAULT_THINKING_BUDGET = 10000
+./anthropic ANTHROPIC_MESSAGES_ROUTE	const ANTHROPIC_MESSAGES_ROUTE: RoutedProviderRoute<"anthropic-messages">
+./anthropic AnthropicCapabilitySupport	interface AnthropicCapabilitySupport { readonly supported?: boolean; }
+./anthropic AnthropicModelCapabilities	interface AnthropicModelCapabilities { readonly effort?: AnthropicCapabilitySupport & Readonly<Record<string, AnthropicCapabilitySupport | boolean | null | undefined>>; readonly image_input?: AnthropicCapabilitySupport; readonly pdf_input?: AnthropicCapabilitySupport; readonly structured_outputs?: AnthropicCapabilitySupport; readonly thinking?: AnthropicCapabilitySupport & { readonly types?: { readonly adaptive?: AnthropicCapabilitySupport; readonly enabled?: AnthropicCapabilitySupport; }; }; }
+./anthropic AnthropicModelConfig	interface AnthropicModelConfig extends Omit<ModelConfig, "provider" | "compat"> { readonly compat?: JsonObject & { readonly adaptiveThinking?: boolean; readonly preserveThinking?: boolean; readonly thinking?: boolean | JsonObject; readonly reasoning_effort?: string; }; readonly provider?: "anthropic"; }
+./anthropic AnthropicModelEntry	interface AnthropicModelEntry { readonly capabilities?: AnthropicModelCapabilities | null; readonly created_at?: string; readonly display_name?: string; readonly id: string; readonly lifecycle?: "active" | "deprecated" | "retired"; readonly line?: string | null; readonly max_input_tokens?: number | null; readonly max_tokens?: number | null; readonly type?: string; }
+./anthropic AnthropicProviderConfig	interface AnthropicProviderConfig { readonly apiKey?: string; readonly baseUrl?: string; readonly models?: readonly ModelConfig[]; readonly transport?: ProviderTransportConfig; }
+./anthropic AnthropicProviderOptions	interface AnthropicProviderOptions { readonly apiKey?: SecretSource; readonly baseUrl?: string; readonly fetch?: typeof fetch; readonly id?: string; readonly transport?: ProviderTransportConfig; }
+./anthropic AnthropicProviderPackageOptions	interface AnthropicProviderPackageOptions { readonly fetch?: typeof fetch; readonly id?: string; }
+./anthropic ListAnthropicModelsOptions	interface ListAnthropicModelsOptions { readonly apiKey?: SecretSource; readonly baseUrl?: string; readonly fetch?: typeof fetch; readonly provider?: string; readonly signal?: AbortSignal; }
+./anthropic anthropic	function anthropic(options?: AnthropicProviderPackageOptions & AnthropicProviderConfig): PackageInstance
+./anthropic anthropicModels	const anthropicModels: readonly ModelConfig[]
+./anthropic anthropicThinking	function anthropicThinking(request: ProviderRequest): JsonObject | undefined
+./anthropic createAnthropicProvider	function createAnthropicProvider(options?: AnthropicProviderOptions): RoutedProvider
+./anthropic default	const definition: import("@arnilo/prism").PackageDefinition<AnthropicProviderConfig>
+./anthropic defineAnthropicModel	function defineAnthropicModel(config: AnthropicModelConfig): ModelConfig
+./anthropic listAnthropicModels	function listAnthropicModels(options?: ListAnthropicModelsOptions): Promise<ModelConfig[]>
+./anthropic mapAnthropicModel	function mapAnthropicModel(entry: AnthropicModelEntry, options?: { readonly provider?: string; }): ModelConfig
+./bedrock BEDROCK_CHAT_ROUTE	const BEDROCK_CHAT_ROUTE: RoutedProviderRoute<"openai-chat">
+./bedrock BEDROCK_DEFAULT_API_KEY_REF	const BEDROCK_DEFAULT_API_KEY_REF = "env:BEDROCK_API_KEY"
+./bedrock BEDROCK_DEFAULT_REGION	const BEDROCK_DEFAULT_REGION = "us-east-1"
+./bedrock BEDROCK_MESSAGES_ROUTE	const BEDROCK_MESSAGES_ROUTE: RoutedProviderRoute<"anthropic-messages">
+./bedrock BEDROCK_RESPONSES_ROUTE	const BEDROCK_RESPONSES_ROUTE: RoutedProviderRoute<"openai-responses">
+./bedrock BedrockModelConfig	interface BedrockModelConfig extends Omit<ModelConfig, "provider" | "compat"> { readonly compat?: JsonObject & { readonly route?: BedrockRoute; readonly preserveThinking?: boolean; readonly thinking?: boolean | JsonObject; readonly reasoning_effort?: string; }; readonly provider?: "bedrock"; }
+./bedrock BedrockProviderConfig	interface BedrockProviderConfig { readonly apiKey?: string; readonly baseUrl?: string; readonly models?: readonly ModelConfig[]; readonly region?: string; readonly transport?: ProviderTransportConfig; }
+./bedrock BedrockProviderOptions	interface BedrockProviderOptions { readonly apiKey?: SecretSource; readonly baseUrl?: string; readonly fetch?: typeof fetch; readonly id?: string; readonly region?: string; readonly transport?: ProviderTransportConfig; }
+./bedrock BedrockProviderPackageOptions	interface BedrockProviderPackageOptions { readonly fetch?: typeof fetch; readonly id?: string; }
+./bedrock BedrockRoute	type BedrockRoute = "openai" | "anthropic" | "responses"
+./bedrock bedrock	function bedrock(options?: BedrockProviderPackageOptions & BedrockProviderConfig): PackageInstance
+./bedrock bedrockModels	const bedrockModels: readonly ModelConfig[]
+./bedrock bedrockRuntimeBaseUrl	function bedrockRuntimeBaseUrl(region?: string): string
+./bedrock createBedrockProvider	function createBedrockProvider(options?: BedrockProviderOptions): RoutedProvider
+./bedrock default	const definition: import("@arnilo/prism").PackageDefinition<BedrockProviderConfig>
+./bedrock defineBedrockModel	function defineBedrockModel(config: BedrockModelConfig): ModelConfig
+./bedrock routeForBedrockModel	function routeForBedrockModel(modelId: string): BedrockRoute
 ./commandcode COMMAND_CODE_CHAT_ROUTE	const COMMAND_CODE_CHAT_ROUTE: RoutedProviderRoute<"openai-chat">
 ./commandcode COMMAND_CODE_DEFAULT_API_KEY_REF	const COMMAND_CODE_DEFAULT_API_KEY_REF = "env:COMMAND_CODE_API_KEY"
 ./commandcode COMMAND_CODE_DEFAULT_BASE_URL	const COMMAND_CODE_DEFAULT_BASE_URL = "https://api.commandcode.ai/provider/v1"

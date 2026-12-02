@@ -4,7 +4,15 @@
  * `memory:session*` commands, and Rehearsal's `memory:rehearse` and `memory:episode:end` with the dispose pass. The package root imports this module only when `stm` is on, so a host without the session
  * tiers loads none of it (plan 216 Task 6).
  */
-import { type JsonObject, type JsonValue, type ModelClient, type ModelRef, type PackageAPI, type SessionContext } from "@arnilo/prism";
+import {
+  type JsonObject,
+  type JsonValue,
+  type ModelClient,
+  type ModelConfig,
+  type ModelRef,
+  type PackageAPI,
+  type SessionContext,
+} from "@arnilo/prism";
 
 import { type MemorySystemComponents, MemorySystemError } from "../components.js";
 import type { MemorySystemConfig } from "../config.js";
@@ -18,6 +26,7 @@ import {
   resolveKeepRecentTokens,
   resolveMemorySystemConfig,
   resolveModelInputCap,
+  resolveWorkerOutputTokens,
 } from "./config.js";
 import { createCompactionContextCache } from "./context-cache.js";
 import { keptTailStartMessages } from "./cut.js";
@@ -424,5 +433,34 @@ function clientFor(
 ): ModelClient {
   const ref: ModelRef | undefined =
     kind === "observer" ? (storedModelRef(sessionState.stmModel) ?? config.stm.model) : config.rehearsal.model;
-  return prism.models.client(ref ?? session.model);
+  return withOutputReserve(
+    prism,
+    prism.models.client(ref ?? session.model),
+    (kind === "observer" ? config.stm : config.rehearsal).outputTokens,
+  );
+}
+
+/**
+ * The worker's output reserve (plan 219.2 Task 2): every call asks for `outputTokens`, lowered to the model's declared
+ * output limit. A `provider/model` ref carries no limit of its own, so the limit is read from the provider's
+ * description (`resolve`) on the first call; the model ref's own `maxTokens` is replaced.
+ */
+function withOutputReserve(prism: PackageAPI<MemorySystemConfig>, base: ModelClient, outputTokens: number): ModelClient {
+  const budgeted = (model: ModelConfig): ModelConfig => ({
+    ...model,
+    parameters: { ...model.parameters, maxTokens: resolveWorkerOutputTokens(outputTokens, model) },
+  });
+  let reserved: Promise<ModelClient> | undefined;
+  const client = (): Promise<ModelClient> =>
+    (reserved ??= (async () => {
+      const resolved = (await base.resolve?.()) ?? base.model;
+      return prism.models.client(budgeted({ ...base.model, ...(resolved.limits ? { limits: resolved.limits } : {}) }));
+    })());
+  return {
+    model: budgeted(base.model),
+    ...(base.resolve ? { resolve: async () => budgeted((await base.resolve!()) ?? base.model) } : {}),
+    async *generate(request, options) {
+      yield* (await client()).generate(request, options);
+    },
+  };
 }

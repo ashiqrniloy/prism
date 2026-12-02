@@ -6,12 +6,12 @@
   "note": "Offline, deterministic STM mechanism probes on the long-session fixture: scripted main and STM models, real memory system. Counts, hashes and verdicts only.",
   "fixture": {
     "sha256": {
-      "session.json": "c38e325c7d35e801757ef50758305fe958c92e94779038ae280ad109afd246ca",
-      "annotations.json": "60cd45d06720c5109906c0483199f534305f4e5773a6d0b28938f97403eee506"
+      "session.json": "f032f75c3c6c3bc632e91d9f7d2686729857ec90f0037ab7256d66a6725a1d5c",
+      "annotations.json": "3aa64aa6d3d53d3367f4b84c65b802ec503fe004f832c6370643f19f43619a3a"
     },
-    "messageEntries": 204,
-    "tasks": 7,
-    "events": 56
+    "messageEntries": 222,
+    "tasks": 8,
+    "events": 66
   },
   "summary": {
     "probes": 8,
@@ -24,7 +24,7 @@
   "probes": [
     {
       "id": "stm.boundaries",
-      "fires": 15,
+      "fires": 18,
       "reaches": true,
       "correct": true,
       "verdict": "works",
@@ -33,8 +33,8 @@
       "onSha256": "059aa3deacd7f2310e299194201a8b92cc29133a94d38e04628bf73212b47c39",
       "offSha256": "2066ccd63459ec9bfc95885349546f77672be4e1f52915e86a702af2e2150bec",
       "counts": {
-        "outcome": 7,
-        "taskState": 7,
+        "outcome": 8,
+        "taskState": 9,
         "idleGap": 1,
         "gapPassesOn": 1,
         "gapPassesOff": 0
@@ -43,37 +43,32 @@
     },
     {
       "id": "stm.cost",
-      "fires": 103,
+      "fires": 113,
       "reaches": true,
       "correct": true,
       "verdict": "works",
       "surface": "worker-request",
-      "property": "on the long-session fixture, STM worker tokens per 10k eligible tokens against the pre-redesign observer, and stored chunk bytes under 25% of the transcript they cover",
-      "onSha256": "9b0d59de019a5f83d5187234943a24617528ec00c7550dd604a57e68edd51776",
-      "offSha256": "a6f94de4a910fcd97b97ed9e154d785050c711555e3d0cce9aa6a97216b55fab",
+      "property": "on the long-session fixture, STM worker tokens per 10k eligible tokens against the pre-redesign observer (plan 218.3 Task 4: no chunk store, so no stored bytes)",
+      "onSha256": "01778a8aa61cee124fd15dc3cc18b91d62b40ef116b959b8dba643a7248f3620",
+      "offSha256": "bffe37ba9aef304e529eddbf51b2948156d77e56d7cebcfb298c4327e8e1799b",
       "counts": {
         "stm": {
-          "eligibleTokens": 46160,
-          "passes": 103,
-          "outputTokens": 3628,
-          "inputTokens": 224957,
-          "outputPer10k": 786,
-          "inputPer10k": 48734.2,
-          "records": 45,
-          "savedByHabituation": 11,
-          "chunks": 9,
-          "chunkBytes": 588,
-          "chunkBytesPer10k": 127.4,
-          "chunkShareOfCovered": 0.018,
-          "chunkShareOfTranscript": 0.0032
+          "eligibleTokens": 46968,
+          "passes": 113,
+          "outputTokens": 3831,
+          "inputTokens": 301861,
+          "outputPer10k": 815.7,
+          "inputPer10k": 64269.5,
+          "records": 74,
+          "savedByHabituation": 11
         },
         "omBefore": {
-          "eligibleTokens": 46160,
-          "passes": 102,
-          "outputTokens": 2889,
-          "inputTokens": 188913,
-          "outputPer10k": 625.9,
-          "inputPer10k": 40925.7
+          "eligibleTokens": 46968,
+          "passes": 111,
+          "outputTokens": 3462,
+          "inputTokens": 210836,
+          "outputPer10k": 737.1,
+          "inputPer10k": 44889.3
         }
       },
       "group": "stm"
@@ -108,19 +103,37 @@
       "group": "stm"
     },
     {
+      "id": "stm.no-session-copy",
+      "fires": 16,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "ledger",
+      "property": "no ledger record carries a tool output (records cite entry ids), and a superseded record's source entries stay on the branch for recall",
+      "onSha256": "1a45d2385fc806668b0e35383e871d5e552d9a4d65a5dac1884705a2c04495df",
+      "offSha256": "69b5096e004f416becfa45516557d0b403cf32e86ad810c83be5d97e67986d3c",
+      "counts": {
+        "outputs": 16,
+        "copied": 0,
+        "supersededRecords": 1,
+        "unreadableSources": 0
+      },
+      "group": "stm"
+    },
+    {
       "id": "stm.outcome",
-      "fires": 7,
+      "fires": 8,
       "reaches": true,
       "correct": true,
       "verdict": "works",
       "surface": "ledger",
       "property": "every task of the long-session fixture ends with an outcome event that names what changed and how it was verified",
-      "onSha256": "c26412bd8b8d35c6293979e7c8bd9a2f116ff94976c092296622199cbcde0cf0",
+      "onSha256": "ba69ec5428aa2323224afc8b853342c17ed38e20b66213a74852cda95cc634e1",
       "offSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
       "counts": {
-        "tasks": 7,
-        "outcomes": 7,
-        "outcomeBoundaries": 7,
+        "tasks": 8,
+        "outcomes": 8,
+        "outcomeBoundaries": 8,
         "rejected": 0
       },
       "group": "stm"
@@ -144,54 +157,38 @@
     },
     {
       "id": "stm.recall-verbatim",
-      "fires": 2,
+      "fires": 3,
       "reaches": true,
       "correct": true,
       "verdict": "works",
       "surface": "tool-result",
-      "property": "recall by STM id returns the large tool output's chunk and the code-read chunk byte-equal, after the source left context, with no other tool run",
-      "onSha256": "9a9e809fc9741486e294fc15e5b759566da2b5a6fd9b6cacd6808469d007d15f",
+      "property": "recall by STM id with detail full returns the large tool output and the code read byte-equal from the session store (the large one paged by offset), after the source left context, with no other tool run",
+      "onSha256": "0b9de765f07d75089f60058e9293238fa6b448bb97d593c491fb09bc0501f0fa",
       "offSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
       "counts": {
-        "chunks": 2,
+        "sources": 2,
         "byteEqual": 2,
+        "recallCalls": 3,
         "otherToolCalls": 0
       },
       "group": "stm"
     },
     {
-      "id": "stm.referrer-delete",
-      "fires": 1,
-      "reaches": true,
-      "correct": true,
-      "verdict": "works",
-      "surface": "chunk-store",
-      "property": "a chunk is deleted only when its last referrer goes (a superseded record's chunk); no other path reaches delete",
-      "onSha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b",
-      "offSha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b",
-      "counts": {
-        "deletes": 1,
-        "unrefDeletes": 1,
-        "liveChunks": 9
-      },
-      "group": "stm"
-    },
-    {
       "id": "stm.scope-blind",
-      "fires": 35,
+      "fires": 36,
       "reaches": true,
       "correct": true,
       "verdict": "works",
       "surface": "worker-request",
-      "property": "an STM request carries only the batch, the task state and the recent STM index: never the episode scope, a WM item or an LTM note",
-      "onSha256": "9f14025af0065b30e47e23ebb3b491d39ae8ed17d33739e5ff3827ffb3634953",
+      "property": "an STM request carries only the batch, the task state and the recent STM index: never the episode scope or an LTM note",
+      "onSha256": "76a50887d8f1c2e9301755428990ad81479ee21c25b43215cf524541e0503269",
       "offSha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9",
       "counts": {
-        "stmRequests": 35,
+        "stmRequests": 36,
         "leaks": 0
       },
       "group": "stm"
     }
   ],
-  "durationSeconds": 12
+  "durationSeconds": 5
 }

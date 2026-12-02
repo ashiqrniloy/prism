@@ -5,6 +5,7 @@
  * campaign only; it is not a reusable ceiling and not a new default budget.
  */
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import confirmatory from "./confirmatory.json" with { type: "json" };
@@ -327,6 +328,15 @@ export async function sourceFingerprint(paths, root = ".", { exclude } = {}) {
     digest.update("\n");
   }
   return digest.digest("hex");
+}
+
+export const MEMORY_PRODUCT_PATHS = Object.freeze(["packages/memory/system/src", "packages/memory/core/src", "src"]);
+
+export async function memoryProductHash(root = ".", expected = process.env.PRISM_MEMORY_BENCH_PRODUCT_HASH) {
+  const paths = MEMORY_PRODUCT_PATHS.filter((path) => existsSync(join(root, path)));
+  const hash = await sourceFingerprint(paths, root);
+  if (expected && expected !== hash) throw new Error("MemoryBenchProduct: source differs from the campaign's product hash");
+  return hash;
 }
 
 /**

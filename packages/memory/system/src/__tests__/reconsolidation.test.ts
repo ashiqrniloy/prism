@@ -35,14 +35,14 @@ import memorySystem, {
   parseMemoryNoteMetadata,
 } from "../index.js";
 import { createFabricContext } from "../ltm/context.js";
-import { createFabricProbation, DEFAULT_PROBATION_OPTIONS, probationEligible } from "../ltm/delivery/probation.js";
+import { createFabricProbation, DEFAULT_PROBATION_OPTIONS, probationCueGroups, probationEligible } from "../ltm/delivery/probation.js";
 import { createFabricLifecycle } from "../ltm/lifecycle/index.js";
-import { createLtmRehearsalPort, type LtmRehearsalPort } from "../ltm/rehearsal-write.js";
+import { createLtmRehearsalPort, type LtmRehearsalPort, type RehearsalNoteView } from "../ltm/rehearsal-write.js";
 import type { MemoryNoteHit } from "../ltm/types.js";
 import { clientFor } from "../session/__tests__/helpers.js";
 import type { RecalledNote } from "../session/ledger.js";
 import type { MemoryObservation, RehearsalReport } from "../session/types.js";
-import { offerRehearsalNotes, type RehearsalOfferedNote, runRehearsal } from "../session/workers/rehearsal.js";
+import { offerRehearsalNotes, pairHarm, type RehearsalOfferedNote, runRehearsal } from "../session/workers/rehearsal.js";
 
 const PROJECT_ID = "demo--01234567";
 /** The value, asserted present. */
@@ -240,10 +240,16 @@ describe("Rehearsal judges the notes a session used (plan 219 Task 5)", () => {
     expect(offered[0]?.harm.map((record) => record.id)).toEqual([correction.id]);
     // The model's strengthen is refused in code, and at the episode end the citation does not count either.
     const results: unknown[] = [];
-    const outcome = await pass(s.port, [correction], offered, () => [call("strengthen", { note: id })], { episodeEnd: true, results });
-    expect(results[0]).toMatchObject({ ok: false, reason: "contradicted" });
+    const outcome = await pass(
+      s.port,
+      [correction, rec("Routine detail")],
+      offered,
+      () => [call("strengthen", { note: id }), call("judge", { release: [{ n: 2, reason: "done" }] })],
+      { episodeEnd: true, results },
+    );
+    expect(results[0]).toMatchObject({ ok: false, reason: "contradicted", pairing: ["terms"] });
     expect(outcome.report.notes).toMatchObject({ contradicted: 1, strengthened: 0, usedByCitation: 0 });
-    expect(outcome.noteVerdicts).toEqual([{ id, decision: "none" }]);
+    expect(outcome.noteVerdicts).toEqual([{ id, decision: "none", harm: ["terms"] }]);
     expect(await s.meta(id)).toMatchObject({ status: "candidate", useSessions: 1 });
     // The deterministic policy keeps verify-by-citation, and the same correction voids it there too.
     const deterministic = await pass(s.port, [correction], offered, () => [], { episodeEnd: true, policy: "lowest-relevance" });
@@ -297,9 +303,13 @@ describe("Rehearsal judges the notes a session used (plan 219 Task 5)", () => {
     expect((await s.meta(episode))?.validTo).toBeUndefined();
     // An episode is never retired through correct.
     const retire: unknown[] = [];
-    await pass(s.port, [], await offer(s.port, recalled, [], []), () => [call("correct", { note: episode, retire: true })], {
-      results: retire,
-    });
+    await pass(
+      s.port,
+      [rec("Routine detail")],
+      await offer(s.port, recalled, [], []),
+      () => [call("correct", { note: episode, retire: true }), call("judge", { release: [{ n: 1, reason: "done" }] })],
+      { results: retire },
+    );
     expect(retire[0]).toMatchObject({ ok: false, reason: "episode_immutable" });
   });
 
@@ -312,13 +322,15 @@ describe("Rehearsal judges the notes a session used (plan 219 Task 5)", () => {
     const offered = await offer(s.port, [], [], [], 4);
     expect(offered.map((item) => [item.note.id, item.channels])).toEqual([[note.id, ["reconsolidate"]]]);
     const results: unknown[] = [];
-    const outcome = await pass(
-      s.port,
-      [],
-      offered,
-      () => [call("correct", { note: note.id, text: "Release builds run on the x86-64 runner pool." })],
-      { episodeEnd: true, results },
-    );
+    const text = "Release builds run on the x86-64 runner pool.";
+    const refused = await pass(s.port, [], offered, () => [call("correct", { note: note.id, text })]);
+    expect(refused.report.modelCalls).toBe(1);
+    expect(refused.report.rejected).toEqual({ ungrounded: 1 });
+    expect((await s.meta(note.id))?.validTo).toBeUndefined();
+    const outcome = await pass(s.port, [rec(text)], offered, () => [call("correct", { note: note.id, text, sources: [1] })], {
+      episodeEnd: true,
+      results,
+    });
     const written = results[0] as { ok: boolean; id: string };
     expect(written.ok).toBe(true);
     expect(outcome.report.notes).toMatchObject({ corrected: 1, byChannel: { reconsolidate: 1 } });
@@ -366,6 +378,72 @@ describe("Rehearsal judges the notes a session used (plan 219 Task 5)", () => {
     expect((await s.meta(unpaired))?.useSessions).toBeUndefined();
   });
 
+  it("fact_used_by_passed_outcome_counts_once_per_session", async () => {
+    // Plan 219.2 Task 4 (gate M-3, LTM 4): a fact the agent used without citing it, and a passed outcome naming its
+    // entity, is the session's use at the episode end, the same rule for every kind. Harm still voids it.
+    const s = stack();
+    const fact = await s.candidate("The billing service database is postgres-14 in eu-west-1.", {
+      cues: { entities: ["billing-db"] },
+    });
+    const harmed = await s.candidate("The auth service database is mysql-8.", { cues: { entities: ["auth-db"] } });
+    const entries = [entry("e-deliver"), entry("e-pass"), entry("e-pass-2"), entry("e-fix")];
+    const passes = [
+      rec("billing-db migration check passed", { kind: "result", status: "passed", sourceEntryIds: ["e-pass"] }),
+      rec("billing-db smoke test passed", { kind: "result", status: "passed", sourceEntryIds: ["e-pass-2"] }),
+      rec("auth-db migration check passed", { kind: "result", status: "passed", sourceEntryIds: ["e-pass"] }),
+    ];
+    const fix = rec("User corrects: the auth-db is mysql-5, not 8", {
+      corrects: true,
+      attribution: "user",
+      sourceEntryIds: ["e-fix"],
+    });
+    const at = "2026-11-30T10:00:00.000Z";
+    const recalled: RecalledNote[] = [
+      { id: fact, via: { shown: { at, entryId: "e-deliver" } } },
+      { id: harmed, via: { shown: { at, entryId: "e-deliver" } } },
+    ];
+    const records = [...passes, fix];
+    const offered = await offer(s.port, recalled, records, entries);
+    // The model leaves both alone: code applies the rule at the episode end.
+    const first = await pass(s.port, records, offered, () => [], { episodeEnd: true, session: "s2" });
+    expect(first.noteVerdicts).toEqual([
+      { id: fact, decision: "used" },
+      { id: harmed, decision: "none", harm: ["entity"] },
+    ]);
+    expect(first.report.notes).toMatchObject({ usedByCitation: 0, usedByOutcome: 1 });
+    expect(first.report.notes?.byKind).toEqual({
+      fact: { offered: 2, cited: 0, passed: 2, harmed: 1, used: 1, contradicted: 0 },
+    });
+    // Two passed outcomes are one use: one use per session per note.
+    expect(await s.meta(fact)).toMatchObject({ status: "candidate", useSessions: 1 });
+    expect((await s.meta(harmed))?.useSessions).toBeUndefined();
+    // The dispose pass of the same session adds nothing.
+    await pass(s.port, records, await offer(s.port, recalled, records, entries), () => [], { episodeEnd: true, session: "s2" });
+    expect((await s.meta(fact))?.useSessions).toBe(1);
+    // A second session's passed outcome is the second use: the fact verifies by the existing rule.
+    const again = await pass(s.port, passes.slice(0, 1), await offer(s.port, recalled, passes.slice(0, 1), entries), () => [], {
+      episodeEnd: true,
+      session: "s3",
+    });
+    expect(again.report.notes?.usedByOutcome).toBe(1);
+    expect(await s.meta(fact)).toMatchObject({ status: "verified", useSessions: 2 });
+    // A pass that is not an episode end leaves the note to a later pass.
+    const mid = await pass(s.port, passes, await offer(s.port, recalled, passes, entries), () => [], { session: "s4" });
+    expect(mid.report.notes?.usedByOutcome).toBeUndefined();
+    // The same rule for a decision: two sessions' passed outcomes verify it.
+    const decision = await s.candidate("Cache invoices in redis for 10 minutes.", {
+      kind: "decision",
+      cues: { entities: ["invoice-cache"] },
+    });
+    const used = rec("invoice-cache load test passed", { kind: "result", status: "passed", sourceEntryIds: ["e-pass"] });
+    const seen: RecalledNote[] = [{ id: decision, via: { shown: { at, entryId: "e-deliver" } } }];
+    for (const session of ["s5", "s6"]) {
+      const outcome = await pass(s.port, [used], await offer(s.port, seen, [used], entries), () => [], { episodeEnd: true, session });
+      expect(outcome.report.notes?.byKind.decision).toMatchObject({ offered: 1, passed: 1, used: 1 });
+    }
+    expect(await s.meta(decision)).toMatchObject({ status: "verified", useSessions: 2 });
+  });
+
   it("correction_after_probation_note_offers_flag_and_ends_probation", async () => {
     const s = stack();
     const id = await s.candidate("Tests for the parser run with bun test --watch.", { cues: { entities: ["parser"] } });
@@ -401,6 +479,107 @@ async function hitOf(s: ReturnType<typeof stack>, id: string): Promise<MemoryNot
   expect(hit).toBeDefined();
   return must(hit);
 }
+
+describe("harm attribution names the note (plan 219.2 Task 5)", () => {
+  const at = "2026-11-30T10:00:00.000Z";
+  const view = (id: string, kind: string, text: string, extra: Partial<RehearsalNoteView> = {}): RehearsalNoteView => ({
+    id,
+    kind,
+    text,
+    status: "candidate",
+    level: "project",
+    entities: [],
+    reconsolidate: false,
+    harmful: 0,
+    useSessions: 1,
+    ...extra,
+  });
+  const cited = (id: string): RecalledNote => ({ id, via: { cited: { at, entryId: "e-use" } } });
+  const later = (description: string) => rec(description, { corrects: true, attribution: "user", sourceEntryIds: ["e-fix"] });
+  const entries = [entry("e-use"), entry("e-fix")];
+  const harmOf = (views: readonly RehearsalNoteView[], records: readonly MemoryObservation[]) =>
+    Object.fromEntries(
+      offerRehearsalNotes({ recalled: views.map((note) => cited(note.id)), views, reconsolidating: [], records, entries }).map((item) => [
+        item.note.id,
+        { harm: item.harm.map((record) => record.description), by: item.harmBy },
+      ]),
+    );
+
+  it("generic_terms_do_not_pair_harm", () => {
+    // Gate M-3 (LTM 7): "project", "session", "decision", "use" and the project name were enough to pair a correction
+    // with every note in that project. Only words that say which note it is pair now.
+    const generic = view("0000000000a1", "decision", "Project alpha decision: use the session cache store.");
+    const stopword = view("0000000000a2", "fact", "Project alpha keeps its notes in docs.", { entities: ["project"] });
+    const keyed = view("0000000000a3", "fact", "Deploys go to eu-west-1.", { key: "deploy.region" });
+    const fix = later("Correction: in project alpha session 4, use the new decision for this session.");
+    const named = later("The region for each deploy is eu-west-2 now.");
+    const cache = later("User corrects: the session cache store is redis, not memcached.");
+    expect(harmOf([generic, stopword, keyed], [fix, named, cache])).toEqual({
+      [generic.id]: { harm: [cache.description], by: ["terms"] },
+      [stopword.id]: { harm: [], by: [] },
+      [keyed.id]: { harm: [named.description], by: ["key"] },
+    });
+    expect(pairHarm(generic, fix)).toBeUndefined();
+    // A passed outcome pairs by name only, never by shared terms.
+    expect(pairHarm(generic, cache, true)).toBeUndefined();
+    expect(pairHarm(keyed, named, true)).toBe("key");
+  });
+
+  it("scripted_correction_pairs_its_note_only", async () => {
+    // The multi-session fixture's session-7 shape: the region correction, the cache decision, and the correction of the
+    // session 6 episode. Each correction pairs with the note it names and no other.
+    const ep = (n: number) =>
+      view(`0000000000e${n}`, "episode", `Project alpha, session ${n}: 4 user lines recorded; outcome done.`, {
+        episode: { title: `Project alpha, session ${n}`, outcome: "done", startedAt: at, endedAt: at },
+      });
+    const region = view("0000000000b1", "fact", "region = v0a1b2c3d4e", { entities: ["region"] });
+    const database = view("0000000000b2", "fact", "database = v5f6a7b8c9d", { entities: ["database"] });
+    const cache = view("0000000000b3", "decision", "cache = v1122334455", { entities: ["cache"] });
+    const records = [
+      later("Correction project fact region = v9f8e7d6c5b because the old region was retired"),
+      later("The old region is retired; use this replacement from now on."),
+      later("Correction: the project alpha session 6 episode ended partial, not done."),
+    ];
+    const notes = [region, database, cache, ep(5), ep(6)];
+    expect(harmOf(notes, records)).toEqual({
+      [region.id]: { harm: [records[0]?.description, records[1]?.description], by: ["entity"] },
+      [database.id]: { harm: [], by: [] },
+      [cache.id]: { harm: [], by: [] },
+      [ep(5).id]: { harm: [], by: [] },
+      [ep(6).id]: { harm: [records[2]?.description], by: ["title"] },
+    });
+    // contradicted counts notes, not calls: a retried strengthen of the region fact is one contradicted note.
+    const s = stack();
+    const offered = offerRehearsalNotes({
+      recalled: notes.map((note) => cited(note.id)),
+      views: notes,
+      reconsolidating: [],
+      records,
+      entries,
+    });
+    const results: unknown[] = [];
+    const outcome = await pass(
+      s.port,
+      [...records, rec("Routine detail")],
+      offered,
+      () => [
+        call("strengthen", { note: region.id }, "a"),
+        call("strengthen", { note: region.id }, "b"),
+        call("strengthen", { note: ep(6).id }, "c"),
+        call("judge", { release: [{ n: records.length + 1, reason: "done" }] }),
+      ],
+      { results },
+    );
+    expect(results.slice(0, 3)).toEqual([
+      expect.objectContaining({ reason: "contradicted", pairing: ["entity"] }),
+      expect.objectContaining({ reason: "contradicted", pairing: ["entity"] }),
+      expect.objectContaining({ reason: "contradicted", pairing: ["title"] }),
+    ]);
+    expect(outcome.report.notes?.contradicted).toBe(2);
+    expect(outcome.report.notes?.byKind.fact?.contradicted).toBe(1);
+    expect(outcome.report.notes?.byKind.episode?.contradicted).toBe(1);
+  });
+});
 
 describe("the probation channel (plan 219 Task 5)", () => {
   function harness(fabric: ReturnType<typeof stack>["fabric"], project: Memory, opening: string) {
@@ -503,6 +682,68 @@ describe("the probation channel (plan 219 Task 5)", () => {
     expect(tail).toContain(clean);
     expect(tail).not.toContain(flagged);
     expect(tail).not.toContain(agentWritten);
+  });
+
+  // Plan 219.2 Task 3: the lifecycle fixture's opening line, 20 lexical terms; a note shares one or two of them.
+  const OPENING =
+    "Project alpha, session 2. Read src/index.ts. Write a TypeScript module exporting a default JSON object with fields: region, database, folder, manager, commit.";
+
+  it("probation_queries_cue_groups_not_the_whole_turn", async () => {
+    expect(probationCueGroups(OPENING)).toEqual([
+      ["region", "database"],
+      ["folder", "manager"],
+      ["commit", "index"],
+    ]);
+    // No explicit cue: the longest content words, never a short one.
+    expect(probationCueGroups("Walk me through the parser release checklist")).toEqual([
+      ["checklist", "through"],
+      ["release", "parser"],
+      ["walk"],
+    ]);
+    expect(probationCueGroups("hi ok")).toEqual([]);
+    const s = stack();
+    const id = await s.candidate("region = eu-west-1");
+    // The whole line puts the note at 1/20 of the query: below the floor, so the old single query delivered nothing.
+    expect((await s.fabric.recall(OPENING, { topK: 8, archiveSearch: false })).hits.filter(probationEligible)).toEqual([]);
+    const queries: string[] = [];
+    const recall: typeof s.fabric.recall = (query, options) => {
+      queries.push(query);
+      return s.fabric.recall(query, options);
+    };
+    const session = { id: "s" } as SessionContext;
+    const built = await createFabricProbation(recall, DEFAULT_PROBATION_OPTIONS).block(session, "u1", OPENING);
+    expect(queries).toEqual(["region database", "folder manager", "commit index"]);
+    expect(built?.block.metadata?.itemIds).toEqual([id]);
+  });
+
+  it("probation_bounds_and_envelope_unchanged", async () => {
+    const s = stack();
+    const region = await s.candidate("region = eu-west-1");
+    const regionOld = await s.candidate("region was us-east-2 before the move");
+    const folder = await s.candidate("folder = /srv/data");
+    await s.candidate("manager = Dana");
+    const flagged = await s.candidate("commit = abc123");
+    await s.lifecycles[0]?.recordEvidence({ harmful: [flagged] });
+    const verified = await s.fabric.remember({ kind: "fact", content: "database = postgres" });
+    const h = harness(s.fabric, s.project, OPENING);
+    const built = await h.projection.build(h.draft(), h.context);
+    const message = must(built.messages.at(-1));
+    const [block] = (message.metadata?.contextBlocks ?? []) as readonly Record<string, unknown>[];
+    // At most two, one per cue group before a second from one group; the envelope and the marking unchanged.
+    expect(block).toMatchObject({ source: "fabric-probation", untrusted: true, inert: true, injectionCapable: true });
+    const ids = block?.itemIds as readonly string[];
+    expect(ids).toHaveLength(DEFAULT_PROBATION_OPTIONS.maxNotes);
+    expect(ids).toContain(folder);
+    expect([region, regionOld].filter((id) => ids.includes(id))).toHaveLength(1);
+    expect(JSON.stringify(message)).toContain("(unverified fact)");
+    expect(JSON.stringify(message)).not.toContain(flagged);
+    expect(JSON.stringify(message)).not.toContain(verified.id);
+    // Tail only, inside the budget, and once per session.
+    expect(JSON.stringify(built.context ?? [])).not.toMatch(/unverified/i);
+    expect(JSON.stringify(message).length).toBeLessThan(DEFAULT_PROBATION_OPTIONS.budgetTokens * 4 + 400);
+    expect(h.delivered).toEqual([[...ids]]);
+    h.next("And the folder?");
+    expect(JSON.stringify((await h.projection.build(h.draft(), h.context)).messages)).not.toContain("Unverified memory");
   });
 });
 

@@ -31,6 +31,12 @@ export const DEFAULT_STM_TRIGGER_TOKENS = 10_000;
  * limit before any answer. A model without reasoning levels ignores it.
  */
 export const DEFAULT_MEMORY_WORKER_THINKING_LEVEL = "low";
+/**
+ * The output tokens each STM and Rehearsal worker call asks for (plan 219.2 Task 2, gate M-3): at 4,096 a reasoning
+ * model spent all of it reasoning in every Rehearsal call and wrote nothing. A model's declared
+ * `limits.maxOutputTokens` lowers it; the worker section's `outputTokens` replaces it.
+ */
+export const DEFAULT_MEMORY_WORKER_OUTPUT_TOKENS = 16_384;
 /** Token budget of the recent-record index an STM request carries (plan 217 Task 1). */
 export const DEFAULT_STM_CONTEXT_TOKENS = 4_000;
 /** Characters (whitespace collapsed) up to which STM keeps a user message word for word (plan 218.5 Task 1, fix 1). */
@@ -103,6 +109,11 @@ export interface MemorySystemWorkerConfig {
   readonly instruction?: string;
   /** Reasoning level for the worker's model calls (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). Default `low`. */
   readonly thinkingLevel?: string;
+  /**
+   * Output tokens each worker call asks for (`parameters.maxTokens`), lowered to the model's declared
+   * `limits.maxOutputTokens`. It replaces the model ref's own `maxTokens`. Default 16,384.
+   */
+  readonly outputTokens?: number;
 }
 
 /**
@@ -475,6 +486,12 @@ function workerProperties(label: string): Record<string, JsonSchema> {
       default: DEFAULT_MEMORY_WORKER_THINKING_LEVEL,
       description: `Reasoning level for the ${label} worker's model calls. Default low; a model without reasoning levels ignores it.`,
     },
+    outputTokens: {
+      type: "integer",
+      minimum: 1,
+      default: DEFAULT_MEMORY_WORKER_OUTPUT_TOKENS,
+      description: `Output tokens each ${label} worker call asks for, lowered to the model's declared output limit. Default 16384.`,
+    },
   };
 }
 
@@ -485,10 +502,12 @@ const TUNING_CONFIG_FIELDS: ReadonlySet<string> = new Set([
   "stm.boundaryGapMinutes",
   "stm.verbatimUserChars",
   "stm.thinkingLevel",
+  "stm.outputTokens",
   "rehearsal.triggerTokens",
   "rehearsal.targetRatio",
   "rehearsal.disposeTimeoutMs",
   "rehearsal.thinkingLevel",
+  "rehearsal.outputTokens",
   "context.compactAt.ratio",
   "context.compactAfterRun.maxTokens",
   "context.compactAfterRun.ratio",
@@ -537,6 +556,8 @@ export interface ResolvedWorkerSettings {
   readonly model?: ModelRef;
   readonly instruction?: string;
   readonly thinkingLevel?: string;
+  /** Output tokens a worker call asks for, before the model's declared limit lowers it. */
+  readonly outputTokens: number;
 }
 
 /** {@link MemorySessionConfig} with every default applied, so `setup` reads one shape. */
@@ -660,7 +681,23 @@ function workerSettings(value: MemorySystemWorkerConfig | undefined): ResolvedWo
     ...(value?.model === undefined ? {} : { model: value.model }),
     ...(value?.instruction === undefined || value.instruction.trim() === "" ? {} : { instruction: value.instruction }),
     thinkingLevel: value?.thinkingLevel ?? DEFAULT_MEMORY_WORKER_THINKING_LEVEL,
+    outputTokens: workerOutputTokens(value?.outputTokens),
   };
+}
+
+function workerOutputTokens(value: number | undefined): number {
+  if (value === undefined) return DEFAULT_MEMORY_WORKER_OUTPUT_TOKENS;
+  if (!Number.isSafeInteger(value) || value < 1) throw new TypeError("outputTokens must be a positive safe integer");
+  return value;
+}
+
+/**
+ * The output tokens a worker call asks for (plan 219.2 Task 2): the section's `outputTokens`, lowered to the model's
+ * declared `limits.maxOutputTokens` (a missing or zero limit lowers nothing). The host value is the cap (plan 239).
+ */
+export function resolveWorkerOutputTokens(outputTokens: number, model: ModelConfig | undefined): number {
+  const declared = model?.limits?.maxOutputTokens;
+  return Number.isSafeInteger(declared) && (declared as number) > 0 ? Math.min(outputTokens, declared as number) : outputTokens;
 }
 
 /** The session-tier components a resolved config runs (`components.ts` resolves them for the package). */

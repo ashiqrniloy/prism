@@ -1,4 +1,4 @@
-import { afterAll, test } from "bun:test";
+import { afterAll, beforeAll, test } from "bun:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -42,15 +42,22 @@ import {
   task5CampaignFingerprint,
 } from "./task5-execute.mjs";
 
-// Plan 210 Task 2: the manifest is built in an isolated pinned fixture, a detached worktree of HEAD,
-// so unrelated working-tree changes in the real checkout cannot make these tests refuse. The real
-// campaign refusal of a dirty product is unchanged and is proven against the fixture below.
-const fixture = mkdtempSync(join(tmpdir(), "prism-task5-fixture-"));
-execFileSync("git", ["worktree", "add", "--detach", "--quiet", fixture, "HEAD"], { stdio: "ignore" });
-afterAll(() => {
-  execFileSync("git", ["worktree", "remove", "--force", fixture], { stdio: "ignore" });
+// Plan 210 Task 2: the manifest is built in an isolated pinned fixture, a detached worktree, so unrelated working-tree
+// changes in the real checkout cannot make these tests refuse. The real campaign refusal of a dirty product is unchanged
+// and is proven against the fixture below. Plan 219.2 Task 23.1: the fixture is the last revision that still has
+// `packages/memory/fabric/src` (c8d97b33 deleted it), because the closed plan 202 Task 5 product paths name it.
+const TASK5_LAST_FABRIC_REVISION = "2fd3c592bee66df88be1b180a5e3414cf51b3461";
+// Built in beforeAll, so a `-t` run that matches no test here creates (and leaks) no worktree.
+let fixture;
+let manifest;
+beforeAll(async () => {
+  fixture = mkdtempSync(join(tmpdir(), "prism-task5-fixture-"));
+  execFileSync("git", ["worktree", "add", "--detach", "--quiet", fixture, TASK5_LAST_FABRIC_REVISION], { stdio: "ignore" });
+  manifest = await buildTask5ComparisonManifest({ root: fixture });
 });
-const manifest = await buildTask5ComparisonManifest({ root: fixture });
+afterAll(() => {
+  if (fixture) execFileSync("git", ["worktree", "remove", "--force", fixture], { stdio: "ignore" });
+});
 const clone = () => structuredClone(manifest);
 // A drifted proposal can only be meaningfully refused if its own hash is recomputed, as a forger would.
 const refreeze = (value) => {

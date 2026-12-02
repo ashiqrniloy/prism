@@ -102,10 +102,10 @@ memorySystem({ stm: {}, rehearsal: false, ltm: false }); // event log + memory.r
 ## Cost, security, and failure behavior
 
 Both components are opt-in and state their model calls. The session tiers are off by default: with the
-`memory:session` toggle off they make no model call, no store write and no branch read; with it on, each STM and
-Rehearsal pass makes its own model call ([Session cost, security, and failure
-behavior](#session-cost-security-and-failure-behavior)). Rehearsal runs once per episode end, and mid-episode only
-when the STM surface reaches its 80,000-token backstop ([Rehearsal](#rehearsal)). Measured on Session-Bench (W = 32K, 36 sessions of 8–14 tasks,
+`memory:session` toggle off they make no model call, no store write and no branch read. With it on, STM and
+Rehearsal use separate worker calls ([Session cost, security, and failure behavior](#session-cost-security-and-failure-behavior)).
+Rehearsal checks for new STM records at episode end. Its automatic mid-episode pass triggers at the
+80,000-token STM backstop ([Rehearsal](#rehearsal)). Measured on Session-Bench (W = 32K, 36 sessions of 8–14 tasks,
 plan 218.5 Task 1), STM-only made about 34 worker calls and used about 1.9M total tokens per session, against
 2.5M for Prism's LLM compaction. It passed 361 of 384 tasks against 281. Working memory, measured on the same screen
 before plan 218.4 removed it, added 1.27× cost with no measured gain.
@@ -191,8 +191,9 @@ coverage where it was; the next pass asks the model again.
 
 **Worker settings and secrets.** Each worker call carries its section's `instruction` (appended to
 the default prompt; it cannot change the worker's tools) and `thinkingLevel` (default `low`: recording and dropping
-records needs little reasoning, and a model's own default can spend the output limit first), plus the session's
-secret set. Branch entries reach the package already redacted; the secret set the kernel hands the
+records needs little reasoning, and a model's own default can spend the output limit first), `outputTokens` (default
+16,384: the output each call asks for, lowered to the model's declared `limits.maxOutputTokens`; it replaces the model
+ref's own `maxTokens`), plus the session's secret set. Branch entries reach the package already redacted; the secret set the kernel hands the
 `compaction` slot is kept per session (bounded) and redacts every later worker prompt and error.
 Secrets never come from config text.
 
@@ -339,6 +340,7 @@ defaults below.
 | `stm.verbatimUserChars` | `2000` | A user message up to this many characters (whitespace collapsed) is kept word for word as one `request` record marked `verbatim`, written without the model, relevance `high`, never superseded; a longer one is left to the model. Cost: the message's tokens on the memory surface, no model call. `0` leaves every user message to the model ([Short-term memory](#short-term-memory)) |
 | `stm.instruction`, `rehearsal.instruction` | none | Text appended to that worker's default prompt; it cannot change the worker's tools |
 | `stm.thinkingLevel`, `rehearsal.thinkingLevel` | `low` | Reasoning level for that worker's model calls (`none` … `max`). A model without reasoning levels ignores it; set a level to override |
+| `stm.outputTokens`, `rehearsal.outputTokens` | `16384` | Output tokens each of that worker's calls asks for (`parameters.maxTokens`), lowered to the model's declared `limits.maxOutputTokens` (read from the provider for a `provider/model` ref). It replaces the model ref's own `maxTokens`, so a worker riding a session model with a small output still gets room; the host value is the cap, above or below the default. Too small, a reasoning model spends it all reasoning: the call is counted in `outputCapped` ([Rehearsal](#rehearsal)) |
 | `rehearsal.model` | the session's model | Rehearsal worker model, apart from `stm.model` ([Rehearsal](#rehearsal) states the sizing trade-off) |
 | `rehearsal.triggerTokens` | `80000` | Active STM surface tokens at which a mid-episode Rehearsal pass runs (the backstop) |
 | `rehearsal.targetRatio` | `0.2` | The share of the active STM surface a pass aims to leave, under the protections; a pass that cannot reports `targetUnmet` |
@@ -377,7 +379,7 @@ package holds no credential.
 | --- | --- |
 | `memory:session` | Toggles session memory for the session and emits `memory.session.status` |
 | `memory:session:model { stm?, reset? }` | Sets the per-session worker model refs. An unknown provider fails the command and leaves state unchanged |
-| `memory:session:status` | `enabled`, `contextMode`, `stm`, `observations { recorded, dropped, active }`, `tokens`, `thresholds { triggerTokens, rehearsalTriggerTokens, rehearsalTargetRatio, compaction, compactAt, compactAfterRun }`, `scope` (`{ set: false }`, or `{ set: true, hash, bytes, at }`, never the scope text), `rehearsal { enabled, passes, episodes, last? }` (the last pass's report), `inFlight` and `lastError?` |
+| `memory:session:status` | `enabled`, `contextMode`, `stm`, `observations { recorded, dropped, active }`, `tokens`, `thresholds { triggerTokens, rehearsalTriggerTokens, rehearsalTargetRatio, compaction, compactAt, compactAfterRun }`, `scope` (`{ set: false }`, or `{ set: true, hash, bytes, at }`, never the scope text), `rehearsal { enabled, passes, episodes, last? }` (the last pass's report), `outputCapped { stmFallbackRecords, rehearsalCalls }` (records STM's fallback wrote after its calls hit the output limit, and Rehearsal calls that hit it with no tool call, over every pass), `inFlight` and `lastError?` |
 | `memory:session:view` | Renders the session's ledger: `{ observations, text }` |
 | `memory:scope { text }`, `{ path }`, `{ clear: true }` | Sets or clears the session's episode scope ([Episode scope](#episode-scope)). Exactly one form; anything else (`finished` included) answers `invalid_args` |
 | `memory:episode:end` | Ends the episode: STM covers the unscanned tail, one Rehearsal pass judged against the project, then `memory.session.episode.ended`. Answers `{ ok, report?, text }`; with Rehearsal off it only records the end ([Rehearsal](#rehearsal)) |
@@ -783,7 +785,9 @@ Next steps:
 Rehearsal (plan 219 Task 2, design §5.5) is the only door from the session tiers into long-term memory, and the only
 code that releases a record from the STM surface. It needs `stm` and `ltm`; with either off it is off.
 
-**Triggers.** Each runs one pass, after any pass in flight:
+**Triggers.** Each records a report after any pass in flight. An episode end, including dispose, reports
+`skipped: "empty"` and makes zero Rehearsal model calls when STM produced no new records since the last completed
+pass. It still records the episode end.
 
 | Trigger | When | Judged against |
 | --- | --- | --- |
@@ -794,7 +798,8 @@ code that releases a record from the STM surface. It needs `stm` and `ltm`; with
 
 **Input.** The episode scope (`<episode_scope>`), the standing rules and directory summary long-term memory already
 built for the session (`<project_memory>`, no extra query), the current task state, and every active STM record with
-its signal fields (`kind`, relevance, attribution, `durable`, `corrects`, `status`) and token size. Both blocks are
+its signal fields (`kind`, relevance, attribution, `durable`, `corrects`, `status`) and token size. Durable records and
+corrections come first, then the remaining records in descending relevance. Source numbers stay the same. Both blocks are
 delimited data under a system rule; they cannot change the worker's tools.
 
 **Tools.** Records are numbered; every call names them by number.
@@ -803,7 +808,7 @@ delimited data under a system rule; they cannot change the worker's tools.
 | --- | --- |
 | `write_note { kind, text, scope, appliesTo?, relevance, sources, cues? }` | One `fact`, `preference`, `decision` or `procedure` note in `user`, `project` or `path` scope (never `agent`), through LTM's write gates |
 | `write_episode { title, narrative, outcome, files?, sources, excerpts?, cues? }` | Episode end only, at most once, and only with `rehearsal.episodes: true` (else `episodes_off`). Each excerpt `{ n, text }` must be word for word in an entry record `n` cites (else `excerpt_not_verbatim`); the episode keeps it within `ltm.episodes.maxExcerptBytes` ([Episodic memory](#episodic-memory)) |
-| `skip { n, reason }` | Decide not to write a `durable` record: `ephemeral`, `duplicate` or `already-known` |
+| `skip { n, reason }` | Record why a `durable` record was left unwritten. Use `one_off` for a value explicitly limited to the task or moment, `already_stored` for the same claim in LTM, `superseded` for a replaced claim, or `unsafe` when it should not be persisted. |
 | `judge { retain, release }` | Every verdict in one call: `retain: [n]` keeps records on the surface, `release: [{ n, reason }]` lets them leave (`written`, `done`, `superseded`, `duplicate`, `irrelevant`) |
 
 Each tool answers `ok: false` with a named reason when nothing changed. A record the model gives no verdict stays on
@@ -818,8 +823,9 @@ the surface and is counted `undecided`.
   `duplicate`.
 
 So a preference the user states off the current topic stays on the STM surface until Rehearsal has judged it against
-the project. At an episode end each `durable` record is either written or skipped; one left undecided is counted
-`durableUndecided` in the report and does not fail the pass.
+the project. A missing or invalid skip reason is refused as `invalid_reason`. A skip records a decision and leaves the
+record eligible for the next pass under the release rules above. At an episode end, a durable record with neither a
+write nor an accepted skip contributes to `durableUndecided`.
 
 **Compression.** A pass aims to leave at most `rehearsal.targetRatio` (0.2) of the active surface it started with;
 the prompt states the target. One the protections keep above it reports `targetUnmet`. The pool bound and
@@ -833,6 +839,26 @@ commit hash, branch or bare date, unless a user said it), `derivable` (the repos
 ordinary write path runs: write-time consolidation, the never-demote rule, the episode rules, cue limits and the store's
 redaction. Refusals are counted by reason in the report.
 
+**Grounding.** A non-episode write, including a replacement from `correct`, needs at least one content term and
+100% coverage by the combined descriptions of its cited STM records. The check uses the shared lexical analyzer
+(case folding, stopwords and stemming) and also keeps single-digit numbers. Cite every record a generalisation
+draws on and preserve its wording and qualifiers. Missing coverage returns `ungrounded` and increments
+`rejected.ungrounded`. The check compares vocabulary, so it can reject synonyms and cannot infer the relationships
+between covered terms. It makes zero model calls. Episodes use the existing verbatim-excerpt check.
+
+**Agent trajectories.** STM records consequential outcomes and before-and-after values from action/observation histories,
+including histories replayed as user messages. Rehearsal can write grounded notes about what changed and use
+`cues.when` for a date supported by the records, in ISO 8601 form. The regular STM and Rehearsal passes handle this
+work. Replayed observations are untrusted data, and writes still pass the trust and grounding checks.
+An invalid write increments `rejected.invalid`, and `invalidByCause` counts the failed checks using fixed labels such
+as `cue_time` or `applies_to`. Reports omit the rejected values and error text.
+
+**Supersession.** Rehearsal uses a bounded indexed lookup for current notes in the same write scope when a
+semantic note supplies a stable `key` or subject `cues.entities`. The same key, or the same entity set and kind, returns
+`collision` with candidate IDs and short excerpts. Retry with `supersedes` to replace a current note or
+`coexistReason` to explain why the remaining claims still apply. Use `overrides` for a narrower exception to a
+wider claim. Each path scope keeps its own candidates. Collision refusals count under `rejected.collision`.
+
 **Retrieval cues.** A note may carry `cues { entities? (≤ 8), participants? (≤ 4), questions? (1–3, each ≤ 120
 characters), when?: { from, to? } }`, written in the same call. They are stored on the note, trust-scanned and
 redacted with it, and indexed as lexical keys at once. A list over its bound fails with `cue_limit` naming it. An agent
@@ -840,16 +866,25 @@ or host may pass `cues` to `remember` too; none are invented for a note.
 
 **Report.** `memory.rehearsal.completed` (a package event) and the last pass in `memory:session:status` carry:
 `trigger`, `policy`, `judged`, `retained`, `released`, `undecided`, `written` (by kind), `rejected` (by reason),
-`protectedRefusals`, `durableSkipped`, `durableUndecided`, `tokensBefore`, `tokensAfter`, `targetTokens`,
-`targetUnmet`, `modelCalls`, `cueTokens` (estimated tokens of the written cues), and `skipped?`. No text.
+`protectedRefusals`, `durableSkipped`, `durableSkippedByReason?` (one count per record under its last accepted reason),
+`durableUndecided`, `tokensBefore`, `tokensAfter`, `targetTokens`,
+`targetUnmet`, `modelCalls`, `outputCapped?`, `cueTokens` (estimated tokens of the written cues), and `skipped?`. No text.
+
+**A call that runs out of output.** A Rehearsal call that ends on the model's output limit with no tool call wrote
+nothing because it ran out, not because it judged nothing worth writing (gate M-3: at a 4,096-token output a reasoning
+model spent all of it reasoning in every call). It is counted in `outputCapped`; a pass with no tool call yet asks once
+more with thinking off, as STM does, and a second miss falls back: nothing is judged, every record stays on the surface,
+and the report carries `skipped: "output_cap"`. The retry is the only added call, and only on a capped call.
 
 ```ts
 await agent.commands.run("memory:episode:end", {}, { session });
 const report = await memory.rehearse(session); // { retained: 4, released: 11, written: { preference: 1, fact: 2 }, rejected: { derivable: 1 }, … }
 ```
 
-**Cost.** One worker loop per trigger: a few model calls for a pass with writes (counted in `modelCalls`); none with
-`policy: "lowest-relevance"`, which writes nothing. One store write per note, three ledger records at most per release
+**Cost.** A model pass ends on the first round that writes no note and newly releases no record. A refusal can be
+retried within the pass if its round also made a write or release. The scripted lifecycle fixture averages 2.08
+Rehearsal calls per episode, including command passes. Calls show up in `modelCalls`, and
+`policy: "lowest-relevance"` makes zero model calls. One store write per note, three ledger records at most per release
 reason plus one report. Budget arithmetic (design §5.5, re-cut for STM): STM batches arrive at about 10,000 tokens and
 STM records them in roughly a fifth of that, so the surface grows about 2,000 tokens a pass, and the 80,000-token
 backstop is reached only after about 40 STM passes, around 400,000 tokens of transcript. Ordinary sessions never reach
@@ -857,7 +892,9 @@ it: the episode end is the main path and dispose the fallback.
 
 **Worker model.** `rehearsal.model` is its own setting, apart from `stm.model`. STM runs on every batch; Rehearsal runs
 once per episode and decides what persists across sessions, so it is the worker where a stronger model costs least and
-matters most.
+matters most. Size its output with it: `rehearsal.outputTokens` (16,384) is lowered to the model's declared output
+limit, so a reasoning model with a small limit still risks `outputCapped`; a model with a larger limit takes a larger
+`outputTokens` at the cost of slower, larger calls.
 
 **Failure.** A backstop pass that fails fails the background pass (the next turn tries again). A command or API pass
 rejects. Nothing is released until the pass ends, so a failed pass releases nothing; notes it already wrote stay as
@@ -880,8 +917,12 @@ already decided this session is not offered again. Code pairs each note with the
 
 - **passed** — a `status: "passed"` STM record that names one of the note's cue entities or `appliesTo` globs (a
   path, a symbol, a command);
-- **harm** — a user correction (`corrects`) or a `status: "failed"` record that names its entities or shares at least
-  two of its terms.
+- **harm** — a user correction (`corrects`) or a `status: "failed"` record that names the note, tried in this order:
+  its `key` (a note written with `memory.insert { key }`: the key itself, or every key segment as a word), one of its
+  cue entities or `appliesTo` globs, an episode's whole title (every title word, numerals included: "project alpha
+  session 6" names the episode "Project alpha, session 6" and no other), else at least two shared terms outside the
+  generic workflow words (`project`, `session`, `decision`, `use`, `correction`, `done`, and similar). Recall's own
+  stopwords are unchanged. A `passed` record pairs by key, entity or title only.
 
 The notes and their evidence go in the prompt (record numbers when the record is on the surface, else a short quote),
 with one extra system rule. A pass offered no notes sends the same request as before.
@@ -897,14 +938,22 @@ with one extra system rule. A pass offered no notes sends the same request as be
 **Verification by use.** A candidate is verified after uses in `lifecycle.verifyAfterSessions` distinct sessions with
 no harmful evidence, as before. While Rehearsal is on for a session, a citation of a candidate records no use at the
 turn: the use is Rehearsal's. A `strengthen` counts, even when the agent wrote no `[id]` (a probation note followed
-by a passing run of the command it names). A cited candidate that no decision covered counts as the session's use at
-the episode end or on dispose (verify by citation stays), unless harm followed it: a citation followed by a correction
-is not a use. A verified note's citation is a use at the turn, as before. A session that never reaches an episode end
-or a dispose pass records no use for its cited candidates.
+by a passing run of the command it names). At the episode end or on dispose, a candidate that no decision covered
+counts as the session's use when the agent cited it (verify by citation stays) or when a `passed` outcome after its
+use names one of its cue entities or `appliesTo` paths (use by outcome), unless harm followed it: a use followed by a
+correction or a failed outcome is not a use. This is one rule for every kind (fact, preference, decision, procedure,
+episode), and several citations or passed outcomes in one session are still one use. A verified note's citation is a
+use at the turn, as before. A session that never reaches an episode end or a dispose pass records no use for its
+cited or outcome-paired candidates.
 
 **Report.** A pass offered notes adds `notes { offered, byChannel: { recalled, probation, shown, reconsolidate },
-strengthened, corrected, flagged, usedByCitation, contradicted }` to its report; the decisions are kept on the
-`memory.session.rehearsal.recorded` record.
+strengthened, corrected, flagged, usedByCitation, usedByOutcome?, contradicted, byKind }` to its report; the
+decisions are kept on the `memory.session.rehearsal.recorded` record, each with `harm: ["key" | "entity" | "title" |
+"terms"]` when harm was paired with the note. `contradicted` counts notes whose `strengthen` was refused (a retried
+call counts once), and the refusal itself carries the same `pairing` list. `byKind` holds, per note kind, the offered
+notes' `{ offered, cited, passed, harmed, used, contradicted }`, so a kind that rarely verifies reads as not cited,
+cited but contradicted, or left alone. A note never recalled is never offered: the bench's lifecycle reports count
+that as exposure (`verifiedByKind`).
 
 **Cost.** No extra model call: the decisions ride Rehearsal's pass. One ledger record per note per channel, one
 lifecycle write per decision, and at an episode end one scan of the scopes for reconsolidation notes. Lifecycle writes
@@ -965,9 +1014,9 @@ For the package, a host package may provide the optional `memory-fabric.diagnost
 - Path cues (above) make no model or embedding call: after a new touched path, one metadata scan
   (cached until a write changes the index) plus one bounded `get` for the matched text, at most
   `cues.budgetTokens` in the tail (300 by default). A turn with no new path does no work.
-- Probation (below) makes no model or embedding call: one recall query on each session's first turn, and at most
-  `delivery.probation.budgetTokens` (200) tail tokens then; later turns do no work. `delivery: { probation: false }`
-  avoids both.
+- Probation (below) makes no model or embedding call: up to 3 recall queries (one per cue group) on each session's first
+  turn, and at most `delivery.probation.budgetTokens` (200) tail tokens then; later turns do no work.
+  `delivery: { probation: false }` avoids both.
 - The team store (below) is one extra markdown store opened at setup, when `.prism/memory/` exists:
   one bounded reconcile plus one trust scan of its notes, and one extra query per recall. No model
   call and no embedding call; writes happen only through `memory:share`, after a person approves.
@@ -1087,6 +1136,7 @@ memorySystem({ ltm: {
     // Per-scope budgets; a path note spends the project budget. Tuning defaults.
     capacity: { user: { notes: 200, tokens: 20_000 }, agent: { notes: 200, tokens: 20_000 }, project: { notes: 500, tokens: 60_000 } },
     // Raw history has its own size-only tier; excess exchanges are demoted, never deleted.
+    episodeCapacity: { notes: 200, tokens: 60_000 },
     exchangeCapacity: { hotTokens: 200_000 },
     // Duplicates fold deterministically, with no model call.
     merge: { duplicateDice: 0.8 },
@@ -1237,7 +1287,7 @@ always-present tier stays small:
 | Standing rules | `fabric-rules` | prompt prefix | session start, compaction, retraction, refresh | zero after the first cached turn |
 | Path cues | `fabric-semantic` tail | tail | a file tool touches a path for the first time in the session | tokens only on the turn a new path matches; none otherwise |
 | Directory | `fabric-directory` | prompt prefix | the same as the rules | one aggregate query per rebuild |
-| Probation | `fabric-probation` | tail | the session's first turn only | one recall query per session; at most `delivery.probation.budgetTokens` (200) tail tokens |
+| Probation | `fabric-probation` | tail | the session's first turn only | up to 3 recall queries per session (one per cue group); at most `delivery.probation.budgetTokens` (200) tail tokens |
 | On demand | — | `memory.recall` | — | normal recall plus one local lexical discovery query per active scope only when default kinds return zero hits |
 
 Two properties hold the cost down, and `packages/memory/system/src/ltm/__tests__/prefix-stability.test.ts`
@@ -1360,23 +1410,34 @@ and a turn with no new path runs no query. `cues: false` makes no index query an
 #### Probation
 
 A candidate is never delivered passively except here (plan 219 Task 5; invariant I9). On the session's first turn,
-one recall over the user's message finds candidates, and at most `delivery.probation.maxNotes` (2) go in the tail,
-inside the untrusted envelope, marked `unverified`, within `delivery.probation.budgetTokens` (200):
+the user's message is cut into cue groups, one recall per group finds candidates, and at most
+`delivery.probation.maxNotes` (2) go in the tail, inside the untrusted envelope, marked `unverified`, within
+`delivery.probation.budgetTokens` (200):
 
 ```text
 Unverified memory (candidates from earlier sessions, not yet confirmed by use; check one before relying on it, and cite [id] when it helps):
 - [5283c12141b4] (unverified preference) The user prefers British spelling in docs.
 ```
 
+**Cue groups (plan 219.2 Task 3).** Lexical confidence is the share of the query's terms a note holds, so a whole
+opening line (16 to 20 terms) left any one note below the floor and probation never delivered. The query is the
+message's cues instead: keys (backticked spans, `key=` names, the items of a colon list), then paths (the file name,
+then its directories), then entities (capitalised words inside a sentence, identifiers with digits, `-`, `_` or inner
+capitals). With no cue, the longest content words of 4 or more characters stand in. The cues' distinct terms are
+packed two to a group, at most 3 groups: one shared term scores 1/2, above the floor. A message with no usable word
+runs no query. Each group's eligible hits are taken in turn by rank, so two cues each get their best candidate before
+one cue gets a second.
+
 Only a candidate Rehearsal wrote, in the project, path or user scope, that passes the trust scan, carries no trust
-flag, no harmful evidence and no reconsolidation mark, and clears the recall confidence floor (0.34). The block is
+flag, no harmful evidence and no reconsolidation mark, and clears the recall confidence floor (0.34) on its own
+group's query. The block is
 built once per session: a rebuild of the same turn sends the same bytes, and later turns send none. It never enters
 the cached prefix, the standing rules or the directory, which stay verified-only. Delivered ids join the citation
 tracker and the session's `recalled` records, so Rehearsal judges them ([Reconsolidation](#reconsolidation)); a
 correction or failure after one is offered for `flag`, and a flagged candidate leaves the channel.
 
-Cost: one recall query per session and up to 200 tail tokens on its first turn. `delivery: { probation: false }`
-turns it off: no query, no block.
+Cost: up to 3 recall queries per session (one per cue group) and up to 200 tail tokens on its first turn.
+`delivery: { probation: false }` turns it off: no query, no block.
 
 #### The team store
 
@@ -1719,7 +1780,9 @@ await ltm.remember({
   `supersededBy`).
 - **Time.** `recall(query, { kinds: ["episode"], from, to })` keeps the episodes whose own `startedAt`..`endedAt`
   overlaps the window (a date-only bound covers its whole UTC day). The `memory.recall` tool takes `from`/`to` with
-  `kinds: ["episode"]` only; any other kind list is refused. Ranking is unchanged. Recall lines show
+  `kinds: ["episode"]` only. Mixed relevance searches put facts, preferences, procedures and decisions ahead of
+  episodes with the same match relevance. Use `kinds: ["episode"]` to search events directly or `ids` to fetch
+  a known episode. Recall lines show
   `"<title>" when=<start>..<end> outcome=<outcome>`, and `memory.read` also prints each excerpt.
 - **Evidence.** The session tiers keep no copy of session content (plan 218.3 Task 4), so an episode keeps its own:
   `excerpts`, each citing one of the note's `sourceEntryIds`, at most `episodes.maxExcerptBytes` (16 KB, tuning) per
@@ -1868,6 +1931,11 @@ stopping as soon as the scope is back inside:
    archived with the verb `evicted`. A pinned note and a note at or above
    `archive.storageBelow` are never evicted: budget pressure is not a reason to shed knowledge that
    was earned.
+
+**Episode capacity** (`lifecycle.episodeCapacity`). Each scope defaults to 200 active episodes and 60,000
+  estimated tokens across their narratives and excerpts. Under pressure, maintenance archives the oldest
+  unpinned episodes by end time. Archived episodes remain readable by id and searchable with
+  `includeArchived: true`. Semantic notes have their own budget.
 
 **The exchange tier is separate.** Exchange notes are excluded from the scope's notes/tokens budget
 and measured only against `lifecycle.exchangeCapacity.hotTokens` (default 200,000). Over that size,
@@ -2054,6 +2122,11 @@ With the session tier on (`stm`), `memory.recall` is the one recall surface acro
 STM lines after the ranked notes. `memory.read` resolves the same STM ids: an id no scope holds is looked up in the
 executing session's ledger before it is `not_found`. `memory.recall` stays visible while either tier is on for the
 session. Without the session tier, both tools are as described above.
+
+Within a run, a repeated long-term query with the same analyzed terms and search options returns a short
+summary of the earlier outcome without querying the store again. New pages, filters and other search options
+can still retrieve evidence. After three distinct searches return empty, recall suggests answering from the
+evidence already available.
 
 > **Experimental.** Agentic lexical navigation (`memory.read` with `around` or `session`) is held in the experimental tier
 > by the plan 210 owner decision: removing it was not shown harmless and it showed no measured benefit. It can change or go in a minor version.
@@ -2423,6 +2496,7 @@ table against `memorySystemConfigSchema`; a field without a tier, or a tier that
 | `stm.model` | contract |
 | `stm.instruction` | contract |
 | `stm.thinkingLevel` | tuning |
+| `stm.outputTokens` | tuning |
 | `stm.triggerTokens` | tuning |
 | `stm.contextTokens` | tuning |
 | `stm.habituation` | contract |
@@ -2434,6 +2508,7 @@ table against `memorySystemConfigSchema`; a field without a tier, or a tier that
 | `rehearsal.model` | experimental |
 | `rehearsal.instruction` | experimental |
 | `rehearsal.thinkingLevel` | experimental |
+| `rehearsal.outputTokens` | experimental |
 | `rehearsal.triggerTokens` | experimental |
 | `rehearsal.targetRatio` | experimental |
 | `rehearsal.disposeTimeoutMs` | experimental |
@@ -2575,6 +2650,9 @@ table against `memorySystemConfigSchema`; a field without a tier, or a tier that
 | `ltm.lifecycle.capacity.project` | experimental |
 | `ltm.lifecycle.capacity.project.notes` | experimental |
 | `ltm.lifecycle.capacity.project.tokens` | experimental |
+| `ltm.lifecycle.episodeCapacity` | experimental |
+| `ltm.lifecycle.episodeCapacity.notes` | experimental |
+| `ltm.lifecycle.episodeCapacity.tokens` | experimental |
 | `ltm.lifecycle.exchangeCapacity` | experimental |
 | `ltm.lifecycle.exchangeCapacity.hotTokens` | experimental |
 | `ltm.lifecycle.merge` | experimental |

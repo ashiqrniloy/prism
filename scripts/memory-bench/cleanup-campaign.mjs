@@ -1574,6 +1574,44 @@ export function f4Disposition(rows) {
 }
 
 /**
+ * Plan 202 Task 13's pre-registered condition (cleanup-criteria `preRegistered.task13SharedEntity`), read from the same
+ * diagnostic leg: of one suite x model's failures (paired questions the arm answered wrong), the share where a gold
+ * round the answer missed shares no term with the query and shares an entity with a recalled round. Counted from
+ * `evidenceCounts.sharedEntity` (`entity-overlap.mjs`), never text. A failure without the counts (a report from before
+ * plan 219.2 Task 17) makes the row `unmeasured`. A held-out partition is refused.
+ */
+export function task13SharedEntityRow({ suite, model, partition, arm, oracle }) {
+  if (partition !== C1_PARTITION)
+    throw new Error("C1Task13: the diagnostic leg reads development partitions only; held-out data cannot reopen typed links");
+  const rule = CLEANUP_CRITERIA.preRegistered.task13SharedEntity;
+  if (arm?.status !== "completed" || oracle?.status !== "completed")
+    return { suite, model, disposition: "unmeasured", reason: "leg incomplete" };
+  const gold = new Set(scoredRows(oracle).map((row) => row.id));
+  const rows = scoredRows(arm).filter((row) => gold.has(row.id));
+  if (!rows.length) return { suite, model, disposition: "unmeasured", reason: "no paired questions" };
+  const failures = [...new Map(rows.filter((row) => !row.correct).map((row) => [row.id, row])).values()];
+  const missing = failures.filter((row) => !row.evidenceCounts?.sharedEntity);
+  if (missing.length) return { suite, model, disposition: "unmeasured", reason: "incomplete attribution", missing: missing.length };
+  const residual = failures.filter((row) => row.evidenceCounts.sharedEntity.goldMissedSharedEntityNotInQuery > 0).length;
+  const share = failures.length ? residual / failures.length : 0;
+  return {
+    suite,
+    model,
+    paired: rows.length,
+    failures: failures.length,
+    sharedEntityNotInQuery: residual,
+    share,
+    disposition: share >= rule.thresholdShare ? "reconsider" : "stays-closed",
+  };
+}
+
+/** Task 13 over the leg: any suite x model at or above 5% goes to the owner (reconsider typed links); any gap is unmeasured. */
+export function task13SharedEntityDisposition(rows) {
+  if (!rows.length || rows.some((row) => row.disposition === "unmeasured")) return "unmeasured";
+  return rows.some((row) => row.disposition === "reconsider") ? "reconsider" : "stays-closed";
+}
+
+/**
  * The conversational-facts arm may be built only after a qualifying development diagnosis, and only with plan 202
  * Task 17's original bars written down first (cleanup-criteria `preRegistered.f4DiagnosticLeg.originalBars`).
  */

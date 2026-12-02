@@ -22,6 +22,8 @@ const LTM_SENTINEL = "LTM-NOTE-SENTINEL-217";
 const RECALL_TURN = "What exactly did the verbose test run and parse.ts say?";
 /** A fixture turn makes up to 13 tool calls and re-sends a 118 KB read; the default per-run counters would end it early. Byte caps stay. */
 const RUN_LIMITS = { maxTurns: 64, maxToolRounds: 64, maxToolCalls: 64, maxInputTokens: null, maxTotalTokens: null };
+/** Turn t4 repeats one poll 8 times, so the current kernel's stall fence (plan 239 Task 9: 5 rounds) is lifted too. */
+const CURRENT_RUN_LIMITS = { ...RUN_LIMITS, maxRepeatedToolRounds: null };
 const ROOT = resolve(import.meta.dir, "../../..");
 /** The pre-redesign observer: plan 216 Task 4's pinned worktree (`baselines.json` `omBefore.revision`). */
 export const OM_BEFORE_WORKTREE = join(ROOT, ".cache/memory-bench/216/om-before");
@@ -280,7 +282,7 @@ export async function replayLongSession({ config = {}, sentinels = false, secret
     slots: { store: prism.createMemorySessionStore() },
     // Plan 218.3 Task 2 retired `context.recentMessages`; a probe that needs a bare cut sets the kernel's keep instead.
     ...(keepRecentEntries === undefined ? {} : { compaction: { keepRecentEntries } }),
-    limits: RUN_LIMITS,
+    limits: CURRENT_RUN_LIMITS,
   });
   const stream = agent.subscribe();
   const collecting = (async () => {
@@ -431,7 +433,8 @@ export async function replayOmBefore() {
   const tools = prism.definePackage({
     name: "@probe/long-session-tools",
     version: "0.0.0",
-    requires: { api: 2 },
+    // Loaded into the pinned pre-216 kernel, which supports API 1 only.
+    requires: { api: 1 },
     setup(api) {
       for (const name of new Set([...fx.calls.values()].map((call) => call.tool)))
         api.tools.register({
@@ -516,7 +519,8 @@ export const probes = [
           control: "trigger-absent",
           fires: outcomes.length,
           reaches: outcomes.length > 0,
-          correct: checks.every(Boolean) && boundaries === outcomes.length && instruction && h.failures.length === 0,
+          correct:
+            checks.every(Boolean) && boundaries === outcomes.length && instruction && h.failures.length === 0 && h.runFailures.length === 0,
           on: digest(outcomes.map((item) => item.description)),
           off: digest([]),
           counts: {
@@ -605,6 +609,7 @@ export const probes = [
         const h = await replayLongSession({ config: { stm: { habituation } }, turns: ["t4", "t5", "t5b"] });
         try {
           const ledger = await h.ledger();
+          if (h.runFailures.length) throw new Error(`stm.habituation: ${h.runFailures.join("; ")}`);
           return h.fx.expected.habituated.map((want) => {
             const rows = ledger.observations.filter((item) => item.kind === want.kind && item.description === want.description);
             return { want: want.count, rows: rows.length, count: rows.reduce((max, row) => Math.max(max, row.count ?? 1), 0) };

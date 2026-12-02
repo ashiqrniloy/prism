@@ -4,6 +4,8 @@
   "description": "Prism provider packages. Import each provider through its subpath.",
   "type": "module",
   "exports": {
+    "./anthropic": "./anthropic/src/index.ts",
+    "./bedrock": "./bedrock/src/index.ts",
     "./commandcode": "./commandcode/src/index.ts",
     "./hyper": "./hyper/src/index.ts",
     "./kilo": "./kilo/src/index.ts",
@@ -17,6 +19,12 @@
     "./typesafe": "./typesafe/src/index.ts"
   },
   "files": [
+    "anthropic/src",
+    "!anthropic/src/**/__tests__",
+    "anthropic/README.md",
+    "bedrock/src",
+    "!bedrock/src/**/__tests__",
+    "bedrock/README.md",
     "commandcode/src",
     "!commandcode/src/**/__tests__",
     "commandcode/README.md",
@@ -55,7 +63,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "bun ../../scripts/with-build-lock.mjs --shared bun test --parallel=4 --timeout=0 commandcode/src hyper/src kilo/src laya/src liquid/src litellm/src ollama-cloud/src openai-codex/src opencode-go/src openrouter/src typesafe/src",
+    "test": "bun ../../scripts/with-build-lock.mjs --shared bun test --parallel=4 --timeout=0 anthropic/src bedrock/src commandcode/src hyper/src kilo/src laya/src liquid/src litellm/src ollama-cloud/src openai-codex/src opencode-go/src openrouter/src typesafe/src",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "peerDependencies": {

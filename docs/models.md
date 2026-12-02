@@ -267,6 +267,8 @@ The package README carries the config table, the named exports, and the vendor w
 
 | Package | README |
 | --- | --- |
+| `@arnilo/prism-ai/anthropic` | [README](../packages/providers/anthropic/README.md) |
+| `@arnilo/prism-ai/bedrock` | [README](../packages/providers/bedrock/README.md) |
 | `@arnilo/prism-ai/commandcode` | [README](../packages/providers/commandcode/README.md) |
 | `@arnilo/prism-ai/kilo` | [README](../packages/providers/kilo/README.md) |
 | `@arnilo/prism-ai/litellm` | [README](../packages/providers/litellm/README.md) |

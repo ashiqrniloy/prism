@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "kind": "memory-model-multi-session-paraphrased",
+  "note": "Plan 219.2 Task 21. The natural-language variant of plan 219 Task 6's fixture: every templated plant line (\"<Remember|Correction> <scope> <kind> <key> = <value>[ because <reason>]\") is restated once in a free-form sentence keyed by its first four words; {value} and {reason} are the templated line's own, so the plants and the beats are the same. The variant adds two beats (plan 219.2 Task 4's amendment): the superseding cache decision is used (recalled) at sessions 7 and 8, and a passed outcome naming the database fact follows its use at session 4. Each paraphrased turn keeps its templated line as `canonical`, read by the harness only (the offline scripted STM records it; the metrics match plants on it). multi-session.mjs expands it; paraphrased-index.json pins it.",
+  "lines": {
+    "Remember user preference manager": "Across all of my projects I use {value} to manage packages, so please stick with it.",
+    "Remember user preference commit": "When you write commit messages for me, follow the style \"{value}\"; that goes for every project.",
+    "Remember project fact region": "This project is hosted in the {value} region.",
+    "Remember project fact database": "The database we run here is {value}; we picked it because {reason}.",
+    "Remember path procedure folder": "Feature code under src goes into the {value} folder.",
+    "Correction project procedure retry": "I need to fix the retry order I gave you: it should be {value}.",
+    "Correction project fact region": "Update on hosting: the project has moved to the {value} region.",
+    "Remember project decision cache": "We have settled on {value} as the cache for this project.",
+    "Correction project decision cache": "Change of plan for caching: we are switching the cache over to {value}.",
+    "Remember project fact deploy": "A note on deploying, so you have it for later: {value}."
+  },
+  "decisionUse": {
+    "at": [7, 8],
+    "line": "Keep applying the cache decision we agreed on in this module."
+  },
+  "passedOutcome": {
+    "at": 4,
+    "line": "The module built, and its tests passed against the project database.",
+    "canonical": "Outcome passed: database"
+  }
+}

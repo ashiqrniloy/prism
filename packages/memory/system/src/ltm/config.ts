@@ -18,6 +18,7 @@ import {
 import { type MemoryFabricRulesConfig, type ResolvedFabricRulesOptions, resolveFabricRulesOptions } from "./delivery/rules.js";
 import { type MemoryFabricDirectoryConfig, type ResolvedFabricDirectoryOptions, resolveFabricDirectoryOptions } from "./directory.js";
 import { DEFAULT_LESSON_ARCHIVE_SESSIONS, DEFAULT_LESSON_NUDGE_TURNS } from "./lessons.js";
+import { DEFAULT_EPISODE_CAPACITY } from "./lifecycle/capacity.js";
 import { DEFAULT_RECALL_WINDOW } from "./recall.js";
 
 export type {
@@ -184,6 +185,8 @@ export interface MemoryFabricLifecycleConfig {
    * project budget. Defaults 200/20k for profiles and 500/60k for a project.
    */
   readonly capacity?: Partial<Record<"user" | "agent" | "project", { readonly notes?: number; readonly tokens?: number }>>;
+  /** Active episode budget per scope, default 200 notes and 60,000 estimated tokens. */
+  readonly episodeCapacity?: { readonly notes?: number; readonly tokens?: number };
   /**
    * The raw-history tier, separate from fact/preference/procedure capacity: exchanges above
    * `hotTokens` are demoted to the searchable archive, never deleted. Default 200,000 tokens.
@@ -206,6 +209,7 @@ export interface ResolvedLifecycleConfig {
   readonly recall: StrengthWeights;
   readonly archive: ArchiveConfig;
   readonly capacity: Readonly<Record<"user" | "agent" | "project", CapacityLimits>>;
+  readonly episodeCapacity: CapacityLimits;
   readonly exchangeCapacity: ExchangeCapacityLimits;
   readonly merge: ResolvedMergeConfig;
 }
@@ -268,6 +272,14 @@ export const memoryFabricLifecycleSchema: JsonSchema = {
           },
         ]),
       ),
+    },
+    episodeCapacity: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        notes: { type: "integer", minimum: 1 },
+        tokens: { type: "integer", minimum: 1 },
+      },
     },
     exchangeCapacity: {
       type: "object",
@@ -351,6 +363,15 @@ export function resolveLifecycleConfig(value: MemoryFabricLifecycleConfig | unde
       capacity[level] = { ...capacityFor(level), tokens: input.tokens };
     }
   }
+  const episodeCapacity = {
+    notes: value?.episodeCapacity?.notes ?? DEFAULT_EPISODE_CAPACITY.notes,
+    tokens: value?.episodeCapacity?.tokens ?? DEFAULT_EPISODE_CAPACITY.tokens,
+  };
+  for (const [key, limit] of Object.entries(episodeCapacity)) {
+    if (!Number.isSafeInteger(limit) || limit < 1) {
+      throw new MemoryValidationError(`lifecycle.episodeCapacity.${key} must be a positive integer`);
+    }
+  }
   const exchangeCapacity = {
     hotTokens: value?.exchangeCapacity?.hotTokens ?? DEFAULT_EXCHANGE_CAPACITY.hotTokens,
   };
@@ -365,6 +386,7 @@ export function resolveLifecycleConfig(value: MemoryFabricLifecycleConfig | unde
     recall,
     archive,
     capacity: capacity as unknown as Readonly<Record<"user" | "agent" | "project", CapacityLimits>>,
+    episodeCapacity,
     exchangeCapacity,
     merge,
   };
@@ -895,6 +917,8 @@ const TUNING_CONFIG_FIELDS: ReadonlySet<string> = new Set([
   "lifecycle.capacity.agent.tokens",
   "lifecycle.capacity.project.notes",
   "lifecycle.capacity.project.tokens",
+  "lifecycle.episodeCapacity.notes",
+  "lifecycle.episodeCapacity.tokens",
   "lifecycle.exchangeCapacity.hotTokens",
   "lifecycle.merge.duplicateDice",
   "workerLimits",

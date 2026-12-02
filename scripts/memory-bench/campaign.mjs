@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { closeSync, existsSync, openSync } from "node:fs";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import { historicalVariants } from "./ablations.mjs";
 import {
   ACCEPTANCE_1888_EVIDENCE,
@@ -54,6 +54,7 @@ import {
   fullReferenceReuse1889,
   HARNESS_PATHS,
   heldout1888,
+  memoryProductHash,
   PREFIX_PRODUCT_PATHS,
   PREFIX_WORKTREE,
   prefixArmAudit,
@@ -99,6 +100,8 @@ import {
   reserveAttempt,
   saveJournal,
 } from "./journal.mjs";
+import { preflightLocomoF1 } from "./judge.mjs";
+import { isQuotaText, QUOTA_FAILURE } from "./quota.mjs";
 import { robustnessCriteriaHash } from "./robustness.mjs";
 import { assertComparableServedDeployments } from "./served-model.mjs";
 import subsets from "./subsets.json" with { type: "json" };
@@ -112,6 +115,7 @@ import {
   TASK5_SMOKE_SUMMARY,
   TASK5_SUMMARY,
 } from "./task5-execute.mjs";
+import { reportUsage } from "./usage.mjs";
 import { variantProvenance } from "./variants.mjs";
 import { screen209WorkArgv as workOutcomeArgv } from "./work-outcome/argv.mjs";
 
@@ -126,8 +130,7 @@ const ACCEPTANCE_LOGS = ".cache/memory-bench/188.7";
  */
 export function quotaWindowFailure(report) {
   if (!report || report.status === "completed") return false;
-  const text = `${report.failure?.message ?? ""}\n${report.failure?.cause?.message ?? ""}\n${(report.errors ?? []).map((error) => error.message).join("\n")}`;
-  return /GoUsageLimit|usage limit|quota|402|payment required|credit balance|insufficient/i.test(text);
+  return report.failure?.name === QUOTA_FAILURE.name || isQuotaText(failureText(report));
 }
 
 /** Every message a failed report carries, in the order a provider put it. */
@@ -263,16 +266,25 @@ export function retryUncounted(spec, attempt) {
   return Boolean(spec.freeRouteRetries) && (freeRouteRetryCause(attempt) || attempt?.status === "abandoned");
 }
 
-/** A 4xx that names an input problem is deterministic: the same arm on the same question will be
+const ROUTE_UNAVAILABLE_TEXT =
+  /model_not_found|does not exist|unknown model|isn't included|is not included|not included in|no longer available|\bmodel\b[^\n]*(?:withdrawn|removed|unavailable|deprecated)/i;
+
+/** A 4xx that names an input problem or a withdrawn route is deterministic: the same arm will be
  * refused again, so the campaign records it once and stops. `429` and transport errors stay retryable.
  */
 export function permanentFailure(report) {
   if (!report || report.status === "completed" || report.status === "token-ceiling") return null;
+  const allText = failureText(report);
+  if (/context (length|window)|too many tokens|maximum context/i.test(allText)) return "context-exceeds-model";
+  if (ROUTE_UNAVAILABLE_TEXT.test(allText)) return "model-unavailable";
   const message = String(report.failure?.message ?? "");
-  if (/context (length|window)|too many tokens|maximum context/i.test(message)) return "context-exceeds-model";
   if (/unsupported|invalid_request|not supported|does not support/i.test(message)) return "unsupported-by-provider";
-  if (/model_not_found|does not exist|unknown model/i.test(message)) return "model-unavailable";
   return null;
+}
+
+/** True when a provider reports that a model route disappeared or is not included in the subscription. */
+export function routeUnavailableFailure(report) {
+  return permanentFailure(report) === "model-unavailable";
 }
 
 /**
@@ -299,17 +311,43 @@ export async function cacheProbeRows(evidence) {
   );
 }
 
+/** Finished QA reports survive journal rollover. The child still validates the complete protocol. */
+export async function checkpointReports(directory, stem, productHash) {
+  const names = await readdir(directory);
+  const candidates = [];
+  for (const name of names) {
+    const suffix = name.slice(stem.length);
+    if (!name.startsWith(stem) || !/^(?:-\d+)?\.json$/.test(suffix)) continue;
+    const path = resolve(directory, name);
+    const report = JSON.parse(await readFile(path, "utf8"));
+    if (report.status === "completed" && report.productHash === productHash && report.protocolHash && Array.isArray(report.results))
+      candidates.push({ path, modified: (await stat(path)).mtimeMs });
+  }
+  return candidates.sort((a, b) => b.modified - a.modified || b.path.localeCompare(a.path)).map(({ path }) => path);
+}
+
 /** A resumed report includes prior usage already charged to a previous held attempt/campaign. */
-export function incrementalAttemptUsage(report, prior) {
-  const usageComplete = report.usageComplete === true && (!prior || prior.usageComplete === true);
+export function incrementalAttemptUsage(report, previousReport) {
+  const usage = reportUsage(report);
+  const prior = reportUsage(previousReport);
+  const fullyMeasured =
+    prior && report.resumedFrom?.newUsageComplete !== undefined
+      ? report.resumedFrom.newUsageComplete === true
+      : usage.usageComplete === true && (!prior || prior.usageComplete === true);
+  const usageComplete = fullyMeasured && Number.isSafeInteger(usage.inputTokens) && (!prior || Number.isSafeInteger(prior.inputTokens));
   const result = { usageComplete };
   for (const key of ["inputTokens", "outputTokens", "cacheReadTokens"]) {
-    const value = report[key] ?? 0;
+    const value = usage[key] ?? 0;
     const previous = prior?.[key] ?? 0;
     if (usageComplete && (!Number.isSafeInteger(value) || !Number.isSafeInteger(previous) || previous < 0 || value < previous))
       throw new Error("Invalid cumulative usage in resumed report");
     result[key] = usageComplete ? value - previous : value;
   }
+  // Plan 219.2 Task 22: incomplete usage the report bounds is charged at that bound, not the whole reservation.
+  const accounted = report?.accountedInputTokens;
+  const priorAccounted = previousReport ? (previousReport.accountedInputTokens ?? prior?.inputTokens ?? 0) : 0;
+  if (!usageComplete && Number.isSafeInteger(accounted) && Number.isSafeInteger(priorAccounted) && accounted >= priorAccounted)
+    result.accountedInputTokens = accounted - priorAccounted;
   return result;
 }
 
@@ -348,6 +386,7 @@ function runSpec(mode) {
       maxAttempts: 3,
       freeRouteRetries: true,
       haltOnQuotaWindow: true,
+      haltOnRouteUnavailable: true,
       build: async () => {
         built = await (await m3()).buildExecutableM3Manifest();
         return built;
@@ -1060,11 +1099,11 @@ function maxInputFor(job, available) {
   return Math.floor(Math.min(available, suiteCap));
 }
 
-export async function runCampaign(mode = "task6", { parallelArms = 1, screen = false } = {}) {
+export async function runCampaign(mode = "task6", { parallelArms = 1, screen = false, spec: specOverride } = {}) {
   if (!Number.isSafeInteger(parallelArms) || parallelArms < 1 || parallelArms > 8)
     throw new Error("MemoryBenchArguments: --parallel-arms must be 1-8");
   if (mode === "baseline202" && parallelArms !== 1) throw new Error("BaselineReadiness: serial arms required");
-  const spec = runSpec(mode);
+  const spec = specOverride ?? runSpec(mode);
   await mkdir(spec.logs, { recursive: true });
   await mkdir(spec.evidence, { recursive: true });
   const manifest = await spec.build();
@@ -1077,6 +1116,9 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
   const jobLimit = Number(process.env.PRISM_MEMORY_BENCH_MAX_JOBS ?? 0);
   if (Number.isSafeInteger(jobLimit) && jobLimit > 0) manifest.jobs = manifest.jobs.slice(0, jobLimit);
   manifest.results ??= [];
+  if (manifest.jobs.some((job) => job.suite === "locomo")) {
+    preflightLocomoF1(resolve(process.env.PRISM_MEMORY_BENCH_PYTHON ?? ".cache/memory-bench/python/bin/python3"));
+  }
   if (spec.preflight) await spec.preflight(manifest);
   // Validate the screen profile and the declared dependencies before any evidence file is written.
   const profile = screen ? assertScreenProfile(mode, manifest) : null;
@@ -1126,6 +1168,13 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
         writeSideDirs.set(job.id, resolve(`${WRITE_SIDE_CACHE}/${job.snapshotKey ?? (await writeSideCacheDir({ config: job.config }))}`));
     const writeSideDir = (jobId) => writeSideDirs.get(jobId) ?? null;
     const pushResult = (row) => manifest.results.push(row);
+    const productHashes = new Map();
+    const productHashFor = (cwd) => {
+      const root = resolve(cwd ?? ".");
+      if (!productHashes.has(root))
+        productHashes.set(root, !cwd && mode === "gateM3" ? manifest.productHash : memoryProductHash(root, null));
+      return productHashes.get(root);
+    };
     const jobArgv = (job, attempt, maxInput) => {
       // Plan 217 Task 6: a live long-session job (gate M-1), from this tree or the pinned OM-before worktree (`job.cwd`).
       if (job.kind === "long-session")
@@ -1258,7 +1307,10 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
       if (job.writeSide) argv.push("--seed-snapshot", writeSideDir(job.writeSide));
       return argv;
     };
+    let quotaHalted = false;
+    let routeHalted = false;
     const runJob = async (job) => {
+      if (quotaHalted || routeHalted) return { halt: true };
       const retained = mode === "baseline202" ? await assertBaselineContinuation(job) : null;
       if (job.retainedCompletion) {
         pushResult({
@@ -1277,13 +1329,17 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
         pushResult({ id: job.id, status: "deferred", wave: job.wave });
         return;
       }
+      const productHash = await productHashFor(job.cwd);
       const latest = latestAttempt(journal, job.id);
-      if (latest && latest.status === "completed") {
+      if (latest?.status === "completed" && latest.output && existsSync(latest.output)) {
+        const completed = JSON.parse(await readFile(latest.output, "utf8"));
+        if (completed.productHash !== productHash && !(job.cwd && !completed.productHash))
+          throw new Error("MemoryBenchProduct: completed attempt uses a different product; start a new journal");
         pushResult({
           id: job.id,
           attemptId: latest.attemptId,
           status: "completed",
-          usageComplete: latest.usageComplete !== false,
+          usageComplete: latest.usageComplete === true,
           reused: true,
           charged: attemptCharge(latest),
         });
@@ -1351,54 +1407,36 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
         await saveJournal(journalPath, journal);
         return { halt: true };
       }
-      const previous = latest;
-      const candidateSource = previous?.output && existsSync(previous.output) ? previous.output : job.resumeCheckpoint?.path;
-      const candidateReport = candidateSource
-        ? candidateSource === job.resumeCheckpoint?.path
-          ? retained
-          : JSON.parse(await readFile(candidateSource, "utf8"))
-        : null;
-      // A changed product revision changes the protocol hash, so its checkpoints must not be resumed. A run that pins
-      // its source label (PRISM_MEMORY_BENCH_SOURCE, plan 210 C-1) drops checkpoints stamped with another label too.
-      const armRevision = manifest.productRevision?.[job.role] ?? process.env.PRISM_MEMORY_BENCH_SOURCE;
-      const staleResume = Boolean(candidateReport) && armRevision && candidateReport.sourceRevision !== armRevision;
-      if (staleResume)
-        console.log(
-          `drop ${job.id}: checkpoint is from ${candidateReport.sourceRevision?.slice(0, 8)}, arm runs ${armRevision.slice(0, 8)}`,
-        );
-      const resumeSource = staleResume ? null : candidateSource;
-      const resumeReport = staleResume ? null : candidateReport;
+      const armRevision = manifest.productRevision?.[job.role] ?? process.env.PRISM_MEMORY_BENCH_SOURCE ?? productHash;
+      const stem = `${spec.outputPrefix ?? (mode === "task6" ? "v2" : "final")}-${job.id.replace(/[\\/]/g, "-")}`;
+      const scriptJob = ["long-session", "m3-script", "work-outcome"].includes(job.kind);
+      const qaJob = !scriptJob && job.suite !== "lifecycle" && !producers.has(job.id);
+      const priorPath = latest?.output && existsSync(latest.output) ? latest.output : job.resumeCheckpoint?.path;
+      const resumeCandidates = qaJob
+        ? [...new Set([...(priorPath ? [resolve(priorPath)] : []), ...(await checkpointReports(spec.evidence, stem, productHash))])]
+        : [];
       const attemptNumber = journal.attempts.filter((item) => item.jobId === job.id).length;
-      const attempt = reserveAttempt(journal, {
-        jobId: job.id,
-        // Absolute, so a worktree child writes into this repo's evidence and the child's
-        // --output matches the reservation byte for byte.
-        // A job id carries `provider/model`, so it must be flattened or the report lands in a
-        // directory the aggregator never reads.
-        output: resolve(
-          `${spec.evidence}/${spec.outputPrefix ?? (mode === "task6" ? "v2" : "final")}-${job.id.replace(/[\\/]/g, "-")}${attemptNumber > 0 ? `-${attemptNumber + 1}` : ""}.json`,
-        ),
-        maxInputTokens: maxInput,
-      });
-      await saveJournal(journalPath, journal);
-      // This job's own attempt. With --parallel-arms, a sibling reserves after it, so the journal's last attempt is not
-      // this one (gate M-2 sitting 1): its cause would decide this job's retry, pause or halt.
-      const ownAttempt = () => journal.attempts.find((item) => item.attemptId === attempt.attemptId);
+      let output = resolve(spec.evidence, `${stem}${attemptNumber > 0 ? `-${attemptNumber + 1}` : ""}.json`);
+      // A new journal restarts attempt numbering. Preserve the earlier report and its billing evidence.
+      if (mode === "gateM3" || existsSync(output))
+        output = resolve(spec.evidence, `${stem}-${BigInt(`0x${randomBytes(8).toString("hex")}`)}.json`);
       const variants = historicalVariants(job.ablate ?? []);
-      // Provenance is local work: resolve it before the reservation so a network error cannot
-      // strand a reserved attempt.
       await variantProvenance(variants);
+      const attempt = reserveAttempt(journal, { jobId: job.id, output, maxInputTokens: maxInput });
+      await saveJournal(journalPath, journal);
+      const ownAttempt = () => journal.attempts.find((item) => item.attemptId === attempt.attemptId);
       const argv = jobArgv(job, attempt, maxInput);
-      // Continue only a same-protocol checkpoint; the child validates the hash and refuses mismatches.
-      if (resumeSource) argv.push("--resume", resumeSource);
-      const log = openSync(`${spec.logs}/${attempt.attemptId.replace(/[^\w.-]/g, "_")}.log`, "w");
+      for (const path of resumeCandidates) argv.push("--resume-candidate", path);
+      const log = openSync(join(spec.logs, `${basename(output, ".json")}.log`), "w");
       const child = Bun.spawn(argv, {
         cwd: job.cwd ?? process.cwd(),
         env: {
           ...process.env,
           PRISM_MEMORY_BENCH_VARIANTS: JSON.stringify(variants),
           // The report's revision is the product bytes, so a harness commit cannot orphan a checkpoint.
-          ...(armRevision ? { PRISM_MEMORY_BENCH_SOURCE: armRevision } : {}),
+          PRISM_MEMORY_BENCH_SOURCE: armRevision,
+          PRISM_MEMORY_BENCH_PRODUCT_HASH: productHash,
+          PRISM_MEMORY_BENCH_HALT_ON_QUOTA: spec.haltOnQuotaWindow ? "1" : "0",
           PRISM_MEMORY_BENCH_PYTHON: resolve(process.env.PRISM_MEMORY_BENCH_PYTHON ?? ".cache/memory-bench/python/bin/python3"),
           PRISM_MEMORY_BENCH_JOURNAL: journalPath,
           PRISM_MEMORY_BENCH_ATTEMPT: attempt.attemptId,
@@ -1420,6 +1458,8 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
               (stalledJob([...(await priorReports(journal, job.id, attempt.attemptId)), report]) ? "stalled-no-progress" : null))
             : null);
         const dailyQuota = dailyFreeQuotaFailure(report);
+        const resumedPath = resumeCandidates[report.resumedFrom?.candidate];
+        const attemptUsage = incrementalAttemptUsage(report, resumedPath ? JSON.parse(await readFile(resumedPath, "utf8")) : null);
         const quotaWindow =
           !dailyQuota &&
           (quotaWindowFailure(report) ||
@@ -1449,15 +1489,7 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
                     ? "token-ceiling"
                     : "failed",
           cause: dailyQuota ? "quota-daily" : quotaWindow ? "quota-window" : transient ? "transient" : (permanent ?? undefined),
-          ...(mode === "baseline202"
-            ? incrementalAttemptUsage(report, resumeReport)
-            : // Plan 219 Task 7: the gate M-3 script jobs report their usage under `usage`.
-              ((usage) => ({
-                inputTokens: usage.inputTokens,
-                usageComplete: usage.usageComplete !== false,
-                cacheReadTokens: usage.cacheReadTokens,
-                outputTokens: usage.outputTokens,
-              }))(report.inputTokens === undefined && report.usage ? report.usage : report)),
+          ...attemptUsage,
         });
         pushResult({
           id: job.id,
@@ -1479,7 +1511,7 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
               : transient
                 ? "transient"
                 : (permanent ?? report.failure?.message ?? null),
-          usageComplete: report.usageComplete !== false,
+          usageComplete: attemptUsage.usageComplete,
           charged: attemptCharge(ownAttempt()),
         });
       } else {
@@ -1489,10 +1521,14 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
           inputTokens: attempt.reservedInputTokens,
           usageComplete: false,
         });
-        pushResult({ id: job.id, attemptId: attempt.attemptId, status: "setup-failure", exit });
+        pushResult({ id: job.id, attemptId: attempt.attemptId, status: "setup-failure", exit, usageComplete: false });
         console.error(`failed ${attempt.attemptId}; no report (exit ${exit}); reserved ${attempt.reservedInputTokens}`);
         // Plan 210: a child killed by the host (OOM, signal) before its first report write is retried a bounded number
         // of times; repeated setup failures mean broken arguments and halt as before.
+        if (quotaHalted || routeHalted) {
+          await saveJournal(journalPath, journal);
+          return { halt: true };
+        }
         if (spec.freeRouteRetries) {
           const setups = journal.attempts.filter((item) => item.jobId === job.id && item.status === "setup-failure").length;
           if (setups <= SETUP_RETRIES) {
@@ -1505,6 +1541,17 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
         // arms, but let the running siblings reconcile. A rerun resumes from the journal.
         journal.status = "setup-failure";
         await saveJournal(journalPath, journal);
+        return { halt: true };
+      }
+      if (quotaHalted || routeHalted) {
+        await saveJournal(journalPath, journal);
+        return { halt: true };
+      }
+      if (ownAttempt()?.cause === "model-unavailable" && spec.haltOnRouteUnavailable) {
+        routeHalted = true;
+        journal.status = "route-unavailable";
+        await saveJournal(journalPath, journal);
+        console.error(`halt ${attempt.attemptId}: route disappeared mid-gate; owner must choose to re-run on one route or stop`);
         return { halt: true };
       }
       if (ownAttempt()?.cause === "quota-daily") {
@@ -1528,6 +1575,7 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
       if (ownAttempt()?.cause === "quota-window") {
         // Plan 219 Task 7 (owner, 2026-11-30: "Go on till you hit quota limits"): a usage limit ends the campaign.
         if (spec.haltOnQuotaWindow) {
+          quotaHalted = true;
           journal.status = "quota-exhausted";
           await saveJournal(journalPath, journal);
           console.error(`halt ${attempt.attemptId}: provider usage limit reached; the jobs not run read missing`);
@@ -1591,7 +1639,7 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
             attemptId,
             jobId,
             status,
-            usageComplete: usageComplete !== false,
+            usageComplete: usageComplete === true,
             reservedInputTokens,
             confirmedInputTokens: confirmedInputTokens ?? null,
           })),

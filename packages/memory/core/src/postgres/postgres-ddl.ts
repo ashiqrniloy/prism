@@ -111,6 +111,13 @@ ${
 `
 }ALTER TABLE ${t} ADD COLUMN IF NOT EXISTS text_tsv TSVECTOR GENERATED ALWAYS AS (to_tsvector('english', text)) STORED;
 CREATE INDEX IF NOT EXISTS ${table}_text_tsv_idx ON ${t} USING gin (text_tsv);
+ALTER TABLE ${t} ADD COLUMN IF NOT EXISTS note_subject_tsv TSVECTOR GENERATED ALWAYS AS (
+  to_tsvector('english',
+    CASE WHEN metadata->'fabric'->>'key' IS NULL THEN ''
+      ELSE 'prismnotekey' || md5(metadata->'fabric'->>'key') END
+    || ' ' || COALESCE(metadata->'fabric'->'cues'->>'entities', ''))
+) STORED;
+CREATE INDEX IF NOT EXISTS ${table}_note_subject_tsv_idx ON ${t} USING gin (note_subject_tsv);
 CREATE INDEX IF NOT EXISTS ${table}_lineage_source_idx ON ${t} USING gin ((metadata -> '_lineage' -> 'sourceIds'));
 `;
 }

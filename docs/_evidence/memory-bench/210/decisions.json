@@ -28,12 +28,12 @@
     "unmeasuredPolicy": "Every candidate that wave 1 did not measure is recorded `unmeasured`: not removed, and not moved to the experimental tier by this plan. Opt-in variants stay opt-in at their current defaults and default-on features stay on, as the plan's amendment of 2026-11-08 already says for the cancelled-wave rows. Plan 223 Task 3 lists them with no claim."
   },
   "totals": {
-    "ledgerRows": 108,
+    "ledgerRows": 112,
     "measured": 9,
     "inertRemoval": 11,
     "transferred": 40,
-    "unmeasured": 31,
-    "accepted": 17
+    "unmeasured": 34,
+    "accepted": 18
   },
   "removals": [
     "retrieval.hybrid",
@@ -1128,6 +1128,15 @@
       "disposition": "kept and extended by plan 219 Task 5: a candidate still verifies after uses in `lifecycle.verifyAfterSessions` (2) distinct sessions with no harmful evidence; while Rehearsal is on, its `strengthen` is the session's use (a cited candidate no decision covered counts at the episode end unless a correction or failure followed it), and candidates reach a session passively only through the probation channel; at gate M-3 R1 passed (0.235) but probation delivered nothing and facts and decisions rarely verified: plan 219.2 Tasks 3-5"
     },
     {
+      "feature": "lifecycle.rehearsal-note-judgement",
+      "group": "lifecycle",
+      "ledgerStatus": "safety-proven",
+      "candidate": false,
+      "section": "accepted",
+      "verdict": "keep",
+      "reason": "ledger status safety-proven: accepted evidence, not re-decided"
+    },
+    {
       "feature": "lifecycle.archive-revival",
       "group": "lifecycle",
       "ledgerStatus": "unmeasured",
@@ -1442,6 +1451,17 @@
       "reason": "unmeasured: Task 3 assigned it to an instrument outside this campaign (gap-analysis.md)",
       "unmeasuredKind": "measure-elsewhere",
       "stays": "on (preset member)"
+    },
+    {
+      "feature": "delivery.probation",
+      "group": "delivery",
+      "ledgerStatus": "unmeasured",
+      "candidate": true,
+      "section": "unmeasured",
+      "verdict": "unmeasured",
+      "reason": "unmeasured: no wave-1 arm exercises it",
+      "unmeasuredKind": "no-arm",
+      "stays": "at its current default"
     },
     {
       "feature": "delivery.working-memory",
@@ -1825,6 +1845,17 @@
       "disposition": "kept as Rehearsal's deterministic policy (`rehearsal.policy: \"lowest-relevance\"`, plan 219 Task 2): releases lowest relevance first and writes nothing; not measured live at gate M-3 (the model policy is the default)"
     },
     {
+      "feature": "om.sleep",
+      "group": "om",
+      "ledgerStatus": "unmeasured",
+      "candidate": true,
+      "section": "unmeasured",
+      "verdict": "unmeasured",
+      "reason": "unmeasured: no wave-1 arm exercises it",
+      "unmeasuredKind": "no-arm",
+      "stays": "at its current default"
+    },
+    {
       "feature": "om.task-state",
       "group": "om",
       "ledgerStatus": "unmeasured",
@@ -1855,6 +1886,17 @@
       "plan": 219,
       "reason": "Rehearsal and declarative long-term memory",
       "disposition": "replaced by `memory.recall`'s session tier (plan 219 Task 4; the session `recall` tool retired, owner exception 2026-11-30)"
+    },
+    {
+      "feature": "om.episode-scope",
+      "group": "om",
+      "ledgerStatus": "unmeasured",
+      "candidate": true,
+      "section": "unmeasured",
+      "verdict": "unmeasured",
+      "reason": "unmeasured: no wave-1 arm exercises it",
+      "unmeasuredKind": "no-arm",
+      "stays": "at its current default"
     },
     {
       "feature": "om.pinned-context",

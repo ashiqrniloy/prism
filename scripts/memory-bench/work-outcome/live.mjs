@@ -9,9 +9,11 @@
  * only. Keys stay refs: the providers read them from the live env file and the proxy strips them from every log.
  */
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
+import { memoryProductHash } from "../acceptance.mjs";
 import { requireAttemptReservation, stableHash } from "../journal.mjs";
 import { openClaimJudges } from "../ontology-audit.mjs";
+import { QUOTA_EXIT_CODE, QUOTA_FAILURE, QuotaExhausted } from "../quota.mjs";
 import { liveProviders, loadEnv, refOf } from "../run.mjs";
 import { missingUsageCount } from "../usage.mjs";
 import { workOutcomeManifestPin } from "./metrics.mjs";
@@ -23,7 +25,23 @@ import { assertScreen209Partition, SCREEN209_CHECKPOINTS, SCREEN209_WIRE } from 
  * low spends 4,096 tokens on reasoning before a tool call (the gate M-3 smoke: Rehearsal capped with no write); plan
  * 218.5 settled on 16,384 for this model.
  */
-const M3_OUTPUT_TOKENS = 16_384;
+export const workOutcomeOutputTokens = ({ gate }) => (gate === "M-3" ? 16_384 : 4096);
+
+export function workOutcomeProtocol(options, productHash) {
+  return stableHash({
+    productHash,
+    pin: workOutcomeManifestPin(),
+    model: options.model,
+    simulator: options.simulator,
+    judges: options.judges,
+    partition: options.partition,
+    maxOutputTokens: workOutcomeOutputTokens(options),
+    arm: options.arm,
+    fabricOverlay: options.fabricOverlay,
+    worker: options.worker,
+    rehearsalModel: options.rehearsalModel,
+  });
+}
 
 export function parseLiveArgs(argv) {
   const options = { partition: "dev", concurrency: 2, answerFreeOnly: false, judgeCalls: 400 };
@@ -41,8 +59,6 @@ export function parseLiveArgs(argv) {
     else if (arg === "--judge-calls") options.judgeCalls = Number(next());
     else if (arg === "--output") options.output = next();
     else if (arg === "--free-only") options.answerFreeOnly = true;
-    else if (arg === "--simulator-paid") options.simulatorPaid = true;
-    else if (arg === "--judges-paid") options.judgesPaid = true;
     else if (arg === "--personas") options.personaLimit = Number(next());
     // Plan 210 Task 5: a JSON fabric overlay on the arm (leave-one-out or add-one), part of the protocol hash.
     else if (arg === "--fabric-overlay") options.fabricOverlay = JSON.parse(next());
@@ -110,7 +126,7 @@ export async function runLiveJob(options) {
   if (resolve(reserved.attempt.output) !== resolve(options.output))
     throw new Error("WorkOutcomeArguments: --output does not match the reserved attempt");
   loadEnv();
-  const wire = join(SCREEN209_WIRE, reserved.attempt.attemptId.replace(/[^\w.+-]/g, "_"));
+  const wire = join(SCREEN209_WIRE, basename(options.output, ".json"));
   await mkdir(join(wire, "answer"), { recursive: true, mode: 0o700 });
   await mkdir(join(wire, "simulator"), { recursive: true, mode: 0o700 });
   const usage = { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, usageComplete: true, usageMissingExchanges: 0, byRoute: {} };
@@ -126,8 +142,12 @@ export async function runLiveJob(options) {
     // Per route, so the paid answer model's USD is read from its own rows, never the free simulator's.
     const answerRows = await usageRows(answer?.proxies ?? []);
     const simulatorRows = await usageRows(simulator?.proxies ?? []);
-    usage.byRoute = { answer: sum(answerRows), simulator: sum(simulatorRows) };
-    const all = sum([...answerRows, ...simulatorRows]);
+    await panel?.account();
+    const judgeUsage = panel?.usage();
+    usage.byRoute = { answer: sum(answerRows), simulator: sum(simulatorRows), ...(judgeUsage ? { judges: judgeUsage } : {}) };
+    const rows = Object.values(usage.byRoute);
+    const all = sum(rows);
+    all.usageMissingExchanges = rows.reduce((n, row) => n + row.usageMissingExchanges, 0);
     usage.inputTokens = all.inputTokens;
     usage.cacheReadTokens = all.cacheReadTokens;
     usage.outputTokens = all.outputTokens;
@@ -136,13 +156,24 @@ export async function runLiveJob(options) {
     if (usage.inputTokens >= options.maxInputTokens) throw new Error("WorkOutcomeTokenCeiling");
   };
   const m3 = options.gate === "M-3";
+  const productHash = await memoryProductHash();
+  const protocol = workOutcomeProtocol(options, productHash);
+  const quota = {};
   const base = {
+    productHash,
+    protocol,
     kind: m3 ? "219-work-outcome-job" : "209-work-outcome-job",
     plan: m3 ? 219 : 209,
     task: m3 ? 7 : 6,
     jobId: options.job,
     attemptId: reserved.attempt.attemptId,
     arm: options.arm,
+    models: {
+      answer: options.model,
+      simulator: options.simulator,
+      ...(options.worker ? { worker: options.worker } : {}),
+      ...(options.rehearsalModel ? { rehearsal: options.rehearsalModel } : {}),
+    },
     ...(options.fabricOverlay ? { fabricOverlay: options.fabricOverlay } : {}),
     ...(options.worker ? { worker: options.worker } : {}),
     ...(options.rehearsalModel ? { rehearsalModel: options.rehearsalModel } : {}),
@@ -155,33 +186,26 @@ export async function runLiveJob(options) {
     // The worker routes ride the answer proxy (one provider per id); a paid tiered Rehearsal route lifts free-only.
     const answerRefs = [...new Set([options.model, options.worker, options.rehearsalModel].filter(Boolean))].map(refOf);
     answer = await liveProviders(answerRefs, join(wire, "answer"), {
-      freeOnly: options.answerFreeOnly && !options.rehearsalModel,
+      freeOnly: options.answerFreeOnly,
+      catalogPacing: true,
+      quota,
       beforeAttempt: account,
-      maxOutputTokens: m3 ? M3_OUTPUT_TOKENS : 4096,
+      maxOutputTokens: workOutcomeOutputTokens(options),
     });
     // 4096, the evals simulator's own output bound: a reasoning model thinks first, and a 1024 cap left it no room for
     // the reply (plan 209 Task 6: every failed simulator turn stopped on max_output_tokens with empty text).
     simulator = await liveProviders([refOf(options.simulator)], join(wire, "simulator"), {
-      // Free-only unless the gate names a paid simulator (amendment 3: Muse).
-      freeOnly: options.simulatorPaid !== true,
+      catalogPacing: true,
+      quota,
       beforeAttempt: account,
-      maxOutputTokens: m3 ? M3_OUTPUT_TOKENS : 4096,
+      maxOutputTokens: workOutcomeOutputTokens(options),
     });
-    // Free-only unless the gate names paid judges (plan 210 gate C-1 amendment 4: Ollama Cloud).
     panel = await openClaimJudges({
       refs: options.judges,
       calls: options.judgeCalls,
       root: join(wire, "judges"),
-      freeOnly: options.judgesPaid !== true,
-    });
-    const protocol = stableHash({
-      pin: workOutcomeManifestPin(),
-      model: options.model,
-      simulator: options.simulator,
-      arm: options.arm,
-      ...(options.fabricOverlay ? { fabricOverlay: options.fabricOverlay } : {}),
-      ...(options.worker ? { worker: options.worker } : {}),
-      ...(options.rehearsalModel ? { rehearsalModel: options.rehearsalModel } : {}),
+      quota,
+      beforeAttempt: account,
     });
     const report = await runWorkOutcome({
       offline: false,
@@ -195,12 +219,17 @@ export async function runLiveJob(options) {
       concurrency: options.concurrency,
       ...(options.personaLimit ? { personaLimit: options.personaLimit } : {}),
       checkpoint: personaCheckpoint({ job: options.job, protocol }),
+      shouldStop: () => quota.hit === true,
       ...(options.fabricOverlay ? { fabricOverlay: options.fabricOverlay } : {}),
-      ...(options.worker ? { workers: { worker: options.worker, rehearsal: options.rehearsalModel } } : {}),
+      // `workerSpec` is the worker's catalog model: the mem0 baseline's extraction calls go to it directly (plan 219.2 Task 16).
+      ...(options.worker
+        ? { workers: { worker: options.worker, rehearsal: options.rehearsalModel, workerSpec: answer.models.get(options.worker) } }
+        : {}),
     });
     await account().catch((error) => {
       if (error.message !== "WorkOutcomeTokenCeiling") throw error;
     });
+    if (quota.hit) throw new QuotaExhausted();
     // A failed session is a provider or harness fault, never a score: the job fails and the campaign re-runs it from
     // the persona checkpoints (failed persona-arms are not checkpointed). Codes only.
     // The agent exhausting its own run limits is a scored outcome (W6 0), not a fault; everything else is a fault.
@@ -211,7 +240,6 @@ export async function runLiveJob(options) {
     const codes = [...new Set(faults.map((row) => row.failureCode))].sort();
     await write({
       ...base,
-      protocol,
       status: failed.length ? "failed" : "completed",
       ...(failed.length
         ? {
@@ -222,26 +250,27 @@ export async function runLiveJob(options) {
           }
         : {}),
       ...usage,
-      judgeUsage: panel.usage(),
       report,
     });
     return failed.length ? 1 : 0;
   } catch (error) {
-    const ceiling = /WorkOutcomeTokenCeiling|CampaignBudgetBlocked/.test(`${error.name} ${error.message}`);
+    const quotaStop = quota.hit || error instanceof QuotaExhausted;
+    const ceiling = !quotaStop && /WorkOutcomeTokenCeiling|CampaignBudgetBlocked/.test(`${error.name} ${error.message}`);
     await account().catch(() => {});
     await write({
       ...base,
       status: ceiling ? "token-ceiling" : "failed",
       ...usage,
-      judgeUsage: panel?.usage() ?? null,
       // Error names and messages only; they carry no persona text.
-      failure: {
-        name: error.name,
-        message: String(error.message).slice(0, 500),
-        cause: error.cause ? { message: String(error.cause.message ?? error.cause).slice(0, 500) } : undefined,
-      },
+      failure: quotaStop
+        ? QUOTA_FAILURE
+        : {
+            name: error.name,
+            message: String(error.message).slice(0, 500),
+            cause: error.cause ? { message: String(error.cause.message ?? error.cause).slice(0, 500) } : undefined,
+          },
     });
-    return 1;
+    return quotaStop ? QUOTA_EXIT_CODE : 1;
   } finally {
     for (const { proxy } of [...(answer?.proxies ?? []), ...(simulator?.proxies ?? [])]) proxy.stop();
     await panel?.close();

@@ -293,7 +293,7 @@ async function main({ reanswer = false } = {}) {
         const result = await checkpoint(identity, () => {
           const state = {
             phase: "ingest",
-            calls: { observer: 0, reflector: 0, dropper: 0, embedding: 0, decider: 0 },
+            calls: { stm: 0, rehearsal: 0, embedding: 0 },
             turns: 0,
             injections: [],
             injectionText: new Map(),

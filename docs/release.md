@@ -276,10 +276,12 @@ The inventory and the provider adapters below are generated from the workspace m
 All eleven provider subpaths ship in `@arnilo/prism-ai` at 0.13.0, including Command Code and Ollama Cloud. Their live rows remain non-gating under the existing owner-approved live scope.
 
 <!-- generated:package-truth:providers begin -->
-**11 provider adapters** — first-party adapters ship as `@arnilo/prism-ai/<provider>` subpaths (importing one never evaluates another):
+**13 provider adapters** — first-party adapters ship as `@arnilo/prism-ai/<provider>` subpaths (importing one never evaluates another):
 
 | adapter package | version |
 | --- | --- |
+| `@arnilo/prism-ai/anthropic` | 0.14.1 |
+| `@arnilo/prism-ai/bedrock` | 0.14.1 |
 | `@arnilo/prism-ai/commandcode` | 0.14.1 |
 | `@arnilo/prism-ai/hyper` | 0.14.1 |
 | `@arnilo/prism-ai/kilo` | 0.14.1 |

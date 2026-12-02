@@ -273,10 +273,10 @@ export function benchmarkCalendarClock(): number {
   // Plan 210 Task 5 leave-one-out switches. Each removes one feature's effect and nothing else.
   if (active("fabric.unmatchedTerms=off")) {
     replace(
-      'if (unmatchedTerms.length && hits.length > 0)\n            lines.push(`Unmatched terms in returned notes: ${unmatchedTerms.join(", ")}. Try another phrasing.`);',
+      'if (unmatchedTerms.length && hits.length > 0)\n              lines.push(`Unmatched terms in returned notes: ${unmatchedTerms.join(", ")}. Try another phrasing.`);',
       "",
     );
-    replace("              unmatchedTerms,\n              page,", "              page,");
+    replace("                unmatchedTerms,\n                page,", "                page,");
   }
   if (active("fabric.navigation=off")) {
     replace(

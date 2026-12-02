@@ -267,6 +267,50 @@ describe("stored episodes (plan 219 Task 1)", () => {
     );
   });
 
+  it("fact_query_ranks_facts_above_episodes", async () => {
+    const store = createMemoryVectorStore();
+    let queries = 0;
+    const memory = createMemory({
+      ...scope,
+      vectorStore: {
+        ...store,
+        lexicalQuery: (query) => {
+          queries += 1;
+          return store.lexicalQuery!(query);
+        },
+      },
+    });
+    const fabric = createLongTermMemory({ memory });
+    const episodes = await Promise.all(
+      ["January", "February", "March", "April", "May"].map((month) =>
+        fabric.remember(episodeInput(retryEpisode, `Canary rollback in ${month}`)),
+      ),
+    );
+    const fact = await fabric.remember({ kind: "fact", content: "Canary rollback always uses the previous image" });
+    queries = 0;
+    const query = "canary rollback";
+    const { hits } = await fabric.recall(query, { kinds: ["all"], topK: 1 });
+    assert.deepEqual(
+      hits.map(({ id }) => id),
+      [fact.id],
+    );
+    assert.equal(queries, 1);
+
+    const recall = fabric.tools().find((tool) => tool.name === "memory.recall")!;
+    const page = await recall.execute({ queries: [query, "rollback canary"], topK: 1 }, context());
+    const pageHits = (page.value as { hits: readonly { id: string }[] }).hits;
+    assert.deepEqual(
+      pageHits.map(({ id }) => id),
+      [fact.id],
+    );
+    assert.equal(queries, 3);
+
+    const episodic = await fabric.recall("January", { kinds: ["all"], topK: 1 });
+    assert.equal(episodic.hits[0]?.id, episodes[0]?.id);
+    const read = fabric.tools().find((tool) => tool.name === "memory.read")!;
+    assert.match(JSON.stringify(await read.execute({ ids: [episodes[0]!.id] }, context())), /Canary rollback in January/);
+  });
+
   it("forgetting_episode_deletes_its_excerpts", async () => {
     // The chunk store left the session tiers (plan 218.3 Task 4): an episode keeps its own verbatim excerpts, so
     // forgetting the episode is the whole cascade.

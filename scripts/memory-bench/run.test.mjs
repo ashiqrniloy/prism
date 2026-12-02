@@ -10,12 +10,15 @@ import { loadDataset, MemoryBenchDatasetError, normalizeDataset, selectQuestions
 import {
   causalSessions,
   causeChainText,
+  currentWorkerNames,
   extractEvidence,
   gradeEvidence,
   isRateLimitedStreamFailure,
   isTransportFailure,
   isTruncatedStreamFailure,
+  measuredProvider,
   mockProvider,
+  RETIRED_WORKER_NAMES,
   replay,
   retrievalStage,
   retryAfterMs,
@@ -141,6 +144,40 @@ test("usage_less_exchanges_are_flagged_not_fatal", () => {
   assert.equal(missingUsageCount(rows), 2);
 });
 
+test("worker_counters_use_current_names", async () => {
+  // Plan 219.2 Task 22: STM and Rehearsal count under their own names; a pinned old source's reflector under `wm`.
+  const state = { ...benchState(), phase: "answer", workerUsage: undefined };
+  const provider = measuredProvider(
+    {
+      async *generate() {
+        yield providerDone({ inputTokens: 3, outputTokens: 1 });
+      },
+    },
+    state,
+  );
+  for (const tools of [["record_event"], ["judge", "write_note"], ["record_reflection"]])
+    for await (const _ of provider.generate({ messages: [], tools: tools.map((name) => ({ name })) }));
+  assert.deepEqual(
+    [state.calls.stm, state.calls.rehearsal, state.calls.wm, state.workerUsage.stm.inputTokens, state.workerUsage.rehearsal.calls],
+    [1, 1, 1, 3, 1],
+  );
+  for (const retired of Object.keys(RETIRED_WORKER_NAMES)) {
+    assert.equal(state.calls[retired], undefined, retired);
+    assert.equal(state.workerUsage[retired], undefined, retired);
+  }
+  // An old report reads through the documented mapping; a current one is unchanged.
+  const old = {
+    calls: { observer: 4, dropper: 2, reflector: 1, embedding: 5 },
+    workerUsage: { observer: { calls: 4, inputTokens: 40, outputTokens: 4 }, dropper: { calls: 2, inputTokens: 20, outputTokens: 2 } },
+    timing: { wallMs: 1, roles: { observer: { calls: 4 }, solver: { calls: 1 } } },
+  };
+  const read = currentWorkerNames(old);
+  assert.deepEqual(read.calls, { stm: 4, rehearsal: 2, wm: 1, embedding: 5 });
+  assert.deepEqual(Object.keys(read.workerUsage), ["stm", "rehearsal"]);
+  assert.deepEqual(Object.keys(read.timing.roles), ["stm", "solver"]);
+  assert.deepEqual(currentWorkerNames(read), read);
+});
+
 test("truncated_stream_is_retried_but_a_real_failure_is_not", () => {
   const truncated = {
     status: "failed",
@@ -177,7 +214,7 @@ test("gateway_quota_answers_are_retried_with_the_gateway_hint", () => {
 function benchState() {
   return {
     phase: "ingest",
-    calls: { observer: 0, reflector: 0, dropper: 0, embedding: 0, decider: 0 },
+    calls: { stm: 0, rehearsal: 0, embedding: 0 },
     turns: 0,
     injections: [],
     injectionText: new Map(),
@@ -397,7 +434,7 @@ test("retry_does_not_duplicate_om_workers_or_promotions", async () => {
   assert.equal(result.answerRetries, 1);
   assert.ok(sourcesAtFailure > 0, "OM observed the ingested history");
   assert.equal(sourcesBeforeRetry, sourcesAtFailure, "the answer retry did not re-observe the ingested history");
-  assert.ok(state.calls.observer >= sourcesAtFailure);
+  assert.ok(state.calls.stm >= sourcesAtFailure);
 });
 
 test("combined_history_has_no_future_foreign_or_target_oracle_records", async () => {
@@ -484,9 +521,8 @@ test("run_limit_answer_is_scored_wrong_and_arm_continues", async () => {
     assert.equal(row.stage, "run_limit");
     assert.equal(row.correct, false);
     assert.equal(row.answerRetries, 0);
-    // The same recall call every turn: the stall axis (plan 239 Task 9, `maxRepeatedToolRounds` 5) stops the run after
-    // the first round and five repeats, before the turn allowance.
-    assert.equal(requests, 6, "run_limit_is_not_retried: one round and five repeats, then the stall axis");
+    // The first recall searches and the second returns the memo result (Task 12). Five repeated memo results trip the stall limit.
+    assert.equal(requests, 7, "run_limit_is_not_retried");
     assert.ok(row.turnTrace.length > 0 && row.turnTrace.length <= 64);
     assert.ok(row.turnTrace.every((name) => name === "memory.recall"));
     assert.equal(report.abilities[row.ability].runLimitRate, 1 / report.abilities[row.ability].n);
@@ -717,7 +753,7 @@ test("lifecycle_suite_offline_smoke_reports_all_metrics", async () => {
   );
   assert.equal(new Set(report.sessions.map((r) => r.cluster)).size, 1);
   assert.ok(report.inputTokens > 0);
-  assert.ok(report.calls.observer > 0);
+  assert.ok(report.calls.stm > 0);
   assert.ok(!JSON.stringify(report).includes("flush-before-retry"));
 });
 
@@ -1301,7 +1337,7 @@ test("memory_bench_fabric_configs_offline_smoke", async () => {
       assert.ok(report.recallCalls > 0);
       assert.equal(report.calls.embedding, 0);
     } else if (opt.config === "om+fabric") {
-      assert.ok(report.calls.observer > 0, "OM ingests dated history");
+      assert.ok(report.calls.stm > 0, "OM ingests dated history");
       assert.equal(report.toolCalls, 0, "combined public arm stays passive");
       assert.ok(report.recallCalls > 0, "fabric supplies a passive memory channel");
     }
@@ -3313,13 +3349,14 @@ test("p_fabric_x_tools_is_unchanged_by_full_r", async () => {
   const p = await runBench({ offline: true, config: "fabric-x-tools", maxQuestions: 1 });
   assert.equal(p.protocol.fullR, undefined, "P's protocol has no full-r key, so its hash does not move");
   assert.equal(p.memoryConfig.observational, null);
-  assert.equal(p.calls.observer + p.calls.dropper, 0, "P runs no STM or Rehearsal");
+  assert.equal(p.calls.stm + p.calls.rehearsal, 0, "P runs no STM or Rehearsal");
   assert.equal(p.results[0].rehearsal, undefined);
   assert.equal(p.results[0].rehearsalEvidence, undefined);
   assert.equal(p.ingestion, "product-per-session");
 
+  const { FULL_R_REPLAY_VERSION } = await import("./ablations.mjs");
   const r = await runBench({ offline: true, config: "full-r", maxQuestions: 1 });
-  assert.deepEqual(r.protocol.fullR, { version: 1, worker: "mock/synthetic" });
+  assert.deepEqual(r.protocol.fullR, { version: FULL_R_REPLAY_VERSION, worker: "mock/synthetic" });
   assert.equal(r.ingestion, "product-per-session");
   assert.equal(r.results[0].rehearsal.episodesEnded, 3);
   assert.notEqual(r.protocolHash, p.protocolHash);
@@ -3331,11 +3368,118 @@ test("p_fabric_x_tools_is_unchanged_by_full_r", async () => {
   );
   const otherWorker = {
     ...r,
-    protocol: { ...r.protocol, fullR: { version: 1, worker: "mock/other" } },
+    protocol: { ...r.protocol, fullR: { version: FULL_R_REPLAY_VERSION, worker: "mock/other" } },
   };
   assert.notEqual(protocolFingerprint(otherWorker), r.protocolHash);
   await assert.rejects(
     () => runBench({ offline: true, config: "full-r", maxQuestions: 1, worker: "mock/other", resume: r }),
     /MemoryBenchResumeMismatch/,
+  );
+});
+
+// Plan 219.2 Task 23: a `full-r` producer ingests each conversation once; its questions answer from a copy, the same as
+// a per-question replay. A question whose causal cutoff hides a later session gets its own ingest.
+test("full_r_shared_ingest_matches_per_question_replay", async () => {
+  const { readdir } = await import("node:fs/promises");
+  const { runBench } = await import("./run.mjs");
+  const { writeSideSnapshotKey } = await import("./replay.mjs");
+  const ask = (id, question, extra = {}) => ({
+    ...structuredClone(fullRQuestion),
+    id,
+    question,
+    ability: "temporal",
+    hasAnswer: true,
+    ...extra,
+  });
+  const questions = [
+    ask("conv-a-q1", "What color is the project now?"),
+    ask("conv-a-q2", "Which color does the project have today?"),
+    ask("conv-a-q3", "What is the project's current color?"),
+    // Same conversation, earlier cutoff: s2 is in its future, so it is another history and another ingest.
+    ask("conv-a-early", "What color was the project before the launch moved?", { date: "2024-01-02T12:00:00.000Z" }),
+  ];
+  assert.equal(writeSideSnapshotKey(questions[0], "full-r"), writeSideSnapshotKey(questions[1], "full-r"));
+  assert.notEqual(writeSideSnapshotKey(questions[0], "full-r"), writeSideSnapshotKey(questions[3], "full-r"));
+  assert.equal(writeSideSnapshotKey(questions[0], "fabric-x-tools"), "conv-a-q1", "P keeps the per-question key");
+
+  const perQuestion = await runBench({ offline: true, config: "full-r", questions, maxQuestions: questions.length });
+  const dir = await mkdtemp(join(tmpdir(), "memory-bench-full-r-shared-"));
+  // Two in flight: the second question on the conversation waits for the first one's snapshot, it never ingests too.
+  const shared = await runBench({
+    offline: true,
+    config: "full-r",
+    questions,
+    maxQuestions: questions.length,
+    writeSnapshot: dir,
+    concurrency: 2,
+  });
+  assert.equal(shared.status, perQuestion.status);
+  const byId = (report) => new Map(report.results.map((row) => [row.id, row]));
+  const a = byId(perQuestion);
+  const b = byId(shared);
+  for (const { id } of questions) {
+    const [x, y] = [a.get(id), b.get(id)];
+    assert.equal(y.answer, x.answer, id);
+    assert.equal(y.correct, x.correct, id);
+    assert.equal(y.evidenceAllRequired, x.evidenceAllRequired, id);
+    assert.deepEqual(y.evidenceCounts, x.evidenceCounts, id);
+    assert.deepEqual(y.rehearsal, x.rehearsal, `${id}: the restored tally is the conversation's ingest`);
+    assert.equal(y.rehearsalEvidence.notes, x.rehearsalEvidence.notes, id);
+    assert.equal(y.rehearsalEvidence.goldRoundsViaRehearsal, x.rehearsalEvidence.goldRoundsViaRehearsal, id);
+  }
+  // One ingest per history: conv-a once (three questions), conv-a-early once.
+  assert.equal((await readdir(dir)).length, 2);
+  const restored = shared.results.filter((row) => row.ingest?.sharedIngest === true).map((row) => row.id);
+  assert.equal(restored.length, 2, "two of conv-a's three questions restore its snapshot");
+  assert.ok(!restored.includes("conv-a-early"));
+  assert.equal(perQuestion.results.filter((row) => row.ingest?.restored).length, 0);
+  // A relaunch restores every question, including the first one on each history: only the answers' own calls remain.
+  const again = await runBench({ offline: true, config: "full-r", questions, maxQuestions: questions.length, writeSnapshot: dir });
+  assert.equal(again.results.filter((row) => row.ingest?.sharedIngest === true).length, questions.length);
+  // Ingest cost (STM and Rehearsal calls less the answers' own): per history, not per question. conv-a has three
+  // sessions (one STM and one Rehearsal call each), conv-a-early two.
+  const workerCalls = (report) => report.calls.stm + report.calls.rehearsal;
+  const answerCalls = workerCalls(again);
+  assert.equal(workerCalls(perQuestion) - answerCalls, 3 * 6 + 4, "per question: every question re-encodes its history");
+  assert.equal(workerCalls(shared) - answerCalls, 6 + 4, "shared: one ingest per history");
+  // A seeded read side finds the conversation-keyed snapshots too.
+  const seeded = await runBench({ offline: true, config: "full-r", questions, maxQuestions: questions.length, seedSnapshot: dir });
+  for (const { id } of questions) assert.equal(byId(seeded).get(id).answer, a.get(id).answer, id);
+});
+
+// Plan 219.2 Task 16: the external baselines on the LoCoMo/BEAM replay, offline. `full-history` is the existing
+// `full-truncated` comparator (one implementation); `mem0` and `memory-file` ingest the haystack session by session.
+test("external_baseline_arms_run_offline_on_the_qa_runner", async () => {
+  const { mem0Status } = await import("./session-bench/arms/third-party.mjs");
+  const { QA_BASELINE_CONFIGS } = await import("./work-outcome/baseline-arms.mjs");
+  assert.deepEqual(QA_BASELINE_CONFIGS, { mem0: "mem0", "memory-file": "memory-file", "full-history": "full-truncated" });
+  const reports = {};
+  for (const arm of Object.keys(QA_BASELINE_CONFIGS)) {
+    if (arm === "mem0" && !mem0Status().installed) continue;
+    reports[arm] = await runBench({ offline: true, config: arm, maxQuestions: 1 });
+    assert.equal(reports[arm].results.length, 1, arm);
+    assert.equal(reports[arm].results[0].outcome, "scored", arm);
+  }
+  // `full-history` is the comparator itself, under its canonical id: same protocol as `full-truncated`.
+  const truncated = await runBench({ offline: true, config: "full-truncated", maxQuestions: 1 });
+  assert.equal(reports["full-history"].protocolHash, truncated.protocolHash);
+  // The memory arms record their definition in the protocol, so a changed baseline never resumes a checkpoint, and
+  // they add no store: only the arm's own counters.
+  for (const arm of ["mem0", "memory-file"]) {
+    if (!reports[arm]) continue;
+    assert.match(reports[arm].protocol.baseline.definition, /^[a-f0-9]{64}$/);
+    assert.notEqual(reports[arm].protocolHash, truncated.protocolHash);
+    assert.equal(reports[arm].results[0].baseline.arm, arm);
+    assert.equal(reports[arm].results[0].ingest.arm, arm);
+    assert.equal(reports[arm].results[0].ingest.sessions, 3);
+  }
+  if (reports.mem0) {
+    assert.ok(reports.mem0.results[0].baseline.adds > 0);
+    assert.equal(reports.mem0.results[0].baseline.addErrors, 0);
+    assert.ok(reports.mem0.results[0].baseline.contextBlocks > 0, "Mem0's retrieval reached the answering agent");
+  }
+  await assert.rejects(
+    () => runBench({ offline: true, config: "mem0", maxQuestions: 1, writeSnapshot: "/tmp/never" }),
+    /no write-side snapshot; they ingest per question/,
   );
 });

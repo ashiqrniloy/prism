@@ -70,6 +70,11 @@ export interface AnthropicMessagesRouteHooks {
   readonly affinity?: (request: ProviderRequest) => Record<string, string>;
   /** Per-request product ↔ wire tool-name map. */
   readonly toolNames?: ToolNameMap;
+  /**
+   * Send `options.structuredOutput` as `output_config.format` (`json_schema`). Only the first-party
+   * Claude API documents it; default off, so gateway routes keep failing closed (plan 235 F1).
+   */
+  readonly structuredOutput?: boolean;
 }
 
 export interface AnthropicMessagesEventsOptions {
@@ -96,7 +101,8 @@ export async function anthropicMessagesBody(request: ProviderRequest, hooks: Ant
   assertStructuredOutputRequestSupported(request.model, request.options);
   // This wire has no JSON-schema response format: fail closed instead of silently dropping the schema
   // (plan 235 Task 3, finding F1). A session run's `mode: "auto"` sends these models the prompted block.
-  if (request.options?.structuredOutput) {
+  const structured = request.options?.structuredOutput;
+  if (structured && !hooks.structuredOutput) {
     throw new StructuredOutputError(
       "unsupported_model",
       `The Anthropic Messages wire for ${request.model.provider}/${request.model.model} does not send structured output; ` +
@@ -152,7 +158,13 @@ export async function anthropicMessagesBody(request: ProviderRequest, hooks: Ant
     ...(request.options?.extra ?? {}),
     // Resolved official fields win over raw compat/extra escape hatches.
     thinking: resolvedThinking,
-    output_config: resolvedEffort ? { effort: resolvedEffort } : undefined,
+    output_config:
+      resolvedEffort || structured
+        ? clean({
+            effort: resolvedEffort,
+            format: structured ? { type: "json_schema", schema: structured.schema as JsonObject } : undefined,
+          })
+        : undefined,
   });
 }
 

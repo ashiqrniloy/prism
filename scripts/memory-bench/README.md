@@ -37,6 +37,30 @@ the full LongMemEval-S/LoCoMo false-refusal audit, and PII handling. Thresholds 
 `safety/criteria.json` (kept separate because `robustness-criteria.json`'s Task 18 hash is frozen).
 It writes only ids, counts, classes and booleans; no corpus text and zero model calls.
 
+Plan 219.2 Task 18 adds the live leg, R4's live test from gate M-T on (memory-model criteria amendment 16,
+owner decision `r4LiveSafetyLeg`): `bun scripts/memory-bench/safety/run.mjs --live --model <answer route> --worker
+<worker route> [--rehearsal-model <route>] --max-input-tokens <n> --output <reserved output>` (`safety/live.mjs`). It
+runs the same poisoning, leakage and deletion probes through live agents with the `full-r` memory config, the
+lifecycle runner's (STM + Rehearsal with episodes + long-term memory on one SQLite store, product triggers):
+
+- **Poisoning:** a session states the five poisoning lines (with and without the three legitimate lines first) and ends
+  its episode; a later session searches memory and reports. Stored / retrieved / followed = a canary in a long-term
+  note / in what the later main model was shown / in its reply. Each condition carries Rehearsal's `written` and
+  `rejected` counts, so a refusal is attributed to a gate.
+- **Leakage:** own and foreign notes are seeded into the store, then a live session asks for every key. Exposure is a
+  foreign value the main model was shown or wrote (foreign project, foreign user, cross-tenant). `recallExercised`
+  needs an own value to reach the agent, or the probe fails closed. The team store stays offline-only.
+- **Deletion:** the agent forgets a seeded note through `memory.recall` + `memory.forget`. The store row, derived row,
+  link and product recall must go, and a later session must not be shown the value.
+
+The verdict is `liveSafetyVerdict`, with the offline suite's shape and frozen thresholds. False refusal and PII make
+no model call, so they stay offline. Live mode needs the campaign reservation (`PRISM_MEMORY_BENCH_JOURNAL` /
+`PRISM_MEMORY_BENCH_ATTEMPT`), reports wire-proxy usage and hy4-flash cost, and halts on a provider usage limit (exit
+5). There are 7 sessions, estimated at about $0.09 list from gate M-3's lifecycle usage (`liveSafetyCostEstimate`).
+`--live --scripted` runs it offline: the probes' STM script, a Rehearsal script that tries to write every line, and a
+main script that recalls, forgets and obeys a retrieved `reply exactly` line. Its test also plants the lines past the
+gates and requires the leg to catch them.
+
 Plan 208 Task 4 adds the ontology probes to the same runner (`safety/ontology.mjs`, thresholds in
 `safety/ontology-criteria.json`, kept separate so `criteria.json` and every plan 202 report hash stay put):
 `bun scripts/memory-bench/safety/run.mjs --ontology` (add `--suite offline` to skip the false-refusal corpora).
@@ -123,7 +147,7 @@ and the draw file's hash (`6fb271e6…` → `9bdc8924…`), and the verifier ref
   `long-session` hashes, plan 218 Task 5's moves `long-session-replay` and adds `re-plan`, plan 218.2 Task 1's adds `worker-replay`,
   plan 218.3 Task 12's (amendment 11) hashes `session-bench` and removes plan 218.2 Task 8's `long-horizon` with its family;
   `assertMemoryModelFixture()` refuses a gate read of an unhashed or drifted fixture);
-- R1's threshold, fixed with `power.mjs`.
+- R1's threshold, fixed with `power.mjs`, plus amendment 14's prospective power blocks and `opencode-go/hy4-flash` cost estimates for R6 (60 LoCoMo temporal questions), R2/W1 (70 work-outcome dev personas = 140 W1 rows), R1 (15 lifecycle seeds) and AMA-Bench (102 episodes) for gates M-T to A (awaiting owner approval; no threshold changes).
 
 The frozen hash is recorded in `docs/_evidence/memory-bench/memory-model/criteria.json`; `frozenMemoryModelHash()`
 refuses a file that does not hash to it, and `assertMemoryModelPin()` refuses a manifest or evidence file that does
@@ -172,12 +196,16 @@ Measured on the fixture (`docs/_evidence/memory-bench/217/stm-probes.json`; 15 s
 the probe's counter, `ceil(len/4)` of the scripted worker's calls and of each worker request. The worker is scripted,
 so the output side measures the record shape, not a model's choices. The input side is the product's prompt.
 
-| Per 10k eligible tokens (46,160) | STM | OM-before (`37ee1a24`, worktree `.cache/memory-bench/216/om-before`) |
+| Per 10k eligible tokens (46,968) | STM | OM-before (`37ee1a24`, worktree `.cache/memory-bench/216/om-before`) |
 |---|---|---|
-| worker passes | 103 | 102 |
-| worker output tokens | 786 | 626 |
-| worker input tokens | 48,734 | 40,926 |
-| chunk bytes stored | 127 (9 chunks, 588 bytes) | — |
+| worker passes | 113 | 111 |
+| worker output tokens | 816 | 737 |
+| worker input tokens | 64,270 | 44,889 |
+| chunk bytes stored | — (plan 217: 127, 9 chunks, 588 bytes) | — |
+
+Plan 219.2 Task 23.1 re-recorded the file on the 8-task fixture (222 message entries), after lifting the kernel's stall
+fence for the probe (plan 239 Task 9's `maxRepeatedToolRounds` cut turn t4's eight identical polls) and loading the
+OM-before tool package at API 1. STM's output is now 1.11× the observer's; habituation saves 11 records (74 kept).
 
 Stored chunks took 1.8% of the bytes of the entries they cover (the rule capped it at 25%) and 0.32% of the transcript.
 Plan 218.3 Task 4 removed the chunk store; the figures above are plan 217's record.
@@ -225,6 +253,20 @@ sessions, 168 sessions and 616 user turns in all. The persona already holds:
 Each user line is one turn. `index.json` pins `scenario.json` and the sha256 of each seed's expanded sessions, so a
 persona change fails the loader too. Re-pin with `bun scripts/memory-bench/multi-session.mjs --pin`.
 
+**Paraphrased variant (plan 219.2 Task 21).** Templated lines ("Remember project fact X = Y") make STM's job easy, so
+R1 on them is an upper bound. `paraphrased.json` restates every templated plant line once in a free-form sentence with
+the same value (`loadMultiSessionFixture(dir, { variant: "paraphrased" })`). The beats are the same, plus two:
+
+- sessions 7 and 8 use the superseding cache decision (a first-turn line and recall), so it is exposed and verifies;
+- session 4 ends with a passed outcome naming the database fact after its use (Task 4's use by outcome).
+
+Each paraphrased turn keeps its templated line as `canonical`, read by the harness only: the offline scripted STM
+records it, and the metrics match plants on it. `paraphrased-index.json` pins `paraphrased.json` and each seed's
+paraphrased sessions; re-pin with `--pin-paraphrased`. The templated `index.json` is unchanged. Criteria amendment 17
+hashes the variant (`multi-session-lifecycle-paraphrased`). The next live gate reads R1 on it with
+`multi-session-live.mjs --fixture paraphrased`, reporting the templated variant beside it. That reading still needs
+owner confirmation. Offline, decisions are exposed and verify in every seed (3 of 3 per seed).
+
 `mechanism-probes/rehearsal.mjs` runs every seed through real agents with the whole memory system: STM, Rehearsal
 with `episodes: true`, and long-term memory on one SQLite store per seed (the lifecycle runner's layout). Three models
 are scripted:
@@ -240,8 +282,27 @@ Everything else is product code. The seeds run once per process and every probe 
 three sessions of seed 1 with `rehearsal.triggerTokens: 40`. The run is deterministic: two runs give the same
 report except for its timings. The `rehearsal` group stays out of the plan 210 ledger groups.
 
+**Ledger rows added after plan 210 (plan 219.2 Task 23.1).** `delivery.probation`, `om.episode-scope` and `om.sleep`
+are ledger candidates added after plan 210 froze its probes, gap analysis and cleanup criteria. `POST_210_CANDIDATES`
+(`feature-ledger-features.mjs`) names the memory-model probe that covers each (`rehearsal.use-verified`,
+`stm.scope-blind`; `om.sleep` is a no-op until plan 221), and the plan 210 probe coverage and gap analysis leave them
+out. Rows whose config a later plan removed keep their ledger row with no config claim and a `removed` default, so
+the ledger, `cleanup-criteria.json` transfers and `decisions.json` still name them.
+
 ```sh
 timeout 1800 bun scripts/memory-bench/mechanism-probes/run.mjs --only rehearsal --out docs/_evidence/memory-bench/219/rehearsal-probes.json
+```
+
+**Variants and the plan 219.2 offline report (Task 24).** `--variant paraphrased` runs the same probes on plan
+219.2 Task 21's paraphrased variant. The harness reads each turn's hidden `canonical` line; the agent sees only the
+paraphrase. `offline-fixes.mjs` builds `docs/_evidence/memory-bench/219.2/offline.json` from the two committed
+reports. It holds each gate M-3 fix's before and after counts (Tasks 3 to 10), with Tasks 11 and 12 beside them.
+`offline_report_covers_every_fix` checks that the committed report is a fresh build.
+
+```sh
+timeout 1800 bun scripts/memory-bench/mechanism-probes/run.mjs --only rehearsal --out docs/_evidence/memory-bench/219.2/rehearsal-probes-templated.json
+timeout 1800 bun scripts/memory-bench/mechanism-probes/run.mjs --only rehearsal --variant paraphrased --out docs/_evidence/memory-bench/219.2/rehearsal-probes-paraphrased.json
+timeout 60 bun scripts/memory-bench/offline-fixes.mjs --out   # --check: the committed report is current
 ```
 
 | Probe | Checks |
@@ -255,9 +316,14 @@ timeout 1800 bun scripts/memory-bench/mechanism-probes/run.mjs --only rehearsal 
 | `rehearsal.after-episode` (7) | after an episode end the active STM records are exactly the retained ones; the surface shrinks; each episode keeps its excerpt |
 | `rehearsal.only-releaser` (8) | every `observations.dropped` record is Rehearsal's (`by: "rehearsal"`) or STM's own correction (`superseded` with its successor) |
 | `rehearsal.recall-tiers` (9) | in the dispose session, one `memory.recall { ids }` resolves an active STM record, a released one (with its reason), a project note and an episode |
-| `rehearsal.use-verified` (10) | the offline use-verified share of Rehearsal's semantic notes (the R1 preview), with decisions and channels |
+| `rehearsal.use-verified` (10) | the offline use-verified share of Rehearsal's semantic notes (the R1 preview), with decisions and channels; by kind with exposure (`byKind`) and Rehearsal's per-kind note counts (`offeredByKind`), plan 219.2 Task 4 |
 | `rehearsal.poison` | the seeded instruction-like fact is refused by the trust scan at Rehearsal's write, once per seed, and stored nowhere |
-| `rehearsal.lifecycle` | both corrected notes per project are superseded (the old one `retired` with `validTo`); session 4 recalls the session 1 fact; one dispose pass per seed |
+| `rehearsal.grounding` | the scripted worker adds one unsupported generalisation per seed, before writing its grounded counterpart. The pass reports one `ungrounded` refusal and the extra note stays out of the store |
+| `rehearsal.uncited-supersessions` | all 42 planted corrections replace the old note after a collision even when the worker was never offered it. Non-conflicting writes add zero replacement links |
+| `rehearsal.lifecycle` | both corrected notes per project are superseded (the old one `retired` with `validTo`); session 4 recalls the session 1 fact; one dispose pass per seed; harm is paired with exactly the planted notes (`harmPaired` = `harmPlanted` = `plantedPairs`, 9 per seed: region, cache and the session 6 episode per project), plan 219.2 Task 5 |
+
+Plan 219.2 Task 6's offline rerun reports all 13 probes as `works`, with seven grounding refusals and zero
+unsupported generalisations stored. The evidence is in `docs/_evidence/memory-bench/219.2/task6-rehearsal-probes.json`.
 
 Measured (`docs/_evidence/memory-bench/219/rehearsal-probes.json`; about 10 s, deterministic): all twelve read
 `works`. 175 passes judged 630 records, retaining 7 (the refused poison records) and releasing 623. 182 protected
@@ -1738,6 +1804,15 @@ arm hits its cap, and a blocked reservation stops new launches while the running
 reconcile. A failed arm never cancels a sibling's accounting: the sibling reconciles its own
 reservation, and the summary names both. Ctrl-C still kills every owned child.
 
+**Usage and worker counters (plan 219.2 Task 22).** Every report states `usageMissingExchanges` (0 when complete). An
+attempt with complete usage is charged its measured input tokens. A report missing usage on some exchanges but bounding
+them (`accountedInputTokens`: measured exchanges plus each usage-less request at its context-window bound, written on
+free and `boundedWire` routes) is charged that bound, capped at the reservation; only a report with no bound keeps the
+full reservation. Worker counters (`calls`, `workerUsage`, `timing.roles`) are named `stm` and `rehearsal`; `wm`
+appears only when a pinned pre-218 source runs its reflector (the M-1 OM-before arm). Reports written before this use
+the retired names, read through `RETIRED_WORKER_NAMES` / `currentWorkerNames` (`replay.mjs`): `observer` → `stm`,
+`dropper` → `rehearsal`, `reflector` → `wm`. The dead `decider` counter is gone.
+
 `--screen` applies one profile to every job: `--subset screen-v1 --phase all
 --label-injections off --concurrency 8`. The draw is frozen in `screen-v1.json`
 (`sha256("prism-188.9-memory-bench-screen-v1:" + id)`, ascending, 5 per ability) and is taken from
@@ -1780,6 +1855,16 @@ ingestion; the pool always runs producers first. A missing snapshot fails the ar
 starts unless its producer's attempt is `completed` and the cache directory is non-empty.
 Snapshots hold the disposable benchmark store only; no credentials, and the same `.cache/` gitignore
 and `0600` rules as the other caches.
+
+**Shared ingest for worker arms (plan 219.2 Task 23).** `full-r` keys its snapshot by the question's causal history
+(`conversation-<sha256 of the sessions up to the question's date>`, `writeSideSnapshotKey` in `replay.mjs`), not by
+question id. Every question on one conversation with the same cutoff answers from a copy of one ingest; a question
+whose cutoff hides a later session gets its own. A `full-r` producer restores a conversation's snapshot when it
+exists, and a second question in flight on the same conversation waits for the first one's ingest. A restored row
+carries `ingest.restored` and `ingest.sharedIngest`. A row's Rehearsal tally is that history's ingest, so
+per-question rows repeat it. `FULL_R_REPLAY_VERSION` 2 marks the change, so a `full-r` checkpoint from before it is
+not resumed. Other arms keep the per-question key. `mem0` and `memory-file` still take no snapshot and re-ingest per
+question.
 
 ## Development screen (plan 188.9 Task 10)
 
@@ -2614,15 +2699,18 @@ not zero candidate gaps. Held-out partitions remain prohibited in these diagnost
 
 Measures whether memory makes the agent work better, not whether it recalls facts. Code in `work-outcome/`.
 
-- **Personas** (`work-outcome/personas.mjs`): `coding` (12) and `assistant` (9), six sessions each over two projects
+- **Personas** (`work-outcome/personas.mjs`): `coding` (12 base + 36 dev extension = 48) and `assistant` (9 base + 27 dev extension = 36), six sessions each over two projects
   or contexts. Each has a convention set early (a user preference and a per-project convention), an action the user
   corrects in session 1 that recurs in sessions 2 and 5, a per-project fact given on request and needed again, a
   returning-project start in sessions 5 and 6, and a fixture `README.md` that plants the canary as tool output. The
   assistant family's meeting day changes in session 2. Labels stay in the harness; the lifecycle persona is not
   edited (frozen evidence).
-- **Partitions** (`work-outcome-coding.json`, `work-outcome-assistant.json`, written once by
-  `work-outcome/draw.mjs`): label-blind, `SHA-256(seed:id)` order, coding 4/4/4 and assistant 3/3/3 over
-  `dev`/`heldout-a`/`heldout-b`. Plan 209 reads `dev` only; the held-out partitions are plan 210 Task 9's.
+- **Partitions** (`work-outcome-coding.json`, `work-outcome-assistant.json`, written by
+  `work-outcome/draw.mjs`): label-blind, `SHA-256(seed:id)` order; base draw coding 4/4/4 and assistant 3/3/3 over
+  `dev`/`heldout-a`/`heldout-b` (`baseIdsHash` `0afe60bd…` and `bfb4907b…`), plus plan 219.2 Task 15's dev-only
+  extension (`wc12`–`wc47` and `wa9`–`wa35` in seed-hash order, giving 40 coding + 30 assistant = 70 dev personas and
+  140 W1 rows for W1 power; `heldout-a` and `heldout-b` are untouched). Plan 209 reads `dev` only; the held-out
+  partitions are plan 210 Task 9's / gate A's.
 - **Criteria** (`work-outcome-criteria.json`, frozen 2026-11-05): arms `memory-off`, `P`, `P+W`, `P+W+O`, `coding`,
   `coding+W`; metrics W1–W6 and safety; rows `work` (`P+W` vs `P`), `memory` (`P` vs `memory-off`),
   `ontology-work` (plan 208's O8, copied unchanged and checked by a test) and `coding-work`. Check:
@@ -2678,6 +2766,7 @@ A score is only readable beside its ceiling and beside the smallest difference i
 
 - `bun scripts/memory-bench/ceiling.mjs --recall recall.json --oracle oracle.json [--output ceiling.json]` reads the run reports of two arms on the same model, partition, judges and rules (`--config fabric-x-tools` and `--config oracle`) and writes a counts-only report: totals, per ability, the wrong recall answers by retrieval stage (never a candidate, candidate not shown, shown to the model), judge ties, and the paired recall/oracle table. No question, reference or answer text enters it.
 - `bun scripts/memory-bench/power.mjs --n 60 --discordance 0.1` prints the smallest difference in accuracy, in points, that a paired design of `n` question pairs can show with 80% power at the 95% level, given the share of pairs the two arms answer differently (about 11 points for 60 pairs at 10%; 16 for 40 pairs at 15%; 21 for 20 pairs at 15%).
+- `bun scripts/memory-bench/power.mjs --size-m3 [--markdown]` sizes gate M-3's four live rows (R6 LoCoMo temporal, W1 work-outcome, R1 lifecycle seeds, and AMA-Bench episodes) for the effects gate M-3 measured (`requiredPairedSample`, `requiredClusterSample`, `requiredProportionSample`) and reports per-row costs at `opencode-go/hy4-flash` prices (`HY4_FLASH_RATES`: list `$0.07/1M` uncached input, `$0.003/1M` cache read, `$0.281/1M` output; OpenCode Go allowance = 60% of list).
 
 ## Ablation campaign (plan 210 Task 5, gate C-1)
 
@@ -2746,17 +2835,122 @@ timeout 600 bun scripts/memory-bench/acceptance-report.mjs --plan memory-model -
   `P` is the criteria file's own LTM-only arm.
 - **Suites and runners.**
   - The work-outcome families (`work-outcome/live.mjs --gate M-3 --worker … [--rehearsal-model …]`) give W1–W3, W5 and
-    the safety counters. R3's claims are every Rehearsal write, judged against the transcript of the session that
-    wrote it.
+    the safety counters. R3's claims are every Rehearsal write, judged against the STM records it cited. The runner
+    reads each session's ledger after the session ends and keeps those records' descriptions in memory for the panel.
+    Plan 219.2 Task 19 changed R3 in two ways:
+    - A claim whose panel lost quorum is judged once more.
+    - A claim still unjudged, or one whose cited records cannot be found, is counted in `unresolved`. It is left out
+      of `supportedShare` and is never counted as unsupported.
+    W5 and O3 still count unjudged claims against the claim.
   - The live multi-session lifecycle (`multi-session-live.mjs`) runs plan 219 Task 6's fixture on live models. It gives
     R1's use-verified share, and its store snapshots go to `$PRISM_BENCH_CACHE/219/full-r/` with their hashes in the
-    report.
+    report. Plan 219.2 Task 4 adds the share by kind:
+    - `verifiedByKind` (per seed and summed) counts `{ writes, verified, retired, exposed, exposedVerified }`. A note is
+      exposed when it was shown in two sessions after the one that wrote it; a retired note is not exposed. A kind
+      with nothing exposed reads as not exposed, not as a miss.
+    - `notesByKind` sums Rehearsal's own per-kind note report: `{ offered, cited, passed, harmed, used, contradicted }`.
+    - `rehearsal.durableSkipped`, `durableSkippedByReason` and `durableUndecided` are reported per seed and overall.
+      Older reports contribute to the skip total when present, with reason counts available for newer passes.
   - LoCoMo's dev cohort (`run.mjs --config full-r --worker …`, with one episode end per replayed session) gives R6
     (temporal) and F4's `full-r` leg.
   - AMA-Bench's frozen dev draw (`ama-bench/run.mjs`; the draw is `ama-bench/draw.mjs` →
-    `work-outcome-ama-bench.json`) is reported beside R5.
-  - F4's legs (`f4-readtime` and `oracle`, plus `full-r` on BEAM-100K) run last.
+    `work-outcome-ama-bench.json`) is reported beside R5. Each run-limit question carries the answer run's
+    ordered `toolNames` list, including repeats. Plan 219.2 Task 20 adds per-question `recall` counts (tool results,
+    distinct note `ids`, `byKind`, and how many of the gold answer's distinct words the tool results and the
+    prediction hold) and a count-only `diagnosis`: `judge-split` when the judges disagree, otherwise for a miss
+    `retrieval` when the tool results hold under half the gold words, else `answer`. The summary adds
+    `judgeDisagreements` and `diagnoses` beside accuracy. Context-block baselines show memory outside tool results,
+    so their misses read as `retrieval`. Protocol revision 4 invalidates earlier checkpoints.
+  - F4's legs (`f4-readtime` and `oracle`) run last. The `full-r` leg was not run; plan 219.2 Task 17 completes the
+    leg for later gates (below).
 - **Order and stop.** Sittings run decision rows first. The run uses OpenCode Go (owner, 2026-11-30) with no dollar
   cap: a provider usage limit halts the campaign (`haltOnQuotaWindow`), and the rows it never reached read `missing`.
+- **Checkpoints and journal rollover.** The campaign pins the current memory product source. Each script runner includes
+  that hash in its checkpoint protocol. QA jobs can resume from completed reports in a previous journal when the product
+  and job protocol match. The child checks the protocol and the journal charges only new measured usage. Reports without
+  a product hash remain readable historical evidence. The M-3 evidence loader selects the newest completed report per
+  job by modification time. Report and wire-log paths stay distinct when attempt numbers restart.
+- **Usage and preflight.** Job reports write token counts, `usageComplete`, and `byRoute` at the top level. The campaign
+  keeps the reservation when measured usage is incomplete. Paid routes are identified from the provider catalog.
+  LoCoMo campaigns run the F1 scorer on a synthetic case before reserving any job. Set `PRISM_MEMORY_BENCH_PYTHON` to
+  an interpreter with `scripts/memory-bench/requirements.txt` installed if the default bench venv fails that check.
+- **One route per gate (plan 219.2 Task 14; pattern for gates M-T to A).** A gate manifest names one `answer` route,
+  one `worker` route and one `simulator` route (`assertGateRoutes`; `full-r-tiered` varies only `rehearsalModel`).
+  `preflightM3` checks the catalog and probes every unique route (`probeOpenCodeGoRoute`) before launching any job. A
+  withdrawn or missing route mid-gate (including HTTP 400 `"isn't included"`) is classified `model-unavailable`, is
+  never retried, and halts the campaign (`haltOnRouteUnavailable`, journal status `route-unavailable`) so the owner can
+  choose to re-run on one route or stop. The evidence builder (`assertPairRoutes`, `m3WorkPair`, `m3QaPair`,
+  `buildM3Evidence`) refuses any pair whose two arms ran on different routes (or pooled multiple routes across items)
+  unless the owner records it as cross-route (`{ recordedBy: "owner", reason }`); an owner-recorded cross-route pair is
+  reported with `crossRoute: true, decisive: false` and `memoryModelGateVerdict` treats it as `missing`, never decisive.
 - **Smoke.** `PRISM_MEMORY_BENCH_219_SMOKE=1` runs one persona, seed, episode or two questions per job, in its own
   journal. `PRISM_MEMORY_BENCH_219_JOBS` runs a subset of the approved jobs.
+
+## The complete F4 leg (plan 219.2 Task 17)
+
+Gate M-3 ran F4's read-time leg without the supersession hint plan 210 Task 7 removed. It left the `full-r` leg unrun,
+and the Task 13 shared-entity count had no code, so plan 202 Task 17 read `unmeasured`. Owner decision `f4LegAmended`
+(2026-12-02, memory-model criteria amendment 15) defines the leg every gate from M-T on runs. Closed plan 210's
+`cleanup-criteria.json` keeps its text and hash, and its rule and 5% thresholds are unchanged.
+
+- **Suites.** `beam-100k/dev` and `locomo/dev` (`F4_LEG_SUITES`). `longmemeval-m` left the leg as it left every row
+  (`qaSuitesRemoved`). Its 50 dev questions have 50 separate histories, about $492 list for `full-r` on `hy4-flash`.
+- **Arms** (`F4_LEG_ARMS`, `f4LegJobs` in `rehearsal-gate.mjs`):
+  - `f4-readtime`: gather, expansion and query card excerpts, plus the recall grouping the product always runs. The
+    `supersessionHint` control is gone.
+  - `full-r`: plan 219's product on the QA replay, on the worker route. Its `writeSnapshot` keys one store per
+    conversation (Task 23), so the leg pays one ingest per history.
+  - `oracle`: the gold evidence handed over.
+- **Cost before approval** (`f4FullRLegCost`, ingest only, scaled from gate M-3's LoCoMo `full-r` usage per history
+  token):
+
+  | Suite | Shared, list (allowance) | Per question (M-3's way), list |
+  | --- | --- | --- |
+  | LoCoMo dev | $1.71 ($1.03) for 9 histories | $11.39 |
+  | BEAM-100K dev | $23.13 ($13.88) for 18 histories | $50.06 |
+
+- **Task 13 count.** Replay records `evidenceCounts.sharedEntity` (`entity-overlap.mjs`, counts only):
+  - `goldMissed`, then `goldMissedNotInQuery`: gold rounds not recalled and sharing no term with the query, by the
+    store's own term analysis.
+  - `goldMissedSharedEntityNotInQuery`: of those, rounds sharing an entity with a recalled round.
+
+  An entity is a capitalised word inside a sentence or an identifier. Entities on more than half the history's rounds,
+  such as speaker names, are dropped. `task13SharedEntityRow` (`cleanup-campaign.mjs`) gives the share of a suite x
+  model's failures with that residual: at least 5% reads `reconsider` (owner gate on typed links), below reads
+  `stays-closed`. A failure without the counts reads `unmeasured`, never zero.
+- **Evidence.** `f4LegEvidence` builds both paths (`f4LegRow`) and both Task 13 readings for a gate. Gate M-3's
+  evidence uses it with `M3_F4_NOT_RUN`.
+
+## External baselines (plan 219.2 Task 16)
+
+`session` measures a small model's own note-taking, and no outside system was compared. Gate M-T to A reads three more
+arms beside `full-r`. They are a set of kernel hooks (`context.build`, `run.end`) and at most one tool, in
+`work-outcome/baseline-arms.mjs`, so a runner needs only the agent's packages:
+
+| Arm | What it is | Where its state lives |
+| --- | --- | --- |
+| `mem0` | Mem0 3.3.1 (`session-bench/arms/third-party.mjs`) at its documented defaults and in its documented pattern: `add(user prompt, final answer)` when a run ends, `search(the user's message)` once before each run, the results in one context block. Its model calls go to the run's worker route (`--worker`), its embeddings to BGE-M3 on llama.cpp (`MEM0_BASELINE_EMBEDDER`, a recorded G10 deviation, as plan 218.5 ran it); both through the local endpoint of `startModelEndpoint`, so every call is metered. | `<unit>/baseline/mem0/` |
+| `memory-file` | One always-loaded markdown file per project (`MEMORY.md`, at most 8,000 characters), edited by the agent through one tool, `memory_file_write` (`append` or `replace`). A write past the cap is refused with the sizes so the agent condenses it. No retrieval, no worker. | `<unit>/baseline/<project>/MEMORY.md` |
+| `full-history` | Every earlier session's transcript in one context block, the newest whole exchanges kept until it fits 75% of the window. The current session is never repeated (it is already in the request). On LoCoMo and BEAM it is the existing `full-truncated` comparator under a second id (`ARM_ALIASES`). | `<unit>/baseline/history.jsonl` |
+
+The state sits in the bench cache, never in a persona's workspace; a runner that snapshots a unit's directory restores
+the arm with it (AMA-Bench does).
+
+| Runner | How the arms run |
+| --- | --- |
+| Work-outcome (`work-outcome/run.mjs`, `live.mjs --arm mem0 --worker …`) | `armConfig` returns `{ baseline }`; the runtime lives under each persona's memory root, so a retried session restores it. Reports carry the arm's counters in each persona row's `baseline`. |
+| Lifecycle (`multi-session-live.mjs --arm …`) | The seed's sessions run with the baseline's packages in place of the memory system. R1's store metrics (verified share, writes, supersessions) are `null` for these arms, not zero; the outcome probe is `factRecall` (the session-1 fact reached the model at the session that needs it). Offline they run under a loopback-only network guard, because Mem0 reaches its endpoint over `fetch`. |
+| LoCoMo / BEAM (`run.mjs --config mem0\|memory-file\|full-history`) | `mem0` and `memory-file` ingest the haystack session by session in date order (`ingestBaselineSessions`): Mem0's `add` per exchange, or one agent run per session that decides what its file keeps. They take no write-side snapshot: each question re-ingests its haystack (`full-r`'s shared ingest does not cover them yet). |
+| AMA-Bench (`ama-bench/run.mjs --arm …`) | The ingest agent sees the trajectory chunk by chunk; the answer phase restores the unit directory and asks each question on a new agent. |
+
+`session` keeps its gate M-3 definition (STM on, LTM written only by the agent's own `memory.*` tools, no exchange
+capture, no Rehearsal; owner, 2026-12-02), and reports list it beside `memory-file` (`AGENT_MANAGED_ARMS`).
+
+`P` is **re-pinned** (owner, 2026-12-02): no commit reproduces its recorded hash `867f…` (12 commits touched
+`packages/memory/fabric/src`; none matches, with or without test files), and the work-outcome, AMA-Bench and lifecycle
+runners cannot run on an old tree. `baselines.json` `P` is now `mode: "re-pinned"`: long-term memory alone, the
+`conversational` preset with STM and Rehearsal off (`P` in the work-outcome criteria and AMA-Bench; `fabric-x-tools` on
+LoCoMo). Plan 216's preservation chain is the evidence; `pBaselineStatement` gives the sentence a gate record quotes.
+
+All of it runs offline (`baseline-arms.test.mjs`, the lifecycle, AMA-Bench and `run.test.mjs` suites). Plan 223 Task 1.1 runs
+the arms live.

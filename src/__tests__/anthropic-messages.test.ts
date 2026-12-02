@@ -681,4 +681,25 @@ describe("anthropic messages structured output", () => {
       );
     }
   });
+
+  it("anthropic_messages_codec_sends_output_config_format_when_the_route_opts_in", async () => {
+    const schema = { type: "object", properties: { title: { type: "string" } }, additionalProperties: false };
+    const capable: ModelConfig = { ...model, capabilities: { ...model.capabilities, structuredOutput: "json_schema" } };
+    const body = await anthropicMessagesBody(
+      {
+        model: capable,
+        messages: [],
+        options: { structuredOutput: { name: "a", schema }, compat: { reasoning_effort: "low" } },
+      } as ProviderRequest,
+      { structuredOutput: true },
+    );
+    assert.deepEqual(body.output_config, { effort: "low", format: { type: "json_schema", schema } });
+    // Opting in never bypasses the capability gate.
+    await assert.rejects(
+      anthropicMessagesBody({ model, messages: [], options: { structuredOutput: { name: "a", schema } } } as ProviderRequest, {
+        structuredOutput: true,
+      }),
+      (error: Error & { code?: string }) => error.code === "unsupported_model",
+    );
+  });
 });

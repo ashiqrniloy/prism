@@ -34,7 +34,14 @@ import { noteImportance, storageStrength, strengthPrior } from "./lifecycle/stre
 import { mergeNoteLinks } from "./links.js";
 import { createNoteNavigator } from "./navigation.js";
 import { registerMemoryFabricContext } from "./provider.js";
-import { createFabricRecall, DEFAULT_RECALL_WINDOW, type FabricCandidate, noteInWindow, noteTime } from "./recall.js";
+import {
+  createFabricRecall,
+  DEFAULT_RECALL_WINDOW,
+  type FabricCandidate,
+  noteInWindow,
+  noteTime,
+  preferSemanticCandidates,
+} from "./recall.js";
 import { createScopeRecall, resolveScopePriors } from "./scope/recall.js";
 import { createFabricConversationSearch } from "./search.js";
 import { createLongTermMemoryTools } from "./tools.js";
@@ -87,9 +94,48 @@ const ARCHIVE_WINDOW_PAGE = 200;
 const ARCHIVE_WINDOW_SCAN_ROWS = 5_000;
 
 /** Storage identity of a note's scope: notes written before scopes existed are project notes. */
-function noteScopeKey(level: MemoryNoteScope | undefined, appliesTo: readonly string[] | undefined): string {
+export function noteScopeKey(level: MemoryNoteScope | undefined, appliesTo: readonly string[] | undefined): string {
   const resolved = level ?? "project";
-  return resolved === "path" ? `path|${[...(appliesTo ?? [])].sort().join(",")}` : resolved;
+  return resolved === "path" ? `path|${JSON.stringify([...(appliesTo ?? [])].sort())}` : resolved;
+}
+
+/** One bounded candidate batch for recall and write-time checks. */
+export async function recallIndexedCandidates(
+  source: Memory,
+  query: string,
+  kinds: ReadonlySet<MemoryNoteKind>,
+  asOfMs: number,
+  limit: number,
+  options: {
+    recallWindow?: number;
+    minSimilarity?: number;
+    scoring?: RecallScoringOptions;
+    signal?: AbortSignal;
+    allowArchived?: boolean;
+    preferSemantic?: boolean;
+  },
+): Promise<FabricCandidate[]> {
+  const { recallWindow, minSimilarity, scoring, signal, allowArchived = false } = options;
+  const recalled = await source.recall(query, {
+    minSimilarity,
+    topK: Math.min(recallWindow ?? DEFAULT_RECALL_WINDOW, limit * RECALL_OVERSAMPLE),
+    ...(scoring === undefined ? {} : { scoring }),
+    ...(signal === undefined ? {} : { signal }),
+  });
+  const candidates: FabricCandidate[] = [];
+  for (const hit of recalled.hits) {
+    if (options.preferSemantic !== true && candidates.length >= limit) break;
+    const metadata = parseMemoryNoteMetadata(hit.metadata);
+    if (
+      metadata === undefined ||
+      !kinds.has(metadata.kind) ||
+      !isMemoryNoteValidAt(metadata, asOfMs) ||
+      !isActiveNote(metadata, { asOfMs, allowCandidate: true, allowArchived })
+    )
+      continue;
+    candidates.push({ hit, metadata });
+  }
+  return options.preferSemantic === true ? preferSemanticCandidates(candidates).slice(0, limit) : candidates;
 }
 
 /** Who wrote a durable note: an explicit `generatedBy`, then an agent when the caller named a session, else the host. */
@@ -671,30 +717,19 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
     source: Memory = memory,
     allowArchived = false,
     window?: { readonly from?: number; readonly to?: number },
+    preferSemantic?: boolean,
   ): Promise<FabricCandidate[]> {
     const scanned =
       allowArchived && window !== undefined ? await scanArchivedWindow(source, kinds, asOfMs, limit, window, signal) : undefined;
     if (scanned !== undefined) return scanned;
-    const recalled = await source.recall(query, {
+    return recallIndexedCandidates(source, query, kinds, asOfMs, limit, {
+      recallWindow: options.recallWindow,
       minSimilarity,
-      topK: Math.min(options.recallWindow ?? DEFAULT_RECALL_WINDOW, limit * RECALL_OVERSAMPLE),
-      ...(scoring === undefined ? {} : { scoring }),
-      ...(signal === undefined ? {} : { signal }),
+      scoring,
+      signal,
+      allowArchived,
+      preferSemantic,
     });
-    const candidates: FabricCandidate[] = [];
-    for (const hit of recalled.hits) {
-      if (candidates.length >= limit) break;
-      const metadata = parseMemoryNoteMetadata(hit.metadata);
-      if (
-        metadata === undefined ||
-        !kinds.has(metadata.kind) ||
-        !isMemoryNoteValidAt(metadata, asOfMs) ||
-        !isActiveNote(metadata, { asOfMs, allowCandidate: true, allowArchived })
-      )
-        continue;
-      candidates.push({ hit, metadata });
-    }
-    return candidates;
   }
 
   /** Tombstone one note. Scope is the memory instance's own thread scope. */

@@ -218,13 +218,16 @@ test("sqlite_lexical_treats_fts_operators_as_text", async () => {
   }
 });
 
-test("sqlite_v3_migrates_v2_index_and_refuses_unknown", async () => {
+test("sqlite_migrates_v2_index_and_refuses_unknown", async () => {
   const file = path();
   const first = await open(file);
   await first.vectorStore.upsert([
     {
       ...record("migrated"),
-      metadata: { status: "candidate", fabric: { v: 1, kind: "fact", uses: [{ s: 7, at: "2026-10-19T00:00:00Z" }] } },
+      metadata: {
+        status: "candidate",
+        fabric: { v: 1, kind: "fact", key: "routing-policy", uses: [{ s: 7, at: "2026-10-19T00:00:00Z" }] },
+      },
       consent: { source: "user", scope: "thread", visible: true },
       importance: 0.25,
     },
@@ -235,7 +238,8 @@ test("sqlite_v3_migrates_v2_index_and_refuses_unknown", async () => {
 
   // Downgrade to the v2 index, keeping the row so the backfill has something to fill.
   const old = new Database(file);
-  old.exec(`DROP TABLE memory_scope_counter;
+  old.exec(`UPDATE semantic_memory SET lex_keys='';
+    DROP TABLE memory_scope_counter;
     ALTER TABLE semantic_memory DROP COLUMN status;
     ALTER TABLE semantic_memory DROP COLUMN storage;
     ALTER TABLE semantic_memory DROP COLUMN last_use_ordinal;
@@ -251,7 +255,10 @@ test("sqlite_v3_migrates_v2_index_and_refuses_unknown", async () => {
   expect((await migrated.vectorStore.scanMetadata({ scope, limit: 5 })).rows.map((row) => row.id)).toEqual(["migrated"]);
   expect(await migrated.vectorStore.scopeCounter.increment({ tenantId: "t", resourceId: "r", name: "sessions" })).toBe(1);
   const version = new Database(file).query("PRAGMA user_version").get() as { user_version: number };
-  expect(version.user_version).toBe(3);
+  expect(version.user_version).toBe(4);
+  expect((await migrated.vectorStore.lexicalQuery({ ...scope, text: "routing-policy", topK: 5 })).map((hit) => hit.id)).toEqual([
+    "migrated",
+  ]);
 
   migrated.close();
   opened.splice(opened.indexOf(migrated), 1);

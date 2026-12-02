@@ -68,6 +68,61 @@
       "cost": "~10 requests across both routes incl. prefix cache probe; sub-cent."
     },
     {
+      "id": "providers/anthropic",
+      "package": "@arnilo/prism-ai/anthropic",
+      "status": "active",
+      "source": "packages/providers/anthropic/src/__tests__/live.test.ts",
+      "command": "bun test --timeout=0 src/__tests__/live.test.ts",
+      "cwd": "packages/providers/anthropic",
+      "requires": [
+        "PRISM_LIVE_PROVIDER_TESTS",
+        "ANTHROPIC_API_KEY"
+      ],
+      "model": [
+        {
+          "env": "PRISM_LIVE_ANTHROPIC_MESSAGES_MODEL",
+          "default": "claude-haiku-5-5",
+          "wired": true
+        }
+      ],
+      "scope": "Claude API key; Messages route tier-1 live scenarios (text, tools, structured output, abort, leak scan).",
+      "cost": "~6 requests on the cheapest Claude model; sub-cent."
+    },
+    {
+      "id": "providers/bedrock",
+      "package": "@arnilo/prism-ai/bedrock",
+      "status": "active",
+      "source": "packages/providers/bedrock/src/__tests__/live.test.ts",
+      "command": "bun test --timeout=0 src/__tests__/live.test.ts",
+      "cwd": "packages/providers/bedrock",
+      "requires": [
+        "PRISM_LIVE_PROVIDER_TESTS",
+        "BEDROCK_API_KEY"
+      ],
+      "optional": [
+        "PRISM_LIVE_BEDROCK_REGION"
+      ],
+      "model": [
+        {
+          "env": "PRISM_LIVE_BEDROCK_MESSAGES_MODEL",
+          "default": "global.anthropic.claude-haiku-5-5",
+          "wired": true
+        },
+        {
+          "env": "PRISM_LIVE_BEDROCK_CHAT_MODEL",
+          "default": "openai.gpt-oss-120b-1:0",
+          "wired": true
+        },
+        {
+          "env": "PRISM_LIVE_BEDROCK_RESPONSES_MODEL",
+          "default": "global.openai.gpt-6-luna",
+          "wired": true
+        }
+      ],
+      "scope": "Bedrock API key; three bedrock-runtime wires (Anthropic Messages, Chat Completions, Responses) tier-1 live scenarios.",
+      "cost": "~20 requests across three wires; cents."
+    },
+    {
       "id": "providers/opencode-go",
       "package": "@arnilo/prism-ai/opencode-go",
       "status": "active",

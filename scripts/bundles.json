@@ -6,6 +6,17 @@
       "line": "independent",
       "subpaths": [
         {
+          "path": "./anthropic",
+          "dir": "anthropic",
+          "formerName": "@arnilo/prism-provider-anthropic",
+          "kind": "package"
+        },
+        {
+          "path": "./bedrock",
+          "dir": "bedrock",
+          "kind": "package"
+        },
+        {
           "path": "./commandcode",
           "dir": "commandcode",
           "formerName": "@arnilo/prism-provider-commandcode",

@@ -696,6 +696,20 @@
       }
     },
     "@arnilo/prism-ai": {
+      "./anthropic": {
+        "suites": [
+          "packages/providers/anthropic/src/__tests__/anthropic.test.ts",
+          "packages/providers/anthropic/src/__tests__/live.test.ts"
+        ],
+        "mode": ""
+      },
+      "./bedrock": {
+        "suites": [
+          "packages/providers/bedrock/src/__tests__/bedrock.test.ts",
+          "packages/providers/bedrock/src/__tests__/live.test.ts"
+        ],
+        "mode": ""
+      },
       "./opencode-go": {
         "suites": [
           "packages/providers/opencode-go/src/__tests__/live.test.ts",

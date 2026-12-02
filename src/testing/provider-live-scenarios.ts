@@ -41,8 +41,9 @@ export const LIVE_WEATHER_TOOL: ToolDefinition = {
     },
     required: [],
   },
-  execute: (args) => ({
-    toolCallId: "live",
+  // The result must carry the call's id: Anthropic rejects a tool_result whose id matches no tool_use.
+  execute: (args, ctx) => ({
+    toolCallId: ctx.toolCallId,
     name: "get_weather",
     value: { location: args.location ?? args.city ?? "Tokyo", temp: "18C", conditions: "cloudy" },
   }),
@@ -687,7 +688,8 @@ export async function liveScenarioCacheProbe(options: {
       ],
       options: {
         sessionId,
-        cache: { breakpoints: [{ location: "last_message" }] },
+        // The breakpoint closes the stable prefix: one on the changing last message would never match turn 2.
+        cache: { breakpoints: [{ location: "stable_context" }] },
       },
     });
     const turn1Events = await assertProviderStreamConforms({ provider: options.provider, request: makeAnthropicTurn("one") });
