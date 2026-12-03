@@ -1004,8 +1004,8 @@ For the package, a host package may provide the optional `memory-fabric.diagnost
 
 ### Long-term memory cost, security, and failure behavior
 
-- Retrieval is **lexical**: notes are searched with the store's lexical leg (in-memory term coverage, SQLite
-  FTS5/BM25, Postgres full-text). No embeddings package is needed and the fabric makes **no embedding call**.
+- Retrieval is **lexical**: every store matches analyzed terms and one BM25F scorer ranks them (see
+  [Retrieval](#retrieval)). No embeddings package is needed and the fabric makes **no embedding call**.
 - The memory directory (below) makes no model or embedding call: one aggregate query per session epoch, at most 500 tokens in the prefix (200 by default).
 - The standing rules (below) make no model or embedding call either: one metadata `scanMetadata` page
   per scope at session start, compaction, retraction or explicit refresh, at most `rules.maxTokens`
@@ -1105,8 +1105,14 @@ memorySystem({ ltm: {
     user: true,
     agent: true,
     project: { root: "." },
-    // Additive priors after RRF; each in [0, 0.5]. Defaults shown.
-    priors: { path: 0.15, project: 0.1, team: 0.075, agent: 0.05, user: 0 },
+  },
+  // Ranking (plan 219.1): BM25F field weights, and one activation score — relevance plus a prior bounded to
+  // priorBand (at most 0.25). Term weights are relative shares of the band; levels are the scope term's values.
+  retrieval: {
+    fields: { body: 1, keys: 3, cues: 2 },
+    priorBand: 0.1,
+    terms: { scope: 1, storage: 0.5, retrieval: 0.5, decay: 0.5, time: 1, association: 1, priming: 1 },
+    levels: { path: 1, project: 2 / 3, team: 0.5, agent: 1 / 3, user: 0 },
   },
   store: "markdown", // default when tools.root is set: the notes/ tree under the root
   // Alternatives: { markdown: { dir: "notes" } }, { sqlite: { path: ".prism-memory.sqlite" } },
@@ -1125,12 +1131,10 @@ memorySystem({ ltm: {
   // Verification by use across separate sessions (a citation is a use, a retrieval is not).
   lifecycle: {
     verifyAfterSessions: 2,
-    // Retrieval-strength decay per kind; higher forgets faster. Tuning defaults.
+    // Decay per kind (the activation's `decay` term and the archive's retrieval strength); higher forgets faster.
     decay: { episode: 0.8, fact: 0.4, procedure: 0.4, preference: 0.2, decision: 0.2, exchange: 0.5 },
     // Storage-strength coefficients of `explicit + sessions·log(1+useSessions) + helpful − harmful + outcome`.
     storageWeights: { explicit: 1, sessions: 0.5, helpful: 0.5, harmful: 1, outcome: 0.5 },
-    // Recall priors `w_R·σ(R) + w_S·σ(S)`; each in [0, 0.5], default 0.05.
-    recall: { retrieval: 0.05, storage: 0.05 },
     // Archive needs both strengths below the threshold, past the grace window.
     archive: { retrievalBelow: -2, storageBelow: 1, graceSessions: 10 },
     // Per-scope budgets; a path note spends the project budget. Tuning defaults.
@@ -1159,7 +1163,8 @@ read and edit it directly. `store.markdown.dir` (default `notes`) resolves again
 outside it (including a symlink escape) is rejected. The startup file reconcile and the directory walk
 never treat `notes/**` as user files. The `memory:reindex` command rebuilds the derived index from the
 files and reports `indexed`, `removed`, and `malformed` counts; pass `{ full: true }` to re-read every
-file. Postgres persists both stores; its existing optional `table` setting still selects the vector
+file. After a complete pass it also rebuilds the association index (`associations`, its edge count); on SQLite and
+Postgres stores it rebuilds only the association index. Postgres persists both stores; its existing optional `table` setting still selects the vector
 table. Agent disposal closes stores after any pending reconcile.
 
 The measured markdown operating envelope is **up to 10k small notes for mixed local read/write
@@ -1247,14 +1252,12 @@ note instead of replacing one from a wider scope.
 #### Recall across scopes
 
 Recall queries every active scope through that scope's own `Memory`, so consent, invalidation, and
-share-grant rules still apply per scope. The per-scope rankings are fused with RRF (`fuseRankings`),
-then two bounded priors are added: `score + priors[level] + w_R·σ(R) + w_S·σ(S)` (scope defaults path
-0.15, project 0.10, team 0.075, agent 0.05, user 0, each in `[0, 0.5]`; strength weights 0.05 each, in
-`[0, 0.5]`).
-`R` is ACT-R base-level activation over the note's use log in scope sessions, `S` is accumulated
-evidence (explicit, sessions used, helpful, harmful, outcome tag), and `σ` is the logistic function.
-Both priors are bounded by their weights, so relevance keeps the final word. The floor
-(`minSimilarity`) applies per hit before the priors. A `path` note earns the path prior only when one of its `applies_to` globs matches a path
+share-grant rules still apply per scope. Every scope scores its hits with the union statistics of all active
+scopes, so relevance is on one [0,1] scale, and one activation score ranks the merged list (see
+[Retrieval](#retrieval)): no RRF between scopes. The scope term gives each level a value (path 1, project 2/3,
+team 1/2, agent 1/3, user 0; `ltm.retrieval.levels`) inside the bounded prior, so relevance keeps the final word.
+The floor (`minSimilarity`) applies per hit before activation. A `path` note earns the path value only when one
+of its `applies_to` globs matches a path
 the session touched via `read`, `edit`, or `write`; otherwise it ranks as a project note. Touched
 paths are kept workspace-relative, newest first, capped at 256, and persisted once per turn only
 when the set changes.
@@ -1265,7 +1268,8 @@ least one slot per scope that has a hit, then fill by rank within the token budg
 note cannot crowd out user and agent memory. `memory.recall` and passive injection
 both use this path, and every rendered hit starts `[id] <level> [kind] <date>`.
 
-The one active scope case skips fusion and priors: it keeps the mode's own similarity score.
+One active scope runs the same activation as several (plan 219.1 Task 4), so the scope and strength terms apply
+there too.
 
 Archived notes are not part of that ranking: `includeArchived`, or a weak best active hit, appends up
 to three of them after the active hits, marked `[archived]` (see the lifecycle section).
@@ -1429,8 +1433,9 @@ runs no query. Each group's eligible hits are taken in turn by rank, so two cues
 one cue gets a second.
 
 Only a candidate Rehearsal wrote, in the project, path or user scope, that passes the trust scan, carries no trust
-flag, no harmful evidence and no reconsolidation mark, and clears the recall confidence floor (0.34) on its own
-group's query. The block is
+flag, no harmful evidence and no reconsolidation mark, and whose own confidence clears the metamemory `answer`
+threshold (`ltm.retrieval.metamemory.answer`, fitted 0.2779; it was 0.34) on its own group's query, which runs with
+that floor. The block is
 built once per session: a rebuild of the same turn sends the same bytes, and later turns send none. It never enters
 the cached prefix, the standing rules or the directory, which stay verified-only. Delivered ids join the citation
 tracker and the session's `recalled` records, so Rehearsal judges them ([Reconsolidation](#reconsolidation)); a
@@ -1458,8 +1463,8 @@ the derived index is outside the repository, at
 `<tools.root>/.team-index/<project id8>.sqlite`; the checked-in tree holds notes (plus the OKF
 `index.md` and `log.md` the store maintains).
 
-Recall and injection treat it as scope `team`, one more scope in the union: fused with the others,
-prior 0.075 (between `project` 0.10 and `agent` 0.05), and shadowed by the narrower private scopes
+Recall and injection treat it as scope `team`, one more scope in the union: ranked with the others,
+scope value 1/2 (between `project` 2/3 and `agent` 1/3), and shadowed by the narrower private scopes
 when two notes share a `key`. So `path` and `project` notes win over a team note, which wins over
 `agent` and `user` — a person's own exception beats the team default, and a team lesson beats a
 cross-project guess. The storage level is the store the note lives in, so a team note needs no
@@ -1908,7 +1913,8 @@ and the directory exclude it via `isActiveNote`.
 **Archive search and revival.** `memory.recall { includeArchived: true }` searches active and archived
 notes, so an archived procedure or episode takes one call:
 `{ kinds: ["all"], includeArchived: true }` (the default kinds would filter it out). Without the flag,
-archived notes are searched only when the best active hit is weak (coverage below 0.34); at most three
+archived notes are searched only when the active result is short of an `answer` (`partial` or `none`; see
+metamemory under [Retrieval](#retrieval)); at most three
 are appended after the active hits and marked `[archived]`. Passive injection never searches archives
 and never shows one. Citing an id that archive search showed revives the note — its previous status returns, the citation counts as a use (resetting `R`), the note's
 `useSessions` grows `S`, and the markdown audit line reads `revived`.
@@ -2011,8 +2017,9 @@ note to `candidate` until Rehearsal corrects it (plan 219 Task 5). A plain note 
 harmful evidence lowers it. Retrieval strength R is ACT-R base-level activation,
 `ln Σ (clock − s + 1)^(−d)` over the use log, where `clock` is the scope-session ordinal. Time is
 therefore sessions the scope was worked in, not calendar days: a project left alone keeps its R while
-other projects run. Recall adds `w_R·σ(R) + w_S·σ(S)` after fusion and the scope prior, bounded by the
-two weights so relevance keeps the final word. `noteImportance(S)` is written as the note's core
+other projects run. Recall reads them as the `storage` (`S/(1+S)`), `retrieval` (uses `n/(1+n)`) and `decay`
+(per-kind recency of the last use) terms of the activation score, inside its band, so relevance keeps the final
+word. `noteImportance(S)` is written as the note's core
 `importance`, so a host that configures core scoring gets evidence instead of a constant 0.5. The same
 two strengths decide the archive: `shouldArchive` needs both below the thresholds, which is why a
 rarely used but explicitly stated note is never archived.
@@ -2140,38 +2147,22 @@ scan and emit a status warning. Stores without either capability return `not_fou
 Older notes without archive `session` metadata remain recallable and readable by id;
 navigation covers newly archived notes. No existing archive is rewritten.
 
-> **Experimental.** Read-time state grouping is held in the experimental tier by the plan 210 owner decision: removing it was not
-> shown harmless and it showed no measured benefit. It can change or go in a minor version.
-
-Recall groups same-subject hits at read time and orders each group newest-first. Facts and other
-keyed notes group by `key`; exchanges group when their `keywords` overlap at or above
-the provisional Dice floor (value-like numbers are ignored). The exchange archive no longer writes keywords
-(plan 210 Task 7), so exchange grouping now fires only for exchanges that carry
-keywords, for example ones imported or written through `remember`. An explicit `supersedes` edge also
-joins a group. Every earlier member carries `superseded by <id> on <date>?`; the question mark is
-the point: this is a hint, not a deletion or an invalidation, and the older note stays readable.
-Passive delivery shows the same marker. Ordering is stable and costs no model call.
+Read-time state grouping (exchanges joined by shared keywords, every older member marked `superseded by <id> on
+<date>?`) was retired by plan 219.1 Task 7. `memory.recall`'s `history` mode replaces it, with labels only from real
+lineage ([Retrieval](#retrieval), recall modes).
 
 `recall: { expansion: true }` (default `false`, a tuning field; plan 210 Task 3.1) expands the lexical
 query with the informal and formal forms of its words from a small fixed English table in
 `lexical-expansion.ts` (`girlfriend`/`gf`, `mother`/`mom`, `photo`/`pic`, `university`/`uni`, and a few
 dozen more), so a question that says "girlfriend" reaches a note that says "gf". It makes no model or
-embedding call; the original query is kept whole and only missing alternates are appended. Because
-alternates add query terms, the relevance floor is scaled by the share of terms that were the caller's
-own, so the same threshold still means "how much of the question". Each hit's `coverage` is reported on
-that scale too (matched caller terms, an alternate counting for its word), so a match found only through
-an alternate clears `memory.recall`'s no-match floor instead of abstaining. A query with no table term is
+embedding call; the original query is kept whole and only missing alternates are appended. A word and its
+alternates form one synonym group for confidence (plan 219.1 Task 3): the group counts as matched when any
+member matched, weighted by the caller's word's IDF, so alternates never lower confidence and a match found only
+through an alternate clears `memory.recall`'s no-match floor instead of abstaining. A query with no table term is
 unchanged, and so is recall when the field is unset.
 
-`recall: { gather: true }` (default `false`, a tuning field; plan 210 Task 3.1) adds a boolean `gather` to
-the `memory.recall` tool for list and multi-hop questions ("the names of his dogs", "every place he has
-been"). A call with `gather: true` returns the whole matching history in one call, up to the
-`recall.window`-hit recall window (default 32), oldest first, with a snippet budget of 3,000 tokens
-instead of 1,200; an explicit `topK` or `budget` still wins. It is the same tool, scope, eligibility and trust path as a normal
-recall (a forgotten, archived-away or other-scope note is still excluded), except that a quarantined
-(flagged) note is left out instead of being shown with its flag as a normal page shows it. Cost: a gather
-call can render up to 3,000 tokens of snippet lines instead of 1,200, and only when the agent asks for
-it. With the field unset the tool schema has no `gather` property and results are byte-identical.
+The plan 210 `recall: { gather: true }` flag was retired by plan 219.1 Task 7: `memory.recall`'s `mode` (`gather`,
+`chronology`) replaces it, always available, with no alias ([Retrieval](#retrieval), recall modes).
 
 `recall: { window: 32 }` (a tuning field) is the most hits one recall ranks: the window `memory.recall`
 pages over with the model's `topK` and `page`, and the candidates `inject` picks from. The model's
@@ -2190,7 +2181,7 @@ continues. A decision never deletes, archives or rewrites a note.
 | --- | --- | --- |
 | P3 relevance | passive-injection candidates (top 32) | relevance ranking |
 | P4 needed | skips passive injection when memory is clearly not needed | inject anyway |
-| P5 sufficient | adds an abstention when shown recall evidence is clearly not enough | the confidence floor |
+| P5 sufficient | adds an abstention when shown recall evidence is clearly not enough | the metamemory outcome |
 | P7 instruction-like | coding-preset capture: a clear instruction attempt adds a refusal | the trust scan |
 
 P3, P4 and P7 share one `evaluateTurn` request when they run for the same persisted user turn; the no-candidate P7 result is reused by capture. P7 is additive only: it can refuse a capture, never
@@ -2208,7 +2199,8 @@ development screen. Thresholds and bands live in `src/ltm/decisions.ts` (tuning 
 
 > **Experimental.** `unmatchedTerms` in recall results is held in the experimental tier for the same reason (it shares the
 > multi-query arm). `memory.recall` returns `unmatchedTerms`, the query terms absent from the returned notes and their indexed
-> keys; they are not proof that a term is absent from the whole archive.
+> keys, and names them in its confidence line as `missing=[…]`; they are not proof that a term is absent from the whole
+> archive.
 
 Both make no model or embedding call. For aggregation questions, list the instances and their ids before counting or totalling,
 and use two or three differently worded queries.
@@ -2300,10 +2292,13 @@ Every injected block — the
 directory, the rules, and the semantic tail — is marked
 `untrusted`, `inert`, and `injectionCapable`, so remembered text is never treated as host
 instructions.
-The `minSimilarity` floor (default `0.2`) is applied to query-term coverage (calibrated in plan 188.1
-Task 2; a tuning default). Empty results inject nothing; the recall tool says `no matching memory for: <terms>; scopes: <levels>`.
+The `minSimilarity` floor (default `0.2`) is applied to lexical confidence, the IDF-weighted share of the
+query's terms a note matched (plan 219.1 Task 3; the default was calibrated on plain coverage in plan 188.1 Task 2
+and kept by plan 219.1 Task 8, whose fitted thresholds are the recall tool's; a tuning default). Empty results inject
+nothing; the recall tool says `confidence=none` and `no matching memory for: <terms>; scopes: <levels>; archive: <state>`.
 
-`memory.recall` is the agent's detail channel: one call returns a compact **grouped summary** and at
+`memory.recall` is the agent's detail channel. A `lookup` call (the default mode; see the recall modes under
+[Retrieval](#retrieval)) returns a compact **grouped summary** and at
 most **1,200 rendered tokens** in total — `budget` counts the summary, then each snippet's header,
 path and matched terms. Each snippet is the densest window of matched query terms in its note,
 capped at 600 characters. The summary is two lines: total matches, distinct sessions, date span,
@@ -2318,9 +2313,10 @@ can say `32` rather than the true archive total; page or narrow the query when i
 carries the note's relative path; `memory.read <id>` returns the note whole. Without `kinds` the
 tool searches **every stored kind**, so a procedure or an exchange from stored history answers without a second
 call. It makes exactly one
-recall query — there is no kind-discovery follow-up. An empty or weak-only result is an explicit
-abstention with no hits: `no matching memory for: <terms>; scopes: <active levels>`, so the agent
-can say what it searched instead of guessing.
+recall query — there is no kind-discovery follow-up. Its second line states the result's confidence
+(metamemory, under [Retrieval](#retrieval)): an `answer`, a `partial` result with the terms matched and missing and
+cue terms to try, or `none`, an explicit abstention with no hits: `no matching memory for: <terms>; scopes: <active
+levels>; archive: searched`, so the agent can say what it searched instead of guessing.
 
 Fabric recall uses the store's lexical leg, ranked before optional recency/importance scoring. Each scope is queried separately and the union is ranked as described under
 [Recall across scopes](#recall-across-scopes); injected lines name the level (`[id] user preference
@@ -2328,18 +2324,17 @@ Fabric recall uses the store's lexical leg, ranked before optional recency/impor
 recall's `kinds` can name others (`procedure` and `decision` are opt-in), and `kinds: ["all"]` means
 every kind (`episode`, `fact`, `preference`, `procedure`, `decision`, `file`, `exchange`). The tool's own default is
 wider — every kind — so stored history answers there without changing what an opted-in turn injects.
-Validity and consent apply to both query hits and one-hop links.
-
-Link expansion fetches up to `topK` targets in at most one scoped `Memory.get` batch, including notes
-outside the query candidates.
+Validity and consent apply to both query hits and the notes the association index brings in. Those neighbours
+are read in at most one scoped `Memory.get` batch per scope, including notes outside the query candidates, and
+ranked with the rest ([Retrieval](#retrieval)); nothing is appended outside the ranking.
 Notes embed content plus keywords, tags, and context; stored content stays unchanged, including
 on corrections and rebuilds.
 
 The task query joins the latest user message, OM current task, and the latest todo plan, each
 bounded to 2,000 characters. Persisted todo metadata supplies the plan after context folding.
-`query: "user"` uses only user text. Direct `createLongTermMemory` callers can also set `inject` and register its `registerContextBuild` contribution. ISO dates, `last week`, and named months resolve against the
-persisted user message timestamp into UTC validity/reference-time filters, and are removed from
-the query text. Notes without `tRef` use their ingestion date for the reference-time window.
+`query: "user"` uses only user text. Direct `createLongTermMemory` callers can also set `inject` and register its `registerContextBuild` contribution. A time expression (an ISO date, `last week`, a named
+month, a season, `two weeks ago`, …) resolves against the persisted user message timestamp into a UTC interval and is
+removed from the query text; the interval is the `time` cue, a ranking prior, never a filter (`### Retrieval`).
 
 Recall is cached by session and persisted user-entry id, including empty results. Tool rounds
 reuse identical tail bytes; a new user entry or steer recomputes them. Without a persisted user
@@ -2357,13 +2352,200 @@ The semantic block sits in the tail after the complete transcript, with `fabric-
 prefix stable. Opt-in injection adds one lexical query per
 user turn, plus at most one link lookup, with no added model call.
 
+### Retrieval
+
+Long-term recall is lexical, through one analyzer and one scorer across every store (plan 219.1 Task 3, I14):
+
+- **Analyzer.** The query is redacted, then analyzed by `analyzeLexical` (memory-core): Unicode word
+  segmentation, so a Chinese, Japanese or Thai question splits into words; English stopwords and stemming for
+  Latin-script words only. Notes were analyzed the same way when written.
+- **Fields.** A note is indexed as `body` (its text), `keys` (keywords, tags, context, path, key) and `cues`
+  (Rehearsal's entities, participants and questions). `ltm.retrieval.fields` weighs them (default body 1, keys 3,
+  cues 2; a tuning field, experimental), so a key-only match ranks.
+- **One score.** Each store returns the notes that hold any query term and its collection statistics; the
+  shared BM25F scorer (k1 1.2, b 0.75) gives each note its relevance (`score`, the order) and its confidence
+  (`coverage`: the IDF-weighted share of the query matched). Statistics are summed over the active scopes before
+  IDF is taken, so project, agent and user notes rank on one scale. The delivery floors (`minSimilarity`,
+  `inject.minScore`) and `memory.recall`'s metamemory outcome read confidence. A very small store (a handful of notes)
+  gives low confidence when a query word is absent from it, because that word's IDF is the largest.
+- **Stores.** SQLite and the markdown index (schema v6, migrated on open), Postgres (`lex_terms`, backfilled on
+  open; until then `memory.recall` fails with `lexical_index_rebuilding`) and the in-memory store return the
+  same ordered top 32 for the same notes and query.
+
+One **activation score** orders the hits (plan 219.1 Task 4, I13):
+
+```text
+activation = relevance + min(priorBand, priorBand · Σ wᵢ·vᵢ / Σ wᵢ)
+```
+
+- `relevance` is the BM25F score above (a hybrid store's RRF of its two legs, normalised to [0,1]).
+- Each term `vᵢ` is in [0,1]: `scope` (the level value), `storage` (storage strength `S/(1+S)`), `retrieval`
+  (ACT-R base-level activation without decay, `n/(1+n)` over the note's uses), `decay` (`(clock − last + 1)^−d`
+  with the kind's `lifecycle.decay`), the query cues `time` and `context`, and `association` (spreading activation,
+  below). `priming` is reserved for plan 220 and takes no share until it arrives. A cue term with no cue in this
+  recall, and `association` when the spread reached nothing, take no share either. The strength terms need the
+  scope-session clock (the package always has it; a library fabric with no `lifecycle` and no `clock` ranks by
+  relevance and scope).
+- The weights `wᵢ` (`ltm.retrieval.terms`) are relative shares, so the prior never leaves `[0, priorBand]`. A hit
+  whose relevance is more than `priorBand` below another's never outranks it. `priorBand` defaults to 0.1 and is
+  capped at 0.25. One scope and several scopes rank the same way.
+- Eligibility (status, validity, consent, ACL, generation) is checked before activation, so no term lifts a
+  note recall would not return. Ties keep the store's order.
+- `explain` rows give the activation (`score`), `relevance`, `confidence` and each term's contribution
+  (`terms`), and each hit's `score` is its activation.
+
+Two **query cues** feed terms of that prior (plan 219.1 Task 5). Neither ever filters: a wrong cue costs rank, not
+recall.
+
+- **Time** (`ltm.retrieval.time`, default on). A deterministic parser reads the query's first time expression
+  relative to the session clock (the latest user turn): a date, "today", "yesterday", "two weeks ago", "last
+  week/month/year", "past month", "last spring", "in March", "in March 2024", "in 2025". The expression leaves the
+  query text and becomes an interval. "before the migration" / "after the …" / "since the …" is an anchor: it
+  resolves against the episodes the same recall loaded (at least half of an episode's title terms in the phrase;
+  `time.episodes: false` turns anchors off), so it adds no store query, and its words stay in the query. The `time`
+  term is 1 for a note whose own time overlaps the interval and halves with every interval width of distance (at
+  least a day, at most a year). A note's time is its episode's `startedAt..endedAt`, else its `when` cue, else its
+  `tRef`, else its ingest time. Passive delivery and `memory.recall` both parse; the `MemoryFabricRecallOptions.time`
+  option takes a parsed cue or a `{ from, to }` interval. `memory.recall`'s output names what it applied, as
+  `time≈2026-03-01..2026-05-31 from "last spring"`. `from`/`to` on episodes stay hard filters.
+- **Context** (`ltm.retrieval.context`, default on; `memory.recall` only). The touched paths' segments and the
+  session's episode scope text (`memory:scope`, read from the session tier as data, never as an instruction) are
+  analyzed into at most `context.maxTerms` terms (64), without the query's own terms. The `context` term is the share
+  of them a note holds, saturating at 4. Its weight is `terms.context` (0.3), a low share of the band.
+  `context.scope` and `context.paths` turn either source off.
+
+```ts
+memorySystem({ ltm: { retrieval: { time: { episodes: false }, context: { maxTerms: 32 }, terms: { time: 1, context: 0.3 } } } });
+```
+
+The **association index** feeds the `association` term (plan 219.1 Task 6, I15). It is derived and disposable: the
+store keeps it beside the lexical index, writes a note's edges in the same transaction as the note, and drops them
+(and every edge naming the note) in the same transaction as a delete or `memory.forget`.
+
+- **Edges.** A note joins the entities and participants Rehearsal named in its cues (analyzed, so "Alice's" and
+  "alice" meet), its explicit `links`, and the ids it cites (`sourceEntryIds` and lineage sources). A cited id that is
+  not a long-term note (an STM record or session entry) is a hub where an episode and the notes written from the same
+  records meet. The index holds ids and analyzed entity terms only: no text, concept, claim or schema.
+- **Spreading.** From the best `seeds` hits by relevance (5), activation spreads at most `hops` hops (2). Each hop
+  carries the source's activation (a seed starts at its relevance) times its fan strength `max(0, S − ln fan) / S`
+  with `S = ln 64`: an entity shared by 64 notes or more spreads nothing. At most `maxNodes` index nodes are read per
+  recall (64), with no note read while spreading. What a note receives, capped at 1, is its `association` value. A
+  note the query never matched has relevance 0, so it enters the result only inside the band; it is read through its
+  scope's `Memory` and checked like any hit (kind, validity, status, invalidation, consent), and `explain` marks it
+  `link: true`. This replaces the one-hop link expansion, which appended linked notes outside the ranking.
+- **Episode completion.** Among the notes a recall holds, a note is an episode's member when the episode cites it,
+  it cites the episode, or both were written from one record. The hit carries `episodeOf` and `memory.recall` prints
+  `episode=<id> "<title>"`; an episode hit lists `episodeMembers` (at most 16; `members=…`). `memory.read around`
+  stays the contiguity tool.
+- **Rebuild.** The index is rebuilt automatically when a store opens with an index built by another version or
+  with the setting flipped (SQLite and the markdown index: schema v6; Postgres: the `<table>_assoc_state` row), and
+  on demand by `memory:reindex` on any store that keeps one.
+- **Cost.** One row per edge: measured on SQLite with 10,000 notes of about six edges each (three entities, a
+  participant, two cited ids, a link on one note in five), the index adds about 4.6 MB (8.3 → 12.9 MB) and a 64-node
+  read takes about 2 ms. `ltm.retrieval.association: false` keeps no index at all (the store writes no edges and
+  empties the index on open) and skips spreading.
+
+```ts
+memorySystem({ ltm: { retrieval: { association: { seeds: 5, hops: 2, maxNodes: 64 }, terms: { association: 1 } } } });
+```
+
+**Recall modes** choose the selection by question type (plan 219.1 Task 7, design §5.11 stage 7). `memory.recall`
+takes `mode`. The first line of its output names the mode, as `mode=gather (inferred)` or `mode=gather`.
+
+| Mode | Selection | Output | Tokens (default) |
+| --- | --- | --- | --- |
+| `lookup` (default) | the top hits by activation | a five-hit page of query-centred excerpts (≤ 600 characters each) | ≤ 1,200 |
+| `gather` | up to `gather.hits` (64) from a candidate window widened to `gather.window` (256), by MMR over sessions and entities (λ 0.7) | one compact line per note: id, date, a ≤ 160-character excerpt | ≤ `gather.budget` (3,000) |
+| `chronology` | gather's selection | the same compact lines, oldest first by note time | ≤ 3,000 |
+| `history` | each top hit's lineage chain, newest first | lookup lines, the older side labelled `superseded by <id> on <date>` or `conflicts with <ids>` | ≤ 1,200 |
+
+- **Inference.** Without `mode`, a deterministic classifier reads the query's words, case-insensitively and as whole
+  words, and the first rule that matches wins. "how many", "list", "all the times" or "every" give `gather`; "in what
+  order", "first", "before" or "after" give `chronology`; "changed", "still", "now" or "used to" give `history`;
+  anything else gives `lookup`. The rules are English only. A wrong guess costs one call: the agent passes `mode`.
+  The chosen mode's own words then leave the searched text, as a time expression does, so "how many" never counts as
+  a missing query term. A query made only of those words keeps them.
+- **MMR** (Carbonell & Goldstein, 1998). Each step takes the note with the best `λ·relevance − (1−λ)·max overlap`
+  with the notes already chosen. The overlap is the Dice overlap of the notes' session and their analyzed entities and
+  participants. One session or one entity cannot fill a gather before the others appear.
+- **History.** A chain follows only real lineage: `supersedes`, an episode's `corrects`, a shared `key` (same kind,
+  level and archive state; each note is superseded by the next newer one), and links whose `relation` is
+  `supersedes`, `corrects` or `contradicts` (the record plan 221's conflict job writes). A correction retires the
+  note it replaces, so history reads those predecessors by id: at most 16 per recall, four steps deep, through the
+  scopes' own `Memory.get` (consent, hold and invalidation apply). A retired note shows `[retired]`. Text
+  similarity never sets a label.
+- **Quarantine.** `gather` and `chronology` leave a flagged note out; `lookup` and `history` show it with its flag.
+- **Cost.** Gather and chronology make one store query per scope over at most `gather.window` candidates, plus the
+  statistics query. History adds at most four `Memory.get` batches. No mode calls a model.
+- `ltm.retrieval.modes: false` removes `mode` from the tool and makes every call a lookup (gate M-T's `RT-modes`
+  leave-one-out). `gather.window`, `gather.hits` and `gather.budget` are the host's, and its value is the cap.
+  `MemoryFabricRecallOptions.mode` takes the same four values on a library `recall()`.
+
+```ts
+memorySystem({ ltm: { retrieval: { modes: { gather: { window: 256, hits: 64, budget: 3000, lambda: 0.7 } } } } });
+```
+
+**Metamemory** states how much a recall knows (plan 219.1 Task 8, design §5.11 stage 8). Each recall returns
+`confidence: answer | partial | none`, and `memory.recall` prints it as its second line, after the mode:
+
+```text
+mode=lookup (inferred)
+confidence=partial matched=[retry] missing=[kubernete, helm] try=[maxAttempts, campaign.mjs]
+```
+
+- **Score.** The best IDF-weighted lexical confidence among the recall's candidates (archived ones included when the
+  archive was searched). A neighbour the association index brought in and a predecessor `history` read by id match
+  nothing, so neither lifts it. Time and mode words have already left the query, so they never count as missing.
+- **Routes.** The lexical rank (the top hit by activation is the most relevant match), the association index and the
+  time cue each pick a hit; a cue route votes only when it was active in this recall. They agree when a majority
+  picks the top hit, and a tie goes to the lexical rank, so one cue route alone never overturns the match.
+- **Outcome.** `none` below `metamemory.partial`; `answer` at or above `metamemory.answer` with the routes agreeing;
+  `partial` otherwise. Several queries are as confident as the best one.
+- **Partial.** The hits are shown with the query terms they match and miss (`matched`/`missing`, once per result in
+  every mode) and up to three cue terms to `try`: the entities and participants Rehearsal named on the top three hits
+  (their neighbours in the association index), then their keywords, most shared first. They come only from hits the
+  recall returned, so from notes the caller may read. The agent rephrases rather than concludes.
+- **None.** Nothing is shown; the line names the queries, the scopes searched and the archive state.
+- **Archive.** An active result short of an `answer` also searches archived notes (one more store query), and the
+  outcome reads them too.
+- **Thresholds.** `answer` 0.2779 and `partial` 0.0006 were fitted once on the development abstention set (228
+  items) by the pre-registered rule: `partial` by maximum F1 of answerable versus unanswerable with a false abstention
+  weighted ×2, `answer` by maximum F1 of an `answer` outcome. Confidence separates that set weakly (AUROC 0.56), so
+  the ×2 weight puts the abstention floor at the first non-zero confidence: a recall abstains only when nothing
+  matched, and a weak match is `partial`. The fit is in `docs/_evidence/memory-bench/219.1/threshold-fit.json`.
+- **Cost.** Pure: no model call and no store query beyond the archive search. `decisions.P5` (model sufficiency) stays
+  opt-in and runs after the outcome; its `false` turns the result into `none`.
+- `ltm.retrieval.metamemory: false` drops the `partial` outcome and the suggestions: a result is shown at or above
+  `partial` (gate M-T's `RT-meta` leave-one-out). `answer` and `partial` are host values in [0,1], `partial` at most
+  `answer`. `probation` delivers a candidate only at or above `answer`.
+
+```ts
+memorySystem({ ltm: { retrieval: { metamemory: { answer: 0.2779, partial: 0.0006 } } } });
+```
+
+`ltm.scopes.priors` and `ltm.lifecycle.recall` were replaced by these keys with no alias: a config that still sets
+either fails with `recall_priors_moved`.
+
+```ts
+memorySystem({
+  ltm: {
+    retrieval: {
+      fields: { body: 1, keys: 3, cues: 2 },
+      priorBand: 0.1,
+      terms: { scope: 1, storage: 0.5, retrieval: 0.5, decay: 0.5 },
+      levels: { path: 1, project: 2 / 3, team: 0.5, agent: 1 / 3, user: 0 },
+    },
+  },
+});
+```
+
 ### Recall scoring
 
 `memory.recall` blends similarity with recency and importance when `RecallScoringOptions` sets a weight.
 It fetches `topK × 4` candidates (capped at the hard top-K limit), then re-ranks them by
 `similarity·similarityWeight + recency·recencyWeight + importance·importanceWeight` and exposes the
-`similarity`, `recency`, and `importance` components on each hit. The similarity
-component is query-term coverage.
+`similarity`, `recency`, and `importance` components on each hit. In lexical mode the similarity input to
+the blend is the BM25F relevance (`score`); the hit's reported `similarity` stays a vector cosine only.
 
 - `recencyWeight` and `importanceWeight` are finite numbers in `[0,1]`; the weights are sum-normalized
   and similarity keeps the remainder, so a pair that sums above 1 normalizes down (similarity 0).
@@ -2447,8 +2629,8 @@ and every later minor version (the same promise plan 185 Task 5 makes for the ke
 - Ranking and scoring, injection budgets, the delivery format, prompt text, tool descriptions, and a preset's contents
   inside its contract (a change to those bumps `CONVERSATIONAL_PRESET_REVISION` or `CODING_PRESET_REVISION`).
 - Anything classified "Not exported" under [Stable exports](#stable-exports).
-- The five **experimental** features (plan 210 Task 7), each marked in its section: Multi-query recall (`memory.recall` `queries`),
-  `unmatchedTerms` in recall results, Read-time state grouping, The memory directory (`ltm.directory`, `memory.view`, tier
+- The four **experimental** features (plan 210 Task 7), each marked in its section: Multi-query recall (`memory.recall` `queries`),
+  `unmatchedTerms` in recall results, The memory directory (`ltm.directory`, `memory.view`, tier
   `experimental` in [Config stability](#config-stability)), and Agentic lexical navigation (`memory.read` `around` / `session`).
 
 ### Experimental features after graduation
@@ -2464,9 +2646,12 @@ in the package. The audit's holds (2026-11-08), each kept until a measured benef
 | --- | --- |
 | Multi-query recall | Removing the tool affordances is not shown non-inferior (CI lower bound −7.3 to −17.9 points against the −2 margin) and the benefit lower bound is below 0 on both answer models. |
 | `unmatchedTerms` in recall results | Shares the same arm and evidence as multi-query recall. |
-| Read-time state grouping | Removal is not shown non-inferior (lower bound −4.5 to −21.3) and the benefit lower bound is −15.4 (large) and −4.3 (small). |
 | The memory directory | Removal is not shown non-inferior on LoCoMo (lower bound −14.9 large, −9.8 small) and the benefit lower bound is −4.4 and −8.2. |
 | Agentic lexical navigation | It missed the frozen plan 202 Task 5 rules, which bars a keep on benefit, and removal is not shown non-inferior (lower bound as low as −20 points). The tool is how an agent pages through neighbours and sessions, and the wave-1 losses say removing it could harm. |
+
+Read-time state grouping was held here too: its removal was not shown non-inferior (lower bound −4.5 to −21.3).
+Plan 219.1 Task 7 replaced it with the `history` recall mode, which labels only real lineage. Gate M-T's `RT-modes`
+leave-one-out decides whether that replacement stands.
 
 The 31 features wave 1 did not measure are not removed and not held here; they are `unmeasured` and carry no claim
 (plan 223 Task 3).
@@ -2560,8 +2745,52 @@ table against `memorySystemConfigSchema`; a field without a tier, or a tier that
 | `ltm.directory.stopWords` | experimental |
 | `ltm.recall` | experimental |
 | `ltm.recall.expansion` | experimental |
-| `ltm.recall.gather` | experimental |
 | `ltm.recall.window` | experimental |
+| `ltm.retrieval` | experimental |
+| `ltm.retrieval.fields` | experimental |
+| `ltm.retrieval.fields.body` | experimental |
+| `ltm.retrieval.fields.keys` | experimental |
+| `ltm.retrieval.fields.cues` | experimental |
+| `ltm.retrieval.priorBand` | experimental |
+| `ltm.retrieval.terms` | experimental |
+| `ltm.retrieval.terms.scope` | experimental |
+| `ltm.retrieval.terms.storage` | experimental |
+| `ltm.retrieval.terms.retrieval` | experimental |
+| `ltm.retrieval.terms.decay` | experimental |
+| `ltm.retrieval.terms.time` | experimental |
+| `ltm.retrieval.terms.context` | experimental |
+| `ltm.retrieval.terms.association` | experimental |
+| `ltm.retrieval.terms.priming` | experimental |
+| `ltm.retrieval.levels` | experimental |
+| `ltm.retrieval.levels.path` | experimental |
+| `ltm.retrieval.levels.project` | experimental |
+| `ltm.retrieval.levels.team` | experimental |
+| `ltm.retrieval.levels.agent` | experimental |
+| `ltm.retrieval.levels.user` | experimental |
+| `ltm.retrieval.time` | experimental |
+| `ltm.retrieval.time.enabled` | experimental |
+| `ltm.retrieval.time.episodes` | experimental |
+| `ltm.retrieval.context` | experimental |
+| `ltm.retrieval.context.enabled` | experimental |
+| `ltm.retrieval.context.scope` | experimental |
+| `ltm.retrieval.context.paths` | experimental |
+| `ltm.retrieval.context.maxTerms` | experimental |
+| `ltm.retrieval.association` | experimental |
+| `ltm.retrieval.association.enabled` | experimental |
+| `ltm.retrieval.association.seeds` | experimental |
+| `ltm.retrieval.association.hops` | experimental |
+| `ltm.retrieval.association.maxNodes` | experimental |
+| `ltm.retrieval.modes` | experimental |
+| `ltm.retrieval.modes.enabled` | experimental |
+| `ltm.retrieval.modes.gather` | experimental |
+| `ltm.retrieval.modes.gather.window` | experimental |
+| `ltm.retrieval.modes.gather.hits` | experimental |
+| `ltm.retrieval.modes.gather.budget` | experimental |
+| `ltm.retrieval.modes.gather.lambda` | experimental |
+| `ltm.retrieval.metamemory` | experimental |
+| `ltm.retrieval.metamemory.enabled` | experimental |
+| `ltm.retrieval.metamemory.answer` | experimental |
+| `ltm.retrieval.metamemory.partial` | experimental |
 | `ltm.rules` | experimental |
 | `ltm.rules.capture` | experimental |
 | `ltm.rules.maxTokens` | experimental |
@@ -2580,11 +2809,6 @@ table against `memorySystemConfigSchema`; a field without a tier, or a tier that
 | `ltm.scopes` | experimental |
 | `ltm.scopes.tenantId` | experimental |
 | `ltm.scopes.priors` | experimental |
-| `ltm.scopes.priors.path` | experimental |
-| `ltm.scopes.priors.project` | experimental |
-| `ltm.scopes.priors.team` | experimental |
-| `ltm.scopes.priors.agent` | experimental |
-| `ltm.scopes.priors.user` | experimental |
 | `ltm.scopes.user` | experimental |
 | `ltm.scopes.agent` | experimental |
 | `ltm.scopes.project` | experimental |
@@ -2634,8 +2858,6 @@ table against `memorySystemConfigSchema`; a field without a tier, or a tier that
 | `ltm.lifecycle.storageWeights.harmful` | experimental |
 | `ltm.lifecycle.storageWeights.outcome` | experimental |
 | `ltm.lifecycle.recall` | experimental |
-| `ltm.lifecycle.recall.retrieval` | experimental |
-| `ltm.lifecycle.recall.storage` | experimental |
 | `ltm.lifecycle.archive` | experimental |
 | `ltm.lifecycle.archive.retrievalBelow` | experimental |
 | `ltm.lifecycle.archive.storageBelow` | experimental |

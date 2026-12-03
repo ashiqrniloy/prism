@@ -3,13 +3,8 @@ import assert from "node:assert/strict";
 import type { ContextDraft, HookContext, JsonObject, SessionContext, SessionEntry } from "@arnilo/prism";
 import { createHashEmbedder } from "@arnilo/prism-memory-system/core";
 import { createLongTermMemory, createMemory } from "../../index.js";
-import {
-  createFabricContext,
-  noteFabricDeliveryTurn,
-  readFabricDeliveryState,
-  recallPeriod,
-  resetFabricDeliveryState,
-} from "../context.js";
+import { createFabricContext, noteFabricDeliveryTurn, readFabricDeliveryState, resetFabricDeliveryState } from "../context.js";
+import { parseTimeCue } from "../retrieval/cues.js";
 
 const user = (id: string): SessionEntry => ({
   id,
@@ -140,14 +135,18 @@ it("task query includes OM state and persisted todo metadata after folding", asy
   assert.match(query, /ship patch/);
 });
 
-it("relative dates become validity and reference windows", () => {
-  const period = recallPeriod("what did we decide last week", "2026-10-17T12:00:00Z");
-  assert.deepEqual(period.options.tRef, { from: "2026-10-05T00:00:00.000Z", to: "2026-10-12T00:00:00.000Z" });
-  assert.doesNotMatch(period.text, /last week/);
-  assert.deepEqual(recallPeriod("in March", "2026-10-17T12:00:00Z").options.tRef, {
-    from: "2026-03-01T00:00:00.000Z",
-    to: "2026-04-01T00:00:00.000Z",
+it("relative dates become time cue intervals", () => {
+  const period = parseTimeCue("what did we decide last week", "2026-10-17T12:00:00Z");
+  assert.deepEqual(period.cue, {
+    kind: "interval",
+    expression: "last week",
+    from: "2026-10-05T00:00:00.000Z",
+    to: "2026-10-12T00:00:00.000Z",
   });
+  assert.doesNotMatch(period.text, /last week/);
+  const march = parseTimeCue("in March", "2026-10-17T12:00:00Z").cue;
+  assert.equal(march?.kind, "interval");
+  assert.deepEqual(march?.kind === "interval" ? [march.from, march.to] : [], ["2026-03-01T00:00:00.000Z", "2026-04-01T00:00:00.000Z"]);
 });
 
 it("defaults_inject_evidence_sized_whole_notes", async () => {
@@ -301,8 +300,8 @@ it("passive injection excludes procedures, superseded rows, and low cosines", as
 
 it("iso_datetime_is_never_a_one_day_period", () => {
   const text = "2023-05-30T23:40:00.000Z what did I buy";
-  const period = recallPeriod(text, "2026-10-17T12:00:00Z");
-  assert.equal(period.options.tRef, undefined);
+  const period = parseTimeCue(text, "2026-10-17T12:00:00Z");
+  assert.equal(period.cue, undefined);
   assert.equal(period.text, text);
 });
 

@@ -1898,12 +1898,6 @@
       ]
     },
     {
-      "name": "bedrock",
-      "from": [
-        "@arnilo/prism-provider-bedrock"
-      ]
-    },
-    {
       "name": "BEDROCK_CONVERSE_RESPONSE_MAX_BYTES",
       "from": [
         "@arnilo/prism-provider-bedrock",
@@ -1978,28 +1972,7 @@
       ]
     },
     {
-      "name": "BedrockProviderOptions",
-      "from": [
-        "@arnilo/prism-provider-bedrock",
-        "@arnilo/prism-providers"
-      ]
-    },
-    {
-      "name": "BedrockProviderPackageOptions",
-      "from": [
-        "@arnilo/prism-provider-bedrock",
-        "@arnilo/prism-providers"
-      ]
-    },
-    {
       "name": "bedrockReasoningBlocks",
-      "from": [
-        "@arnilo/prism-provider-bedrock",
-        "@arnilo/prism-providers"
-      ]
-    },
-    {
-      "name": "BedrockRoute",
       "from": [
         "@arnilo/prism-provider-bedrock",
         "@arnilo/prism-providers"
@@ -3628,13 +3601,6 @@
     },
     {
       "name": "createBedrockConverseProvider",
-      "from": [
-        "@arnilo/prism-provider-bedrock",
-        "@arnilo/prism-providers"
-      ]
-    },
-    {
-      "name": "createBedrockProvider",
       "from": [
         "@arnilo/prism-provider-bedrock",
         "@arnilo/prism-providers"
@@ -12251,6 +12217,12 @@
       ]
     },
     {
+      "name": "lexicalTerms",
+      "from": [
+        "@arnilo/prism-memory-system"
+      ]
+    },
+    {
       "name": "limit",
       "from": [
         "@arnilo/prism-core",
@@ -18858,6 +18830,12 @@
       ]
     },
     {
+      "name": "ScopePriors",
+      "from": [
+        "@arnilo/prism-memory-system"
+      ]
+    },
+    {
       "name": "ScopeProgress",
       "from": [
         "@arnilo/prism-memory-system"
@@ -19580,6 +19558,12 @@
       ]
     },
     {
+      "name": "StrengthWeights",
+      "from": [
+        "@arnilo/prism-memory-system"
+      ]
+    },
+    {
       "name": "stripAnthropicOwnedCompat",
       "from": [
         "@arnilo/prism-provider-anthropic",
@@ -19869,6 +19853,13 @@
       "name": "TodoPanelComponent",
       "from": [
         "@arnilo/prism-code"
+      ]
+    },
+    {
+      "name": "tokenizeLexical",
+      "from": [
+        "@arnilo/prism-memory",
+        "@arnilo/prism-memory-system"
       ]
     },
     {

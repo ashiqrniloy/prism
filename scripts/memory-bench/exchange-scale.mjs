@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { analyzeLexical, queryLexical } from "@arnilo/prism-memory-system/core";
 import { createPostgresVectorStore } from "@arnilo/prism-memory-system/core/postgres";
 import { createSqliteMemoryStores } from "@arnilo/prism-memory-system/core/sqlite";
 
@@ -50,7 +51,7 @@ async function measure(store, exchanges, queries = 200) {
   const latencies = [];
   for (let index = 0; index < queries; index++) {
     const started = performance.now();
-    const hits = await store.lexicalQuery({ ...SCOPE, text: `token${index % 1000}`, topK: 5 });
+    const hits = await queryLexical(store, { ...SCOPE, terms: [...analyzeLexical(`token${index % 1000}`)], topK: 5 });
     latencies.push(performance.now() - started);
     assert.ok(hits.length > 0, "each lexical query returns a hit");
   }

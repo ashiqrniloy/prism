@@ -7,14 +7,14 @@
  * the answer recalled (the hits). The row keeps counts only; the gate reads them with `task13SharedEntityRow`
  * (`cleanup-campaign.mjs`). Fixed before any leg result.
  *
- * - Term set: the store's own analysis (`lexicalTerms`), so a "query term" is what recall would match on.
+ * - Term set: the store's own analysis (`analyzeLexical`), so a "query term" is what recall would match on.
  * - Entity: a word the probation cue rule counts as one (`probationCueGroups`): capitalised inside a sentence, or an
- *   identifier with digits, `-`, `_` or inner capitals, analysed by `lexicalTerms`. Message text only (not the
+ *   identifier with digits, `-`, `_` or inner capitals, analysed by `analyzeLexical`. Message text only (not the
  *   replay's `[date] User:` framing).
  * - Entities on more than half of the history's rounds (speaker names, the assistant's name) are dropped: they link
  *   every round to every other, as the read-time grouping's near-universal terms do.
  */
-import { lexicalTerms } from "@arnilo/prism-memory-system/core";
+import { analyzeLexical } from "@arnilo/prism-memory-system/core";
 
 export const SHARED_ENTITY_COUNT_VERSION = 1;
 /** An entity on more than this share of the history's rounds names no particular subject. */
@@ -31,7 +31,7 @@ export function entityTerms(text) {
       if (!word || word.includes("/")) return;
       const named = index > 0 && /^\p{Lu}/u.test(word);
       const identifier = /\p{N}|\p{Ll}\p{Lu}|[_-]/u.test(word) && /\p{L}/u.test(word);
-      if (named || identifier) for (const term of lexicalTerms(word)) terms.add(term);
+      if (named || identifier) for (const term of analyzeLexical(word)) terms.add(term);
     });
   }
   return terms;
@@ -54,9 +54,9 @@ export function sharedEntityCounts({ query, rounds, goldIds, hitIds }) {
   const common = new Set([...frequency].filter(([, n]) => n > rounds.length * SHARED_ENTITY_MAX_ROUND_SHARE).map(([term]) => term));
   const specific = (id) => new Set([...(entitiesOf.get(id) ?? [])].filter((term) => !common.has(term)));
   const hitEntities = new Set([...hits].filter((id) => byId.has(id)).flatMap((id) => [...specific(id)]));
-  const queryTerms = lexicalTerms(String(query ?? ""));
+  const queryTerms = analyzeLexical(String(query ?? ""));
   const missed = gold.filter((id) => byId.has(id) && !hits.has(id));
-  const notInQuery = missed.filter((id) => ![...lexicalTerms(roundText(byId.get(id)))].some((term) => queryTerms.has(term)));
+  const notInQuery = missed.filter((id) => ![...analyzeLexical(roundText(byId.get(id)))].some((term) => queryTerms.has(term)));
   const shared = notInQuery.filter((id) => [...specific(id)].some((term) => hitEntities.has(term)));
   return {
     version: SHARED_ENTITY_COUNT_VERSION,

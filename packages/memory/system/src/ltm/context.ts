@@ -12,7 +12,7 @@ import {
 import {
   contentToText,
   latestUserText,
-  lexicalTerms,
+  analyzeLexical,
   type Memory,
   type MemoryContextProviderOptions,
   withTailContext,
@@ -28,7 +28,8 @@ import { fitInjection } from "./excerpt.js";
 import type { LessonNudges } from "./lessons.js";
 import { isActiveNote } from "./lifecycle/index.js";
 import { DEFAULT_RECALL_WINDOW } from "./recall.js";
-import { isMemoryDecisionDeliverable, type MemoryFabric, type MemoryFabricRecallOptions } from "./types.js";
+import { DEFAULT_TIME_CUE_CONFIG, parseTimeCue, type TimeCueConfig } from "./retrieval/cues.js";
+import { isMemoryDecisionDeliverable, type MemoryFabric } from "./types.js";
 
 const DEFAULT_INJECT_BUDGET_TOKENS = 4000;
 
@@ -137,39 +138,6 @@ export function createFabricCitationTracker(): FabricCitationTracker {
 const MAX_REVALIDATE_IDS = 1000;
 
 export const UNTRUSTED_ENVELOPE = { untrusted: true, inert: true, injectionCapable: true } as const;
-
-/** Resolve periods as UTC calendar intervals against the persisted message time. */
-export function recallPeriod(text: string, timestamp: string): { text: string; options: MemoryFabricRecallOptions } {
-  const reference = new Date(timestamp);
-  let from: Date | undefined;
-  let to: Date | undefined;
-  let match = text.match(/\b\d{4}-\d{2}-\d{2}\b/);
-  if (match) {
-    from = new Date(`${match[0]}T00:00:00.000Z`);
-    to = new Date(from.getTime() + 86_400_000);
-  } else if ((match = text.match(/\blast week\b/i))) {
-    from = new Date(reference);
-    from.setUTCHours(0, 0, 0, 0);
-    from.setUTCDate(from.getUTCDate() - ((from.getUTCDay() + 6) % 7) - 7);
-    to = new Date(from.getTime() + 7 * 86_400_000);
-  } else if (
-    (match = text.match(
-      /\b(?:in|last) (January|February|March|April|May|June|July|August|September|October|November|December)(?: (\d{4}))?\b/i,
-    ))
-  ) {
-    const month = "january february march april may june july august september october november december"
-      .split(" ")
-      .indexOf(match[1]!.toLowerCase());
-    const year = match[2] ? Number(match[2]) : reference.getUTCFullYear() - (month > reference.getUTCMonth() ? 1 : 0);
-    from = new Date(Date.UTC(year, month, 1));
-    to = new Date(Date.UTC(year, month + 1, 1));
-  }
-  if (!from || !to || !Number.isFinite(from.getTime())) return { text, options: {} };
-  return {
-    text: text.replace(match![0], "").trim(),
-    options: { asOf: new Date(to.getTime() - 1), tRef: { from: from.toISOString(), to: to.toISOString() } },
-  };
-}
 
 function planText(messages: readonly Message[]): string {
   for (const message of [...messages].reverse()) {
@@ -394,6 +362,7 @@ export function createFabricContext(
     /** Told once per session which candidates went out (STM's `probation` record). */
     readonly delivered?: (session: SessionContext, ids: readonly string[]) => Promise<void>;
   },
+  timeCue: TimeCueConfig = DEFAULT_TIME_CUE_CONFIG,
 ) {
   const cache = new Map<string, SessionTail>();
   const snapshots = new Map<string, { version: number; blocks: readonly ContextBlock[]; ids: readonly string[] }>();
@@ -491,7 +460,8 @@ export function createFabricContext(
             latestUserText(draft.messages) ??
             contentToText(user.message!.content);
           turnText = latest;
-          const period = recallPeriod(latest.slice(0, 2000), user.timestamp);
+          // The time cue (plan 219.1 Task 5): relative to the persisted user turn, a ranking prior, never a filter.
+          const period = timeCue.enabled ? parseTimeCue(latest.slice(0, 2000), user.timestamp) : { text: latest.slice(0, 2000) };
           const state = foldObservationalMemoryLedger(entries).taskState;
           const plan = planText(draft.messages) || planText(entries.flatMap((entry) => (entry.message ? [entry.message] : [])));
           const query =
@@ -500,7 +470,7 @@ export function createFabricContext(
               : [period.text, state ? JSON.stringify(state).slice(0, 2000) : "", plan].filter(Boolean).join("\n");
           const result = query.trim()
             ? await recall(query, {
-                ...period.options,
+                ...(period.cue === undefined ? {} : { time: period.cue }),
                 kinds: inject.kinds,
                 minSimilarity: inject.minSimilarity ?? 0.2,
                 topK: recallWindow,
@@ -516,7 +486,7 @@ export function createFabricContext(
             if (mode === "excerpts") fullTextScore = 0;
           }
           const duplicate = visibleMemory(draft, entries);
-          const asOfMs = period.options.asOf ? new Date(period.options.asOf).getTime() : Date.now();
+          const asOfMs = Date.now();
           // A candidate, trust-flagged, or inactive/archived note is never injected passively; only tool recall sees it.
           let eligible = result.hits.filter(
             (hit) => isActiveNote(hit, { asOfMs }) && (hit.flags?.length ?? 0) === 0 && isMemoryDecisionDeliverable(hit) && !duplicate(hit),
@@ -535,7 +505,7 @@ export function createFabricContext(
           // shown (as an excerpt when it alone exceeds the budget) so the budget cannot hide it.
           const { hits, lines: semanticLines } = fitInjection(
             eligible,
-            lexicalTerms(query),
+            analyzeLexical(query),
             inject.budgetTokens ?? DEFAULT_INJECT_BUDGET_TOKENS,
             inject.topK ?? 12,
             eligible.length,

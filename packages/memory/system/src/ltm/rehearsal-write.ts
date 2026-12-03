@@ -10,7 +10,7 @@
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { type ContextBlock, redactSecrets } from "@arnilo/prism";
-import { lexicalCoverage, lexicalTerms, type Memory, MemoryError, scanScopedMemoryContent } from "@arnilo/prism-memory-system/core";
+import { lexicalCoverage, analyzeLexical, type Memory, MemoryError, scanScopedMemoryContent } from "@arnilo/prism-memory-system/core";
 import { isMemoryId } from "../session/types.js";
 import { noteScopeKey, recallIndexedCandidates } from "./create.js";
 import { createFabricFileJail } from "./files.js";
@@ -40,7 +40,7 @@ export const MAX_DERIVABLE_FILES = 16;
 export const DERIVABLE_COVERAGE = 0.9;
 
 function groundingTerms(text: string): Set<string> {
-  const terms = lexicalTerms(text);
+  const terms = analyzeLexical(text);
   // Recall drops one-character tokens. A single-digit quantity still changes a claim.
   for (const digit of text.match(/(?<![\p{L}\p{N}])\p{N}(?![\p{L}\p{N}])/gu) ?? []) terms.add(digit);
   return terms;
@@ -80,7 +80,7 @@ export async function loadDerivableSources(
     try {
       await jail.resolve(path);
       const content = await jail.read(path);
-      sources.push({ path, text: content.text, terms: lexicalTerms(content.text) });
+      sources.push({ path, text: content.text, terms: analyzeLexical(content.text) });
     } catch {
       // outside the root, missing or unreadable: skipped
     }
@@ -339,7 +339,7 @@ export function createLtmRehearsalPort(options: CreateLtmRehearsalPortOptions): 
         if (input.kind !== "episode") {
           const ephemeral = ephemeralReason(input.text);
           if (ephemeral !== undefined && input.explicit !== true) return refuse("ephemeral", `only true for a moment (${ephemeral})`);
-          const terms = lexicalTerms(input.text);
+          const terms = analyzeLexical(input.text);
           if (terms.size > 0 && (await derivableSources()).some((source) => lexicalCoverage(terms, source.terms) >= DERIVABLE_COVERAGE))
             return refuse("derivable", "the repository's own documents already say this");
         }

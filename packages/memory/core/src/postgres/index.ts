@@ -1,14 +1,17 @@
 import type { JsonObject } from "@arnilo/prism";
 import type { Pool, PoolClient, PoolConfig } from "pg";
 import { assertAccessConstraint, assertAccessGrants, assertAuthorizationTenant } from "../acl.js";
+import { ASSOCIATION_INDEX_VERSION, associationNodes, associationNoteId } from "../association.js";
 import { resolveDirectoryAsOf, resolveDirectoryLimit } from "../directory.js";
-import { MemoryValidationError } from "../errors.js";
-import { lexicalCoverage, lexicalTerms, recordLexicalTerms } from "../lexical.js";
+import { MemoryLexicalIndexRebuildingError, MemoryValidationError } from "../errors.js";
+import { lexicalFieldTerms, lexicalFields, lexicalQueryTerms } from "../lexical.js";
 import { assertInvalidationBatch, assertShareGrant, HARD_LINEAGE_EDGES } from "../lineage.js";
 import { decodeMemoryCursor, decodeMetadataCursor, encodeMemoryCursor, encodeMetadataCursor } from "../pagination.js";
 import { normalizeImportance } from "../scoring.js";
 import type {
+  LexicalStats,
   MemoryConsent,
+  MemoryLexicalCandidate,
   MemoryInvalidationRecord,
   MemoryScope,
   MemoryShareGrant,
@@ -48,6 +51,8 @@ export interface PostgresMemoryStoresOptions {
   readonly skipMigrations?: boolean;
   readonly maxEntryTextChars?: number;
   readonly dimensions?: number;
+  /** Keep the association index (plan 219.1 Task 6); default true. `false` writes no edges and empties it on open. */
+  readonly associations?: boolean;
 }
 
 export interface PostgresMemoryStores {
@@ -94,6 +99,8 @@ export interface PostgresVectorStoreOptions {
   readonly poolMax?: number;
   readonly poolConfig?: Omit<PoolConfig, "connectionString" | "max">;
   readonly maxEntryTextChars?: number;
+  /** Keep the association index (plan 219.1 Task 6); default true. `false` writes no edges and empties it on open. */
+  readonly associations?: boolean;
 }
 
 export async function createPostgresMemoryStores(options: PostgresMemoryStoresOptions): Promise<PostgresMemoryStores> {
@@ -131,8 +138,9 @@ export async function createPostgresMemoryStores(options: PostgresMemoryStoresOp
   }
 
   const semanticTable = qualifyTable(schema, DEFAULT_VECTOR_TABLE);
-
-  const vectorStore = assembleVectorStore(pool, {
+  const lexical = await lexicalIndex(pool, schema, DEFAULT_VECTOR_TABLE, !options.skipMigrations);
+  const assocTable = await associationIndex(pool, schema, DEFAULT_VECTOR_TABLE, options.associations !== false, !options.skipMigrations);
+  const deps: VectorTableDeps = {
     table: semanticTable,
     generationsTable: `${quoteIdentifier(schema)}.${quoteIdentifier(`${DEFAULT_VECTOR_TABLE}_rag_scope_generations`)}`,
     aclTable: `${quoteIdentifier(schema)}.${quoteIdentifier(`${DEFAULT_VECTOR_TABLE}_rag_source_acl`)}`,
@@ -141,14 +149,19 @@ export async function createPostgresMemoryStores(options: PostgresMemoryStoresOp
     scopeCounterTable: `${quoteIdentifier(schema)}.${quoteIdentifier(`${DEFAULT_VECTOR_TABLE}_scope_counter`)}`,
     maxEntryTextChars,
     dimensions,
-    lexical: await lexicalIndex(pool, schema, DEFAULT_VECTOR_TABLE).catch(() => false as const),
-  });
+    ...lexical,
+    ...(assocTable === undefined ? {} : { assocTable }),
+  };
+  const vectorStore = assembleVectorStore(pool, deps);
+  // Rows from before the analyzed fields: backfilled in the background; lexical reads fail named until done.
+  if (deps.lexicalState.pending) startLexicalBackfill(pool, deps, schema, DEFAULT_VECTOR_TABLE);
 
   return {
     vectorStore,
     pool,
     schema,
     async close() {
+      await deps.lexicalState.running;
       if (ownsPool) await pool.end();
     },
   };
@@ -208,14 +221,193 @@ interface VectorTableDeps {
   readonly scopeCounterTable: string;
   readonly maxEntryTextChars: number;
   readonly dimensions?: number;
-  /** The lexical columns present, including on a store opened with migrations disabled. */
-  readonly lexical: false | "body" | "body-and-subject";
+  /** True when the analyzed lexical columns exist, including on a store opened with migrations disabled. */
+  readonly lexical: boolean;
+  /** Backfill and BM25F statistics state, shared by the pool view and every transaction view. */
+  readonly lexicalState: PostgresLexicalState;
+  /** The association index table; undefined when `associations: false` or the table does not exist. */
+  readonly assocTable?: string;
 }
 
-function lexicalMatch(deps: VectorTableDeps, parameter: string): string {
-  const query = `websearch_to_tsquery('english', ${parameter})`;
-  const body = `text_tsv @@ ${query}`;
-  return deps.lexical === "body-and-subject" ? `(${body} OR note_subject_tsv @@ ${query})` : body;
+/** Notes read per statement while the association index is rebuilt. */
+const ASSOCIATION_REBUILD_BATCH = 1000;
+
+/** Replace one note's edges; runs on the caller's transaction client. */
+async function writePostgresAssociations(q: Queryable, assocTable: string, record: MemoryVectorRecord): Promise<number> {
+  const scope = [record.tenantId, record.resourceId, record.threadId, record.id];
+  await q.query(`DELETE FROM ${assocTable} WHERE tenant_id = $1 AND resource_id = $2 AND thread_id = $3 AND id = $4`, scope);
+  const nodes = associationNodes(record);
+  if (nodes.length > 0)
+    await q.query(
+      `INSERT INTO ${assocTable} (tenant_id, resource_id, thread_id, id, node)
+       SELECT $1, $2, $3, $4, unnest($5::text[]) ON CONFLICT DO NOTHING`,
+      [...scope, nodes],
+    );
+  return nodes.length;
+}
+
+/** Empty the association index and re-derive it from every row, in keyset pages; runs on the caller's client. */
+async function rebuildPostgresAssociations(q: Queryable, table: string, assocTable: string, signal?: AbortSignal): Promise<number> {
+  await q.query(`DELETE FROM ${assocTable}`);
+  let written = 0;
+  let after: unknown[] | undefined;
+  for (;;) {
+    assertNotAborted(signal);
+    const result = await q.query(
+      `SELECT tenant_id, resource_id, thread_id, id, metadata FROM ${table}
+       ${after === undefined ? "" : "WHERE (tenant_id, resource_id, thread_id, id) > ($2, $3, $4, $5)"}
+       ORDER BY tenant_id, resource_id, thread_id, id LIMIT $1`,
+      after === undefined ? [ASSOCIATION_REBUILD_BATCH] : [ASSOCIATION_REBUILD_BATCH, ...after],
+    );
+    for (const row of result.rows as Record<string, unknown>[]) {
+      const metadata = row.metadata == null ? undefined : typeof row.metadata === "string" ? JSON.parse(row.metadata) : row.metadata;
+      written += await writePostgresAssociations(q, assocTable, {
+        tenantId: String(row.tenant_id),
+        resourceId: String(row.resource_id),
+        threadId: String(row.thread_id),
+        id: String(row.id),
+        metadata,
+      } as MemoryVectorRecord);
+    }
+    if (result.rows.length < ASSOCIATION_REBUILD_BATCH) return written;
+    const last = result.rows.at(-1) as Record<string, unknown>;
+    after = [last.tenant_id, last.resource_id, last.thread_id, last.id];
+  }
+}
+
+/**
+ * The association table, when it exists and the store keeps it. With migrations, an index built by another version of
+ * the derivation, or under the other setting, is rebuilt (or emptied) here in one transaction.
+ */
+async function associationIndex(
+  pool: Pool,
+  schema: string,
+  table: string,
+  enabled: boolean,
+  migrate: boolean,
+): Promise<string | undefined> {
+  const assocTable = qualifyTable(schema, `${table}_assoc`);
+  const stateTable = qualifyTable(schema, `${table}_assoc_state`);
+  const exists = await pool
+    .query("SELECT to_regclass($1) IS NOT NULL AND to_regclass($2) IS NOT NULL AS ok", [assocTable, stateTable])
+    .catch(() => ({ rows: [{ ok: false }] }));
+  if (exists.rows[0]?.ok !== true) return undefined;
+  if (migrate) {
+    const want = enabled ? ASSOCIATION_INDEX_VERSION : null;
+    const state = await pool.query(`SELECT version FROM ${stateTable} WHERE id = 1`);
+    const have = state.rows.length === 0 ? null : (state.rows[0] as { version: number | null }).version;
+    if (state.rows.length === 0 || have !== want) {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        if (enabled) await rebuildPostgresAssociations(client, qualifyTable(schema, table), assocTable);
+        else await client.query(`DELETE FROM ${assocTable}`);
+        await client.query(
+          `INSERT INTO ${stateTable} (id, version) VALUES (1, $1) ON CONFLICT (id) DO UPDATE SET version = EXCLUDED.version`,
+          [want],
+        );
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+    }
+  }
+  return enabled ? assocTable : undefined;
+}
+
+interface PostgresLexicalState {
+  /** Rows without analyzed fields may remain: lexical reads re-check, and fail named while any does. */
+  pending: boolean;
+  /** The running background backfill, when this store owns migrations. */
+  running?: Promise<void>;
+  readonly autoBackfill: boolean;
+  readonly batchSize: number;
+  /** Per-scope statistics for this store's write version; every write through this store clears it. */
+  readonly stats: Map<string, { n: number; length: LexicalStats["length"]; df: Map<string, number> }>;
+}
+
+/** Rows backfilled per statement: bounded, so a large table never holds one long transaction. */
+export const POSTGRES_LEXICAL_BACKFILL_BATCH = 500;
+
+function lexicalMatch(parameter: string): string {
+  return `lex_terms && ${parameter}::text[]`;
+}
+
+function lexicalColumns(record: MemoryVectorRecord): [string, string, string, string[]] {
+  const fields = lexicalFields(record);
+  return [fields.body, fields.keys, fields.cues, [...lexicalFieldTerms(fields)]];
+}
+
+/**
+ * Analyze up to `batchSize` rows that predate the lexical columns, per call; resumable, since it only reads rows still
+ * without `lex_terms`. Returns how many rows it filled and whether any remain.
+ */
+export async function backfillPostgresLexicalIndex(
+  q: Queryable,
+  options: { readonly schema?: string; readonly table?: string; readonly batchSize?: number } = {},
+): Promise<{ readonly updated: number; readonly remaining: boolean }> {
+  const table = qualifyTable(
+    validateIdentifier(options.schema ?? DEFAULT_MEMORY_SCHEMA, "schema"),
+    validateIdentifier(options.table ?? DEFAULT_VECTOR_TABLE, "table"),
+  );
+  const batchSize = options.batchSize ?? POSTGRES_LEXICAL_BACKFILL_BATCH;
+  if (!Number.isInteger(batchSize) || batchSize < 1) throw new MemoryValidationError("batchSize must be a positive integer");
+  const result = await q.query(
+    `SELECT tenant_id, resource_id, thread_id, id, text, metadata FROM ${table} WHERE lex_terms IS NULL
+     ORDER BY tenant_id, resource_id, thread_id, id LIMIT $1`,
+    [batchSize + 1],
+  );
+  const rows = result.rows.slice(0, batchSize) as Record<string, unknown>[];
+  if (rows.length > 0) {
+    const columns: unknown[][] = Array.from({ length: 8 }, () => []);
+    for (const row of rows) {
+      const metadata = row.metadata == null ? undefined : typeof row.metadata === "string" ? JSON.parse(row.metadata) : row.metadata;
+      const [body, keys, cues, terms] = lexicalColumns({ text: String(row.text), metadata } as MemoryVectorRecord);
+      const values = [row.tenant_id, row.resource_id, row.thread_id, row.id, body, keys, cues, `{${terms.map((t) => `"${t}"`).join(",")}}`];
+      for (const [index, value] of values.entries()) columns[index]?.push(value);
+    }
+    await q.query(
+      `UPDATE ${table} t SET lex_body = u.body, lex_keys = u.keys, lex_cues = u.cues, lex_terms = u.terms::text[]
+       FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[])
+         AS u(tenant_id, resource_id, thread_id, id, body, keys, cues, terms)
+       WHERE t.tenant_id = u.tenant_id AND t.resource_id = u.resource_id AND t.thread_id = u.thread_id AND t.id = u.id
+         AND t.lex_terms IS NULL`,
+      columns,
+    );
+  }
+  return { updated: rows.length, remaining: result.rows.length > batchSize };
+}
+
+function startLexicalBackfill(pool: Pool, deps: VectorTableDeps, schema: string, table: string): void {
+  const state = deps.lexicalState;
+  if (!state.autoBackfill || state.running !== undefined) return;
+  state.running = (async () => {
+    for (;;) {
+      const step = await backfillPostgresLexicalIndex(pool, { schema, table, batchSize: state.batchSize });
+      if (!step.remaining) break;
+    }
+    state.pending = false;
+    state.stats.clear();
+  })()
+    .catch(() => undefined)
+    .finally(() => {
+      state.running = undefined;
+    });
+}
+
+/** Fail named while rows without analyzed fields remain; one indexed probe, then never again once complete. */
+async function assertLexicalReady(q: Queryable, deps: VectorTableDeps): Promise<void> {
+  const state = deps.lexicalState;
+  if (!state.pending) return;
+  const result = await q.query(`SELECT 1 FROM ${deps.table} WHERE lex_terms IS NULL LIMIT 1`);
+  if (result.rows.length === 0) {
+    state.pending = false;
+    return;
+  }
+  throw new MemoryLexicalIndexRebuildingError();
 }
 
 /** The grant predicate itself, so the reporting statement can negate it without rewriting it. */
@@ -314,8 +506,8 @@ interface DeniedSourcesQuery {
   readonly scope: { readonly tenantId: string; readonly resourceId: string; readonly threadId: string };
   readonly authorization: RagAccessConstraint;
   readonly ids: readonly string[] | undefined;
-  /** Lexical leg only: the same full-text filter the main statement applies. */
-  readonly text?: string;
+  /** Lexical leg only: the analyzed terms the main statement matches. */
+  readonly terms?: readonly string[];
 }
 
 /**
@@ -325,13 +517,12 @@ interface DeniedSourcesQuery {
  * statement cheaper (pinned by `postgres-vector.integration.test.ts`).
  */
 async function reportDeniedSources(options: DeniedSourcesQuery): Promise<readonly StoreDenial[]> {
-  const { q, deps, scope, authorization, ids, text } = options;
+  const { q, deps, scope, authorization, ids, terms } = options;
   const params: unknown[] = [scope.tenantId, scope.resourceId, scope.threadId];
   let search = "";
-  if (text !== undefined) {
-    requireNonEmptyString(text, "text");
-    params.push(text);
-    search = `\n           AND ${lexicalMatch(deps, `$${params.length}`)}`;
+  if (terms !== undefined) {
+    params.push([...terms]);
+    search = `\n           AND ${lexicalMatch(`$${params.length}`)}`;
   }
   // `authorizationExists` pushed exactly [principal, groups, version] last, so the CASE reuses its indices.
   const acl = authorizationExists(authorization, deps.aclTable, scope.tenantId, params);
@@ -399,14 +590,24 @@ function createVectorMethods(q: Queryable, deps: VectorTableDeps): PostgresVecto
           throw new MemoryValidationError("generation must be a non-negative integer");
         }
         const importance = normalizeImportance(record.importance);
+        // The analyzed fields are written with the row, so a new row is never pending a backfill.
+        const lexical = deps.lexical
+          ? {
+              columns: ", lex_body, lex_keys, lex_cues, lex_terms",
+              values: ", $15, $16, $17, $18::text[]",
+              update:
+                ", lex_body = EXCLUDED.lex_body, lex_keys = EXCLUDED.lex_keys, lex_cues = EXCLUDED.lex_cues, lex_terms = EXCLUDED.lex_terms",
+              params: lexicalColumns(record),
+            }
+          : { columns: "", values: "", update: "", params: [] };
         await q.query(
           `INSERT INTO ${table}
-            (${VECTOR_INSERT_COLUMNS})
-           VALUES ($1, $2, $3, $4, $5, $6::vector, $7, $8::jsonb, $9::jsonb, $10::timestamptz, $11::text, $12, $13::real, $14::timestamptz)
+            (${VECTOR_INSERT_COLUMNS}${lexical.columns})
+           VALUES ($1, $2, $3, $4, $5, $6::vector, $7, $8::jsonb, $9::jsonb, $10::timestamptz, $11::text, $12, $13::real, $14::timestamptz${lexical.values})
            ON CONFLICT (tenant_id, resource_id, thread_id, id)
            DO UPDATE SET text = EXCLUDED.text, embedding = EXCLUDED.embedding, sequence = EXCLUDED.sequence,
                          metadata = EXCLUDED.metadata, consent = EXCLUDED.consent, created_at = EXCLUDED.created_at,
-                         embedder_id = EXCLUDED.embedder_id, generation = EXCLUDED.generation, importance = EXCLUDED.importance, last_accessed_at = EXCLUDED.last_accessed_at`,
+                         embedder_id = EXCLUDED.embedder_id, generation = EXCLUDED.generation, importance = EXCLUDED.importance, last_accessed_at = EXCLUDED.last_accessed_at${lexical.update}`,
           [
             record.tenantId,
             record.resourceId,
@@ -422,9 +623,12 @@ function createVectorMethods(q: Queryable, deps: VectorTableDeps): PostgresVecto
             record.generation === undefined ? null : String(record.generation),
             importance ?? null,
             record.lastAccessedAt ?? null,
+            ...lexical.params,
           ],
         );
+        if (deps.assocTable !== undefined) await writePostgresAssociations(q, deps.assocTable, record);
       }
+      deps.lexicalState.stats.clear();
     },
 
     async query(query: VectorQuery) {
@@ -474,8 +678,68 @@ function createVectorMethods(q: Queryable, deps: VectorTableDeps): PostgresVecto
         params.push(filter.ids);
         sql += ` AND id = ANY($${params.length})`;
       }
-      const result = await q.query(sql, params);
-      return result.rowCount ?? 0;
+      if (deps.assocTable === undefined) {
+        const result = await q.query(sql, params);
+        deps.lexicalState.stats.clear();
+        return result.rowCount ?? 0;
+      }
+      // One statement, so one transaction: the rows go with their edges and every edge naming them (I15).
+      const result = await q.query(
+        `WITH gone AS (${sql} RETURNING tenant_id, resource_id, thread_id, id),
+         edges AS (
+           DELETE FROM ${deps.assocTable} a USING gone g
+           WHERE a.tenant_id = g.tenant_id AND a.resource_id = g.resource_id AND a.thread_id = g.thread_id
+             AND (a.id = g.id OR a.node = 'n:' || g.id)
+         )
+         SELECT count(*)::int AS n FROM gone`,
+        params,
+      );
+      deps.lexicalState.stats.clear();
+      return Number((result.rows[0] as { n: number } | undefined)?.n ?? 0);
+    },
+
+    async associations(query) {
+      assertNotAborted(query.signal);
+      const scope = requireScope(query, true) as Required<MemoryScope>;
+      if (!Number.isSafeInteger(query.perNode) || query.perNode < 1)
+        throw new MemoryValidationError("association perNode must be a positive integer");
+      const nodes = [...new Set(query.nodes)];
+      if (deps.assocTable === undefined || nodes.length === 0) return [];
+      const ids = nodes.flatMap((node) => {
+        const id = associationNoteId(node);
+        return id === undefined ? [] : [id];
+      });
+      // A note node meets the nodes it wrote and the notes that wrote it; any node meets the notes that wrote it.
+      const result = await q.query(
+        `SELECT node, other, fan::int AS fan FROM (
+           SELECT node, other, COUNT(*) OVER (PARTITION BY node) AS fan,
+                  ROW_NUMBER() OVER (PARTITION BY node ORDER BY other) AS rn
+           FROM (
+             SELECT 'n:' || id AS node, node AS other FROM ${deps.assocTable}
+               WHERE tenant_id = $1 AND resource_id = $2 AND thread_id = $3 AND id = ANY($4)
+             UNION ALL
+             SELECT node, 'n:' || id AS other FROM ${deps.assocTable}
+               WHERE tenant_id = $1 AND resource_id = $2 AND thread_id = $3 AND node = ANY($5)
+           ) edges
+         ) ranked WHERE rn <= $6 ORDER BY node, other`,
+        [scope.tenantId, scope.resourceId, scope.threadId, ids, nodes, query.perNode],
+      );
+      const found = new Map<string, { fan: number; neighbours: string[] }>();
+      for (const row of result.rows as { node: string; other: string; fan: number }[]) {
+        const entry = found.get(row.node) ?? { fan: Number(row.fan), neighbours: [] };
+        entry.neighbours.push(row.other);
+        found.set(row.node, entry);
+      }
+      return nodes.flatMap((node) => {
+        const entry = found.get(node);
+        return entry === undefined ? [] : [{ node, fan: entry.fan, neighbours: entry.neighbours }];
+      });
+    },
+
+    async rebuildAssociations(options = {}) {
+      assertNotAborted(options.signal);
+      if (deps.assocTable === undefined) return 0;
+      return rebuildPostgresAssociations(q, table, deps.assocTable, options.signal);
     },
 
     async getByIds(scope, ids, options = {}) {
@@ -853,48 +1117,38 @@ function createVectorMethods(q: Queryable, deps: VectorTableDeps): PostgresVecto
       return grant;
     },
   };
-  // Declared only when the tsvector column exists (buildVectorSearchDdl may have been skipped
-  // on pre-12 PostgreSQL / pre-0.5 pgvector). Explicit "fts" requests fail closed otherwise.
-  // # ponytail: bm25 undeclared until a ParadeDB pg_search dependency is justified; capability seam is VectorStore.lexicalModes
+  // Declared only when the analyzed lexical columns exist (buildVectorSearchDdl may have been skipped).
+  // Explicit "fts" requests fail closed otherwise.
   if (!deps.lexical) return base;
   return {
     ...base,
-    lexicalModes: ["fts"],
+    lexicalModes: ["fts", "bm25"],
     async lexicalQuery(lexicalQuery) {
       assertNotAborted(lexicalQuery.signal);
       const scope = requireScope(lexicalQuery, true) as Required<MemoryScope> & { threadId: string };
-      requireNonEmptyString(lexicalQuery.text, "text");
-      // Any analyzed term may match (OR), as in the other stores; terms are letters and digits only.
-      const terms = lexicalTerms(lexicalQuery.text);
-      const search = [...terms].join(" or ");
-      if (!search) {
-        if (lexicalQuery.topK >= 1) lexicalQuery.onDeniedSources?.([]);
+      // Analyzed terms only, bound as one text[] parameter: never raw user text, never a tsquery.
+      const terms = lexicalQueryTerms(lexicalQuery.terms);
+      if (terms.length === 0) {
+        lexicalQuery.onDeniedSources?.([]);
         return [];
       }
-      const params: unknown[] = [scope.tenantId, scope.resourceId, scope.threadId, search, Math.max(1, lexicalQuery.topK)];
+      await assertLexicalReady(q, deps);
+      const params: unknown[] = [scope.tenantId, scope.resourceId, scope.threadId, terms];
       const acl = authorizationPredicate(lexicalQuery.authorization, deps.aclTable, scope.tenantId, params);
       const ids = idsPredicate(lexicalQuery.ids, params);
       const inv = invalidationPredicate(deps.invalidationTable);
-      const bodyRank = "ts_rank(text_tsv, websearch_to_tsquery('english', $4))";
-      const rank =
-        deps.lexical === "body-and-subject"
-          ? `GREATEST(${bodyRank}, ts_rank(note_subject_tsv, websearch_to_tsquery('english', $4)))`
-          : bodyRank;
       const result = await q.query(
-        `SELECT ${VECTOR_COLUMNS}, ${rank} AS score
+        `SELECT ${VECTOR_COLUMNS}, lex_body, lex_keys, lex_cues
          FROM ${table} t
          WHERE tenant_id = $1 AND resource_id = $2 AND thread_id = $3
-           AND ${lexicalMatch(deps, "$4")}
+           AND ${lexicalMatch("$4")}
            AND (generation IS NULL OR generation = COALESCE(
                  (SELECT current_generation FROM ${deps.generationsTable}
                   WHERE tenant_id = $1 AND resource_id = $2 AND thread_id = $3), generation))
-           ${acl}${ids}${inv}
-         ORDER BY score DESC, sequence ASC, id ASC
-         LIMIT $5`,
+           ${acl}${ids}${inv}`,
         params,
       );
-      // `topK < 1` mirrors the memory adapter, which returns before it reads any row: nothing considered, nothing reported.
-      if (lexicalQuery.onDeniedSources && lexicalQuery.topK >= 1) {
+      if (lexicalQuery.onDeniedSources) {
         lexicalQuery.onDeniedSources(
           lexicalQuery.authorization
             ? await reportDeniedSources({
@@ -903,15 +1157,56 @@ function createVectorMethods(q: Queryable, deps: VectorTableDeps): PostgresVecto
                 scope,
                 authorization: lexicalQuery.authorization,
                 ids: lexicalQuery.ids,
-                text: search,
+                terms,
               })
             : [],
         );
       }
-      return result.rows.map((row) => {
-        const hit = mapVectorRow(row, Number(row.score)) as MemoryVectorHit;
-        return { ...hit, coverage: lexicalCoverage(terms, recordLexicalTerms(hit)) };
-      });
+      return result.rows.map(
+        (row): MemoryLexicalCandidate => ({
+          ...(mapVectorRow(row, 0) as MemoryVectorHit),
+          fields: { body: String(row.lex_body ?? ""), keys: String(row.lex_keys ?? ""), cues: String(row.lex_cues ?? "") },
+        }),
+      );
+    },
+    async lexicalStats(scope, terms, statsOptions = {}) {
+      assertNotAborted(statsOptions.signal);
+      const required = requireScope(scope, true) as Required<MemoryScope> & { threadId: string };
+      const wanted = lexicalQueryTerms(terms);
+      await assertLexicalReady(q, deps);
+      const key = `${required.tenantId}\0${required.resourceId}\0${required.threadId}`;
+      let cached = deps.lexicalState.stats.get(key);
+      const args = [required.tenantId, required.resourceId, required.threadId];
+      if (cached === undefined) {
+        const tokens = (column: string) =>
+          `COALESCE(SUM(CASE WHEN COALESCE(${column}, '') = '' THEN 0 ELSE length(${column}) - length(replace(${column}, ' ', '')) + 1 END), 0)::bigint`;
+        const row = (
+          await q.query(
+            `SELECT COUNT(*)::bigint AS n, ${tokens("lex_body")} AS body, ${tokens("lex_keys")} AS keys, ${tokens("lex_cues")} AS cues
+             FROM ${table} WHERE tenant_id = $1 AND resource_id = $2 AND thread_id = $3`,
+            args,
+          )
+        ).rows[0] as Record<string, unknown> | undefined;
+        cached = {
+          n: Number(row?.n ?? 0),
+          length: { body: Number(row?.body ?? 0), keys: Number(row?.keys ?? 0), cues: Number(row?.cues ?? 0) },
+          df: new Map(),
+        };
+        deps.lexicalState.stats.set(key, cached);
+      }
+      const entry = cached;
+      const missing = wanted.filter((term) => !entry.df.has(term));
+      if (missing.length > 0) {
+        // One statement: an indexed count per uncached term over this exact scope.
+        const result = await q.query(
+          `SELECT term, (SELECT COUNT(*) FROM ${table}
+                          WHERE tenant_id = $1 AND resource_id = $2 AND thread_id = $3 AND lex_terms @> ARRAY[term])::bigint AS df
+           FROM unnest($4::text[]) AS term`,
+          [...args, missing],
+        );
+        for (const row of result.rows as { term: string; df: string | number }[]) entry.df.set(row.term, Number(row.df));
+      }
+      return { n: entry.n, length: { ...entry.length }, df: Object.fromEntries(wanted.map((term) => [term, entry.df.get(term) ?? 0])) };
     },
   };
 }
@@ -946,6 +1241,9 @@ function assembleVectorStore(pool: Pool, deps: VectorTableDeps): PostgresVectorS
       if (records.length === 0) return;
       return runVectorTransaction(pool, deps, (view) => view.upsert(records, options), options.signal);
     },
+    async rebuildAssociations(options = {}) {
+      return runVectorTransaction(pool, deps, (view) => view.rebuildAssociations!(options), options.signal);
+    },
     async setSourceAccess(scope, grants, options = {}) {
       return runVectorTransaction(pool, deps, (view) => view.setSourceAccess!(scope, grants, options), options.signal);
     },
@@ -964,13 +1262,28 @@ function assembleVectorStore(pool: Pool, deps: VectorTableDeps): PostgresVectorS
   };
 }
 
-async function lexicalIndex(pool: Pool, schema: string, table: string): Promise<VectorTableDeps["lexical"]> {
-  const result = await pool.query(
-    "SELECT column_name FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2 AND column_name IN ('text_tsv', 'note_subject_tsv')",
-    [schema, table],
-  );
-  if (!result.rows.some((row) => row.column_name === "text_tsv")) return false;
-  return result.rows.some((row) => row.column_name === "note_subject_tsv") ? "body-and-subject" : "body";
+/** The lexical columns, and whether rows still wait for the backfill; a store without the columns has no lexical leg. */
+async function lexicalIndex(
+  pool: Pool,
+  schema: string,
+  table: string,
+  autoBackfill: boolean,
+): Promise<{ readonly lexical: boolean; readonly lexicalState: PostgresLexicalState }> {
+  const state = (pending: boolean): PostgresLexicalState => ({
+    pending,
+    autoBackfill,
+    batchSize: POSTGRES_LEXICAL_BACKFILL_BATCH,
+    stats: new Map(),
+  });
+  const columns = await pool
+    .query(
+      "SELECT column_name FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2 AND column_name IN ('lex_body', 'lex_keys', 'lex_cues', 'lex_terms')",
+      [schema, table],
+    )
+    .catch(() => ({ rows: [] as { column_name: string }[] }));
+  if (columns.rows.length < 4) return { lexical: false, lexicalState: state(false) };
+  const pending = await pool.query(`SELECT 1 FROM ${qualifyTable(schema, table)} WHERE lex_terms IS NULL LIMIT 1`);
+  return { lexical: true, lexicalState: state(pending.rows.length > 0) };
 }
 
 /** Standalone durable pgvector knowledge store over an existing (or newly created) pool. */
@@ -1011,26 +1324,29 @@ export async function createPostgresVectorStore(
     await pool.query(buildVectorSearchDdl(schema, table, dimension)).catch(() => undefined);
   }
 
-  return Object.assign(
-    assembleVectorStore(pool, {
-      table: qualifiedTable,
-      generationsTable: `${quoteIdentifier(schema)}.${quoteIdentifier(`${table}_rag_scope_generations`)}`,
-      aclTable: `${quoteIdentifier(schema)}.${quoteIdentifier(`${table}_rag_source_acl`)}`,
-      invalidationTable: `${quoteIdentifier(schema)}.${quoteIdentifier(`${table}_invalidation`)}`,
-      shareGrantTable: `${quoteIdentifier(schema)}.${quoteIdentifier(`${table}_share_grant`)}`,
-      scopeCounterTable: `${quoteIdentifier(schema)}.${quoteIdentifier(`${table}_scope_counter`)}`,
-      maxEntryTextChars,
-      dimensions: dimension,
-      lexical: await lexicalIndex(pool, schema, table).catch(() => false as const),
-    }),
-    {
-      pool,
-      schema,
-      async close() {
-        if (ownsPool) await pool.end();
-      },
+  const lexical = await lexicalIndex(pool, schema, table, !options.skipMigrations);
+  const assocTable = await associationIndex(pool, schema, table, options.associations !== false, !options.skipMigrations);
+  const deps: VectorTableDeps = {
+    table: qualifiedTable,
+    generationsTable: `${quoteIdentifier(schema)}.${quoteIdentifier(`${table}_rag_scope_generations`)}`,
+    aclTable: `${quoteIdentifier(schema)}.${quoteIdentifier(`${table}_rag_source_acl`)}`,
+    invalidationTable: `${quoteIdentifier(schema)}.${quoteIdentifier(`${table}_invalidation`)}`,
+    shareGrantTable: `${quoteIdentifier(schema)}.${quoteIdentifier(`${table}_share_grant`)}`,
+    scopeCounterTable: `${quoteIdentifier(schema)}.${quoteIdentifier(`${table}_scope_counter`)}`,
+    maxEntryTextChars,
+    dimensions: dimension,
+    ...lexical,
+    ...(assocTable === undefined ? {} : { assocTable }),
+  };
+  if (deps.lexicalState.pending) startLexicalBackfill(pool, deps, schema, table);
+  return Object.assign(assembleVectorStore(pool, deps), {
+    pool,
+    schema,
+    async close() {
+      await deps.lexicalState.running;
+      if (ownsPool) await pool.end();
     },
-  );
+  });
 }
 
 export { buildMemoryDdl, buildVectorSearchDdl, DEFAULT_MEMORY_SCHEMA, DEFAULT_VECTOR_TABLE } from "./postgres-ddl.js";

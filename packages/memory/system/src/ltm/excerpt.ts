@@ -1,4 +1,4 @@
-import { lexicalTerms, stemLexical } from "@arnilo/prism-memory-system/core";
+import { analyzeLexical, stemLexical } from "@arnilo/prism-memory-system/core";
 import type { MemoryNoteHit } from "./types.js";
 
 /** Below this many content characters a later excerpt carries too little to be worth its header. */
@@ -51,8 +51,7 @@ export function queryExcerpt(content: string, queryTerms: ReadonlySet<string>, m
 
 function injectionHead(hit: MemoryNoteHit): string {
   const dates = hit.dates?.length ? ` dates=${hit.dates.map((date) => `${date.resolved.slice(0, 10)}/${date.precision}`).join(",")}` : "";
-  const superseded = hit.supersededBy ? ` superseded by ${hit.supersededBy.id} on ${hit.supersededBy.at.slice(0, 10)}?` : "";
-  return `- [${hit.id}] ${hit.level ?? "project"} ${hit.kind} (${hit.ingestedAt.slice(0, 10)})${hit.tRef ? ` tRef=${hit.tRef}` : ""}${dates}${superseded} `;
+  return `- [${hit.id}] ${hit.level ?? "project"} ${hit.kind} (${hit.ingestedAt.slice(0, 10)})${hit.tRef ? ` tRef=${hit.tRef}` : ""}${dates} `;
 }
 
 /** The hit's final confident score: pre-fusion cosine in hybrid mode, coverage/score otherwise. */
@@ -78,7 +77,7 @@ function injectionPointer(hit: MemoryNoteHit, queryTerms: ReadonlySet<string>, c
         ? `${body.slice(0, POINTER_MAX_CHARS - 1)}…`
         : body;
   const date = (hit.dates?.[0]?.resolved ?? hit.tRef ?? hit.ingestedAt).slice(0, 10);
-  const contentTerms = lexicalTerms(text);
+  const contentTerms = analyzeLexical(text);
   const matched = [...queryTerms].filter((term) => contentTerms.has(term)).slice(0, 4);
   return `- [${hit.id}] ${date} "${text}"${matched.length > 0 ? ` · ${matched.join(", ")}` : ""}`;
 }

@@ -190,7 +190,8 @@ describe("stored episodes (plan 219 Task 1)", () => {
     );
     assert.equal(correction.episode?.corrects, original.id);
 
-    const { hits } = await fabric.recall("retryUncounted maxAttempts", { kinds: ["episode"] });
+    // History mode (plan 219.1 Task 7) chains the correction with the episode it corrects, correction first.
+    const { hits } = await fabric.recall("retryUncounted maxAttempts", { kinds: ["episode"], mode: "history" });
     assert.deepEqual(
       hits.map((hit) => hit.id),
       [correction.id, original.id],

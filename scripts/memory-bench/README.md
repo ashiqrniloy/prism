@@ -2954,3 +2954,28 @@ LoCoMo). Plan 216's preservation chain is the evidence; `pBaselineStatement` giv
 
 All of it runs offline (`baseline-arms.test.mjs`, the lifecycle, AMA-Bench and `run.test.mjs` suites). Plan 223 Task 1.1 runs
 the arms live.
+
+## Offline retrieval bench (plan 219.1 Task 2)
+
+`retrieval-bench.mjs` measures retrieval with no model call, for gate M-T rows T1, T2, T4, T5, T6 and T8. The question is the query, and the real `memory.recall` tool runs as the agent would call it, at its default 1,200-token budget. A row records:
+
+- **T2:** candidate recall@32, meaning any gold unit among the 32 recall candidates.
+- **T1:** shown evidence coverage and all-required coverage of what the tool shows.
+- **T6:** the highest candidate confidence, and whether the tool abstained.
+- **T8:** the tool's latency.
+
+Each miss gets a stage from `ceiling.mjs` `retrievalStage`. Evidence holds ids, counts and hashes only, and the bench refuses held-out partitions.
+
+```sh
+PRISM_MEMORY_BENCH_SOURCE=<commit> timeout 1800 bun scripts/memory-bench/retrieval-bench.mjs --partition dev --arm P,full-r --output <path>
+bun scripts/memory-bench/retrieval-bench.mjs --verify-sets   # re-check the four frozen sets and their rules
+```
+
+| Source | Stores | Query / gold |
+| --- | --- | --- |
+| `exchange-ingest` | LoCoMo dev (`robustness-locomo.json`, 60 questions), with each conversation ingested once. Compact-Bench's 30 drawn retention sessions, chunked like the exchange archive: verbatim text, a new chunk at each user message, a split at 16,384 characters. | LoCoMo: the question, with the evidence rounds as gold. Compact-Bench: each atom's literal value, with the chunks holding it as gold (abilities are atom kinds). |
+| `full-r-snapshots` | `fixtures/memory-model/retrieval/snapshots/full-r.json`: gate M-3's 7 lifecycle seeds (reported per route) and the 12 LoCoMo temporal stores. Each hash is checked and a copy is opened. | Lifecycle: the key (the lifecycle's own recall query), with the notes holding its final value as gold (`owner` is unanswerable). LoCoMo: the question; a Rehearsal note covers the rounds named in `rehearsal-rounds.json`. |
+| Sets | `fixtures/memory-model/retrieval/{paraphrase,non-english,parity,abstention}`, hashed into `memory-model-criteria.json` (amendment 19). | T5 hit@5 for paraphrase (48 rewrites; their text is in `<bench cache>/219.1/retrieval/paraphrase.json`) and non-English (20). T4: SQLite, markdown, in-memory and, with `PRISM_TEST_POSTGRES_URL`, Postgres, each compared with SQLite's ordered top 32. T6: AUROC and abstentions over 228 ids. |
+| T8 scale | 10,000 and 100,000 generated notes in SQLite (`--no-scale` skips this leg). | The 60 parity queries; tool p50/p95. |
+
+`PRISM_MEMORY_BENCH_SOURCE` must name a commit whose `packages/memory`, `packages/knowledge` and `src` match the working tree, so the harness may be newer than the product it measures. On every store, `P` and `full-r` recall with one configuration (`configHash.*Recall`), so offline they are one reading; only the `full-r` snapshots hold Rehearsal's notes. The baseline and its findings are in `docs/_evidence/memory-bench/219.1/`. Later arms (`RT`, `RT-cues`, …) join `armFabricConfig` as each task lands.

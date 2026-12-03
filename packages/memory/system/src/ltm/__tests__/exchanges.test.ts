@@ -271,7 +271,8 @@ describe("exchange archive module", () => {
         vectorStore: stores.vectorStore,
       });
       const fabric = createLongTermMemory({ memory, consolidate: false });
-      const result = await fabric.recall("pnpm lockfile", { kinds: ["decision"], topK: 5, budget: 1_000 });
+      // The rule's own words: in this two-note store "pnpm" is in both notes, so its IDF is near zero (plan 219.1 Task 3).
+      const result = await fabric.recall("pnpm instead of npm", { kinds: ["decision"], topK: 5, budget: 1_000 });
       assert.equal(result.hits[0]?.decisionStatus, "active");
       assert.equal(result.hits[0]?.rationale, "We keep one lockfile.");
     } finally {

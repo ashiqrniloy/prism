@@ -112,17 +112,17 @@ export const probes = [
   {
     id: "retrieval.scope-priors",
     async run() {
-      const arm = async (scopePriors) => {
-        const l = await lib({ scopes: twoScopes, scopePriors });
+      const arm = async (activation) => {
+        const l = await lib({ scopes: twoScopes, ...(activation === undefined ? {} : { activation }) });
         const p = await l.fabric.remember({ kind: "fact", content: "the canary pool drains first", scope: "project" });
         const a = await l.fabric.remember({ kind: "fact", content: "the canary pool drains first", scope: "agent" });
         return gapOf((await l.fabric.recall("canary pool drains", { minSimilarity: 0 })).hits, p.id, a.id);
       };
       const on = await arm(undefined);
-      const off = await arm({ project: 0, agent: 0, path: 0, team: 0, user: 0 });
+      const off = await arm({ terms: { scope: 0 } });
       return {
         surface: "recall-result",
-        property: "the default scope priors (project 0.10 > agent 0.05) order an otherwise-equal project note first",
+        property: "the default scope term (project 2/3 > agent 1/3 of the activation band) orders an otherwise-equal project note first",
         ...scoreGap(on, off),
       };
     },
@@ -130,8 +130,8 @@ export const probes = [
   {
     id: "retrieval.strength-priors",
     async run() {
-      const arm = async (recall, scopes = twoScopes) => {
-        const l = await lib({ lifecycle: recall === undefined ? {} : { recall }, ...(scopes ? { scopes } : {}) });
+      const arm = async (terms, scopes = twoScopes) => {
+        const l = await lib({ ...(terms === undefined ? {} : { activation: { terms } }), ...(scopes ? { scopes } : {}) });
         const x = await l.fabric.remember({ kind: "fact", content: "the freeze window starts friday" }, { status: "candidate" });
         const y = await l.fabric.remember({ kind: "fact", content: "the freeze window starts friday" }, { status: "candidate" });
         await l.fabric.recordUses("s1", [x.id], { clock: 1 });
@@ -140,15 +140,15 @@ export const probes = [
         return gapOf((await l.fabric.recall("freeze window friday", { minSimilarity: 0 })).hits, x.id, y.id);
       };
       const on = await arm(undefined);
-      const off = await arm({ retrieval: 0, storage: 0 });
+      const off = await arm({ storage: 0, retrieval: 0, decay: 0 });
       const single = await arm(undefined, null);
       return {
         surface: "recall-result",
-        property: "the default w_R·σ(R) + w_S·σ(S) (0.05 each) orders a used note before an equal unused one",
+        property: "the strength terms (storage, retrieval, decay) of the bounded activation order a used note before an equal unused one",
         ...scoreGap(on, off),
         counts: { ...scoreGap(on, off).counts, singleScopeGapMilli: Math.round(single.gap * 1000) },
         finding:
-          "Documented exception: with one active scope recall skips fusion and every prior, so a library fabric bound to one scope never applies R or S. The package's default scopes (project, agent, user) always fuse.",
+          "Since plan 219.1 Task 4 one scope and several scopes run the same activation, so the strength terms apply with one scope too (singleScopeGapMilli > 0).",
       };
     },
   },
@@ -325,10 +325,11 @@ export const probes = [
       const listed = on.value?.unmatchedTerms ?? [];
       return {
         surface: "tool-result",
-        property: "terms no returned note contains are listed in unmatchedTerms and named in a rephrase line; matched terms are not",
+        property:
+          "terms no returned note contains are listed in unmatchedTerms and named in the confidence line's missing=[…] (plan 219.1 Task 8); matched terms are not",
         control: "trigger-absent",
         fires: listed.length,
-        reaches: /Unmatched terms in returned notes/.test(on.text) && !/Unmatched terms/.test(off.text),
+        reaches: /missing=\[zanzibar\]/.test(on.text) && !/missing=\[/.test(off.text),
         correct: listed.length === 1 && listed[0] === "zanzibar" && (off.value?.unmatchedTerms ?? []).length === 0,
         on: on.d,
         off: off.d,
@@ -404,12 +405,9 @@ export const probes = [
             scope: "project",
           });
       };
-      const on = await toolArm(join(root, "on"), {
-        seed,
-        args: { query: "bought bike part", gather: true },
-        config: { recall: { gather: true } },
-      });
-      const off = await toolArm(join(root, "off"), { seed, args: { query: "bought bike part" } });
+      // Plan 219.1 Task 7: the flag became `memory.recall`'s `mode` (chronology: gather's selection, oldest first).
+      const on = await toolArm(join(root, "on"), { seed, args: { query: "bought bike part", mode: "chronology" } });
+      const off = await toolArm(join(root, "off"), { seed, args: { query: "bought bike part", mode: "lookup" } });
       return {
         surface: "tool-result",
         property: "gather returns the whole matching history in one call, oldest first, past the 5-hit default page",

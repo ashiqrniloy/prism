@@ -107,10 +107,6 @@
           "harmful": 1,
           "outcome": 0.5
         },
-        "recall": {
-          "retrieval": 0.05,
-          "storage": 0.05
-        },
         "archive": {
           "retrievalBelow": -2,
           "storageBelow": 1,
@@ -144,8 +140,62 @@
       },
       "recall": {
         "expansion": false,
-        "gather": false,
         "window": 32
+      },
+      "retrieval": {
+        "fields": {
+          "body": 1,
+          "keys": 3,
+          "cues": 2
+        },
+        "priorBand": 0.1,
+        "terms": {
+          "scope": 1,
+          "storage": 0.5,
+          "retrieval": 0.5,
+          "decay": 0.5,
+          "time": 1,
+          "context": 0.3,
+          "association": 1,
+          "priming": 1
+        },
+        "levels": {
+          "path": 1,
+          "project": 0.6666666666666666,
+          "team": 0.5,
+          "agent": 0.3333333333333333,
+          "user": 0
+        },
+        "time": {
+          "enabled": true,
+          "episodes": true
+        },
+        "context": {
+          "enabled": true,
+          "scope": true,
+          "paths": true,
+          "maxTerms": 64
+        },
+        "association": {
+          "enabled": true,
+          "seeds": 5,
+          "hops": 2,
+          "maxNodes": 64
+        },
+        "modes": {
+          "enabled": true,
+          "gather": {
+            "window": 256,
+            "hits": 64,
+            "budget": 3000,
+            "lambda": 0.7
+          }
+        },
+        "metamemory": {
+          "enabled": true,
+          "answer": 0.2779,
+          "partial": 0.0006
+        }
       },
       "decisions": false
     }

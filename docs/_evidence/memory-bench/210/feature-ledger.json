@@ -30,17 +30,17 @@
     "safety-proven"
   ],
   "summary": {
-    "features": 112,
-    "candidates": 91,
+    "features": 116,
+    "candidates": 95,
     "byStatus": {
       "benefit": 4,
       "neutral": 3,
       "negative": 0,
-      "unmeasured": 88,
+      "unmeasured": 92,
       "safety-proven": 17
     },
     "surface": {
-      "config": 200,
+      "config": 237,
       "kinds": 7,
       "tools": 7,
       "commands": 18
@@ -51,6 +51,10 @@
       "retrieval.lexical",
       "retrieval.hybrid",
       "retrieval.scope-priors",
+      "retrieval.query-cues",
+      "retrieval.association-index",
+      "retrieval.recall-modes",
+      "retrieval.metamemory",
       "retrieval.strength-priors",
       "retrieval.decay-per-kind",
       "retrieval.similar-links",
@@ -191,7 +195,12 @@
         "config": [
           "fabric:semantic",
           "fabric:recall",
-          "fabric:recall.window"
+          "fabric:recall.window",
+          "fabric:retrieval",
+          "fabric:retrieval.fields",
+          "fabric:retrieval.fields.body",
+          "fabric:retrieval.fields.keys",
+          "fabric:retrieval.fields.cues"
         ],
         "kinds": [],
         "tools": [
@@ -200,7 +209,7 @@
         "commands": []
       },
       "default": {
-        "text": "lexical (the `retrieval` key was removed by plan 216; lexical is always on)"
+        "text": "lexical, always on; BM25F field weights body 1, keys 3, cues 2 (`retrieval.fields`)"
       },
       "presets": {
         "conversational": "member",
@@ -287,18 +296,23 @@
     {
       "id": "retrieval.scope-priors",
       "group": "retrieval",
-      "name": "Scope priors after fusion (path, project, team, agent, user)",
+      "name": "Scope term of the bounded activation score (path, project, team, agent, user)",
       "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
-          "fabric:scopes.priors.*"
+          "fabric:retrieval.levels.*",
+          "fabric:retrieval.priorBand",
+          "fabric:retrieval.terms",
+          "fabric:retrieval.terms.scope",
+          "fabric:retrieval.terms.priming",
+          "fabric:scopes.priors"
         ],
         "kinds": [],
         "tools": [],
         "commands": []
       },
       "default": {
-        "text": "path 0.15, project 0.1, team 0.075, agent 0.05, user 0 (DEFAULT_SCOPE_PRIORS)"
+        "text": "levels path 1, project 2/3, team 1/2, agent 1/3, user 0 (DEFAULT_SCOPE_LEVELS); weight 1; band 0.1"
       },
       "presets": {
         "conversational": "not-set-by-preset",
@@ -325,24 +339,178 @@
       "candidate": true
     },
     {
-      "id": "retrieval.strength-priors",
+      "id": "retrieval.query-cues",
       "group": "retrieval",
-      "name": "Storage strength S and ACT-R retrieval strength R recall priors",
+      "name": "Query cues: the time-expression proximity prior and the episode-scope/touched-path context term",
       "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
-          "fabric:lifecycle.recall.*",
-          "fabric:lifecycle.storageWeights.*"
+          "fabric:retrieval.time",
+          "fabric:retrieval.time.*",
+          "fabric:retrieval.context",
+          "fabric:retrieval.context.*",
+          "fabric:retrieval.terms.time",
+          "fabric:retrieval.terms.context"
         ],
         "kinds": [],
         "tools": [],
         "commands": []
       },
       "default": {
-        "ref": "scripts/memory-bench/defaults.json#defaults.fabric.lifecycle.recall",
+        "text": "time on (episode anchors on), weight 1; context on (scope and paths, 64 terms, saturates at 4), weight 0.3"
+      },
+      "presets": {
+        "conversational": "not-set-by-preset",
+        "coding": "not-set-by-preset"
+      },
+      "cost": {
+        "modelCalls": "0",
+        "writes": "0",
+        "tokens": "0"
+      },
+      "roles": [
+        "accuracy"
+      ],
+      "evidence": [],
+      "tests": [],
+      "status": "unmeasured",
+      "statusBasis": "New in plan 219.1 Task 5; gate M-T's RT-time and RT-context arms give its verdict.",
+      "candidate": true
+    },
+    {
+      "id": "retrieval.association-index",
+      "group": "retrieval",
+      "name": "Association index: bounded two-hop spreading activation over entities, links and cited ids, and episode completion",
+      "owner": "@arnilo/prism-memory-system",
+      "surface": {
+        "config": [
+          "fabric:retrieval.association",
+          "fabric:retrieval.association.*",
+          "fabric:retrieval.terms.association"
+        ],
+        "kinds": [],
+        "tools": [],
+        "commands": []
+      },
+      "default": {
+        "text": "on; seeds 5, hops 2, maxNodes 64, S = ln 64; weight 1"
+      },
+      "presets": {
+        "conversational": "not-set-by-preset",
+        "coding": "not-set-by-preset"
+      },
+      "cost": {
+        "modelCalls": "0",
+        "writes": "O(entities + cited ids) index rows per note write",
+        "tokens": "0"
+      },
+      "roles": [
+        "accuracy"
+      ],
+      "evidence": [],
+      "tests": [],
+      "status": "unmeasured",
+      "statusBasis": "New in plan 219.1 Task 6; gate M-T's RT-association arm gives its verdict.",
+      "candidate": true
+    },
+    {
+      "id": "retrieval.recall-modes",
+      "group": "retrieval",
+      "name": "Recall modes: lookup, gather (MMR over a widened window), chronology and history (lineage chains), inferred from the query",
+      "owner": "@arnilo/prism-memory-system",
+      "surface": {
+        "config": [
+          "fabric:retrieval.modes",
+          "fabric:retrieval.modes.*"
+        ],
+        "kinds": [],
+        "tools": [],
+        "commands": []
+      },
+      "default": {
+        "text": "on; inferred mode; gather window 256, 64 hits, 3,000 tokens, MMR λ 0.7; history reads at most 16 predecessors"
+      },
+      "presets": {
+        "conversational": "not-set-by-preset",
+        "coding": "not-set-by-preset"
+      },
+      "cost": {
+        "modelCalls": "0",
+        "writes": "0",
+        "tokens": "lookup and history ≤ 1,200, gather and chronology ≤ 3,000 rendered tokens per call"
+      },
+      "roles": [
+        "accuracy"
+      ],
+      "evidence": [],
+      "tests": [],
+      "status": "unmeasured",
+      "statusBasis": "New in plan 219.1 Task 7; gate M-T's RT-modes arm gives its verdict.",
+      "candidate": true
+    },
+    {
+      "id": "retrieval.metamemory",
+      "group": "retrieval",
+      "name": "Metamemory: answer, partial or none from calibrated confidence and route agreement, with matched, missing and suggested terms",
+      "owner": "@arnilo/prism-memory-system",
+      "surface": {
+        "config": [
+          "fabric:retrieval.metamemory",
+          "fabric:retrieval.metamemory.*"
+        ],
+        "kinds": [],
+        "tools": [],
+        "commands": []
+      },
+      "default": {
+        "text": "on; answer 0.2779, partial 0.0006 (fitted); up to 3 suggested cue terms; archive searched on partial or none"
+      },
+      "presets": {
+        "conversational": "not-set-by-preset",
+        "coding": "not-set-by-preset"
+      },
+      "cost": {
+        "modelCalls": "0",
+        "writes": "0",
+        "tokens": "one confidence line per recall; one archive query on partial or none"
+      },
+      "roles": [
+        "accuracy"
+      ],
+      "evidence": [],
+      "tests": [],
+      "status": "unmeasured",
+      "statusBasis": "New in plan 219.1 Task 8; gate M-T's RT-meta arm gives its verdict.",
+      "candidate": true
+    },
+    {
+      "id": "retrieval.strength-priors",
+      "group": "retrieval",
+      "name": "Storage strength S, ACT-R retrieval R and per-kind decay terms of the bounded activation score",
+      "owner": "@arnilo/prism-memory-system",
+      "surface": {
+        "config": [
+          "fabric:retrieval.terms.storage",
+          "fabric:retrieval.terms.retrieval",
+          "fabric:retrieval.terms.decay",
+          "fabric:lifecycle.storageWeights.*",
+          "fabric:lifecycle.recall"
+        ],
+        "kinds": [],
+        "tools": [],
+        "commands": []
+      },
+      "default": {
+        "ref": "scripts/memory-bench/defaults.json#defaults.fabric.retrieval.terms",
         "value": {
-          "retrieval": 0.05,
-          "storage": 0.05
+          "scope": 1,
+          "storage": 0.5,
+          "retrieval": 0.5,
+          "decay": 0.5,
+          "time": 1,
+          "context": 0.3,
+          "association": 1,
+          "priming": 1
         }
       },
       "presets": {
@@ -474,7 +642,7 @@
         "correct": true
       },
       "status": "unmeasured",
-      "statusBasis": "Links are written only when the linker runs (off by default); no arm reads them.",
+      "statusBasis": "Links are written only when the linker runs (off by default); no arm reads them. Plan 210 Task 7 removed the linker (owner, conditional removal taken), so no `similar` link is written; plan 219.1 Task 6 reads the explicit links that remain as association-index edges (retrieval.association-index), not as a one-hop expansion.",
       "candidate": true
     },
     {
@@ -779,16 +947,13 @@
       "name": "recall.gather (whole matching history in one call)",
       "owner": "@arnilo/prism-memory-system",
       "surface": {
-        "config": [
-          "fabric:recall.gather"
-        ],
+        "config": [],
         "kinds": [],
         "tools": [],
         "commands": []
       },
       "default": {
-        "ref": "scripts/memory-bench/defaults.json#defaults.fabric.recall.gather",
-        "value": false
+        "text": "removed by plan 219.1 Task 7 (was off): subsumed by memory.recall mode gather"
       },
       "presets": {
         "conversational": "not-set-by-preset",
@@ -1291,7 +1456,7 @@
         "commands": []
       },
       "default": {
-        "text": "not configurable (always available when the owner package is on)"
+        "text": "removed by plan 219.1 Task 7 (was on): replaced by memory.recall mode history"
       },
       "presets": {
         "conversational": "not-set-by-preset",
@@ -6757,21 +6922,6 @@
       "fabric:scopes.priors": [
         "retrieval.scope-priors"
       ],
-      "fabric:scopes.priors.path": [
-        "retrieval.scope-priors"
-      ],
-      "fabric:scopes.priors.project": [
-        "retrieval.scope-priors"
-      ],
-      "fabric:scopes.priors.team": [
-        "retrieval.scope-priors"
-      ],
-      "fabric:scopes.priors.agent": [
-        "retrieval.scope-priors"
-      ],
-      "fabric:scopes.priors.user": [
-        "retrieval.scope-priors"
-      ],
       "fabric:scopes.user": [
         "scope.user"
       ],
@@ -6880,11 +7030,143 @@
       "fabric:recall.expansion": [
         "recall.expansion"
       ],
-      "fabric:recall.gather": [
-        "recall.gather"
-      ],
       "fabric:recall.window": [
         "retrieval.lexical"
+      ],
+      "fabric:retrieval": [
+        "retrieval.lexical"
+      ],
+      "fabric:retrieval.fields": [
+        "retrieval.lexical"
+      ],
+      "fabric:retrieval.fields.body": [
+        "retrieval.lexical"
+      ],
+      "fabric:retrieval.fields.keys": [
+        "retrieval.lexical"
+      ],
+      "fabric:retrieval.fields.cues": [
+        "retrieval.lexical"
+      ],
+      "fabric:retrieval.priorBand": [
+        "retrieval.scope-priors"
+      ],
+      "fabric:retrieval.terms": [
+        "retrieval.scope-priors"
+      ],
+      "fabric:retrieval.terms.scope": [
+        "retrieval.scope-priors"
+      ],
+      "fabric:retrieval.terms.storage": [
+        "retrieval.strength-priors"
+      ],
+      "fabric:retrieval.terms.retrieval": [
+        "retrieval.strength-priors"
+      ],
+      "fabric:retrieval.terms.decay": [
+        "retrieval.strength-priors"
+      ],
+      "fabric:retrieval.terms.time": [
+        "retrieval.query-cues"
+      ],
+      "fabric:retrieval.terms.context": [
+        "retrieval.query-cues"
+      ],
+      "fabric:retrieval.terms.association": [
+        "retrieval.association-index"
+      ],
+      "fabric:retrieval.terms.priming": [
+        "retrieval.scope-priors"
+      ],
+      "fabric:retrieval.levels": [
+        "retrieval.scope-priors"
+      ],
+      "fabric:retrieval.levels.path": [
+        "retrieval.scope-priors"
+      ],
+      "fabric:retrieval.levels.project": [
+        "retrieval.scope-priors"
+      ],
+      "fabric:retrieval.levels.team": [
+        "retrieval.scope-priors"
+      ],
+      "fabric:retrieval.levels.agent": [
+        "retrieval.scope-priors"
+      ],
+      "fabric:retrieval.levels.user": [
+        "retrieval.scope-priors"
+      ],
+      "fabric:retrieval.time": [
+        "retrieval.query-cues"
+      ],
+      "fabric:retrieval.time.enabled": [
+        "retrieval.query-cues"
+      ],
+      "fabric:retrieval.time.episodes": [
+        "retrieval.query-cues"
+      ],
+      "fabric:retrieval.context": [
+        "retrieval.query-cues"
+      ],
+      "fabric:retrieval.context.enabled": [
+        "retrieval.query-cues"
+      ],
+      "fabric:retrieval.context.scope": [
+        "retrieval.query-cues"
+      ],
+      "fabric:retrieval.context.paths": [
+        "retrieval.query-cues"
+      ],
+      "fabric:retrieval.context.maxTerms": [
+        "retrieval.query-cues"
+      ],
+      "fabric:retrieval.association": [
+        "retrieval.association-index"
+      ],
+      "fabric:retrieval.association.enabled": [
+        "retrieval.association-index"
+      ],
+      "fabric:retrieval.association.seeds": [
+        "retrieval.association-index"
+      ],
+      "fabric:retrieval.association.hops": [
+        "retrieval.association-index"
+      ],
+      "fabric:retrieval.association.maxNodes": [
+        "retrieval.association-index"
+      ],
+      "fabric:retrieval.modes": [
+        "retrieval.recall-modes"
+      ],
+      "fabric:retrieval.modes.enabled": [
+        "retrieval.recall-modes"
+      ],
+      "fabric:retrieval.modes.gather": [
+        "retrieval.recall-modes"
+      ],
+      "fabric:retrieval.modes.gather.window": [
+        "retrieval.recall-modes"
+      ],
+      "fabric:retrieval.modes.gather.hits": [
+        "retrieval.recall-modes"
+      ],
+      "fabric:retrieval.modes.gather.budget": [
+        "retrieval.recall-modes"
+      ],
+      "fabric:retrieval.modes.gather.lambda": [
+        "retrieval.recall-modes"
+      ],
+      "fabric:retrieval.metamemory": [
+        "retrieval.metamemory"
+      ],
+      "fabric:retrieval.metamemory.enabled": [
+        "retrieval.metamemory"
+      ],
+      "fabric:retrieval.metamemory.answer": [
+        "retrieval.metamemory"
+      ],
+      "fabric:retrieval.metamemory.partial": [
+        "retrieval.metamemory"
       ],
       "fabric:lifecycle": [
         "lifecycle.verification"
@@ -6929,12 +7211,6 @@
         "retrieval.strength-priors"
       ],
       "fabric:lifecycle.recall": [
-        "retrieval.strength-priors"
-      ],
-      "fabric:lifecycle.recall.retrieval": [
-        "retrieval.strength-priors"
-      ],
-      "fabric:lifecycle.recall.storage": [
         "retrieval.strength-priors"
       ],
       "fabric:lifecycle.archive": [

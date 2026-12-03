@@ -104,7 +104,7 @@ describe("fabric union recall (plan 188.2 Task 4)", () => {
     assert.equal(cool.hits.length, 3);
     const coolPath = cool.hits.find((hit) => hit.id === path.id)?.score ?? 0;
     const coolProject = cool.hits.find((hit) => hit.id === project.id)?.score ?? 0;
-    assert.ok(coolPath < coolProject, "unmatched path note ranks as a project note");
+    assert.equal(coolPath, coolProject, "unmatched path note ranks as a project note");
 
     const touched = await fabric.recall("deploy checklist", {
       topK: 5,
@@ -114,7 +114,7 @@ describe("fabric union recall (plan 188.2 Task 4)", () => {
     const pathScore = touched.hits.find((hit) => hit.id === path.id)?.score ?? 0;
     const projectScore = touched.hits.find((hit) => hit.id === project.id)?.score ?? 0;
     assert.ok(pathScore > projectScore, `${pathScore} > ${projectScore}`);
-    assert.ok((touched.hits.find((hit) => hit.id === far.id)?.score ?? 0) < projectScore);
+    assert.equal(touched.hits.find((hit) => hit.id === far.id)?.score, projectScore, "an unmatched path note ranks as a project note");
     assert.equal(touched.hits[0]?.id, path.id);
   });
 
@@ -193,7 +193,7 @@ describe("fabric union recall (plan 188.2 Task 4)", () => {
       memory: bindings[0]?.memory,
       scopes: bindings,
       consolidate: false,
-      scopePriors: { user: 0.5, project: 0.5 },
+      activation: { priorBand: 0.25, levels: { user: 1, project: 1 } },
     });
     const strictProjection = createFabricContext(bindings[0]?.memory, strictFabric.recall, {
       topK: 3,

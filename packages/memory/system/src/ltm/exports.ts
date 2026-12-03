@@ -17,7 +17,6 @@ export {
   type RecordUsesOptions,
   SCOPE_CLOCK_COUNTER,
   type StorageWeights,
-  type StrengthWeights,
 } from "./lifecycle/index.js";
 export {
   createMemoryLtmPort,
@@ -44,7 +43,32 @@ export {
   importMemoryOkf,
   type MemoryOkfStores,
 } from "./okf-bundle.js";
-export type { ScopePriors } from "./scope/recall.js";
+export type {
+  Activation,
+  ActivationConfig,
+  ActivationConfigInput,
+  ActivationTerm,
+  ActivationWeights,
+  ScopeLevelValues,
+} from "./retrieval/activation.js";
+export type { AssociationConfig, AssociationConfigInput } from "./retrieval/association.js";
+export type {
+  ConfidenceReading,
+  MetamemoryConfig,
+  MetamemoryConfigInput,
+  RecallConfidence,
+  RouteAgreement,
+} from "./retrieval/confidence.js";
+export type { GatherConfig, RecallMode, RecallModesConfig, RecallModesConfigInput } from "./retrieval/modes.js";
+export type {
+  AppliedTimeCue,
+  ContextCueConfig,
+  ContextCueConfigInput,
+  QueryTimeCue,
+  TimeCueConfig,
+  TimeCueConfigInput,
+  TimeInterval,
+} from "./retrieval/cues.js";
 export {
   type CreateMemoryFabricOptions,
   encodeMemoryNoteMetadata,

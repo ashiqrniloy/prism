@@ -5,7 +5,7 @@
  * model call, no embeddings, and a query with no table term is returned unchanged. The original query is kept whole and
  * the missing alternates are appended, so a note that matches either form is reached.
  */
-import { stemLexical } from "@arnilo/prism-memory-system/core";
+import { analyzeLexical, stemLexical } from "@arnilo/prism-memory-system/core";
 
 /** Each row is one meaning; every member stands for every other. Add a row only for a pair a user plausibly swaps. */
 const SYNONYM_SETS: readonly (readonly string[])[] = [
@@ -50,4 +50,25 @@ export function expandLexicalQuery(text: string): string {
     }
   }
   return added.length === 0 ? text : `${text} ${added.join(" ")}`;
+}
+
+/**
+ * The caller's analyzed terms, each with the analyzed alternates the table adds for it: the confidence groups of
+ * `RecallOptions.lexicalGroups`, so a match found only through an alternate counts as the caller's own term.
+ */
+export function expandLexicalGroups(text: string): string[][] {
+  const groups: string[][] = [];
+  const seen = new Set<string>();
+  for (const term of analyzeLexical(text)) {
+    const group = [term];
+    seen.add(term);
+    for (const alternate of byTerm.get(term) ?? [])
+      for (const analyzed of analyzeLexical(alternate))
+        if (!seen.has(analyzed)) {
+          seen.add(analyzed);
+          group.push(analyzed);
+        }
+    groups.push(group);
+  }
+  return groups;
 }

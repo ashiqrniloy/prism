@@ -179,7 +179,7 @@ export const probes = [
         writer.remember({ kind: "fact", content: "the staging cluster runs in frankfurt", scope: "project" });
       const s = scripted().queue({
         calls: [
-          { name: "memory.recall", args: { query: "zanzibar ferry timetable staging" } },
+          { name: "memory.recall", args: { query: "zanzibar ferry timetable" } },
           { name: "memory.recall", args: { query: "staging cluster" } },
         ],
       });
@@ -193,7 +193,7 @@ export const probes = [
         return {
           surface: "tool-result",
           property:
-            "a weak-only result (best coverage below 0.34) becomes an abstention line naming the terms and scopes; a strong one returns hits",
+            "a result below the fitted partial floor (plan 219.1 Task 8: confidence=none) becomes an abstention line naming the terms, scopes and archive state; a matching one returns hits",
           control: "trigger-absent",
           fires: weakHits === 0 ? 1 : 0,
           reaches: /no matching memory for:/.test(resultText(weak?.result)) && !/no matching memory/.test(resultText(strong?.result)),

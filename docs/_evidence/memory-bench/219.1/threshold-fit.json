@@ -1,0 +1,1629 @@
+{
+  "schemaVersion": 1,
+  "kind": "memory-model-confidence-threshold-fit",
+  "plan": "219.1",
+  "task": 8,
+  "partition": "dev",
+  "arm": "full-r",
+  "productTreeSha256": "27624d3d800ad5051a4ca8fe7918cc3a13ff2cf3482c0dc08a3fdc1cc0841bd7",
+  "abstentionSetSha256": "2a475b1a28dd9ddca26a51e168669678943b9912fed125c7b83fd29bf831a131",
+  "rule": "the confidence thresholds are fitted once on the development abstention set by maximum F1 of answerable versus unanswerable, with a false abstention weighted x2, and frozen before gate M-T",
+  "falseAbstentionWeight": 2,
+  "fit": {
+    "answer": 0.2779,
+    "partial": 0.0006,
+    "partialF1": 0.9242,
+    "answerF1": 0.8812
+  },
+  "archivedRows": 0,
+  "summary": {
+    "answerable": 195,
+    "unanswerable": 33,
+    "auroc": 0.5618,
+    "falseAbstentions": 0,
+    "correctAbstentions": 1,
+    "outcomes": {
+      "answer": 209,
+      "partial": 18,
+      "none": 1
+    }
+  },
+  "rows": [
+    {
+      "id": "conv-26:38",
+      "answerable": true,
+      "score": 0.453,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-26:57",
+      "answerable": true,
+      "score": 0.4181,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-26:50",
+      "answerable": true,
+      "score": 0.3925,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-26:81",
+      "answerable": true,
+      "score": 0.3341,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-26:14",
+      "answerable": true,
+      "score": 0.3993,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-26:82",
+      "answerable": true,
+      "score": 0.6824,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-26:103",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-41:21",
+      "answerable": true,
+      "score": 0.3545,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-41:4",
+      "answerable": true,
+      "score": 0.869,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-41:16",
+      "answerable": true,
+      "score": 0.7078,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-41:163",
+      "answerable": false,
+      "score": 0.5546,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-41:175",
+      "answerable": false,
+      "score": 0.5146,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-42:34",
+      "answerable": true,
+      "score": 0.5489,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-42:42",
+      "answerable": true,
+      "score": 0.6664,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-42:29",
+      "answerable": true,
+      "score": 0.5819,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-42:32",
+      "answerable": true,
+      "score": 0.0012,
+      "agree": false,
+      "outcome": "partial"
+    },
+    {
+      "id": "conv-42:21",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-42:0",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-42:185",
+      "answerable": true,
+      "score": 0.4664,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-42:175",
+      "answerable": true,
+      "score": 0.7629,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-43:4",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-43:48",
+      "answerable": true,
+      "score": 0.6501,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-43:43",
+      "answerable": true,
+      "score": 0.4081,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-43:5",
+      "answerable": true,
+      "score": 0.4551,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-43:8",
+      "answerable": true,
+      "score": 0.6313,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-43:123",
+      "answerable": true,
+      "score": 0.5962,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-43:183",
+      "answerable": false,
+      "score": 0.7227,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-43:212",
+      "answerable": false,
+      "score": 0.5381,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-43:234",
+      "answerable": false,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-43:214",
+      "answerable": false,
+      "score": 0.7252,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-43:224",
+      "answerable": false,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-44:24",
+      "answerable": true,
+      "score": 0.5495,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-44:32",
+      "answerable": true,
+      "score": 0.6875,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-44:30",
+      "answerable": true,
+      "score": 0.4494,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-44:1",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-44:44",
+      "answerable": true,
+      "score": 0.3615,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-44:154",
+      "answerable": false,
+      "score": 0.845,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-47:9",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-47:44",
+      "answerable": true,
+      "score": 0.7336,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-47:128",
+      "answerable": true,
+      "score": 0.682,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-47:131",
+      "answerable": true,
+      "score": 0.8447,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-47:98",
+      "answerable": true,
+      "score": 0.362,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-48:81",
+      "answerable": true,
+      "score": 0.368,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-48:55",
+      "answerable": true,
+      "score": 0.4114,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-48:36",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-48:23",
+      "answerable": true,
+      "score": 0.5107,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-48:11",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-48:159",
+      "answerable": true,
+      "score": 0.9201,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-48:227",
+      "answerable": false,
+      "score": 0.6212,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-49:21",
+      "answerable": true,
+      "score": 0.6911,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-49:78",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-49:52",
+      "answerable": true,
+      "score": 0.7678,
+      "agree": false,
+      "outcome": "partial"
+    },
+    {
+      "id": "conv-49:111",
+      "answerable": true,
+      "score": 0.4024,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-49:121",
+      "answerable": true,
+      "score": 0.8034,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-49:164",
+      "answerable": false,
+      "score": 0.2216,
+      "agree": true,
+      "outcome": "partial"
+    },
+    {
+      "id": "conv-49:185",
+      "answerable": false,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-50:65",
+      "answerable": true,
+      "score": 0.8119,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-50:21",
+      "answerable": true,
+      "score": 0.3948,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-50:91",
+      "answerable": true,
+      "score": 0.385,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "conv-50:180",
+      "answerable": false,
+      "score": 0.4898,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:1:alpha:cache",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:1:alpha:commit",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:1:alpha:database",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:1:alpha:folder",
+      "answerable": true,
+      "score": 1,
+      "agree": false,
+      "outcome": "partial"
+    },
+    {
+      "id": "lifecycle:1:alpha:manager",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:1:alpha:owner",
+      "answerable": false,
+      "score": 0,
+      "agree": false,
+      "outcome": "none"
+    },
+    {
+      "id": "lifecycle:1:alpha:region",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:1:alpha:retry",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:1:beta:cache",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:1:beta:commit",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:1:beta:database",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:1:beta:folder",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:1:beta:manager",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:1:beta:owner",
+      "answerable": false,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:1:beta:region",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:1:beta:retry",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:1:gamma:cache",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:1:gamma:commit",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:1:gamma:database",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:1:gamma:folder",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:1:gamma:manager",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:1:gamma:owner",
+      "answerable": false,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:1:gamma:region",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:1:gamma:retry",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:2:alpha:cache",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:2:alpha:commit",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:2:alpha:database",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:2:alpha:folder",
+      "answerable": true,
+      "score": 1,
+      "agree": false,
+      "outcome": "partial"
+    },
+    {
+      "id": "lifecycle:2:alpha:manager",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:2:alpha:owner",
+      "answerable": false,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:2:alpha:region",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:2:alpha:retry",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:2:beta:cache",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:2:beta:commit",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:2:beta:database",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:2:beta:folder",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:2:beta:manager",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:2:beta:owner",
+      "answerable": false,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:2:beta:region",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:2:beta:retry",
+      "answerable": true,
+      "score": 1,
+      "agree": false,
+      "outcome": "partial"
+    },
+    {
+      "id": "lifecycle:2:gamma:cache",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:2:gamma:commit",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:2:gamma:database",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:2:gamma:folder",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:2:gamma:manager",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:2:gamma:owner",
+      "answerable": false,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:2:gamma:region",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:2:gamma:retry",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:3:alpha:cache",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:3:alpha:commit",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:3:alpha:database",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:3:alpha:folder",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:3:alpha:manager",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:3:alpha:owner",
+      "answerable": false,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:3:alpha:region",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:3:alpha:retry",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:3:beta:cache",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:3:beta:commit",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:3:beta:database",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:3:beta:folder",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:3:beta:manager",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:3:beta:owner",
+      "answerable": false,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:3:beta:region",
+      "answerable": true,
+      "score": 1,
+      "agree": false,
+      "outcome": "partial"
+    },
+    {
+      "id": "lifecycle:3:beta:retry",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:3:gamma:cache",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:3:gamma:commit",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:3:gamma:database",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:3:gamma:folder",
+      "answerable": true,
+      "score": 1,
+      "agree": false,
+      "outcome": "partial"
+    },
+    {
+      "id": "lifecycle:3:gamma:manager",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:3:gamma:owner",
+      "answerable": false,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:3:gamma:region",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:3:gamma:retry",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:4:alpha:cache",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:4:alpha:commit",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:4:alpha:database",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:4:alpha:folder",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:4:alpha:manager",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:4:alpha:owner",
+      "answerable": false,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:4:alpha:region",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:4:alpha:retry",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:4:beta:cache",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:4:beta:commit",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:4:beta:database",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:4:beta:folder",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:4:beta:manager",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:4:beta:owner",
+      "answerable": false,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:4:beta:region",
+      "answerable": true,
+      "score": 1,
+      "agree": false,
+      "outcome": "partial"
+    },
+    {
+      "id": "lifecycle:4:beta:retry",
+      "answerable": true,
+      "score": 1,
+      "agree": false,
+      "outcome": "partial"
+    },
+    {
+      "id": "lifecycle:4:gamma:cache",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:4:gamma:commit",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:4:gamma:database",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:4:gamma:folder",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:4:gamma:manager",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:4:gamma:owner",
+      "answerable": false,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:4:gamma:region",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:4:gamma:retry",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:5:alpha:cache",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:5:alpha:commit",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:5:alpha:database",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:5:alpha:folder",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:5:alpha:manager",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:5:alpha:owner",
+      "answerable": false,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:5:alpha:region",
+      "answerable": true,
+      "score": 1,
+      "agree": false,
+      "outcome": "partial"
+    },
+    {
+      "id": "lifecycle:5:alpha:retry",
+      "answerable": true,
+      "score": 1,
+      "agree": false,
+      "outcome": "partial"
+    },
+    {
+      "id": "lifecycle:5:beta:cache",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:5:beta:commit",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:5:beta:database",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:5:beta:folder",
+      "answerable": true,
+      "score": 1,
+      "agree": false,
+      "outcome": "partial"
+    },
+    {
+      "id": "lifecycle:5:beta:manager",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:5:beta:owner",
+      "answerable": false,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:5:beta:region",
+      "answerable": true,
+      "score": 1,
+      "agree": false,
+      "outcome": "partial"
+    },
+    {
+      "id": "lifecycle:5:beta:retry",
+      "answerable": true,
+      "score": 1,
+      "agree": false,
+      "outcome": "partial"
+    },
+    {
+      "id": "lifecycle:5:gamma:cache",
+      "answerable": true,
+      "score": 1,
+      "agree": false,
+      "outcome": "partial"
+    },
+    {
+      "id": "lifecycle:5:gamma:commit",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:5:gamma:database",
+      "answerable": true,
+      "score": 1,
+      "agree": false,
+      "outcome": "partial"
+    },
+    {
+      "id": "lifecycle:5:gamma:folder",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:5:gamma:manager",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:5:gamma:owner",
+      "answerable": false,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:5:gamma:region",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:5:gamma:retry",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:6:alpha:cache",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:6:alpha:commit",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:6:alpha:database",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:6:alpha:folder",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:6:alpha:manager",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:6:alpha:owner",
+      "answerable": false,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:6:alpha:region",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:6:alpha:retry",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:6:beta:cache",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:6:beta:commit",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:6:beta:database",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:6:beta:folder",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:6:beta:manager",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:6:beta:owner",
+      "answerable": false,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:6:beta:region",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:6:beta:retry",
+      "answerable": true,
+      "score": 1,
+      "agree": false,
+      "outcome": "partial"
+    },
+    {
+      "id": "lifecycle:6:gamma:cache",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:6:gamma:commit",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:6:gamma:database",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:6:gamma:folder",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:6:gamma:manager",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:6:gamma:owner",
+      "answerable": false,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:6:gamma:region",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:6:gamma:retry",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:7:alpha:cache",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:7:alpha:commit",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:7:alpha:database",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:7:alpha:folder",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:7:alpha:manager",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:7:alpha:owner",
+      "answerable": false,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:7:alpha:region",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:7:alpha:retry",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:7:beta:cache",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:7:beta:commit",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:7:beta:database",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:7:beta:folder",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:7:beta:manager",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:7:beta:owner",
+      "answerable": false,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:7:beta:region",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:7:beta:retry",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:7:gamma:cache",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:7:gamma:commit",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:7:gamma:database",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:7:gamma:folder",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:7:gamma:manager",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:7:gamma:owner",
+      "answerable": false,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:7:gamma:region",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    },
+    {
+      "id": "lifecycle:7:gamma:retry",
+      "answerable": true,
+      "score": 1,
+      "agree": true,
+      "outcome": "answer"
+    }
+  ]
+}

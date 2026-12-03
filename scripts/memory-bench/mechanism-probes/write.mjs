@@ -234,7 +234,8 @@ export const probes = [
           ...(keyed ? { key: "office.floor" } : {}),
           tRef: "2025-06-01T00:00:00.000Z",
         });
-        const hits = (await l.fabric.recall("office floor", { minSimilarity: 0 })).hits;
+        // Plan 219.1 Task 7: grouping became the `history` recall mode (lineage only: here, the shared key).
+        const hits = (await l.fabric.recall("office floor", { minSimilarity: 0, mode: "history" })).hits;
         return {
           marked: hits.filter((hit) => hit.supersededBy).length,
           first: hits[0]?.content ?? "",

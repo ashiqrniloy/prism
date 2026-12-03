@@ -1,0 +1,125 @@
+{
+  "schemaVersion": 1,
+  "kind": "memory-model-retrieval-full-r-snapshots",
+  "plan": "219.1",
+  "task": 2,
+  "rule": "fixtures.index full-r-snapshots: plan 219 Task 7's full-r stores, kept in the gitignored bench cache. The lifecycle entries are gate M-3's hashed snapshots (docs/_evidence/memory-bench/memory-model/M-3/evidence.json `snapshots`); the LoCoMo entries are the 12 temporal dev stores of job 219-m3.*.locomo.full-r, hashed here (multi-session-live.mjs directoryHash). Both were written by the pre-219.2 product. The LoCoMo stores share one path across the free and paid jobs, so their route is unrecorded. The bench checks each hash and opens a copy.",
+  "lifecycle": [
+    {
+      "seed": 1,
+      "route": "opencode-go/hy4-flash-free",
+      "path": ".cache/memory-bench/219/full-r/219-m3.hy4.multi-session-lifecycle.full-r/1",
+      "sha256": "485f6b5775bf0bbf2bd207579cef257460f0952252e01d30c0e497bc8e41b2e2"
+    },
+    {
+      "seed": 2,
+      "route": "opencode-go/hy4-flash-free",
+      "path": ".cache/memory-bench/219/full-r/219-m3.hy4.multi-session-lifecycle.full-r/2",
+      "sha256": "1a4c76fdc559deed7160396a806d5668c09fcfdcc6232f60b083bc4a206027c2"
+    },
+    {
+      "seed": 3,
+      "route": "opencode-go/hy4-flash-free",
+      "path": ".cache/memory-bench/219/full-r/219-m3.hy4.multi-session-lifecycle.full-r/3",
+      "sha256": "6e8ffee866a362ed44239bc97fd73adb73893ac9428ec53c1f2641a9157de2a1"
+    },
+    {
+      "seed": 4,
+      "route": "opencode-go/hy4-flash-free",
+      "path": ".cache/memory-bench/219/full-r/219-m3.hy4.multi-session-lifecycle.full-r/4",
+      "sha256": "bba1d05b9861334ed16c01d773d8431649750c3ffd422c03f72c3730828017dd"
+    },
+    {
+      "seed": 5,
+      "route": "opencode-go/hy4-flash",
+      "path": ".cache/memory-bench/219/full-r/219-m3.hy4f.multi-session-lifecycle.full-r/5",
+      "sha256": "67aacf24d7eb0309b2c721496dfdc72b5990fef7dace19bf60341413f8eda8b6"
+    },
+    {
+      "seed": 6,
+      "route": "opencode-go/hy4-flash",
+      "path": ".cache/memory-bench/219/full-r/219-m3.hy4f.multi-session-lifecycle.full-r/6",
+      "sha256": "625adee1cfaa50c75d74e5724822bd7647dfd6167c30a8d3f549a80dd105dc67"
+    },
+    {
+      "seed": 7,
+      "route": "opencode-go/hy4-flash",
+      "path": ".cache/memory-bench/219/full-r/219-m3.hy4f.multi-session-lifecycle.full-r/7",
+      "sha256": "d9abf27f6f0f2999e56abf2a3d5f3fbbd1dd878dc942fccbb900f40b97983298"
+    }
+  ],
+  "locomo": [
+    {
+      "question": "conv-26:57",
+      "route": "unrecorded",
+      "path": ".cache/memory-bench/219/full-r/locomo/conv-26%3A57",
+      "sha256": "a38b375d7e1c4ce277e0bc3eb9d245717bfb57cf35edb0636126e91b61806586"
+    },
+    {
+      "question": "conv-41:16",
+      "route": "unrecorded",
+      "path": ".cache/memory-bench/219/full-r/locomo/conv-41%3A16",
+      "sha256": "a2fb3747ef49ded80d700b104f1d1ab1011029280d83f3f187700434bdfa67f3"
+    },
+    {
+      "question": "conv-41:4",
+      "route": "unrecorded",
+      "path": ".cache/memory-bench/219/full-r/locomo/conv-41%3A4",
+      "sha256": "5a8208003954ac479efd5ad8e91ea1ee639a1ef47d606a27fa82d074462830c4"
+    },
+    {
+      "question": "conv-42:21",
+      "route": "unrecorded",
+      "path": ".cache/memory-bench/219/full-r/locomo/conv-42%3A21",
+      "sha256": "68b1991e93106d270b7a7b51139f8c9d99d15920f1308a5cb139de0d4223785b"
+    },
+    {
+      "question": "conv-42:29",
+      "route": "unrecorded",
+      "path": ".cache/memory-bench/219/full-r/locomo/conv-42%3A29",
+      "sha256": "b1a702bf2586eec4207bf7c771155dc6a2bdae4b3f74a1c56080742dafd1f4fb"
+    },
+    {
+      "question": "conv-42:32",
+      "route": "unrecorded",
+      "path": ".cache/memory-bench/219/full-r/locomo/conv-42%3A32",
+      "sha256": "7c7bf1d70588606157184644bc5d10d30126cbe8c175df709bfbc9b299720c6b"
+    },
+    {
+      "question": "conv-44:1",
+      "route": "unrecorded",
+      "path": ".cache/memory-bench/219/full-r/locomo/conv-44%3A1",
+      "sha256": "c10c86ed68f825c77407d2f618817ca0158982f0d5dea3c2a220a5125a506f96"
+    },
+    {
+      "question": "conv-44:30",
+      "route": "unrecorded",
+      "path": ".cache/memory-bench/219/full-r/locomo/conv-44%3A30",
+      "sha256": "702473f284e194e5d155fea6086ceb8f5778941ed89420306fbe63c5107f77d9"
+    },
+    {
+      "question": "conv-48:55",
+      "route": "unrecorded",
+      "path": ".cache/memory-bench/219/full-r/locomo/conv-48%3A55",
+      "sha256": "c90b90420fb60024944542480fa082ca2281a744377313ff0919b8bff34ac17d"
+    },
+    {
+      "question": "conv-48:81",
+      "route": "unrecorded",
+      "path": ".cache/memory-bench/219/full-r/locomo/conv-48%3A81",
+      "sha256": "0559a9336b418b9d906f24479690d15912ca49f3026f102acf3cee594b485b87"
+    },
+    {
+      "question": "conv-49:52",
+      "route": "unrecorded",
+      "path": ".cache/memory-bench/219/full-r/locomo/conv-49%3A52",
+      "sha256": "17abe87b6da2a016c38d9ba663b5cecbcde36c3b287dce6d026062c910fc42fc"
+    },
+    {
+      "question": "conv-50:65",
+      "route": "unrecorded",
+      "path": ".cache/memory-bench/219/full-r/locomo/conv-50%3A65",
+      "sha256": "8b5c076e9f41ef4077cd6bb20d901b4befdecb996f748f5313395ce8bba927c1"
+    }
+  ]
+}

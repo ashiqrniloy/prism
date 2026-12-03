@@ -101,6 +101,8 @@ export interface CreateMarkdownMemoryStoresOptions {
    * wrote it, and log the rejection. Never called for an unreadable note.
    */
   readonly reviewEdit?: MarkdownNoteReviewer;
+  /** Keep the association index in the derived SQLite index (plan 219.1 Task 6); default true. */
+  readonly associations?: boolean;
 }
 
 /** What a {@link MarkdownNoteReviewer} decided about one externally changed note file. */
@@ -231,7 +233,11 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
   let force = !existsSync(indexPath);
   let sqlite: SqliteMemoryStores;
   const openIndex = () =>
-    createSqliteMemoryStores({ path: indexPath, ...(options.dimensions === undefined ? {} : { dimensions: options.dimensions }) });
+    createSqliteMemoryStores({
+      path: indexPath,
+      ...(options.dimensions === undefined ? {} : { dimensions: options.dimensions }),
+      ...(options.associations === undefined ? {} : { associations: options.associations }),
+    });
   try {
     sqlite = await openIndex();
   } catch (error) {
@@ -647,6 +653,16 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
     },
     async lexicalQuery(query: VectorLexicalQuery) {
       return sqlite.vectorStore.lexicalQuery(query);
+    },
+    async lexicalStats(scope, terms, options) {
+      return sqlite.vectorStore.lexicalStats(scope, terms, options);
+    },
+    // The association index lives in the derived SQLite index, beside the lexical one; the files hold no edges.
+    async associations(query) {
+      return sqlite.vectorStore.associations(query);
+    },
+    async rebuildAssociations(options) {
+      return sqlite.vectorStore.rebuildAssociations(options);
     },
     async delete(filter: VectorDeleteFilter, opts = {}) {
       assertNotAborted(opts.signal);

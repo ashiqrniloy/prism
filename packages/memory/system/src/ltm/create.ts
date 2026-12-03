@@ -3,7 +3,7 @@ import type { HookRegistrar, JsonObject } from "@arnilo/prism";
 import type { Memory, MemoryConsentInput, MemoryContextProviderOptions, RecallScoringOptions } from "@arnilo/prism-memory-system/core";
 import {
   lexicalDice,
-  lexicalTerms,
+  analyzeLexical,
   MemoryScopeError,
   MemoryValidationError,
   type MemoryVectorRecord,
@@ -30,7 +30,7 @@ import {
   type RecordUsesOptions,
 } from "./lifecycle/index.js";
 import { runMaintenance } from "./lifecycle/maintain.js";
-import { noteImportance, storageStrength, strengthPrior } from "./lifecycle/strength.js";
+import { noteImportance, storageStrength } from "./lifecycle/strength.js";
 import { mergeNoteLinks } from "./links.js";
 import { createNoteNavigator } from "./navigation.js";
 import { registerMemoryFabricContext } from "./provider.js";
@@ -42,7 +42,8 @@ import {
   noteTime,
   preferSemanticCandidates,
 } from "./recall.js";
-import { createScopeRecall, resolveScopePriors } from "./scope/recall.js";
+import { resolveActivationConfig } from "./retrieval/activation.js";
+import { createScopeRecall, type ScopeLexicalRecall } from "./scope/recall.js";
 import { createFabricConversationSearch } from "./search.js";
 import { createLongTermMemoryTools } from "./tools.js";
 import {
@@ -113,14 +114,19 @@ export async function recallIndexedCandidates(
     signal?: AbortSignal;
     allowArchived?: boolean;
     preferSemantic?: boolean;
+    /** Union statistics of every active scope and the caller's synonym groups. */
+    lexical?: ScopeLexicalRecall;
   },
 ): Promise<FabricCandidate[]> {
-  const { recallWindow, minSimilarity, scoring, signal, allowArchived = false } = options;
+  const { recallWindow, minSimilarity, scoring, signal, allowArchived = false, lexical } = options;
   const recalled = await source.recall(query, {
     minSimilarity,
-    topK: Math.min(recallWindow ?? DEFAULT_RECALL_WINDOW, limit * RECALL_OVERSAMPLE),
+    // The recall window, or a wider `limit` a gather or chronology recall asked for (`retrieval.modes.gather.window`).
+    topK: Math.min(Math.max(recallWindow ?? DEFAULT_RECALL_WINDOW, limit), limit * RECALL_OVERSAMPLE),
     ...(scoring === undefined ? {} : { scoring }),
     ...(signal === undefined ? {} : { signal }),
+    ...(lexical?.stats === undefined ? {} : { lexicalStats: lexical.stats }),
+    ...(lexical?.groups === undefined ? {} : { lexicalGroups: lexical.groups }),
   });
   const candidates: FabricCandidate[] = [];
   for (const hit of recalled.hits) {
@@ -425,13 +431,13 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
     // The write path scores candidates on the active mode's [0,1] similarity: term-set Dice in
     // lexical mode, pre-fusion cosine in hybrid mode (never the RRF rank). Only notes in the same
     // scope may fold together: a project note never absorbs a user preference or a path note.
-    const newTerms = settings.retrieval === "lexical" ? lexicalTerms(content) : undefined;
+    const newTerms = settings.retrieval === "lexical" ? analyzeLexical(content) : undefined;
     const candidates: FabricCandidate[] = rawCandidates
       .map((item) => ({
         ...item,
         hit: {
           ...item.hit,
-          score: newTerms === undefined ? (item.hit.similarity ?? item.hit.score) : lexicalDice(newTerms, lexicalTerms(item.hit.text)),
+          score: newTerms === undefined ? (item.hit.similarity ?? item.hit.score) : lexicalDice(newTerms, analyzeLexical(item.hit.text)),
         },
       }))
       .filter((item) => noteScopeKey(item.metadata.scope, item.metadata.appliesTo) === incomingScope);
@@ -718,6 +724,7 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
     allowArchived = false,
     window?: { readonly from?: number; readonly to?: number },
     preferSemantic?: boolean,
+    lexical?: ScopeLexicalRecall,
   ): Promise<FabricCandidate[]> {
     const scanned =
       allowArchived && window !== undefined ? await scanArchivedWindow(source, kinds, asOfMs, limit, window, signal) : undefined;
@@ -729,6 +736,7 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
       signal,
       allowArchived,
       preferSemantic,
+      ...(lexical === undefined ? {} : { lexical }),
     });
   }
 
@@ -745,30 +753,26 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
   }
 
   const tracker = createFabricCitationTracker();
-  const priors = resolveScopePriors(options.scopePriors);
-  // Two bounded strength priors after fusion (plan 188.4 Task 3): used notes rank above equally
-  // relevant neglected ones, and relevance still dominates.
-  const noteStrengthPrior =
-    options.lifecycle === undefined && options.clock === undefined
-      ? undefined
-      : (metadata: MemoryNoteMetadata): number =>
-          strengthPrior(metadata, options.clock?.() ?? 0, {
-            ...(options.lifecycle === undefined
-              ? {}
-              : {
-                  decay: options.lifecycle.decay,
-                  storageWeights: options.lifecycle.storageWeights,
-                  weights: options.lifecycle.recall,
-                }),
-          });
+  // One bounded activation score (plan 219.1 Task 4). The strength terms need the scope-session clock: a library
+  // caller with neither a lifecycle nor a clock ranks by relevance and the scope term only.
+  const activation = resolveActivationConfig(options.activation);
   const loadCandidates = createScopeRecall({
-    // Read-only levels (the team store) join fusion, shadowing, and the priors but never a write.
+    // Read-only levels (the team store) join shadowing and activation but never a write.
     scopes: [...(options.scopes ?? [{ level: "project", memory }]), ...(options.readOnlyScopes ?? [])],
     recallCandidates,
-    priors,
-    ...(noteStrengthPrior === undefined ? {} : { strengthPrior: noteStrengthPrior }),
+    activation,
+    ...(options.lifecycle === undefined && options.clock === undefined
+      ? {}
+      : {
+          strength: () => ({
+            clock: options.clock?.() ?? 0,
+            ...(options.lifecycle === undefined
+              ? {}
+              : { decay: options.lifecycle.decay, storageWeights: options.lifecycle.storageWeights }),
+          }),
+        }),
   });
-  /** Link targets may live in any active scope; the narrowest scope wins an id collision. */
+  /** Notes by id across every active scope; the narrowest scope wins an id collision. */
   async function getNotesAcrossScopes(ids: readonly string[], signal?: AbortSignal): Promise<readonly MemoryVectorRecord[]> {
     const found = new Map<string, MemoryVectorRecord>();
     for (const scopeMemory of orderedMemories) {
@@ -788,12 +792,12 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
   const recall = createFabricRecall({
     loadCandidates,
     limits,
-    memory,
-    getNotes: getNotesAcrossScopes,
-    priors,
     onRecall: options.onRecall,
     ...(options.queryExpansion === true ? { queryExpansion: true } : {}),
     ...(options.recallWindow === undefined ? {} : { recallWindow: options.recallWindow }),
+    gather: activation.modes.gather,
+    metamemory: activation.metamemory,
+    readNotes: (ids, signal) => getNotesAcrossScopes(ids, signal),
   });
   const lifecycles = orderedMemories.map((scopeMemory) => createFabricLifecycle(scopeMemory));
   const routedVerify = async (id: string, verifyOptions: { readonly signal?: AbortSignal } = {}): Promise<boolean> => {
@@ -851,7 +855,8 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
         options.touchedPaths,
       ),
     tools: createLongTermMemoryTools({
-      ...(options.gather === true ? { gather: true } : {}),
+      modes: activation.modes,
+      metamemory: activation.metamemory,
       memory,
       remember,
       recall,
@@ -866,6 +871,7 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
         ...(options.readOnlyScopes ?? []).map((binding) => binding.level),
       ],
       ...(options.touchedPaths === undefined ? {} : { touchedPaths: options.touchedPaths }),
+      cues: { time: activation.time, context: activation.context },
       lifecycle: {
         verify: (id, signal) => routedVerify(id, signal === undefined ? {} : { signal }),
         pin: (id, pinned, signal) => routedPin(id, pinned, signal === undefined ? {} : { signal }),

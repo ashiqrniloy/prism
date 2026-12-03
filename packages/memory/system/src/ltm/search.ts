@@ -5,7 +5,7 @@ import { recallObservationalMemoryBranchPage } from "../session/recall.js";
 import { serializeSessionEntry } from "../session/serialize.js";
 import { MemoryValidationError } from "@arnilo/prism-memory-system/core";
 import { assertNotAborted } from "@arnilo/prism-memory-system/core";
-import { tokenizeLexical } from "@arnilo/prism-memory-system/core";
+import { analyzeLexical, lexicalCoverage } from "@arnilo/prism-memory-system/core";
 import type {
   MemoryFabric,
   MemoryFabricConversationHit,
@@ -24,14 +24,6 @@ function resolveSearchTopK(topK: number | undefined): number {
   return topK;
 }
 
-/** Query-term coverage in [0,1]: the share of query terms the message text contains. */
-function lexicalCoverage(queryTokens: ReadonlySet<string>, text: string): number {
-  const tokens = tokenizeLexical(text);
-  let matched = 0;
-  for (const term of queryTokens) if (tokens.has(term)) matched += 1;
-  return matched / queryTokens.size;
-}
-
 export function createFabricConversationSearch(deps: {
   readonly observational?: MemoryFabricObservationSource;
 }): MemoryFabric["searchConversation"] {
@@ -42,9 +34,10 @@ export function createFabricConversationSearch(deps: {
     const source = deps.observational;
     if (source === undefined) throw new MemoryValidationError("conversation search requires an observational memory session");
     assertNotAborted(searchOptions.signal);
-    const queryTokens = tokenizeLexical(query);
+    // The one analyzer (I14): the same terms as note recall, so a Chinese or Japanese message is found too.
+    const queryTokens = analyzeLexical(query);
     if (queryTokens.size === 0) {
-      throw new MemoryValidationError("conversation search query needs at least one term of two or more characters");
+      throw new MemoryValidationError("conversation search query needs at least one searchable term");
     }
     const pageLimit = resolveRecallPageLimit(searchOptions.limit, Number.MAX_SAFE_INTEGER);
     const topK = resolveSearchTopK(searchOptions.topK);
@@ -53,7 +46,7 @@ export function createFabricConversationSearch(deps: {
 
     const scored: { readonly entry: SessionEntry; readonly score: number }[] = [];
     for (const entry of messages) {
-      const score = lexicalCoverage(queryTokens, serializeSessionEntry(entry));
+      const score = lexicalCoverage(queryTokens, analyzeLexical(serializeSessionEntry(entry)));
       if (score > 0) scored.push({ entry, score });
     }
     scored.sort((a, b) => b.score - a.score || b.entry.timestamp.localeCompare(a.entry.timestamp) || a.entry.id.localeCompare(b.entry.id));

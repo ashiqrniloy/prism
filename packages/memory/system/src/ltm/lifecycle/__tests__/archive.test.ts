@@ -142,7 +142,7 @@ describe("shouldArchive (plan 188.4 Task 4)", () => {
 
 describe("archive search and revival (plan 188.4 Task 4)", () => {
   it("weak_active_result_appends_marked_archived_hits", async () => {
-    // Lexical mode reports coverage, which is what the 0.34 weak-result rule is written against.
+    // An active result short of an `answer` (plan 219.1 Task 8: the fitted metamemory thresholds) searches the archive.
     const { memory } = makeMemory();
     const fabric = createLongTermMemory({ memory, consolidate: false });
     const archived = await fabric.remember({ kind: "fact", content: "rollback build steps for the release" });

@@ -184,7 +184,9 @@ export const M3_F4_ARMS = Object.freeze({
   // (`recall.supersession-hint`: remove, measured negative); the leg runs the three read-time controls that remain.
   "f4-readtime": {
     config: "fabric-x-tools",
-    ablate: ["fabric.recall.gather=true", "fabric.recall.expansion=true", "fabric.inject.cardExcerpt=query"],
+    // Plan 219.1 Task 7 retired `recall.gather`: `memory.recall`'s `mode` (gather, chronology) is always on, so the arm
+    // keeps the two controls that remain config.
+    ablate: ["fabric.recall.expansion=true", "fabric.inject.cardExcerpt=query"],
   },
   oracle: { config: "oracle", ablate: [] },
 });

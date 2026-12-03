@@ -155,6 +155,16 @@ describeIntegration("Task 5 navigation on PostgreSQL", () => {
         user: entry("u", "user", "My flight landed at Heathrow."),
         assistant: entry("a", "assistant", "Welcome to London."),
       });
+      // Other exchanges, so a term's rarity is measured over more than one note (plan 219.1 Task 3: confidence is
+      // IDF-weighted, and in a one-note store an absent term outweighs every matched one).
+      for (const [index, text] of [
+        "the build cache moved",
+        "lunch is at noon",
+        "the release owner is Sam",
+        "backups run nightly",
+      ].entries()) {
+        await archive.pair({ user: entry(`u${index}`, "user", text), assistant: entry(`a${index}`, "assistant", "Noted.") });
+      }
 
       // The archive no longer derives category keywords (plan 210 Task 7).
       const tags = await stores.vectorStore.topTags!(scope);

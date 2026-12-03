@@ -32,6 +32,11 @@ export interface SessionRecall {
    * already recorded on a channel this session is skipped. A no-op while the session tier is off.
    */
   recordNotes?(session: SessionContext, via: "cited" | "probation" | "shown", noteIds: readonly string[]): Promise<void>;
+  /**
+   * The session's episode scope text (redacted when set), or none. Long-term recall reads it as data for the context
+   * cue (plan 219.1 Task 5); it never becomes an instruction.
+   */
+  scope?(session: SessionContext): string | undefined;
   /** True when Rehearsal judges this session's cited candidates, so their use waits for its pass (plan 219 Task 5). */
   defersCandidateUse?(session: SessionContext): boolean;
 }

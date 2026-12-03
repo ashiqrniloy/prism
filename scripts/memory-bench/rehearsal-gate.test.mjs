@@ -170,8 +170,8 @@ test("f4_protocol_pinned_and_unchanged", async () => {
     const legs = f4.filter((job) => job.f4Suite === suite);
     assert.deepEqual(
       legs.find((job) => job.arm === "f4-readtime").ablate,
-      // C-1's controls less the supersession hint, which plan 210 Task 7 removed from the product.
-      ["fabric.recall.gather=true", "fabric.recall.expansion=true", "fabric.inject.cardExcerpt=query"],
+      // C-1's controls less the supersession hint (plan 210 Task 7) and the gather flag (plan 219.1 Task 7: `mode`).
+      ["fabric.recall.expansion=true", "fabric.inject.cardExcerpt=query"],
     );
     assert.equal(legs.find((job) => job.arm === "oracle").config, "oracle");
     for (const job of legs) assert.equal(job.subset, "dev");

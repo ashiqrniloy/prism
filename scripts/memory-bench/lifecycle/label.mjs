@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAgent } from "@arnilo/prism";
 import { providerPackage } from "@arnilo/prism/provider-kit";
-import { lexicalDice, lexicalTerms } from "@arnilo/prism-memory-system/core";
+import { lexicalDice, analyzeLexical } from "@arnilo/prism-memory-system/core";
 import { transcriptSignals } from "../../../packages/memory/system/src/ltm/transcript-signals.ts";
 import { scanSecrets } from "../../scan-secrets.mjs";
 import { judgeLifecycle } from "../judge.mjs";
@@ -130,7 +130,7 @@ export function samplePairs(candidates, { count = 200, seed = 7 } = {}) {
     throw new Error("Lifecycle pairs arguments");
   if (!count) return [];
   const bins = Array.from({ length: 10 }, () => []),
-    terms = candidates.map((c) => lexicalTerms(c.text));
+    terms = candidates.map((c) => analyzeLexical(c.text));
   // Keep only count smallest hash priorities per bin; memory is bounded independently of the pair universe.
   for (let i = 0; i < candidates.length; i++)
     for (let j = i + 1; j < candidates.length; j++) {

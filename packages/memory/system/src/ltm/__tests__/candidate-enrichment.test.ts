@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { lexicalTerms } from "@arnilo/prism-memory-system/core";
+import { analyzeLexical } from "@arnilo/prism-memory-system/core";
 import { exchangeKeywords } from "../exchanges.js";
 
 test("exchange_enrichment_is_deterministic_and_model_free", () => {
@@ -13,8 +13,8 @@ test("exchange_enrichment_is_deterministic_and_model_free", () => {
 
 test("enrichment_reaches_lexically_unreachable_round", () => {
   const text = "My flight landed at Heathrow.";
-  expect(lexicalTerms(text).has("travel")).toBe(false);
-  expect(lexicalTerms(exchangeKeywords(text).join(" ")).has("travel")).toBe(true);
+  expect(analyzeLexical(text).has("travel")).toBe(false);
+  expect(analyzeLexical(exchangeKeywords(text).join(" ")).has("travel")).toBe(true);
 });
 
 test("enrichment stays below two milliseconds per exchange", () => {

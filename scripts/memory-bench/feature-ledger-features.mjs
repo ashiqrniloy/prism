@@ -139,10 +139,21 @@ export const FEATURES = [
     name: "Lexical retrieval (BM25-style over the note index) and indexed-note availability",
     owner: FABRIC,
     // Plan 219.2 Task 23.1: `recall.window` (plan 218.3) is the ranked candidate window lexical recall pages from.
-    config: ["fabric:semantic", "fabric:recall", "fabric:recall.window"],
+    // Plan 219.1 Task 3: `retrieval.fields` are the BM25F field weights of this one lexical leg (body 1, keys 3, cues 2).
+    config: [
+      "fabric:semantic",
+      "fabric:recall",
+      "fabric:recall.window",
+      "fabric:retrieval",
+      "fabric:retrieval.fields",
+      "fabric:retrieval.fields.body",
+      "fabric:retrieval.fields.keys",
+      "fabric:retrieval.fields.cues",
+    ],
     tools: ["memory.recall"],
-    // The `retrieval` key was removed (37ee1a24, plan 216): lexical is the only configured leg.
-    defaultText: "lexical (the `retrieval` key was removed by plan 216; lexical is always on)",
+    // The `retrieval` string key was removed (37ee1a24, plan 216): lexical is the only configured leg. Plan 219.1 Task 3
+    // reuses `retrieval` as an object for the leg's field weights.
+    defaultText: "lexical, always on; BM25F field weights body 1, keys 3, cues 2 (`retrieval.fields`)",
     presetKeys: ["semantic"],
     cost: { modelCalls: "0", writes: "0", tokens: "1 index query per recall; 0 embeddings" },
     roles: ["accuracy", "cost"],
@@ -180,10 +191,20 @@ export const FEATURES = [
   {
     id: "retrieval.scope-priors",
     group: "retrieval",
-    name: "Scope priors after fusion (path, project, team, agent, user)",
+    name: "Scope term of the bounded activation score (path, project, team, agent, user)",
     owner: FABRIC,
-    config: ["fabric:scopes.priors.*"],
-    defaultText: "path 0.15, project 0.1, team 0.075, agent 0.05, user 0 (DEFAULT_SCOPE_PRIORS)",
+    // Plan 219.1 Task 4: the band and the term-weight object live here. `priming` has no provider yet (plan 220
+    // Task 5) and moves to its own row then; `time` and `context` moved to `retrieval.query-cues` (Task 5) and
+    // `association` to `retrieval.association-index` (Task 6). The retired key fails closed.
+    config: [
+      "fabric:retrieval.levels.*",
+      "fabric:retrieval.priorBand",
+      "fabric:retrieval.terms",
+      "fabric:retrieval.terms.scope",
+      "fabric:retrieval.terms.priming",
+      "fabric:scopes.priors",
+    ],
+    defaultText: "levels path 1, project 2/3, team 1/2, agent 1/3, user 0 (DEFAULT_SCOPE_LEVELS); weight 1; band 0.1",
     cost: free,
     roles: ["accuracy"],
     evidence: [],
@@ -191,12 +212,91 @@ export const FEATURES = [
     statusBasis: "Tuning values with no development row; benchmark suites use one scope, so priors never reorder a hit there.",
   },
   {
+    id: "retrieval.query-cues",
+    group: "retrieval",
+    name: "Query cues: the time-expression proximity prior and the episode-scope/touched-path context term",
+    owner: FABRIC,
+    // Plan 219.1 Task 5. Gate M-T measures each by its own leave-one-out arm: `RT-time` (terms.time=0) and
+    // `RT-context` (retrieval.context=false), which decides the context cue's default.
+    config: [
+      "fabric:retrieval.time",
+      "fabric:retrieval.time.*",
+      "fabric:retrieval.context",
+      "fabric:retrieval.context.*",
+      "fabric:retrieval.terms.time",
+      "fabric:retrieval.terms.context",
+    ],
+    defaultText: "time on (episode anchors on), weight 1; context on (scope and paths, 64 terms, saturates at 4), weight 0.3",
+    cost: free,
+    roles: ["accuracy"],
+    evidence: [],
+    status: "unmeasured",
+    statusBasis: "New in plan 219.1 Task 5; gate M-T's RT-time and RT-context arms give its verdict.",
+  },
+  {
+    id: "retrieval.association-index",
+    group: "retrieval",
+    name: "Association index: bounded two-hop spreading activation over entities, links and cited ids, and episode completion",
+    owner: FABRIC,
+    // Plan 219.1 Task 6 (I15). Replaces the one-hop link expansion. Gate M-T measures it by `RT-association`
+    // (retrieval.terms.association=0); `retrieval.association=false` also keeps no index.
+    config: ["fabric:retrieval.association", "fabric:retrieval.association.*", "fabric:retrieval.terms.association"],
+    defaultText: "on; seeds 5, hops 2, maxNodes 64, S = ln 64; weight 1",
+    cost: { modelCalls: "0", writes: "O(entities + cited ids) index rows per note write", tokens: "0" },
+    roles: ["accuracy"],
+    evidence: [],
+    status: "unmeasured",
+    statusBasis: "New in plan 219.1 Task 6; gate M-T's RT-association arm gives its verdict.",
+  },
+  {
+    id: "retrieval.recall-modes",
+    group: "retrieval",
+    name: "Recall modes: lookup, gather (MMR over a widened window), chronology and history (lineage chains), inferred from the query",
+    owner: FABRIC,
+    // Plan 219.1 Task 7. Subsumes recall.gather and replaces recall.state-grouping. Gate M-T measures it by `RT-modes`
+    // (retrieval.modes=false: every call a lookup).
+    config: ["fabric:retrieval.modes", "fabric:retrieval.modes.*"],
+    defaultText: "on; inferred mode; gather window 256, 64 hits, 3,000 tokens, MMR λ 0.7; history reads at most 16 predecessors",
+    cost: {
+      modelCalls: "0",
+      writes: "0",
+      tokens: "lookup and history ≤ 1,200, gather and chronology ≤ 3,000 rendered tokens per call",
+    },
+    roles: ["accuracy"],
+    evidence: [],
+    status: "unmeasured",
+    statusBasis: "New in plan 219.1 Task 7; gate M-T's RT-modes arm gives its verdict.",
+  },
+  {
+    id: "retrieval.metamemory",
+    group: "retrieval",
+    name: "Metamemory: answer, partial or none from calibrated confidence and route agreement, with matched, missing and suggested terms",
+    owner: FABRIC,
+    // Plan 219.1 Task 8. Replaces the 0.34 no-match floor and archive trigger with thresholds fitted on the development
+    // abstention set (memory-model-criteria.json amendment 20). Gate M-T measures it by `RT-meta`
+    // (retrieval.metamemory=false: no partial outcome, no suggestions).
+    config: ["fabric:retrieval.metamemory", "fabric:retrieval.metamemory.*"],
+    defaultText: "on; answer 0.2779, partial 0.0006 (fitted); up to 3 suggested cue terms; archive searched on partial or none",
+    cost: { modelCalls: "0", writes: "0", tokens: "one confidence line per recall; one archive query on partial or none" },
+    roles: ["accuracy"],
+    evidence: [],
+    status: "unmeasured",
+    statusBasis: "New in plan 219.1 Task 8; gate M-T's RT-meta arm gives its verdict.",
+  },
+  {
     id: "retrieval.strength-priors",
     group: "retrieval",
-    name: "Storage strength S and ACT-R retrieval strength R recall priors",
+    name: "Storage strength S, ACT-R retrieval R and per-kind decay terms of the bounded activation score",
     owner: FABRIC,
-    config: ["fabric:lifecycle.recall.*", "fabric:lifecycle.storageWeights.*"],
-    defaultRef: "fabric.lifecycle.recall",
+    config: [
+      "fabric:retrieval.terms.storage",
+      "fabric:retrieval.terms.retrieval",
+      "fabric:retrieval.terms.decay",
+      "fabric:lifecycle.storageWeights.*",
+      // Retired by plan 219.1 Task 4; stays in the schema only to fail closed with `recall_priors_moved`.
+      "fabric:lifecycle.recall",
+    ],
+    defaultRef: "fabric.retrieval.terms",
     cost: { modelCalls: "0", writes: "1 use record per cited note", tokens: "0" },
     roles: ["accuracy"],
     evidence: [e(EV.retention1886, "synthetic retention policy table (provisional, synthetic-construction)")],
@@ -225,7 +325,8 @@ export const FEATURES = [
     roles: ["accuracy"],
     evidence: [e(EV.task13, "typed-link association closed without implementation; existing links carry no measured association benefit")],
     status: "unmeasured",
-    statusBasis: "Links are written only when the linker runs (off by default); no arm reads them.",
+    statusBasis:
+      "Links are written only when the linker runs (off by default); no arm reads them. Plan 210 Task 7 removed the linker (owner, conditional removal taken), so no `similar` link is written; plan 219.1 Task 6 reads the explicit links that remain as association-index edges (retrieval.association-index), not as a one-hop expansion.",
   },
   {
     id: "workers.linker",
@@ -325,8 +426,8 @@ export const FEATURES = [
     group: "retrieval",
     name: "recall.gather (whole matching history in one call)",
     owner: FABRIC,
-    config: ["fabric:recall.gather"],
-    defaultRef: "fabric.recall.gather",
+    // Plan 219.1 Task 7: the flag is removed; `memory.recall` `mode: "gather"` (retrieval.recall-modes) subsumes it.
+    defaultText: "removed by plan 219.1 Task 7 (was off): subsumed by memory.recall mode gather",
     cost: { modelCalls: "0", writes: "0", tokens: "up to 3,000 rendered tokens per gather call instead of 1,200" },
     roles: ["accuracy"],
     evidence: [
@@ -491,6 +592,8 @@ export const FEATURES = [
     group: "write",
     name: "State grouping at read time: same-subject groups, newest first, Dice floor 0.5 (202 Task 7)",
     owner: FABRIC,
+    // Plan 219.1 Task 7: replaced by memory.recall mode history (labels from lineage only), unless RT-modes shows a loss.
+    defaultText: "removed by plan 219.1 Task 7 (was on): replaced by memory.recall mode history",
     cost: free,
     roles: ["accuracy"],
     evidence: [e(EV.closure202, "functional tests only; StateMemBench unavailable; no state-drift or knowledge-update row")],
@@ -2040,6 +2143,14 @@ export const POST_210_CANDIDATES = Object.freeze({
   "delivery.probation": "rehearsal.use-verified",
   "om.episode-scope": "stm.scope-blind",
   "om.sleep": null, // a no-op component until plan 221 builds it
+  // Plan 219.1 Task 5: unit-tested in `ltm/retrieval/__tests__/cues.test.ts`; gate M-T's RT-time and RT-context arms measure it.
+  "retrieval.query-cues": null,
+  // Plan 219.1 Task 6: unit-tested in `ltm/retrieval/__tests__/association.test.ts`; gate M-T's RT-association arm measures it.
+  "retrieval.association-index": null,
+  // Plan 219.1 Task 7: unit-tested in `ltm/retrieval/__tests__/modes.test.ts`; gate M-T's RT-modes arm measures it.
+  "retrieval.recall-modes": null,
+  // Plan 219.1 Task 8: unit-tested in `ltm/retrieval/__tests__/confidence.test.ts`; gate M-T's RT-meta arm measures it.
+  "retrieval.metamemory": null,
 });
 
 export const EXCLUDED = [

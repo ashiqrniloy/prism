@@ -639,7 +639,8 @@ describe("the probation channel (plan 219 Task 5)", () => {
     expect(tail).not.toContain(verified.id);
     // Nothing in the prefix: the block rides the tail, after the transcript.
     expect(JSON.stringify(built.context ?? [])).not.toMatch(/unverified/i);
-    expect(h.delivered).toEqual([shown]);
+    // Delivered in rank order (BM25F, plan 219.1 Task 3); `shown` is in write order.
+    expect(h.delivered.map((ids) => [...ids].sort())).toEqual([[...shown].sort()]);
     // A rebuild of the same turn is byte-identical; the next turn gets no probation block (once per session).
     const again = await h.projection.build(h.draft(), h.context);
     expect(JSON.stringify(again.messages)).toBe(JSON.stringify(built.messages));
@@ -703,6 +704,10 @@ describe("the probation channel (plan 219 Task 5)", () => {
     expect(probationCueGroups("hi ok")).toEqual([]);
     const s = stack();
     const id = await s.candidate("region = eu-west-1");
+    // A realistic store: confidence is IDF-weighted (plan 219.1 Task 3), and in a one-note store the cue term no note
+    // holds outweighs the matched one. With a handful of unrelated notes, one shared term of two clears the floor.
+    for (const fact of ["lunch is at noon", "the printer jams on fridays", "standup moved to ten", "parking is on level two"])
+      await s.fabric.remember({ kind: "fact", content: fact });
     // The whole line puts the note at 1/20 of the query: below the floor, so the old single query delivered nothing.
     expect((await s.fabric.recall(OPENING, { topK: 8, archiveSearch: false })).hits.filter(probationEligible)).toEqual([]);
     const queries: string[] = [];
@@ -721,7 +726,7 @@ describe("the probation channel (plan 219 Task 5)", () => {
     const region = await s.candidate("region = eu-west-1");
     const regionOld = await s.candidate("region was us-east-2 before the move");
     const folder = await s.candidate("folder = /srv/data");
-    await s.candidate("manager = Dana");
+    const manager = await s.candidate("manager = Dana");
     const flagged = await s.candidate("commit = abc123");
     await s.lifecycles[0]?.recordEvidence({ harmful: [flagged] });
     const verified = await s.fabric.remember({ kind: "fact", content: "database = postgres" });
@@ -733,7 +738,8 @@ describe("the probation channel (plan 219 Task 5)", () => {
     expect(block).toMatchObject({ source: "fabric-probation", untrusted: true, inert: true, injectionCapable: true });
     const ids = block?.itemIds as readonly string[];
     expect(ids).toHaveLength(DEFAULT_PROBATION_OPTIONS.maxNotes);
-    expect(ids).toContain(folder);
+    // One per cue group: BM25F ranks the shorter of the two equally matched folder/manager notes first.
+    expect([folder, manager].filter((id) => ids.includes(id))).toHaveLength(1);
     expect([region, regionOld].filter((id) => ids.includes(id))).toHaveLength(1);
     expect(JSON.stringify(message)).toContain("(unverified fact)");
     expect(JSON.stringify(message)).not.toContain(flagged);

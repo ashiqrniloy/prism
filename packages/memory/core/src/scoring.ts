@@ -1,6 +1,17 @@
 import type { JsonObject, SecretRedactor } from "@arnilo/prism";
 import { MemoryValidationError } from "./errors.js";
-import type { MemoryEntryInput, MemoryVectorHit, RecallScoringOptions } from "./types.js";
+import { LEXICAL_FIELD_NAMES } from "./lexical.js";
+import type {
+  LexicalFieldWeights,
+  LexicalStats,
+  MemoryLexicalCandidate,
+  MemoryScope,
+  MemoryVectorHit,
+  MemoryEntryInput,
+  RecallScoringOptions,
+  VectorLexicalQuery,
+  VectorStore,
+} from "./types.js";
 import { redactJson } from "./util.js";
 
 // # ponytail: fixed oversample factor 4 for the re-rank candidate batch; adaptive fetch if recall quality measurably drops
@@ -121,4 +132,157 @@ export function rerankRecallHits(
       return { ...hit, score, similarity, recency, importance };
     })
     .sort((a, b) => b.score - a.score || a.sequence - b.sequence || a.id.localeCompare(b.id));
+}
+
+/** BM25F saturation and length normalisation (Robertson & Zaragoza 2009). */
+export const BM25F_K1 = 1.2;
+export const BM25F_B = 0.75;
+
+/** Field weights: keys (keywords, tags, context, path) 3, cues 2, body 1; tuned on the dev bench, frozen before gate M-T. */
+export const DEFAULT_LEXICAL_FIELD_WEIGHTS: LexicalFieldWeights = Object.freeze({ body: 1, keys: 3, cues: 2 });
+
+/** Validate host field weights: finite, non-negative, at least one positive. */
+export function resolveLexicalFieldWeights(weights: Partial<LexicalFieldWeights> | undefined): LexicalFieldWeights {
+  const resolved = { ...DEFAULT_LEXICAL_FIELD_WEIGHTS, ...(weights ?? {}) };
+  for (const name of LEXICAL_FIELD_NAMES) {
+    const value = resolved[name];
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0)
+      throw new MemoryValidationError(`lexical field weight ${name} must be a finite non-negative number`);
+  }
+  if (LEXICAL_FIELD_NAMES.every((name) => resolved[name] === 0))
+    throw new MemoryValidationError("one lexical field weight must be positive");
+  return Object.freeze(resolved);
+}
+
+/** Empty statistics: no records. */
+export const EMPTY_LEXICAL_STATS: LexicalStats = Object.freeze({
+  n: 0,
+  length: Object.freeze({ body: 0, keys: 0, cues: 0 }),
+  df: Object.freeze({}),
+});
+
+/** Sum the statistics of several scopes: the union collection whose IDF puts every scope's scores on one scale. */
+export function mergeLexicalStats(stats: readonly LexicalStats[]): LexicalStats {
+  const df: Record<string, number> = {};
+  const length = { body: 0, keys: 0, cues: 0 };
+  let n = 0;
+  for (const one of stats) {
+    n += one.n;
+    for (const name of LEXICAL_FIELD_NAMES) length[name] += one.length[name];
+    for (const [term, count] of Object.entries(one.df)) df[term] = (df[term] ?? 0) + count;
+  }
+  return { n, length, df };
+}
+
+/** BM25 IDF, never negative: `ln(1 + (n − df + 0.5) / (df + 0.5))`. */
+export function lexicalIdf(n: number, df: number): number {
+  return Math.max(0, Math.log(1 + (n - df + 0.5) / (df + 0.5)));
+}
+
+/**
+ * A field's length and how often each query term occurs in it, without splitting it: the field is a space-joined term
+ * stream, so a term occurs where it sits between spaces (or the ends), and the length is the space count plus one.
+ */
+function fieldCounts(field: string, query: readonly string[]): { length: number; counts: number[] } {
+  const counts = new Array<number>(query.length).fill(0);
+  if (field === "") return { length: 0, counts };
+  let length = 1;
+  for (let at = field.indexOf(" "); at !== -1; at = field.indexOf(" ", at + 1)) length += 1;
+  for (const [index, term] of query.entries()) {
+    let count = 0;
+    for (let at = field.indexOf(term); at !== -1; at = field.indexOf(term, at + 1)) {
+      const end = at + term.length;
+      if ((at === 0 || field.charCodeAt(at - 1) === 32) && (end === field.length || field.charCodeAt(end) === 32)) count += 1;
+    }
+    counts[index] = count;
+  }
+  return { length, counts };
+}
+
+/**
+ * The one lexical scorer (I14): BM25F over the three fields with IDF from `stats`. Each hit gets `score` = BM25F
+ * relevance divided by the query's saturation bound Σ idf·(k1+1), in [0,1), and `coverage` = confidence, the
+ * IDF-weighted share of query terms matched. Order and confidence come from the same terms; a candidate matching no
+ * term is dropped. Sorted by relevance, then sequence, then id: every store ranks identically.
+ */
+export function scoreLexical(
+  candidates: readonly MemoryLexicalCandidate[],
+  terms: readonly string[],
+  stats: LexicalStats,
+  weights: LexicalFieldWeights = DEFAULT_LEXICAL_FIELD_WEIGHTS,
+  groups?: readonly (readonly string[])[],
+): MemoryVectorHit[] {
+  const query = [...new Set(terms)];
+  const idf = query.map((term) => lexicalIdf(stats.n, stats.df[term] ?? 0));
+  const idfSum = idf.reduce((sum, value) => sum + value, 0);
+  const bound = idfSum * (BM25F_K1 + 1);
+  // Confidence groups: each term alone, or the caller's synonym groups restricted to the query's terms.
+  const position = new Map(query.map((term, index) => [term, index]));
+  const confidenceGroups = (groups ?? query.map((term) => [term]))
+    .map((group) => group.filter((term) => position.has(term)))
+    .filter((group) => group.length > 0)
+    .map((group) => {
+      const members = group.flatMap((term) => position.get(term) ?? []);
+      return { members, weight: idf[members[0] ?? -1] ?? 0 };
+    });
+  const groupWeight = confidenceGroups.reduce((sum, group) => sum + group.weight, 0);
+  const mean = Object.fromEntries(LEXICAL_FIELD_NAMES.map((name) => [name, stats.n > 0 ? stats.length[name] / stats.n : 0])) as Record<
+    (typeof LEXICAL_FIELD_NAMES)[number],
+    number
+  >;
+  const scored: MemoryVectorHit[] = [];
+  for (const candidate of candidates) {
+    const fields = LEXICAL_FIELD_NAMES.map((name) => {
+      const { length, counts } = fieldCounts(candidate.fields[name], query);
+      const norm = mean[name] > 0 ? 1 - BM25F_B + (BM25F_B * length) / mean[name] : 1;
+      return { name, counts, norm };
+    });
+    let relevance = 0;
+    const hit = new Array<boolean>(query.length).fill(false);
+    for (const index of query.keys()) {
+      let tf = 0;
+      for (const field of fields) {
+        const count = field.counts[index] ?? 0;
+        if (count > 0) tf += (weights[field.name] * count) / field.norm;
+      }
+      if (tf <= 0) continue;
+      hit[index] = true;
+      relevance += ((idf[index] ?? 0) * tf * (BM25F_K1 + 1)) / (BM25F_K1 + tf);
+    }
+    if (!hit.includes(true)) continue;
+    const matchedGroups = confidenceGroups.filter((group) => group.members.some((member) => hit[member]));
+    const matchedWeight = matchedGroups.reduce((sum, group) => sum + group.weight, 0);
+    const { fields: _fields, ...record } = candidate;
+    scored.push({
+      ...record,
+      score: bound > 0 ? relevance / bound : 0,
+      coverage:
+        groupWeight > 0 ? matchedWeight / groupWeight : confidenceGroups.length > 0 ? matchedGroups.length / confidenceGroups.length : 0,
+      retrieval: "lexical",
+    });
+  }
+  return scored.sort((a, b) => b.score - a.score || a.sequence - b.sequence || a.id.localeCompare(b.id));
+}
+
+/** A ranked lexical query: the store matches and counts, `scoreLexical` ranks, the top `topK` are kept. */
+export interface RankedLexicalQuery extends Omit<VectorLexicalQuery, "terms"> {
+  readonly terms: Iterable<string>;
+  readonly topK: number;
+  /** Merged statistics of every active scope; absent reads this scope's own. */
+  readonly stats?: LexicalStats;
+  readonly weights?: LexicalFieldWeights;
+  /** Confidence synonym groups (`RecallOptions.lexicalGroups`). */
+  readonly groups?: readonly (readonly string[])[];
+}
+
+/** Match, count and score one scope's lexical leg. Empty when the store has no lexical leg or the query no terms. */
+export async function queryLexical(store: VectorStore, query: RankedLexicalQuery): Promise<MemoryVectorHit[]> {
+  const { topK, stats, weights, groups, terms: input, ...match } = query;
+  const terms = [...new Set(input)];
+  if (!store.lexicalQuery || !store.lexicalStats || terms.length === 0 || topK < 1) return [];
+  const candidates = await store.lexicalQuery({ ...match, terms });
+  if (candidates.length === 0) return [];
+  const scope: Required<MemoryScope> = { tenantId: match.tenantId, resourceId: match.resourceId, threadId: match.threadId };
+  const collection = stats ?? (await store.lexicalStats(scope, terms, match.signal === undefined ? {} : { signal: match.signal }));
+  return scoreLexical(candidates, terms, collection, weights, groups).slice(0, topK);
 }

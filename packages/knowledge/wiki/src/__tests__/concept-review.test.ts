@@ -1,6 +1,6 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import { lexicalTerms, MemoryValidationError } from "@arnilo/prism-memory-system/core";
+import { analyzeLexical, MemoryValidationError } from "@arnilo/prism-memory-system/core";
 import { type ConceptDoc, parseConceptBody, renderConceptBody } from "../ontology/codec.js";
 import { conceptInPlay, conceptPointerLine } from "../ontology/pointer.js";
 import { INVALID_CONCEPT_VERB, reviewConceptFile } from "../ontology/review.js";
@@ -134,13 +134,13 @@ describe("human concept-file review", () => {
 describe("path-scoped wiki pointers", () => {
   it("requires whole subject names or a matching workspace path and emits only an id pointer", () => {
     const hit = { subject: "payment-retries", title: "Payment retries", aliases: ["retry policy"], appliesTo: ["src/payments/**"] };
-    assert.equal(conceptInPlay(hit, lexicalTerms("payment retries"), []), true);
-    assert.equal(conceptInPlay(hit, lexicalTerms("retry policy"), []), true);
-    assert.equal(conceptInPlay(hit, lexicalTerms("payment"), []), false);
-    assert.equal(conceptInPlay(hit, lexicalTerms("unrelated"), ["src/payments/retry.ts"]), true);
-    assert.equal(conceptInPlay(hit, lexicalTerms("unrelated"), ["src/cart/retry.ts"]), false);
-    assert.equal(conceptInPlay({}, lexicalTerms("payment retries"), []), false);
-    assert.equal(conceptInPlay({ title: "---" }, lexicalTerms("anything"), []), false);
+    assert.equal(conceptInPlay(hit, analyzeLexical("payment retries"), []), true);
+    assert.equal(conceptInPlay(hit, analyzeLexical("retry policy"), []), true);
+    assert.equal(conceptInPlay(hit, analyzeLexical("payment"), []), false);
+    assert.equal(conceptInPlay(hit, analyzeLexical("unrelated"), ["src/payments/retry.ts"]), true);
+    assert.equal(conceptInPlay(hit, analyzeLexical("unrelated"), ["src/cart/retry.ts"]), false);
+    assert.equal(conceptInPlay({}, analyzeLexical("payment retries"), []), false);
+    assert.equal(conceptInPlay({ title: "---" }, analyzeLexical("anything"), []), false);
     assert.equal(conceptPointerLine("bbbbbbbbbbbb", "payments"), "- [bbbbbbbbbbbb] concept payments — wiki.read bbbbbbbbbbbb");
     assert.match(conceptPointerLine("bbbbbbbbbbbb", undefined), /concept \? — wiki\.read/);
   });

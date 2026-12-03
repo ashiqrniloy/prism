@@ -4,7 +4,7 @@
   "task": 2,
   "file": "scripts/memory-bench/memory-model-criteria.json",
   "frozen": "2026-11-08",
-  "memoryModelCriteriaHash": "a978e5df37abb53e7cc307fbde99e257ad86c113c105bdc740bd90d6ff27b848",
+  "memoryModelCriteriaHash": "f565b27d47da93af20a3394665b2f214e20c1e589362a686171129ea68b91686",
   "pins": {
     "robustness-criteria.json": "dd1add49cd1d4f023c8ecf027145ac69d10d764137db87cb015166bd80e80ea7",
     "three-tier-criteria.json": "3d5a5c10fddda0931d00003aad8f2fccf5bdef2a829fa0b09bfac004b2bd263f",
@@ -155,8 +155,34 @@
       "plan": "219.2",
       "task": 21,
       "date": "2026-12-02",
-      "awaitingOwnerApproval": true,
+      "approved": "owner, 2026-12-03 (amendment 18)",
       "reason": "multi-session-lifecycle-paraphrased enters the fixture index hashed (paraphrased-index.json): the natural-language variant of the lifecycle fixture with the same beats plus the superseding decision's use at sessions 7 and 8 and a passed outcome naming the database fact; the templated fixture keeps its hash; no row or threshold changes; R1's reading on the variant from the next live gate awaits owner confirmation"
+    },
+    {
+      "previousHash": "a978e5df37abb53e7cc307fbde99e257ad86c113c105bdc740bd90d6ff27b848",
+      "hash": "7148d60840f121140c6dc725555cb69844b16c9332efbc2c74694ee1ad7255f3",
+      "plan": "219.1",
+      "task": 2,
+      "date": "2026-12-03",
+      "kind": "owner-decision",
+      "decision": "amendments14And17Approved",
+      "reason": "the owner approves amendments 14 (plan 219.2 Task 15) and 17 (plan 219.2 Task 21); their flags and the four proposed power blocks read approved; no row, threshold or hash changes"
+    },
+    {
+      "previousHash": "7148d60840f121140c6dc725555cb69844b16c9332efbc2c74694ee1ad7255f3",
+      "hash": "bd50302599006ba7c3644cbafb54a0fdb50efb80a81bcce5a279e00f44e8faa6",
+      "plan": "219.1",
+      "task": 2,
+      "date": "2026-12-03",
+      "reason": "the four retrieval sets (paraphrase, non-english, parity, abstention) and the full-r snapshot manifest are frozen and hashed into the fixture index and retrievalSets.hashes; no row or threshold changes"
+    },
+    {
+      "previousHash": "bd50302599006ba7c3644cbafb54a0fdb50efb80a81bcce5a279e00f44e8faa6",
+      "hash": "f565b27d47da93af20a3394665b2f214e20c1e589362a686171129ea68b91686",
+      "plan": "219.1",
+      "task": 8,
+      "date": "2026-12-03",
+      "reason": "retrievalSets.thresholds: the fitted metamemory thresholds (answer 0.2779, partial 0.0006); no row or threshold changes"
     }
   ],
   "rule": "An amendment adds an `amendments` entry with `previousHash` to the criteria file, then replaces memoryModelCriteriaHash here and appends {previousHash, hash, plan, task, date} to `amendments`. Amendments add hashes or fitted values and change no row, except by a recorded owner decision (`kind` owner-decision, `decision`), as amendment 6 does."

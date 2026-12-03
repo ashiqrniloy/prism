@@ -18,7 +18,8 @@ export type MemoryValidationCode =
   | "promote_retired"
   | "episode_immutable"
   | "episode_excerpts_too_large"
-  | "cue_limit";
+  | "cue_limit"
+  | "recall_priors_moved";
 
 export class MemoryValidationError extends MemoryError {
   constructor(message: string, code: MemoryValidationCode = "validation") {
@@ -52,5 +53,16 @@ export class MemoryAbortError extends MemoryError {
   constructor(message = "Memory operation aborted") {
     super("aborted", message);
     this.name = "MemoryAbortError";
+  }
+}
+
+/**
+ * A store is rebuilding its lexical index (the PostgreSQL `lex_terms` backfill after an upgrade): lexical recall
+ * fails with this named error until the backfill completes, rather than returning a partial ranking.
+ */
+export class MemoryLexicalIndexRebuildingError extends MemoryError {
+  constructor(message = "The lexical index is being rebuilt; lexical recall is unavailable until it completes") {
+    super("lexical_index_rebuilding", message);
+    this.name = "MemoryLexicalIndexRebuildingError";
   }
 }

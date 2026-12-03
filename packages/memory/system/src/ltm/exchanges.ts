@@ -16,7 +16,7 @@
 import { createHash } from "node:crypto";
 import type { Message, SecretRedactor, SessionEntry } from "@arnilo/prism";
 import type { MemoryConsentInput } from "@arnilo/prism-memory-system/core";
-import { lexicalTerms, normalizeScopedMemoryContent, scanScopedMemoryContent } from "@arnilo/prism-memory-system/core";
+import { analyzeLexical, normalizeScopedMemoryContent, scanScopedMemoryContent } from "@arnilo/prism-memory-system/core";
 import type { MemoryFabric, MemoryFabricWriteOptions, MemoryNoteScope } from "./types.js";
 
 /** Link edges one split part carries; a pathological turn is capped instead of writing a quadratic list. */
@@ -328,7 +328,7 @@ function chunkText(text: string, size: number): readonly string[] {
  * writes these (plan 210 Task 7); the ontology tier derives them for evidence notes stored without keywords.
  */
 export function exchangeKeywords(text: string): readonly string[] {
-  const terms = lexicalTerms(text);
+  const terms = analyzeLexical(text);
   const keywords = new Set<string>();
   for (const entity of text.match(
     /\b[A-Z][\p{L}\p{N}-]*(?:[ \t]+[A-Z][\p{L}\p{N}-]*)*|\b\d+(?:[./:-]\d+)*(?:\s?(?:kg|km|cm|mg|ml|hours?|minutes?|days?|years?))?/gu,
@@ -348,7 +348,7 @@ export function exchangeKeywords(text: string): readonly string[] {
     food: "restaurant dinner lunch breakfast cooking recipe",
   };
   for (const [category, words] of Object.entries(categories)) {
-    if ([...lexicalTerms(words)].some((term) => terms.has(term))) keywords.add(category);
+    if ([...analyzeLexical(words)].some((term) => terms.has(term))) keywords.add(category);
   }
   return [...keywords].sort();
 }

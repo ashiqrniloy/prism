@@ -14,7 +14,6 @@ import { type MemoryNoteStatus, normalizeNoteStatus } from "./status.js";
 
 export type { ArchiveConfig, ArchiveDecisionOptions } from "./archive.js";
 export {
-  ARCHIVE_SEARCH_COVERAGE,
   DEFAULT_ARCHIVE_CONFIG,
   MAX_ARCHIVE_BELOW,
   MAX_ARCHIVED_HITS,
@@ -58,18 +57,13 @@ export { isActiveNote, isMemoryNoteStatus, normalizeNoteStatus } from "./status.
 export {
   DEFAULT_DECAY,
   DEFAULT_STORAGE_WEIGHTS,
-  DEFAULT_STRENGTH_WEIGHTS,
   logistic,
   MAX_STORAGE_WEIGHT,
-  MAX_STRENGTH_WEIGHT,
   type MemoryNoteDecay,
   noteImportance,
   retrievalStrength,
   type StorageWeights,
-  type StrengthPriorOptions,
-  type StrengthWeights,
   storageStrength,
-  strengthPrior,
 } from "./strength.js";
 
 /** Distinct sessions a candidate must be used in before it is verified. */

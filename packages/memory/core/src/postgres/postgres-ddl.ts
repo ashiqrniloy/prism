@@ -77,6 +77,22 @@ CREATE TABLE IF NOT EXISTS ${q}.${quoteIdentifier(`${table}_share_grant`)} (
   expires_at TIMESTAMPTZ,
   PRIMARY KEY (tenant_id, parent_thread_id, child_thread_id)
 );
+-- The association index (plan 219.1 Task 6, I15): edges derived from each note's cues, links and cited ids; ids and
+-- analyzed entity terms only. The state row records which version of the derivation built it.
+CREATE TABLE IF NOT EXISTS ${q}.${quoteIdentifier(`${table}_assoc`)} (
+  tenant_id TEXT NOT NULL,
+  resource_id TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  node TEXT NOT NULL,
+  PRIMARY KEY (tenant_id, resource_id, thread_id, id, node)
+);
+CREATE INDEX IF NOT EXISTS ${table}_assoc_node_idx
+  ON ${q}.${quoteIdentifier(`${table}_assoc`)} (tenant_id, resource_id, thread_id, node);
+CREATE TABLE IF NOT EXISTS ${q}.${quoteIdentifier(`${table}_assoc_state`)} (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  version INTEGER
+);
 -- The scope clock (plan 188.4 Task 2): one atomic counter per resource.
 CREATE TABLE IF NOT EXISTS ${q}.${quoteIdentifier(`${table}_scope_counter`)} (
   tenant_id TEXT NOT NULL,
@@ -90,9 +106,9 @@ CREATE TABLE IF NOT EXISTS ${q}.${quoteIdentifier(`${table}_scope_counter`)} (
 
 /**
  * Index-backed lexical structures plus, when the host declares a fixed dimension, the HNSW
- * cosine index (pgvector can only build HNSW over vector(N) columns). Applied best-effort by
- * the adapters: pre-12 PostgreSQL lacks generated columns — queries stay correct via sequential
- * scan there, just slower.
+ * cosine index (pgvector can only build HNSW over vector(N) columns). The lexical index is the analyzed
+ * fields (`lex_body`, `lex_keys`, `lex_cues`) and their distinct terms (`lex_terms`, a GIN-indexed text array):
+ * terms are matched exactly as `analyzeLexical` wrote them, so PostgreSQL matches what every other store matches.
  * # ponytail: silent degradation to seq scan on old extensions; fail loudly once min versions are pinned
  */
 export function buildVectorSearchDdl(schemaInput = DEFAULT_MEMORY_SCHEMA, tableInput = DEFAULT_VECTOR_TABLE, dimension?: number): string {
@@ -109,15 +125,18 @@ ${
     ? ""
     : `CREATE INDEX IF NOT EXISTS ${table}_embedding_hnsw ON ${t} USING hnsw (embedding vector_cosine_ops);
 `
-}ALTER TABLE ${t} ADD COLUMN IF NOT EXISTS text_tsv TSVECTOR GENERATED ALWAYS AS (to_tsvector('english', text)) STORED;
-CREATE INDEX IF NOT EXISTS ${table}_text_tsv_idx ON ${t} USING gin (text_tsv);
-ALTER TABLE ${t} ADD COLUMN IF NOT EXISTS note_subject_tsv TSVECTOR GENERATED ALWAYS AS (
-  to_tsvector('english',
-    CASE WHEN metadata->'fabric'->>'key' IS NULL THEN ''
-      ELSE 'prismnotekey' || md5(metadata->'fabric'->>'key') END
-    || ' ' || COALESCE(metadata->'fabric'->'cues'->>'entities', ''))
-) STORED;
-CREATE INDEX IF NOT EXISTS ${table}_note_subject_tsv_idx ON ${t} USING gin (note_subject_tsv);
+}-- Plan 219.1 Task 3: the lexical index holds analyzed fields (lexical.ts), never PostgreSQL's own parse of raw text.
+DROP INDEX IF EXISTS ${q}.${quoteIdentifier(`${table}_text_tsv_idx`)};
+DROP INDEX IF EXISTS ${q}.${quoteIdentifier(`${table}_note_subject_tsv_idx`)};
+ALTER TABLE ${t} DROP COLUMN IF EXISTS text_tsv;
+ALTER TABLE ${t} DROP COLUMN IF EXISTS note_subject_tsv;
+ALTER TABLE ${t} ADD COLUMN IF NOT EXISTS lex_body TEXT;
+ALTER TABLE ${t} ADD COLUMN IF NOT EXISTS lex_keys TEXT;
+ALTER TABLE ${t} ADD COLUMN IF NOT EXISTS lex_cues TEXT;
+ALTER TABLE ${t} ADD COLUMN IF NOT EXISTS lex_terms TEXT[];
+CREATE INDEX IF NOT EXISTS ${table}_lex_terms_idx ON ${t} USING gin (lex_terms);
+-- Rows written before the analyzed fields existed: the backfill walks this partial index in bounded batches.
+CREATE INDEX IF NOT EXISTS ${table}_lex_pending_idx ON ${t} (tenant_id, resource_id, thread_id, id) WHERE lex_terms IS NULL;
 CREATE INDEX IF NOT EXISTS ${table}_lineage_source_idx ON ${t} USING gin ((metadata -> '_lineage' -> 'sourceIds'));
 `;
 }

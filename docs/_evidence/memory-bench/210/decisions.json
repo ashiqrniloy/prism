@@ -28,11 +28,11 @@
     "unmeasuredPolicy": "Every candidate that wave 1 did not measure is recorded `unmeasured`: not removed, and not moved to the experimental tier by this plan. Opt-in variants stay opt-in at their current defaults and default-on features stay on, as the plan's amendment of 2026-11-08 already says for the cancelled-wave rows. Plan 223 Task 3 lists them with no claim."
   },
   "totals": {
-    "ledgerRows": 112,
+    "ledgerRows": 116,
     "measured": 9,
     "inertRemoval": 11,
     "transferred": 40,
-    "unmeasured": 34,
+    "unmeasured": 38,
     "accepted": 18
   },
   "removals": [
@@ -357,6 +357,50 @@
       "verdict": "unmeasured",
       "reason": "unmeasured: Task 3 assigned it to an instrument outside this campaign (gap-analysis.md)",
       "unmeasuredKind": "measure-elsewhere",
+      "stays": "at its current default"
+    },
+    {
+      "feature": "retrieval.query-cues",
+      "group": "retrieval",
+      "ledgerStatus": "unmeasured",
+      "candidate": true,
+      "section": "unmeasured",
+      "verdict": "unmeasured",
+      "reason": "unmeasured: no wave-1 arm exercises it",
+      "unmeasuredKind": "no-arm",
+      "stays": "at its current default"
+    },
+    {
+      "feature": "retrieval.association-index",
+      "group": "retrieval",
+      "ledgerStatus": "unmeasured",
+      "candidate": true,
+      "section": "unmeasured",
+      "verdict": "unmeasured",
+      "reason": "unmeasured: no wave-1 arm exercises it",
+      "unmeasuredKind": "no-arm",
+      "stays": "at its current default"
+    },
+    {
+      "feature": "retrieval.recall-modes",
+      "group": "retrieval",
+      "ledgerStatus": "unmeasured",
+      "candidate": true,
+      "section": "unmeasured",
+      "verdict": "unmeasured",
+      "reason": "unmeasured: no wave-1 arm exercises it",
+      "unmeasuredKind": "no-arm",
+      "stays": "at its current default"
+    },
+    {
+      "feature": "retrieval.metamemory",
+      "group": "retrieval",
+      "ledgerStatus": "unmeasured",
+      "candidate": true,
+      "section": "unmeasured",
+      "verdict": "unmeasured",
+      "reason": "unmeasured: no wave-1 arm exercises it",
+      "unmeasuredKind": "no-arm",
       "stays": "at its current default"
     },
     {

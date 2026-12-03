@@ -50,8 +50,45 @@ const WORKER_REPLAY_WITH_WM = {
  * ama-bench.power) and the refreshed work-outcome-criteria.json pin return to amendment 13's values.
  */
 const WORK_OUTCOME_BEFORE_14 = "d30681ec13dfd1e9f01ce9fdfe8ad2caa674b97182210c12788bd0bc77717bd2";
+/** The retrieval sets amendment 19 hashes, and the full-r snapshot manifest. */
+const RETRIEVAL_SET_IDS = ["paraphrase", "non-english", "parity", "abstention"];
+/** Amendment 20 (plan 219.1 Task 8) undone: the fitted metamemory thresholds out. */
+const beforeTwentieth = (c) => {
+  c.amendments = c.amendments.slice(0, 19);
+  c.retrievalSets.thresholds = null;
+};
+/** Amendment 19 (plan 219.1 Task 2) undone: the four retrieval-set hashes and the snapshot manifest's hash out. */
+const beforeNineteenth = (c) => {
+  beforeTwentieth(c);
+  c.amendments = c.amendments.slice(0, 18);
+  c.retrievalSets.hashes = Object.fromEntries(RETRIEVAL_SET_IDS.map((name) => [name, null]));
+  for (const entry of c.fixtures.index)
+    if ([...RETRIEVAL_SET_IDS, "full-r-snapshots"].includes(entry.id)) {
+      entry.hash = null;
+      delete entry.hashOf;
+    }
+};
+/** The power blocks amendment 14 proposed, which amendment 18 marks approved. */
+const POWER_BLOCKS = (c) => [
+  c.rows.R1.power.m3Sizing,
+  c.rows.R2.power,
+  c.rows.R6.power,
+  c.fixtures.index.find((e) => e.id === "ama-bench").power,
+];
+/** Amendment 18 (plan 219.1 Task 2, owner decision amendments14And17Approved) undone: the flags and statuses back. */
+const beforeEighteenth = (c) => {
+  beforeNineteenth(c);
+  c.amendments = c.amendments.slice(0, 17);
+  delete c.ownerDecisions.amendments14And17Approved;
+  for (const index of [13, 16]) {
+    delete c.amendments[index].approved;
+    c.amendments[index].awaitingOwnerApproval = true;
+  }
+  for (const block of POWER_BLOCKS(c)) block.status = "proposed-awaiting-owner-approval";
+};
 /** Amendment 17 (plan 219.2 Task 21) undone: the paraphrased lifecycle fixture out of the index. */
 const beforeSeventeenth = (c) => {
+  beforeEighteenth(c);
   c.amendments = c.amendments.slice(0, 16);
   c.fixtures.index = c.fixtures.index.filter((entry) => entry.id !== "multi-session-lifecycle-paraphrased");
 };
@@ -368,7 +405,8 @@ test("every_qa_row_reports_evidence_coverage_beside_accuracy", () => {
 });
 
 test("retrieval_set_rules_pinned_before_sets_exist", () => {
-  const sets = MEMORY_MODEL_CRITERIA.retrievalSets;
+  // As frozen before plan 219.1 Task 2 built the sets (amendment 19 adds their hashes).
+  const sets = edited(beforeNineteenth).retrievalSets;
   assert.deepEqual(Object.keys(sets.rules).sort(), ["abstention", "non-english", "paraphrase", "parity"]);
   assert.deepEqual(Object.values(sets.hashes), [null, null, null, null]);
   assert.equal(sets.thresholds, null);
@@ -606,7 +644,7 @@ test("fixture_hashes_come_by_amendment_and_change_no_row", () => {
           delete c.amendments;
         }),
       ),
-    /fixture hashes are added only by an amendment/,
+    /(fixture|retrieval-set) hashes (and thresholds )?are added only by an amendment/,
   );
   // A deferral needs its row in the gate, a target gate that reads it, and an owner decision.
   assert.throws(() => verifyMemoryModelCriteria(edited((c) => delete c.ownerDecisions.m1S3Deferred)), /without an owner decision/);
@@ -802,9 +840,8 @@ test("closed_gate_m1_still_reads_its_own_hash", () => {
   assert.notEqual(record.memoryModelCriteriaHash, closed.memoryModelCriteriaHash);
   const hashes = memoryModelCriteriaHashes();
   assert.equal(hashes.at(-1), frozenMemoryModelHash());
-  assert.equal(record.amendments.at(-12).previousHash, "52ba02ffcc489f93f9da6f940328e0ea61b6d650de0e2f98f7025c0d1d3fdd4e");
-  for (let i = record.amendments.length - 11; i < record.amendments.length; i++)
-    assert.equal(record.amendments[i].previousHash, record.amendments[i - 1].hash);
+  assert.equal(record.amendments[5].previousHash, "52ba02ffcc489f93f9da6f940328e0ea61b6d650de0e2f98f7025c0d1d3fdd4e");
+  for (let i = 6; i < record.amendments.length; i++) assert.equal(record.amendments[i].previousHash, record.amendments[i - 1].hash);
   assert.equal(record.amendments.at(-1).hash, record.memoryModelCriteriaHash);
   // Gate M-1's verdict under its closed hash is unchanged: S3 deferred to A, S1/S2/S4 decide it.
   const verdict = memoryModelGateVerdict(
@@ -902,7 +939,7 @@ test("criteria_amendment_15_records_the_f4_leg_owner_decision", async () => {
   // The evidence record carries the new hash, and closed plan 210's cleanup criteria keep theirs.
   const record = repoJson("docs/_evidence/memory-bench/memory-model/criteria.json");
   assert.equal(record.memoryModelCriteriaHash, memoryModelCriteriaHash());
-  assert.equal(record.amendments.at(-3).previousHash, fifteenth.previousHash);
+  assert.equal(record.amendments[14].previousHash, fifteenth.previousHash);
   const { verifyCleanupCriteria } = await import("./robustness.mjs");
   assert.equal(verifyCleanupCriteria(), "ee1a7b5840477e69fff2b43dc4a908c96de4f8e0b3ca2c441eaadc304c934c80");
 });
@@ -910,7 +947,8 @@ test("criteria_amendment_15_records_the_f4_leg_owner_decision", async () => {
 test("criteria_amendment_14_records_powered_sizes_and_work_outcome_extension", () => {
   // Plan 219.2 Task 15: amendment 14 records powered sample sizes and hy4-flash costs for R6, W1, R1 and AMA-Bench
   // and refreshes the work-outcome-criteria.json pin (dev extension, held-out untouched); no row threshold changes.
-  const fourteenth = MEMORY_MODEL_CRITERIA.amendments[13];
+  // As amendment 14 recorded itself, before amendment 18's approval.
+  const fourteenth = edited(beforeEighteenth).amendments[13];
   assert.deepEqual(
     [fourteenth.plan, fourteenth.task, fourteenth.changesThresholds, fourteenth.awaitingOwnerApproval],
     ["219.2", 15, false, true],
@@ -1032,13 +1070,15 @@ test("criteria_amendment_16_records_the_r4_live_safety_leg_owner_decision", asyn
   assert.equal(decision.costHy4Flash.allowanceUsd, estimate.allowanceUsd);
   const record = repoJson("docs/_evidence/memory-bench/memory-model/criteria.json");
   assert.equal(record.memoryModelCriteriaHash, memoryModelCriteriaHash());
-  assert.equal(record.amendments.at(-2).previousHash, sixteenth.previousHash);
+  assert.equal(record.amendments[15].previousHash, sixteenth.previousHash);
   assert.equal(repoJson("docs/_evidence/memory-bench/memory-model/baselines.json").memoryModelCriteriaHash, memoryModelCriteriaHash());
 });
 
 test("criteria_amendment_17_hashes_the_paraphrased_lifecycle_fixture", async () => {
   // Plan 219.2 Task 21: the natural-language lifecycle variant enters the index hashed; nothing else moves.
-  const seventeenth = MEMORY_MODEL_CRITERIA.amendments[16];
+  // As amendment 17 recorded itself, before amendment 18's approval.
+  const atSeventeenth = edited(beforeEighteenth);
+  const seventeenth = atSeventeenth.amendments[16];
   assert.deepEqual(
     [seventeenth.plan, seventeenth.task, seventeenth.changesThresholds, seventeenth.awaitingOwnerApproval],
     ["219.2", 21, false, true],
@@ -1046,11 +1086,11 @@ test("criteria_amendment_17_hashes_the_paraphrased_lifecycle_fixture", async () 
   const atSixteenth = edited(beforeSeventeenth);
   assert.equal(memoryModelCriteriaHash(atSixteenth), seventeenth.previousHash);
   assert.equal(seventeenth.previousHash, "1bc5ec12b739b941c13cacba7dec18dfdae1550659f88fd98cbe4eb78ac79ff1");
-  for (const key of Object.keys(MEMORY_MODEL_CRITERIA).filter((key) => !["amendments", "fixtures"].includes(key)))
-    assert.deepEqual(MEMORY_MODEL_CRITERIA[key], atSixteenth[key], key);
+  for (const key of Object.keys(atSeventeenth).filter((key) => !["amendments", "fixtures"].includes(key)))
+    assert.deepEqual(atSeventeenth[key], atSixteenth[key], key);
   // Only the new entry joins the index; the templated fixture keeps its amendment-13 hash.
   assert.deepEqual(
-    MEMORY_MODEL_CRITERIA.fixtures.index.filter((entry) => entry.id !== "multi-session-lifecycle-paraphrased"),
+    atSeventeenth.fixtures.index.filter((entry) => entry.id !== "multi-session-lifecycle-paraphrased"),
     atSixteenth.fixtures.index,
   );
   const entry = MEMORY_MODEL_CRITERIA.fixtures.index.find((row) => row.id === "multi-session-lifecycle-paraphrased");
@@ -1062,8 +1102,83 @@ test("criteria_amendment_17_hashes_the_paraphrased_lifecycle_fixture", async () 
   const record = repoJson(RECORD);
   assert.equal(record.memoryModelCriteriaHash, memoryModelCriteriaHash());
   assert.deepEqual(
-    [record.amendments.at(-1).previousHash, record.amendments.at(-1).hash],
-    [seventeenth.previousHash, memoryModelCriteriaHash()],
+    [record.amendments[16].previousHash, record.amendments[16].hash],
+    [seventeenth.previousHash, memoryModelCriteriaHash(atSeventeenth)],
   );
   assert.equal(repoJson("docs/_evidence/memory-bench/memory-model/baselines.json").memoryModelCriteriaHash, memoryModelCriteriaHash());
+});
+
+test("criteria_amendment_18_records_the_owner_approval_of_amendments_14_and_17", () => {
+  // Plan 219.1 Task 2 (owner, 2026-12-03): amendments 14 and 17 are approved before the retrieval-set hashes chain on.
+  const eighteenth = MEMORY_MODEL_CRITERIA.amendments[17];
+  assert.deepEqual(
+    [eighteenth.plan, eighteenth.task, eighteenth.kind, eighteenth.decision, eighteenth.changesThresholds],
+    ["219.1", 2, "owner-decision", "amendments14And17Approved", false],
+  );
+  const atSeventeenth = edited(beforeEighteenth);
+  assert.equal(memoryModelCriteriaHash(atSeventeenth), eighteenth.previousHash);
+  assert.equal(eighteenth.previousHash, "a978e5df37abb53e7cc307fbde99e257ad86c113c105bdc740bd90d6ff27b848");
+  // No amendment awaits the owner, and no power block reads proposed.
+  const atEighteenth = edited(beforeNineteenth);
+  assert.ok(atEighteenth.amendments.every((amendment) => amendment.awaitingOwnerApproval === undefined));
+  for (const index of [13, 16]) assert.match(atEighteenth.amendments[index].approved, /owner, 2026-12-03/);
+  for (const block of POWER_BLOCKS(atEighteenth)) assert.equal(block.status, "approved (owner, 2026-12-03)");
+  // Nothing else moves: rows differ only by the four power statuses, and every other key is unchanged.
+  for (const key of Object.keys(atEighteenth).filter((key) => !["amendments", "ownerDecisions", "rows", "fixtures"].includes(key)))
+    assert.deepEqual(atEighteenth[key], atSeventeenth[key], key);
+  const restored = structuredClone(atEighteenth);
+  for (const block of POWER_BLOCKS(restored)) block.status = "proposed-awaiting-owner-approval";
+  assert.deepEqual(restored.rows, atSeventeenth.rows);
+  assert.deepEqual(restored.fixtures, atSeventeenth.fixtures);
+  assert.ok(atEighteenth.ownerDecisions.amendments14And17Approved.decision);
+  const record = repoJson(RECORD);
+  assert.deepEqual(
+    [record.amendments[17].previousHash, record.amendments[17].hash],
+    [eighteenth.previousHash, memoryModelCriteriaHash(atEighteenth)],
+  );
+});
+
+test("criteria_amendment_19_hashes_the_retrieval_sets", () => {
+  // Plan 219.1 Task 2: the four retrieval sets and the full-r snapshot manifest are frozen and hashed; nothing else moves.
+  const nineteenth = MEMORY_MODEL_CRITERIA.amendments[18];
+  assert.deepEqual([nineteenth.plan, nineteenth.task, nineteenth.changesThresholds], ["219.1", 2, false]);
+  const atEighteenth = edited(beforeNineteenth);
+  assert.equal(memoryModelCriteriaHash(atEighteenth), nineteenth.previousHash);
+  for (const key of Object.keys(MEMORY_MODEL_CRITERIA).filter((key) => !["amendments", "fixtures", "retrievalSets"].includes(key)))
+    assert.deepEqual(MEMORY_MODEL_CRITERIA[key], atEighteenth[key], key);
+  const { hashes, ...sets } = MEMORY_MODEL_CRITERIA.retrievalSets;
+  const { hashes: _before, ...setsBefore } = atEighteenth.retrievalSets;
+  assert.deepEqual(sets, { ...setsBefore, thresholds: MEMORY_MODEL_CRITERIA.retrievalSets.thresholds });
+  assert.equal(atEighteenth.retrievalSets.thresholds, null);
+  for (const name of RETRIEVAL_SET_IDS) assert.equal(assertMemoryModelFixture(name), hashes[name], name);
+  assert.ok(assertMemoryModelFixture("full-r-snapshots"));
+  const record = repoJson(RECORD);
+  const atNineteenth = edited(beforeTwentieth);
+  assert.deepEqual(
+    [record.amendments[18].previousHash, record.amendments[18].hash],
+    [nineteenth.previousHash, memoryModelCriteriaHash(atNineteenth)],
+  );
+});
+
+test("criteria_amendment_20_freezes_the_fitted_metamemory_thresholds", () => {
+  // Plan 219.1 Task 8: the two thresholds, fitted once on the abstention set, and nothing else.
+  const twentieth = MEMORY_MODEL_CRITERIA.amendments[19];
+  assert.deepEqual([twentieth.plan, twentieth.task, twentieth.changesThresholds], ["219.1", 8, false]);
+  const atNineteenth = edited(beforeTwentieth);
+  assert.equal(memoryModelCriteriaHash(atNineteenth), twentieth.previousHash);
+  for (const key of Object.keys(MEMORY_MODEL_CRITERIA).filter((key) => !["amendments", "retrievalSets"].includes(key)))
+    assert.deepEqual(MEMORY_MODEL_CRITERIA[key], atNineteenth[key], key);
+  const { thresholds, ...sets } = MEMORY_MODEL_CRITERIA.retrievalSets;
+  const { thresholds: before, ...setsBefore } = atNineteenth.retrievalSets;
+  assert.equal(before, null);
+  assert.deepEqual(sets, setsBefore);
+  assert.ok(thresholds.partial <= thresholds.answer);
+  assert.equal(thresholds.abstentionSetSha256, sets.hashes.abstention);
+  const record = repoJson(RECORD);
+  assert.deepEqual(
+    [record.amendments.at(-1).previousHash, record.amendments.at(-1).hash],
+    [twentieth.previousHash, memoryModelCriteriaHash()],
+  );
+  assert.equal(repoJson("docs/_evidence/memory-bench/memory-model/baselines.json").memoryModelCriteriaHash, memoryModelCriteriaHash());
+  verifyMemoryModelCriteria();
 });

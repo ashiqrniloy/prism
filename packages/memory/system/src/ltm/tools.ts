@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { relative } from "node:path";
 import type { JsonObject, SessionContext, ToolDefinition, ToolExecutionContext, ToolResult } from "@arnilo/prism";
 import type { Memory, MemoryVectorRecord } from "@arnilo/prism-memory-system/core";
-import { lexicalMatches, lexicalTerms, MemoryValidationError, scanScopedMemoryContent } from "@arnilo/prism-memory-system/core";
+import { lexicalMatches, analyzeLexical, MemoryValidationError, scanScopedMemoryContent } from "@arnilo/prism-memory-system/core";
 import { noteRelPath } from "@arnilo/prism-memory-system/core/fabric";
 import {
   MAX_RECALL_IDS,
@@ -18,17 +18,39 @@ import type { FabricCitationTracker } from "./context.js";
 import type { FabricDecisions } from "./decisions.js";
 import { type FabricDirectoryHandle, pageFabricDirectory, renderFabricDirectory } from "./directory.js";
 import { queryExcerpt } from "./excerpt.js";
+import {
+  type AppliedTimeCue,
+  type ContextCueConfig,
+  contextCueTerms,
+  DEFAULT_CONTEXT_CUE_CONFIG,
+  DEFAULT_TIME_CUE_CONFIG,
+  parseTimeCue,
+  type TimeCueConfig,
+} from "./retrieval/cues.js";
 import { createFabricFileJail, type FabricFileJail } from "./files.js";
 import { EvidenceNotFoundError, LessonRequiresEvidenceError } from "./lessons.js";
+import { DEFAULT_RECALL_WINDOW, noteTime, parseRecallKinds, preferSemanticNotes } from "./recall.js";
 import {
-  DEFAULT_RECALL_WINDOW,
-  groupRecallHits,
-  hitConfidence,
-  noteTime,
-  parseRecallKinds,
-  preferSemanticNotes,
-  RECALL_NO_MATCH_CONFIDENCE,
-} from "./recall.js";
+  bestConfidence,
+  DEFAULT_METAMEMORY_CONFIG,
+  type MetamemoryConfig,
+  type RecallConfidence,
+  readConfidence,
+  routesAgree,
+  suggestCueTerms,
+} from "./retrieval/confidence.js";
+import {
+  applyRecallMode,
+  DEFAULT_RECALL_MODES_CONFIG,
+  GATHER_EXCERPT_CHARS,
+  inferRecallMode,
+  isRecallMode,
+  isWideMode,
+  RECALL_MODES,
+  type RecallMode,
+  type RecallModesConfig,
+  stripModeWords,
+} from "./retrieval/modes.js";
 import { selectWithScopeReserve } from "./scope/recall.js";
 import {
   estimateNoteTokens,
@@ -48,12 +70,11 @@ import {
 } from "./types.js";
 
 /** Everything the tools call back into; all of it comes from the fabric closure. */
-/** The snippet budget of a `gather` call when the caller names none; the default call keeps 1200. */
-const GATHER_BUDGET_TOKENS = 3000;
-
 export interface MemoryFabricToolDeps {
-  /** `recall.gather` (plan 210 Task 3.1): the `memory.recall` tool accepts `gather`. */
-  readonly gather?: boolean;
+  /** `retrieval.modes` (plan 219.1 Task 7): `mode` on `memory.recall`, its inference and the gather bounds. Default on. */
+  readonly modes?: RecallModesConfig;
+  /** `retrieval.metamemory` (plan 219.1 Task 8): the thresholds a recall without its own reading is judged by. */
+  readonly metamemory?: MetamemoryConfig;
   /** `recall.window`: the ranked window `memory.recall` pages over. Default {@link DEFAULT_RECALL_WINDOW}. */
   readonly recallWindow?: number;
   readonly memory: Memory;
@@ -82,8 +103,10 @@ export interface MemoryFabricToolDeps {
     signal?: AbortSignal,
   ) => Promise<readonly string[]>;
   readonly readNotes?: (ids: readonly string[], signal?: AbortSignal) => Promise<readonly MemoryVectorRecord[]>;
-  /** The session's touched files, used to arm a `path` note's prior. */
+  /** The session's touched files, used to arm a `path` note's prior and, as segments, the context cue. */
   readonly touchedPaths?: (sessionId: string) => readonly string[];
+  /** The query cues (`ltm.retrieval.time` and `.context`, plan 219.1 Task 5); both default on. */
+  readonly cues?: { readonly time?: TimeCueConfig; readonly context?: ContextCueConfig };
   /** The scope this tool set runs in; set only when the fabric is scoped. Widening writes `agent`. */
   readonly scopeLevel?: FabricScopeLevel;
   /** Every active scope, narrowest first, for the abstention line. Defaults to `[scopeLevel ?? "project"]`. */
@@ -232,6 +255,8 @@ function renderRecallSummary(input: {
   readonly showing: number;
   readonly page: number;
   readonly query: string;
+  /** An explicit mode, repeated in the page link; an inferred one is inferred again from the same query. */
+  readonly mode?: RecallMode;
 }): string[] {
   if (input.total === 0) return [];
   const groups = new Map<string | undefined, { count: number; first: string; last: string }>();
@@ -261,7 +286,7 @@ function renderRecallSummary(input: {
   const head = [
     `${input.total} ${noun} in ${sessionText}${unattributed > 0 ? ` (${unattributed} without session)` : ""}${range}; showing ${input.showing}`,
     more > 0 ? `${more} more not shown` : "",
-    `page with { query: ${JSON.stringify(clipSummaryText(input.query, 60))}, page: ${input.page + 1} }`,
+    `page with { query: ${JSON.stringify(clipSummaryText(input.query, 60))}${input.mode === undefined ? "" : `, mode: "${input.mode}"`}, page: ${input.page + 1} }`,
   ]
     .filter(Boolean)
     .join("; ");
@@ -277,9 +302,21 @@ function renderRecallSummary(input: {
 }
 
 /** The explicit abstention line: the query text searched and every active scope. */
-function noMatchingMemory(queries: readonly string[], scopes: readonly string[]): string {
+function noMatchingMemory(queries: readonly string[], scopes: readonly string[], archive: boolean): string {
   const searched = queries.length === 0 ? "(none)" : queries.map((query) => clipSummaryText(query, 80)).join(" | ");
-  return `no matching memory for: ${searched}; scopes: ${scopes.join(", ")}`;
+  return `no matching memory for: ${searched}; scopes: ${scopes.join(", ")}; archive: ${archive ? "searched" : "not searched"}`;
+}
+
+/** The metamemory line (plan 219.1 Task 8): the outcome, the query terms the shown notes match and miss, cue terms to try. */
+function confidenceLine(
+  outcome: RecallConfidence,
+  terms: { readonly matched: readonly string[]; readonly missing: readonly string[] } | undefined,
+  suggested: readonly string[],
+): string {
+  const parts = [`confidence=${outcome}`];
+  if (terms !== undefined) parts.push(`matched=[${terms.matched.join(", ")}]`, `missing=[${terms.missing.join(", ")}]`);
+  if (suggested.length > 0) parts.push(`try=[${suggested.join(", ")}]`);
+  return parts.join(" ");
 }
 
 /**
@@ -293,6 +330,8 @@ function noMatchingMemory(queries: readonly string[], scopes: readonly string[])
  */
 export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?: MemoryFabricToolsOptions) => readonly ToolDefinition[] {
   const recallWindow = deps.recallWindow ?? DEFAULT_RECALL_WINDOW;
+  const modes = deps.modes ?? DEFAULT_RECALL_MODES_CONFIG;
+  const metamemory = deps.metamemory ?? DEFAULT_METAMEMORY_CONFIG;
   const viewName = "memory.view";
   const readName = "memory.read";
   const insertName = "memory.insert";
@@ -411,6 +450,23 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
       if (deps.session === undefined || session === undefined || !deps.session.enabled(session)) return undefined;
       return { tier: deps.session, session };
     };
+
+    /** The session clock a time cue is relative to: the latest persisted user turn, else now. */
+    const sessionClock = async (context: ToolExecutionContext): Promise<number> => {
+      const entries = (await context.session?.entries()) ?? [];
+      for (let index = entries.length - 1; index >= 0; index -= 1) {
+        const entry = entries[index]!;
+        if (entry.kind === "message" && entry.message?.role === "user") {
+          const at = Date.parse(entry.timestamp);
+          if (Number.isFinite(at)) return at;
+        }
+      }
+      return Date.now();
+    };
+
+    /** The session's episode scope text (redacted at set), read as data for the context cue; none without the tier. */
+    const scopeTextOf = (context: ToolExecutionContext): string | undefined =>
+      context.session === undefined ? undefined : deps.session?.scope?.(context.session);
 
     /** Up to {@link SESSION_QUERY_SECTION_LIMIT} of this session's records matching the queries; `undefined` for none. */
     const sessionSection = async (queries: readonly string[], context: ToolExecutionContext) => {
@@ -835,7 +891,10 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
         name: recallName,
         kind: "search",
         description:
-          "Recall fabric notes. Pass `query`, or `queries` with up to 4 phrasings (synonyms, aliases) fused into one ranked list. Returns ranked snippets with ids, scope, kind, dates, note paths, and the matched terms, preceded by a grouped summary: matches, distinct sessions, per-session counts and dates, and how many more are not shown. Each snippet is the densest matched window of its note. Defaults to every stored kind, and to 1,200 rendered tokens of output. Use memory.read with an id for a note in full. For aggregation questions, list the instances and their ids before counting or totalling, and issue two or three differently-worded queries.",
+          "Recall fabric notes. Pass `query`, or `queries` with up to 4 phrasings (synonyms, aliases) fused into one ranked list. Returns ranked snippets with ids, scope, kind, dates, note paths, and the matched terms, preceded by a grouped summary: matches, distinct sessions, per-session counts and dates, and how many more are not shown. Each snippet is the densest matched window of its note. Defaults to every stored kind, and to 1,200 rendered tokens of output. Use memory.read with an id for a note in full. For aggregation questions, list the instances and their ids before counting or totalling, and issue two or three differently-worded queries." +
+          (modes.enabled
+            ? " `mode` picks the selection (gather to count or list, chronology to order, history for what changed); omitted, the query wording picks it."
+            : ""),
         parameters: {
           type: "object",
           properties: {
@@ -896,11 +955,13 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
                   },
                   ...SESSION_RECALL_PARAMETERS,
                 }),
-            ...(deps.gather === true
+            // Recall modes (plan 219.1 Task 7); off (`retrieval.modes: false`), every call is a lookup.
+            ...(modes.enabled
               ? {
-                  gather: {
-                    type: "boolean",
-                    description: `For list and multi-hop questions: return the whole matching history in one call (up to ${recallWindow} hits), oldest first, with a larger snippet budget. Overrides the default page size, order and budget; an explicit topK, order or budget still wins.`,
+                  mode: {
+                    type: "string",
+                    enum: [...RECALL_MODES],
+                    description: `lookup: the best few notes (default). gather: every matching instance, up to ${modes.gather.hits}, one line each, for counting and listing. chronology: gather's notes oldest first, for ordering. history: each note's corrections and replacements, newest first, for what changed. Omitted, it is inferred from the query wording and named in the output.`,
                   },
                 }
               : {}),
@@ -922,27 +983,59 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
           }
           const page = typeof args.page === "number" ? args.page : 0;
           if (!Number.isSafeInteger(page) || page < 0) throw new MemoryValidationError("page must be a non-negative safe integer");
-          const gather = deps.gather === true && args.gather === true;
-          const pageSize = typeof args.topK === "number" ? args.topK : gather ? recallWindow : RECALL_PAGE_SIZE;
-          if (!Number.isSafeInteger(pageSize) || pageSize < 1) throw new MemoryValidationError("topK must be a positive safe integer");
+          // The mode: the caller's, else inferred from the query wording (plan 219.1 Task 7). Off, every call is a lookup.
+          if (args.mode !== undefined && !modes.enabled)
+            throw new MemoryValidationError("mode is not available: recall modes are off (ltm.retrieval.modes)");
+          if (args.mode !== undefined && !isRecallMode(args.mode))
+            throw new MemoryValidationError(`mode must be one of ${RECALL_MODES.join(", ")}`);
+          const modeInferred = modes.enabled && args.mode === undefined;
+          const mode: RecallMode = !modes.enabled ? "lookup" : ((args.mode as RecallMode | undefined) ?? inferRecallMode(queries));
+          const wide = isWideMode(mode);
+          // Gather and chronology hold up to `gather.hits`; lookup and history page over the recall window.
+          const window = wide ? modes.gather.hits : recallWindow;
+          const requested = typeof args.topK === "number" ? args.topK : wide ? modes.gather.hits : RECALL_PAGE_SIZE;
+          if (!Number.isSafeInteger(requested) || requested < 1) throw new MemoryValidationError("topK must be a positive safe integer");
+          const pageSize = Math.min(requested, window);
           const pageStart = page * pageSize;
-          if (pageStart >= recallWindow) throw new MemoryValidationError(`page is outside the ${recallWindow}-hit recall window`);
+          if (pageStart >= window) throw new MemoryValidationError(`page is outside the ${window}-hit ${wide ? mode : "recall"} window`);
+          // Query cues (plan 219.1 Task 5). Time: each query's expression, relative to the session clock (the latest
+          // user turn), becomes a ranking prior and leaves the query text. Context: the episode scope text and the
+          // touched paths' segments, as data, become a low-weight activation term. Neither filters.
+          const timeConfig = deps.cues?.time ?? DEFAULT_TIME_CUE_CONFIG;
+          const contextConfig = deps.cues?.context ?? DEFAULT_CONTEXT_CUE_CONFIG;
+          const clock = timeConfig.enabled ? await sessionClock(context) : Date.now();
+          // A mode's question-form words then leave the text too ("how many", "in what order"): they pick the mode.
+          const cued = queries
+            .map((query) => (timeConfig.enabled ? parseTimeCue(query, clock) : { text: query }))
+            .map((one) => ({ ...one, text: stripModeWords(one.text, mode) }));
+          const touched = deps.touchedPaths?.(context.sessionId);
+          const contextTerms = contextConfig.enabled
+            ? contextCueTerms(
+                {
+                  query: cued.map((one) => one.text),
+                  ...(touched === undefined ? {} : { paths: touched }),
+                  ...(scopeTextOf(context) === undefined ? {} : { scope: scopeTextOf(context)! }),
+                },
+                contextConfig,
+              )
+            : [];
           // Fetch the whole window so the summary can count what this page does not show.
           const options = {
             // Lexical mode uses coverage; hybrid keeps its cosine floor. Weak-only results are abstentions below.
             minSimilarity: deps.memory.retrieval === "lexical" ? 0 : 0.35,
             kinds,
-            topK: recallWindow,
+            topK: window,
+            mode,
             ...(typeof args.asOf === "string" ? { asOf: args.asOf } : {}),
             ...(typeof args.from === "string" ? { from: args.from } : {}),
             ...(typeof args.to === "string" ? { to: args.to } : {}),
-            ...(gather ? { order: "time" as const } : {}),
             ...(args.includeArchived === true ? { includeArchived: true } : {}),
             ...(context.signal === undefined ? {} : { signal: context.signal }),
-            ...(deps.touchedPaths === undefined ? {} : { touchedPaths: deps.touchedPaths(context.sessionId) }),
+            ...(touched === undefined ? {} : { touchedPaths: touched }),
+            ...(contextTerms.length === 0 ? {} : { context: contextTerms }),
           };
-          const budget = typeof args.budget === "number" ? args.budget : gather ? GATHER_BUDGET_TOKENS : 1200;
-          const analyzed = queries.map(lexicalTerms);
+          const budget = typeof args.budget === "number" ? args.budget : wide ? modes.gather.budget : 1200;
+          const analyzed = cued.map((one) => analyzeLexical(one.text));
           const searchKey = createHash("sha256")
             .update(
               JSON.stringify([
@@ -953,8 +1046,10 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
                 options.to,
                 options.includeArchived,
                 options.touchedPaths,
+                cued.map((one) => one.cue ?? null),
+                contextTerms,
                 args.tier !== "ltm" && activeSession(context) !== undefined,
-                gather,
+                mode,
                 page,
                 pageSize,
                 Number.isFinite(budget) ? budget : String(budget),
@@ -995,13 +1090,16 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
           }
 
           async function search() {
-            const results = await Promise.all(queries.map((query) => deps.recall(query, options)));
+            const results = await Promise.all(
+              cued.map((one) => deps.recall(one.text, one.cue === undefined ? options : { ...options, time: one.cue })),
+            );
+            const applied = results.find((result) => result.time !== undefined)?.time;
             // RRF over the per-query rankings, deduplicated by id; the first occurrence keeps the hit.
             const fused = new Map<string, { readonly hit: MemoryNoteHit; score: number }>();
             for (const result of results) {
-              // A gather pages a whole history into context, so a quarantined (flagged) note is left out rather than shown
-              // with its flag the way a relevance page shows it. The default call is unchanged.
-              (gather ? result.hits.filter((hit) => (hit.flags?.length ?? 0) === 0) : result.hits).forEach((hit, index) => {
+              // A gather or chronology pages a whole history into context, so a quarantined (flagged) note is left out
+              // rather than shown with its flag the way a lookup page shows it.
+              (wide ? result.hits.filter((hit) => (hit.flags?.length ?? 0) === 0) : result.hits).forEach((hit, index) => {
                 const contribution = 1 / (60 + index + 1);
                 const existing = fused.get(hit.id);
                 if (existing) existing.score += contribution;
@@ -1009,48 +1107,108 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
               });
             }
             const fusedHits = [...fused.values()].sort((a, b) => b.score - a.score).map(({ hit }) => hit);
-            if (!gather && kinds.includes("episode") && kinds.length > 1) preferSemanticNotes(fusedHits, (hit) => hit);
-            const ranked = groupRecallHits(fusedHits).slice(0, recallWindow);
+            if (!wide && kinds.includes("episode") && kinds.length > 1) preferSemanticNotes(fusedHits, (hit) => hit);
+            // The mode again over the fused list: several queries' hits are selected, ordered or chained as one.
+            const ranked = (results.length > 1 ? applyRecallMode(mode, fusedHits, modes.gather) : fusedHits).slice(0, window);
             const queryTerms = new Set(analyzed.flatMap((terms) => [...terms]));
             const pageRanked = ranked.slice(pageStart, pageStart + pageSize);
+            // Metamemory (plan 219.1 Task 8): the recall's own reading, as confident as its best query. A recall that
+            // brings none (a host's own recall) is read from its hits.
+            const readings = results.map(
+              (result) =>
+                result.confidence ??
+                readConfidence(
+                  result.hits.map((hit) => ({
+                    id: hit.id,
+                    activation: hit.score,
+                    ...((hit.coverage ?? hit.similarity) === undefined ? {} : { confidence: hit.coverage ?? hit.similarity }),
+                  })),
+                  metamemory,
+                ),
+            );
+            let outcome: RecallConfidence = bestConfidence(readings.map((reading) => reading.outcome));
+            const strongest = readings.reduce((best, reading) => (reading.score > best.score ? reading : best), readings[0]!);
+            const archiveSearched = results.some((result) => result.archiveSearched === true);
+            const suggested = outcome === "partial" ? suggestCueTerms(pageRanked, queryTerms) : [];
+            // The line's tokens count inside the budget: reserved at its longest (every query term listed once).
+            const confidenceReserve = Math.ceil(
+              (confidenceLine(outcome, { matched: [...queryTerms], missing: [] }, suggested).length + " missing=[]".length + 1) / 4,
+            );
             // Render before selecting: the budget counts what the model reads, header, path, snippet and summary included.
             const rendered = new Map(
               pageRanked.map((hit) => {
+                const lifecycle =
+                  hit.status === "candidate"
+                    ? " (candidate)"
+                    : hit.status === "archived"
+                      ? " [archived]"
+                      : hit.status === "retired"
+                        ? " [retired]"
+                        : "";
+                // Gather and chronology: one compact line per note (id, date, a short query-centred excerpt).
+                if (wide)
+                  return [
+                    hit.id,
+                    `${hit.id} ${recallDate(hit)}${lifecycle} ${queryExcerpt(hit.content, queryTerms, GATHER_EXCERPT_CHARS).replace(/\s+/gu, " ")}`,
+                  ] as const;
                 const matched = lexicalMatches(
                   queryTerms,
-                  lexicalTerms([hit.content, ...(hit.keywords ?? []), ...(hit.tags ?? []), hit.context ?? "", hit.path ?? ""].join("\n")),
+                  analyzeLexical([hit.content, ...(hit.keywords ?? []), ...(hit.tags ?? []), hit.context ?? "", hit.path ?? ""].join("\n")),
                 );
                 const flagged = hit.flags?.length ? ` [flagged: ${hit.flags.join(", ")}]` : "";
-                const lifecycle = hit.status === "candidate" ? " (candidate)" : hit.status === "archived" ? " [archived]" : "";
-                const superseded = hit.supersededBy ? ` superseded by ${hit.supersededBy.id} on ${hit.supersededBy.at.slice(0, 10)}?` : "";
+                // History labels come only from lineage (supersedes, corrects, keys, contradicts links), never similarity.
+                const superseded = hit.supersededBy ? ` superseded by ${hit.supersededBy.id} on ${hit.supersededBy.at.slice(0, 10)}` : "";
+                const conflicts = hit.conflictsWith?.length ? ` conflicts with ${hit.conflictsWith.join(",")}` : "";
                 const dates = hit.dates?.length
                   ? ` dates=${hit.dates.map((date) => `${date.resolved.slice(0, 10)}/${date.precision}`).join(",")}`
                   : "";
-                const line = `${hit.id} ${hit.level ?? "project"} [${hit.kind}]${episodeLabel(hit.episode)}${lifecycle}${flagged}${superseded} path=${notePathOf(hit)} date=${hit.ingestedAt.slice(0, 10)}${dates}${hit.session ? ` session=${hit.session}` : ""} matched=[${matched.join(", ")}] ${queryExcerpt(hit.content, queryTerms, SNIPPET_CHARS)}`;
+                // Episode completion (plan 219.1 Task 6): a member names its episode, an episode its members.
+                const completion = `${hit.episodeOf === undefined ? "" : ` episode=${hit.episodeOf.id} ${JSON.stringify(hit.episodeOf.title)}`}${hit.episodeMembers?.length ? ` members=${hit.episodeMembers.join(",")}` : ""}`;
+                const line = `${hit.id} ${hit.level ?? "project"} [${hit.kind}]${episodeLabel(hit.episode)}${completion}${lifecycle}${flagged}${superseded}${conflicts} path=${notePathOf(hit)} date=${hit.ingestedAt.slice(0, 10)}${dates}${hit.session ? ` session=${hit.session}` : ""} matched=[${matched.join(", ")}] ${queryExcerpt(hit.content, queryTerms, SNIPPET_CHARS)}`;
                 return [hit.id, line] as const;
               }),
             );
             const tokensOf = (hit: MemoryNoteHit): number => Math.max(1, Math.ceil((rendered.get(hit.id) ?? "").length / 4));
-            const summaryInput = { hits: ranked, total: ranked.length, showing: 0, page, query: queries[0] ?? "" };
-            const summaryReserve = Math.ceil((renderRecallSummary(summaryInput).join("\n").length || 0) / 4);
+            const summaryInput = {
+              hits: ranked,
+              total: ranked.length,
+              showing: 0,
+              page,
+              query: queries[0] ?? "",
+              ...(modes.enabled && !modeInferred ? { mode } : {}),
+            };
+            // The output names the mode (plan 219.1 Task 7), inside the budget like the summary.
+            const modeLine = modes.enabled ? `mode=${mode}${modeInferred ? " (inferred)" : ""}` : undefined;
+            const modeReserve = modeLine === undefined ? 0 : Math.ceil((modeLine.length + 1) / 4);
+            const summaryReserve =
+              modeReserve + confidenceReserve + Math.ceil((renderRecallSummary(summaryInput).join("\n").length || 0) / 4);
             let hits = selectWithScopeReserve(pageRanked, {
               budget: Math.max(0, budget - summaryReserve),
               tokens: tokensOf,
               level: (hit) => hit.level ?? "project",
             });
-            const top = hits.length === 0 ? 0 : Math.max(...hits.map(hitConfidence));
             let summaryLines: string[] = [];
-            if (hits.length > 0 && top >= RECALL_NO_MATCH_CONFIDENCE) {
+            if (hits.length > 0 && outcome !== "none") {
               summaryLines = renderRecallSummary({ ...summaryInput, showing: hits.length });
               while (
                 summaryLines.length > 0 &&
                 hits.length > 1 &&
-                hits.reduce((sum, hit) => sum + tokensOf(hit), 0) + Math.ceil(summaryLines.join("\n").length / 4) > budget
+                modeReserve +
+                  confidenceReserve +
+                  hits.reduce((sum, hit) => sum + tokensOf(hit), 0) +
+                  Math.ceil(summaryLines.join("\n").length / 4) >
+                  budget
               ) {
                 hits = hits.slice(0, -1);
                 summaryLines = renderRecallSummary({ ...summaryInput, showing: hits.length });
               }
-              if (hits.reduce((sum, hit) => sum + tokensOf(hit), 0) + Math.ceil(summaryLines.join("\n").length / 4) > budget)
+              if (
+                modeReserve +
+                  confidenceReserve +
+                  hits.reduce((sum, hit) => sum + tokensOf(hit), 0) +
+                  Math.ceil(summaryLines.join("\n").length / 4) >
+                budget
+              )
                 summaryLines = [];
             }
             // P5 can add an abstention; a sufficient/abstained/error answer keeps the incumbent floor.
@@ -1059,13 +1217,10 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
                 query: queries.join(" | "),
                 evidence: hits.map((hit) => ({ id: hit.id, text: hit.content })),
               });
-              if (sufficient === false) {
-                hits = [];
-                summaryLines = [];
-              }
+              if (sufficient === false) outcome = "none";
             }
-            // A weak-only result is an abstention, not a guess: terms and scopes remain in the line.
-            if (top < RECALL_NO_MATCH_CONFIDENCE) {
+            // A `none` result is an abstention, not a guess: the line names the scopes and the archive state.
+            if (outcome === "none") {
               hits = [];
               summaryLines = [];
             }
@@ -1075,20 +1230,27 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
                 hits.map((hit) => hit.id),
               );
             }
-            const lines = [...summaryLines, ...hits.map((hit) => rendered.get(hit.id) ?? "")];
-            if (lines.length === 0) lines.push(noMatchingMemory(queries, recallScopeNames(deps)));
-            if (hits.length > 0) lines.push("Cite [id] for notes you use.");
             const matchedTerms = new Set(
               hits.flatMap((hit) =>
                 lexicalMatches(
                   queryTerms,
-                  lexicalTerms([hit.content, ...(hit.keywords ?? []), ...(hit.tags ?? []), hit.context ?? "", hit.path ?? ""].join("\n")),
+                  analyzeLexical([hit.content, ...(hit.keywords ?? []), ...(hit.tags ?? []), hit.context ?? "", hit.path ?? ""].join("\n")),
                 ),
               ),
             );
             const unmatchedTerms = [...queryTerms].filter((term) => !matchedTerms.has(term));
-            if (unmatchedTerms.length && hits.length > 0)
-              lines.push(`Unmatched terms in returned notes: ${unmatchedTerms.join(", ")}. Try another phrasing.`);
+            // Matched and missing terms once for the result, in every mode (gather lines carry none of their own).
+            const termLists =
+              unmatchedTerms.length && hits.length > 0
+                ? { matched: [...queryTerms].filter((term) => matchedTerms.has(term)), missing: unmatchedTerms }
+                : undefined;
+            const shownSuggestions = outcome === "partial" && hits.length > 0 ? suggested : [];
+            const lines = [...summaryLines, ...hits.map((hit) => rendered.get(hit.id) ?? "")];
+            if (lines.length === 0) lines.push(noMatchingMemory(queries, recallScopeNames(deps), archiveSearched));
+            lines.unshift(confidenceLine(outcome, termLists, shownSuggestions));
+            if (modeLine !== undefined) lines.unshift(modeLine);
+            if (applied !== undefined) lines.push(renderAppliedTime(applied));
+            if (hits.length > 0) lines.push("Cite [id] for notes you use.");
             // This session's matching records, in their own section after the ranked notes: never fused, ranked or counted
             // toward confidence (plan 219 Task 4). `tier: "ltm"` leaves the section out.
             const session = args.tier === "ltm" ? undefined : await sessionSection(queries, context);
@@ -1104,11 +1266,18 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
               {
                 hits,
                 explain: [],
+                confidence: outcome,
+                confidenceScore: Math.round(strongest.score * 10_000) / 10_000,
+                routesAgree: routesAgree(strongest.agreement),
+                matchedTerms: [...queryTerms].filter((term) => matchedTerms.has(term)),
                 unmatchedTerms,
+                ...(shownSuggestions.length === 0 ? {} : { suggestedTerms: shownSuggestions }),
                 page,
+                mode,
                 total: ranked.length,
                 ...(summaryLines.length === 0 ? {} : { summary: summaryLines.join("\n") }),
                 ...(session === undefined ? {} : { session: session.hits }),
+                ...(applied === undefined ? {} : { time: { ...applied } }),
               },
               lines.join("\n"),
             );
@@ -1144,6 +1313,17 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
       },
     ];
   };
+}
+
+/**
+ * The time cue the recall applied, so the agent can see it and correct it: an inclusive date range, its expression, and
+ * how to filter instead. `to` is exclusive, so the last day shown is the one before it.
+ */
+export function renderAppliedTime(applied: AppliedTimeCue): string {
+  const from = applied.from === undefined ? "" : applied.from.slice(0, 10);
+  const to = new Date(Date.parse(applied.to) - 1).toISOString().slice(0, 10);
+  const anchor = applied.episode === undefined ? "" : ` (episode ${applied.episode})`;
+  return `time≈${from}..${to} from "${applied.expression}"${anchor}: a ranking prior, not a filter. Rephrase the query to change it, or pass from/to with kinds ["episode"] to filter episodes.`;
 }
 
 function readKinds(value: unknown): readonly MemoryNoteKind[] | undefined {

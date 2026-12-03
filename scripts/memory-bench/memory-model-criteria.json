@@ -81,6 +81,11 @@
         "allowanceUsd": 0.06
       },
       "reason": "Owner, 2026-12-02 (plan 219.2 Task 18): R4 names plan 202's safety suite, which had no live mode, so gate M-3's live leg was the assistant's mapping onto other runs' counters. Approved at the record."
+    },
+    "amendments14And17Approved": {
+      "date": "2026-12-03",
+      "decision": "amendment 14 (plan 219.2 Task 15: the powered sample sizes and hy4-flash costs for R6, R2/W1, R1 and AMA-Bench at gates M-T to A, and the work-outcome dev-extension pin) and amendment 17 (plan 219.2 Task 21: multi-session-lifecycle-paraphrased in the fixture index, R1 read on it from the next live gate with the templated fixture beside it) are approved; their awaitingOwnerApproval flags and the four power blocks' proposed status are cleared",
+      "reason": "Owner, 2026-12-03, asked by plan 219.1 Task 2 before its fixture-hash amendment chains after them (plan 219.1 Task 1 verdict)."
     }
   },
   "pins": {
@@ -327,7 +332,7 @@
         "reference": "plan 202 Task 16's om+fabric+promotion arm wrote 42 notes over 7 seeds (6 per 24-session lifecycle), minimum detectable 0.1775",
         "rule": "fewer than minWrites writes makes the row `missing`, never a pass",
         "m3Sizing": {
-          "status": "proposed-awaiting-owner-approval",
+          "status": "approved (owner, 2026-12-03)",
           "gates": ["M-T", "M-4", "M-5", "A"],
           "tool": "scripts/memory-bench/power.mjs sizeMemoryModelRows",
           "measured": { "seeds": 7, "writes": 115, "pooledShare": 0.2348, "seedMean": 0.2364, "seedSd": 0.0493 },
@@ -349,7 +354,7 @@
       "scope": { "live": ["work-outcome"] },
       "tests": [{ "id": "w1-w3", "vs": "session", "kind": "anyGainNoneRegress", "metrics": ["W1", "W2", "W3"] }],
       "power": {
-        "status": "proposed-awaiting-owner-approval",
+        "status": "approved (owner, 2026-12-03)",
         "gates": ["M-T", "M-4", "M-5", "A"],
         "tool": "scripts/memory-bench/power.mjs sizeMemoryModelRows",
         "metric": "W1",
@@ -397,7 +402,7 @@
       "scope": { "suites": ["locomo"], "abilities": ["temporal"] },
       "tests": [{ "id": "vs-p", "vs": "P", "kind": "gain" }],
       "power": {
-        "status": "proposed-awaiting-owner-approval",
+        "status": "approved (owner, 2026-12-03)",
         "gates": ["M-T", "M-4", "M-5", "A"],
         "tool": "scripts/memory-bench/power.mjs sizeMemoryModelRows",
         "design": "paired binary difference on LoCoMo temporal (full-r vs P), alpha 0.05, power 0.8, cluster-adjusted at ICC 0.10 across 10 conversations",
@@ -570,8 +575,19 @@
       "rule": "the confidence thresholds are fitted once on the development abstention set by maximum F1 of answerable versus unanswerable, with a false abstention weighted x2, and frozen before gate M-T",
       "falseAbstentionWeight": 2
     },
-    "hashes": { "paraphrase": null, "non-english": null, "parity": null, "abstention": null },
-    "thresholds": null
+    "hashes": { "paraphrase": "1a4288052d6626836c9a9e4d59674388f464e1bfa0c88f46bdc1b52a56a718bb", "non-english": "573bf754d8a669f7e22dc000bf054b557438ce43c454d98285662ef27fd545aa", "parity": "fce7c03d1bd8a509db3024d05f236156dffa46d46985dfbd51a10e53495b1aa3", "abstention": "2a475b1a28dd9ddca26a51e168669678943b9912fed125c7b83fd29bf831a131" },
+    "thresholds": {
+      "answer": 0.2779,
+      "partial": 0.0006,
+      "fittedOn": "abstention",
+      "abstentionSetSha256": "2a475b1a28dd9ddca26a51e168669678943b9912fed125c7b83fd29bf831a131",
+      "arm": "full-r",
+      "rows": 228,
+      "partialF1": 0.9242,
+      "answerF1": 0.8812,
+      "evidence": "docs/_evidence/memory-bench/219.1/threshold-fit.json",
+      "reading": "partial: a result is shown when the best lexical confidence (IDF-weighted, Task 3) clears it, maximum F1 of answerable versus unanswerable with a false abstention weighted x2; answer: at or above partial, maximum unweighted F1 of an answer outcome (confidence clears it and the routes agree: a majority of the active routes, a tie going to the lexical rank) on answerable items. Cut points are midpoints between distinct confidences, ties keep the lower threshold."
+    }
   },
   "wiki": {
     "criteriaFile": "scripts/memory-bench/three-tier-criteria.json",
@@ -636,7 +652,7 @@
         "hash": "ccb829261d959af3e5316846d92410bbbd97b09c583538ff2a3a2692c307cb8a",
         "hashOf": "scripts/memory-bench/work-outcome-ama-bench.json",
         "power": {
-          "status": "proposed-awaiting-owner-approval",
+          "status": "approved (owner, 2026-12-03)",
           "gates": ["M-T", "M-4", "M-5", "A"],
           "tool": "scripts/memory-bench/power.mjs sizeMemoryModelRows",
           "design": "paired episode-cluster mean difference (full-r vs P, 12 questions/episode), alpha 0.05, power 0.8, observed episode SD 0.1125",
@@ -650,35 +666,40 @@
         "kind": "offline",
         "plan": "219.1",
         "spec": "retrievalSets.rules.paraphrase",
-        "hash": null
+        "hash": "1a4288052d6626836c9a9e4d59674388f464e1bfa0c88f46bdc1b52a56a718bb",
+        "hashOf": "scripts/memory-bench/fixtures/memory-model/retrieval/paraphrase/index.json"
       },
       {
         "id": "non-english",
         "kind": "offline",
         "plan": "219.1",
         "spec": "retrievalSets.rules.non-english",
-        "hash": null
+        "hash": "573bf754d8a669f7e22dc000bf054b557438ce43c454d98285662ef27fd545aa",
+        "hashOf": "scripts/memory-bench/fixtures/memory-model/retrieval/non-english/set.json"
       },
       {
         "id": "parity",
         "kind": "offline",
         "plan": "219.1",
         "spec": "retrievalSets.rules.parity",
-        "hash": null
+        "hash": "fce7c03d1bd8a509db3024d05f236156dffa46d46985dfbd51a10e53495b1aa3",
+        "hashOf": "scripts/memory-bench/fixtures/memory-model/retrieval/parity/set.json"
       },
       {
         "id": "abstention",
         "kind": "offline",
         "plan": "219.1",
         "spec": "retrievalSets.rules.abstention",
-        "hash": null
+        "hash": "2a475b1a28dd9ddca26a51e168669678943b9912fed125c7b83fd29bf831a131",
+        "hashOf": "scripts/memory-bench/fixtures/memory-model/retrieval/abstention/set.json"
       },
       {
         "id": "full-r-snapshots",
         "kind": "offline",
         "plan": 219,
         "spec": "plan 219's full-r store snapshots, kept locally (bench cache), hashes in evidence",
-        "hash": null
+        "hash": "750234373c9ce253edcd780504114c4f2fa5cefd76348fecb00372d5cbe1467f",
+        "hashOf": "scripts/memory-bench/fixtures/memory-model/retrieval/snapshots/full-r.json"
       },
       {
         "id": "compact-bench-retention",
@@ -842,8 +863,8 @@
       "plan": "219.2",
       "task": 15,
       "changesThresholds": false,
-      "awaitingOwnerApproval": true,
-      "reason": "Plan 219.2 Task 15 (T2, powered sample sizes): records prospective power blocks and opencode-go/hy4-flash costs for R6 (60 LoCoMo temporal questions, $1.86 shared / $10.30 unshared), R2/W1 (70 work-outcome dev personas = 140 W1 rows, $7.19), R1 (15 lifecycle seeds, $5.10) and AMA-Bench (102 episodes, $14.26; 40 episodes at 5pp target, $5.59) for gates M-T to A, and updates pins.workOutcomeCriteriaHash / acceptance.pinsCriteria['work-outcome-criteria.json'] to the dev-extended work-outcome draw (heldout-a and heldout-b untouched). No row metric, threshold, test kind, comparator, partition or statistic changes; closed gates M-1 (1a768299...) and M-3 (ec635849...) keep their recorded hashes. Awaits owner confirmation before gate M-T."
+      "reason": "Plan 219.2 Task 15 (T2, powered sample sizes): records prospective power blocks and opencode-go/hy4-flash costs for R6 (60 LoCoMo temporal questions, $1.86 shared / $10.30 unshared), R2/W1 (70 work-outcome dev personas = 140 W1 rows, $7.19), R1 (15 lifecycle seeds, $5.10) and AMA-Bench (102 episodes, $14.26; 40 episodes at 5pp target, $5.59) for gates M-T to A, and updates pins.workOutcomeCriteriaHash / acceptance.pinsCriteria['work-outcome-criteria.json'] to the dev-extended work-outcome draw (heldout-a and heldout-b untouched). No row metric, threshold, test kind, comparator, partition or statistic changes; closed gates M-1 (1a768299...) and M-3 (ec635849...) keep their recorded hashes. Awaits owner confirmation before gate M-T.",
+      "approved": "owner, 2026-12-03 (amendment 18)"
     },
     {
       "previousHash": "74f1e8f74e20fe636f936918a2dc3487a0a80a94fb1260bbaf1c16e8c90e6ebb",
@@ -871,8 +892,34 @@
       "plan": "219.2",
       "task": 21,
       "changesThresholds": false,
-      "awaitingOwnerApproval": true,
-      "reason": "fixtures.rule: multi-session-lifecycle-paraphrased enters the index hashed (the sha256 of scripts/memory-bench/fixtures/memory-model/multi-session/paraphrased-index.json, which pins paraphrased.json and each seed's paraphrased sessions). Its beats are multi-session-lifecycle's plus two: the superseding cache decision is recalled at sessions 7 and 8 and verifies, and a passed outcome names the database fact after its use. The templated fixture keeps its hash (9600c271...). No row, threshold, test kind, partition, statistic or gate changes; R1's reading on the variant from the next live gate awaits owner confirmation."
+      "reason": "fixtures.rule: multi-session-lifecycle-paraphrased enters the index hashed (the sha256 of scripts/memory-bench/fixtures/memory-model/multi-session/paraphrased-index.json, which pins paraphrased.json and each seed's paraphrased sessions). Its beats are multi-session-lifecycle's plus two: the superseding cache decision is recalled at sessions 7 and 8 and verifies, and a passed outcome names the database fact after its use. The templated fixture keeps its hash (9600c271...). No row, threshold, test kind, partition, statistic or gate changes; R1's reading on the variant from the next live gate awaits owner confirmation.",
+      "approved": "owner, 2026-12-03 (amendment 18)"
+    },
+    {
+      "previousHash": "a978e5df37abb53e7cc307fbde99e257ad86c113c105bdc740bd90d6ff27b848",
+      "date": "2026-12-03",
+      "plan": "219.1",
+      "task": 2,
+      "kind": "owner-decision",
+      "decision": "amendments14And17Approved",
+      "changesThresholds": false,
+      "reason": "ownerDecisions.amendments14And17Approved: the owner approves amendments 14 (plan 219.2 Task 15, powered sizes and costs, work-outcome dev pin) and 17 (plan 219.2 Task 21, the paraphrased lifecycle fixture). Their awaitingOwnerApproval flags become `approved`, and the four power blocks (R1.power.m3Sizing, R2.power, R6.power, ama-bench.power) read approved. No row, threshold, test kind, partition, statistic, gate or fixture hash changes."
+    },
+    {
+      "previousHash": "7148d60840f121140c6dc725555cb69844b16c9332efbc2c74694ee1ad7255f3",
+      "date": "2026-12-03",
+      "plan": "219.1",
+      "task": 2,
+      "changesThresholds": false,
+      "reason": "fixtures.rule and retrievalSets.amendment: plan 219.1 Task 2 freezes the four retrieval sets under their construction rules and hashes them into retrievalSets.hashes and the fixture index (hashOf each set's file under scripts/memory-bench/fixtures/memory-model/retrieval/): paraphrase (48 LoCoMo dev rewrites, text in the gitignored bench cache, the index pins it), non-english (30 notes, 20 queries), parity (510 notes over three scopes, 60 queries, generated from seed prism-219.1-parity) and abstention (228 ids: LoCoMo dev, adversarial unanswerable; the lifecycle keys, owner unanswerable). full-r-snapshots is hashed as its manifest (snapshots/full-r.json: gate M-3's 7 lifecycle snapshot hashes and the 12 LoCoMo temporal stores). No row, threshold, test kind, partition, statistic or gate changes; retrievalSets.thresholds stays null until Task 8."
+    },
+    {
+      "previousHash": "bd50302599006ba7c3644cbafb54a0fdb50efb80a81bcce5a279e00f44e8faa6",
+      "date": "2026-12-03",
+      "plan": "219.1",
+      "task": 8,
+      "changesThresholds": false,
+      "reason": "retrievalSets.thresholds: plan 219.1 Task 8 fits the two metamemory thresholds once on the development abstention set (228 rows: 195 answerable, 33 unanswerable) under retrievalSets.thresholdFit and freezes them: answer 0.2779, partial 0.0006 (weighted F1 0.9242; answer F1 0.8812). They replace RECALL_NO_MATCH_CONFIDENCE (0.34) and ARCHIVE_SEARCH_COVERAGE (0.34) as ltm.retrieval.metamemory's defaults. Confidence separates the set weakly (AUROC 0.5618), so the x2 weight puts the abstention floor at the first non-zero confidence. Fitted values only: no row, test kind, partition, statistic, gate or fixture hash changes."
     }
   ]
 }

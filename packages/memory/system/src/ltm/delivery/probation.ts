@@ -14,9 +14,10 @@
  * the floor.
  */
 import type { ContextBlock, SessionContext } from "@arnilo/prism";
-import { lexicalTerms, MemoryValidationError, scanScopedMemoryContent } from "@arnilo/prism-memory-system/core";
+import { analyzeLexical, MemoryValidationError, scanScopedMemoryContent } from "@arnilo/prism-memory-system/core";
 import { UNTRUSTED_ENVELOPE } from "../context.js";
-import { hitConfidence, RECALL_NO_MATCH_CONFIDENCE } from "../recall.js";
+import { hitConfidence } from "../recall.js";
+import { DEFAULT_CONFIDENCE_ANSWER } from "../retrieval/confidence.js";
 import type { MemoryFabric, MemoryNoteHit, MemoryNoteKind } from "../types.js";
 
 export interface MemoryFabricProbationConfig {
@@ -36,7 +37,7 @@ export const DEFAULT_PROBATION_OPTIONS: ResolvedFabricProbationOptions = Object.
 export const PROBATION_QUERY_TOP_K = 8;
 /** Recalls one session start may run: one per cue group. */
 export const PROBATION_MAX_CUE_GROUPS = 3;
-/** Terms per cue group: one shared term then scores 1/2, above the 0.34 recall floor; three would score 0.33. */
+/** Terms per cue group: one shared term then scores 1/2, above the answer floor (fitted 0.2779; it was 0.34); three would score 0.33. */
 export const PROBATION_GROUP_TERMS = 2;
 /** A fallback term (no explicit cue in the turn) is at least this long: short words are the noise the floor keeps out. */
 const PROBATION_FALLBACK_MIN_CHARS = 4;
@@ -61,8 +62,12 @@ export function resolveFabricProbationOptions(
   return { maxNotes, budgetTokens };
 }
 
-/** Whether a recall hit may be delivered on probation: a clean Rehearsal candidate in the project or user scope. */
-export function probationEligible(hit: MemoryNoteHit): boolean {
+/**
+ * Whether a recall hit may be delivered on probation: a clean Rehearsal candidate in the project or user scope whose
+ * own match clears `floor`, the calibrated `answer` threshold (`ltm.retrieval.metamemory.answer`, plan 219.1 Task 8): a
+ * note delivered unasked needs a confident match, not merely a shown one.
+ */
+export function probationEligible(hit: MemoryNoteHit, floor: number = DEFAULT_CONFIDENCE_ANSWER): boolean {
   return (
     hit.status === "candidate" &&
     hit.generated !== undefined &&
@@ -72,7 +77,7 @@ export function probationEligible(hit: MemoryNoteHit): boolean {
     (hit.harmful ?? 0) === 0 &&
     hit.reconsolidate !== true &&
     hit.validTo === undefined &&
-    hitConfidence(hit) >= RECALL_NO_MATCH_CONFIDENCE &&
+    hitConfidence(hit) >= floor &&
     scanScopedMemoryContent(hit.content).ok
   );
 }
@@ -115,7 +120,7 @@ export function probationCueGroups(turn: string): string[][] {
   const words: string[] = [];
   const take = (word: string, minChars = 0) => {
     for (const raw of word.match(/[\p{L}\p{N}]+/gu) ?? []) {
-      const [term] = lexicalTerms(raw);
+      const [term] = analyzeLexical(raw);
       if (term === undefined || seen.has(term) || raw.length < minChars) continue;
       seen.add(term);
       words.push(raw.toLowerCase());
@@ -151,7 +156,11 @@ export interface FabricProbation {
   forget(sessionId: string): void;
 }
 
-export function createFabricProbation(recall: MemoryFabric["recall"], options: ResolvedFabricProbationOptions): FabricProbation {
+export function createFabricProbation(
+  recall: MemoryFabric["recall"],
+  options: ResolvedFabricProbationOptions,
+  floor: number = DEFAULT_CONFIDENCE_ANSWER,
+): FabricProbation {
   const sessions = new Map<string, { readonly key: string; readonly block?: ContextBlock }>();
   return {
     async block(session, turnKey, query, signal) {
@@ -166,11 +175,13 @@ export function createFabricProbation(recall: MemoryFabric["recall"], options: R
         const result = await recall(group.join(" "), {
           kinds: PROBATION_KINDS,
           topK: PROBATION_QUERY_TOP_K,
+          // The calibrated floor, not the recall default: a candidate between them would never reach eligibility.
+          minSimilarity: floor,
           archiveSearch: false,
           ...(signal === undefined ? {} : { signal }),
         });
         // Eligibility reads each hit's confidence on its own group: one group clearing the floor delivers it.
-        results.push(result.hits.filter(probationEligible));
+        results.push(result.hits.filter((hit) => probationEligible(hit, floor)));
       }
       // Round robin over the groups by rank: two cues each get their best candidate before one cue gets two.
       const ranked: MemoryNoteHit[] = [];

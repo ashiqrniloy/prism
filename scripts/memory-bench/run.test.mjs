@@ -1778,7 +1778,8 @@ test("delivery_diagnostic_mirrors_shipped_injection_rule", async () => {
 
 test("delivery_seams_date_prefix_order_store_timestamp_and_iso_period", async () => {
   const { createMemorySessionStore, definePackage } = await import("@arnilo/prism");
-  const { createFabricContext, recallPeriod } = await import("../../packages/memory/system/src/ltm/context.ts");
+  const { createFabricContext } = await import("../../packages/memory/system/src/ltm/context.ts");
+  const { parseTimeCue } = await import("../../packages/memory/system/src/ltm/retrieval/cues.ts");
   const { createMemory } = await import("@arnilo/prism-memory-system");
   const { datedMessages } = await import("./replay.mjs");
   const sourceDate = "2023-05-30T23:40:00.000Z";
@@ -1836,13 +1837,11 @@ test("delivery_seams_date_prefix_order_store_timestamp_and_iso_period", async ()
     assert.equal(observedQuery, `[${sourceDate}] what did I buy`);
     assert.equal(observedTimestamp, sourceDate);
     const prompt = `Question date: ${sourceDate}\nwhat did I buy`;
-    assert.equal(recallPeriod(prompt, sourceDate).options.tRef, undefined);
-    // Simulate the proposed regex widening: matching the datetime's date part creates a day window.
+    assert.equal(parseTimeCue(prompt, sourceDate).cue, undefined);
+    // Simulate the proposed regex widening: matching the datetime's date part creates a day interval.
     const widened = /\b\d{4}-\d{2}-\d{2}(?=T|\b)/.exec(prompt)[0];
-    assert.deepEqual(recallPeriod(widened, sourceDate).options.tRef, {
-      from: "2023-05-30T00:00:00.000Z",
-      to: "2023-05-31T00:00:00.000Z",
-    });
+    const cue = parseTimeCue(widened, sourceDate).cue;
+    assert.deepEqual([cue?.from, cue?.to], ["2023-05-30T00:00:00.000Z", "2023-05-31T00:00:00.000Z"]);
   } finally {
     await agent.dispose();
   }
@@ -1919,7 +1918,8 @@ test("named_month_resolves_against_question_date_in_replay", async () => {
     build(
       memory,
       (query, options) => {
-        periods.push(options.tRef);
+        // Plan 219.1 Task 5: the period is the time cue (a ranking prior), relative to the question date.
+        periods.push(options.time?.kind === "interval" ? { from: options.time.from, to: options.time.to } : undefined);
         return recall(query, options);
       },
       ...args,
@@ -2811,8 +2811,11 @@ test("multi_session_diagnostic_reports_reachability_without_text", async () => {
     );
     assert.ok(row.rounds.every((round) => round.reachable && Number.isInteger(round.rank) && round.rank >= 1));
     assert.deepEqual(row.allNeededAt, { 10: true, 20: true, uncapped: true });
-    assert.equal(row.allNeededVisible, true);
-    assert.equal(report.summary.passiveVisible, 1);
+    // Plan 219.1 Task 3: delivery reads IDF-weighted confidence. In this five-note store the question's absent "keep"
+    // (df 0) outweighs the rest, so the s2 round (only "coffee" and "user" matched, 0.15) is under the 0.2 inject floor:
+    // reachable, ranked, and not delivered.
+    assert.equal(row.allNeededVisible, false);
+    assert.equal(report.summary.passiveVisible, 0);
     assert.equal(report.summary.partialEvidence, 0);
     // Text-free: ids, ranks, counts and booleans only.
     const text = JSON.stringify(report);

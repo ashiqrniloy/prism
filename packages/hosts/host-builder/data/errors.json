@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "prismVersion": "0.14.3",
-  "contentHash": "925e8a93720cdccbbbd9cc1c7cd3113511f3ffa36526e3c24e17ce8d82b394b7",
+  "contentHash": "abde3eb61d23d24484c8ec43e7c37a41ae50ea27e5cf2a7d5718fdcd45644400",
   "codes": [
     {"code":"ERR_PRISM_A2A_CONFIG","namespace":"ERR_PRISM","package":"@arnilo/prism-hosts","file":"packages/hosts/a2a/src/errors.ts","line":41,"errorClass":"A2AConfigError","meaning":"Invalid `serveA2A` / `connectA2A` options, thrown at construction.","sampleMessage":null,"docs":[]},
     {"code":"ERR_PRISM_A2A_LITERAL_SECRET","namespace":"ERR_PRISM","package":"@arnilo/prism-hosts","file":"packages/hosts/a2a/src/errors.ts","line":78,"type":"const A2A_LITERAL_SECRET_CODE","errorClass":null,"meaning":null,"sampleMessage":"${field} must be an env: or keyring: reference, not a literal secret","docs":[]},
@@ -279,7 +279,7 @@
     {"code":"ERR_PRISM_PROVIDER_REQUIREMENT","namespace":"ERR_PRISM","package":"@arnilo/prism","file":"src/provider-kit/provider-request-policy.ts","line":10,"errorClass":"ProviderRequirementError","meaning":null,"sampleMessage":null,"docs":[]},
     {"code":"ERR_PRISM_RAG","namespace":"ERR_PRISM","package":"@arnilo/prism-knowledge","file":"packages/knowledge/rag/src/errors.ts","line":4,"errorClass":"RagError","meaning":null,"sampleMessage":null,"docs":[]},
     {"code":"ERR_PRISM_RAG_ABORTED","namespace":"ERR_PRISM","package":"@arnilo/prism-knowledge","file":"packages/knowledge/rag/src/errors.ts","line":34,"errorClass":"RagAbortError","meaning":null,"sampleMessage":"RAG operation aborted","docs":[]},
-    {"code":"ERR_PRISM_RAG_EMBEDDER_MISMATCH","namespace":"ERR_PRISM","package":"@arnilo/prism-knowledge","file":"packages/knowledge/rag/src/retrieve.ts","line":205,"errorClass":null,"meaning":null,"sampleMessage":"stored record ${candidate.id} has no embedderId; re-index the source to stamp embedder identity","docs":[]},
+    {"code":"ERR_PRISM_RAG_EMBEDDER_MISMATCH","namespace":"ERR_PRISM","package":"@arnilo/prism-knowledge","file":"packages/knowledge/rag/src/retrieve.ts","line":207,"errorClass":null,"meaning":null,"sampleMessage":"stored record ${candidate.id} has no embedderId; re-index the source to stamp embedder identity","docs":[]},
     {"code":"ERR_PRISM_RAG_LIMIT","namespace":"ERR_PRISM","package":"@arnilo/prism-knowledge","file":"packages/knowledge/rag/src/errors.ts","line":20,"errorClass":"RagLimitError","meaning":null,"sampleMessage":null,"docs":[]},
     {"code":"ERR_PRISM_RAG_SCOPE","namespace":"ERR_PRISM","package":"@arnilo/prism-knowledge","file":"packages/knowledge/rag/src/errors.ts","line":27,"errorClass":"RagScopeError","meaning":null,"sampleMessage":null,"docs":[]},
     {"code":"ERR_PRISM_RAG_SYNC_CURSOR","namespace":"ERR_PRISM","package":"@arnilo/prism-knowledge","file":"packages/knowledge/rag/src/errors.ts","line":41,"errorClass":"RagSyncCursorError","meaning":null,"sampleMessage":"knowledge sync cursor is invalid","docs":[]},

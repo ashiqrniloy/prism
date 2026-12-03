@@ -36,16 +36,17 @@ const { createPostgresVectorStore } = await import("@arnilo/prism-memory-system/
 | --- | --- | --- |
 | Contracts | `Memory`, `Embedder`, `VectorStore`, `MemoryScope`, `MemoryVectorRecord`, `MemoryLimits` | The types every memory package implements or consumes. |
 | Embeddings | `createHashEmbedder`, `embedBatched`, `HashEmbedderOptions` | The deterministic hash embedder (tests and offline hosts) and bounded batching over any `Embedder`. |
-| Vector stores | `createMemoryVectorStore`, `selectAdjacentRecords`, `tokenizeLexical` | The in-memory vector store with lexical and vector queries. |
-| Lexical analysis | `lexicalTerms`, `stemLexical`, `lexicalCoverage`, `lexicalMatches`, `lexicalDice` | The one analyzer every lexical leg uses: Unicode letter/number terms, stopwords dropped, conservative English stemming. Index, query, and coverage use the same terms. |
-| Postgres (`./postgres`) | `createPostgresVectorStore`, `createPostgresMemoryStores`, `queryPostgres`, `buildMemoryDdl`, `buildVectorSearchDdl`, `qualifyTable`, `quoteIdentifier` | The `pg`-backed vector and memory stores and DDL builders. `pg` loads only here. |
-| SQLite (`./sqlite`) | `createSqliteMemoryStores`, `buildSqliteMemoryDdl`, `SqliteMemoryStoresOptions`, `SqliteMemoryStores` | Durable vector memory using Bun SQLite, exact cosine, and FTS5 BM25 over analyzed terms, with note keys weighted 3× the body. Schema version 2. The driver loads only when constructing the stores. |
+| Vector stores | `createMemoryVectorStore`, `selectAdjacentRecords` | The in-memory vector store with lexical and vector queries. |
+| Lexical analysis | `analyzeLexical`, `lexicalFields`, `stemLexical`, `lexicalCoverage`, `lexicalMatches`, `lexicalDice` | The one analyzer every store and lexical leg uses (see [Lexical retrieval](#lexical-retrieval-and-embedding-less-records)). Index, query, and coverage use the same terms. |
+| Lexical scoring | `scoreLexical`, `queryLexical`, `mergeLexicalStats`, `resolveLexicalFieldWeights`, `DEFAULT_LEXICAL_FIELD_WEIGHTS` | The one BM25F scorer: stores match and count, this ranks and reports confidence. |
+| Postgres (`./postgres`) | `createPostgresVectorStore`, `createPostgresMemoryStores`, `queryPostgres`, `buildMemoryDdl`, `buildVectorSearchDdl`, `qualifyTable`, `quoteIdentifier`, `backfillPostgresLexicalIndex`, `POSTGRES_LEXICAL_BACKFILL_BATCH` | The `pg`-backed vector and memory stores and DDL builders. `pg` loads only here. |
+| SQLite (`./sqlite`) | `createSqliteMemoryStores`, `buildSqliteMemoryDdl`, `SqliteMemoryStoresOptions`, `SqliteMemoryStores` | Durable vector memory using Bun SQLite, exact cosine, and an FTS5 match index over the three analyzed fields. Schema version 5. The driver loads only when constructing the stores. |
 | Markdown (`./fabric`) | `createMarkdownMemoryStores`, `CreateMarkdownMemoryStoresOptions`, `MarkdownMemoryStores`, `MarkdownReconcileReport` | OKF v0.2 markdown files as the canonical store with a derived, rebuildable SQLite index. Notes are human-readable and greppable under `<tenant>/<resource>/<kind-dir>/` (`facts`, `preferences`, `procedures`, `episodes`); control state lives in `.state.json`; `reconcile()`/`rebuild()` re-derive the index, and `updateResourceFile()` writes a resource-level file such as `project.md` under the store lock. |
 | Lineage and deletion | `stampLineage`, `recordBlocked`, `listInvalidatedIds`, `revokedIdsAbsent`, `createDeletionPropagator` | Append-only invalidation records, layer ordering, and the deletion propagator over `DeletionPropagationHandler`s. |
 | Repointing | `repointSource`, `applySourceRenames` | Move or rename an indexed source without re-embedding. |
 | Scoring | `resolveRecallScoring`, `rerankRecallHits`, `deriveEntryImportance` | Composite recall scoring (similarity, recency, importance) with the documented tie-break. |
 | Limits and validation | `resolveMemoryLimits`, `estimateTokens`, `validateAgainstJsonSchema`, `mergeJsonObjects`, `assertFiniteVector` | The shared limit defaults (the host's value is the cap), token estimate, and JSON validation the packages bound their inputs with. |
-| Errors | `MemoryError`, `MemoryValidationError`, `MemoryValidationCode`, `MemoryLimitError`, `MemoryScopeError`, `MemoryConflictError`, `MemoryAbortError` | The one error family every memory package throws. A `MemoryValidationError`'s `code` is `validation`, or a named code: `working_memory_retired` (a migration error), `episode_immutable` (a write that would modify a stored episode) or `episode_excerpts_too_large` (an episode over `episodes.maxExcerptBytes`). |
+| Errors | `MemoryError`, `MemoryValidationError`, `MemoryValidationCode`, `MemoryLimitError`, `MemoryScopeError`, `MemoryConflictError`, `MemoryAbortError`, `MemoryLexicalIndexRebuildingError` | The one error family every memory package throws. `MemoryLexicalIndexRebuildingError` (`lexical_index_rebuilding`) is a lexical read on a Postgres store whose analyzed index is still backfilling. A `MemoryValidationError`'s `code` is `validation`, or a named code: `working_memory_retired` (a migration error), `episode_immutable` (a write that would modify a stored episode) or `episode_excerpts_too_large` (an episode over `episodes.maxExcerptBytes`). |
 
 ## Cost, security, and failure behavior
 
@@ -70,24 +71,57 @@ const { createPostgresVectorStore } = await import("@arnilo/prism-memory-system/
 excluding invalidated, held, and revoked records and enforcing strict consent when configured.
 Empty ids return an empty array; duplicates are collapsed; batches cap at 1,000 ids.
 The in-memory, SQLite, and Postgres stores implement `VectorStore.getByIds(scope, ids, options)`;
-custom stores must supply it for fabric link expansion. Raw store lookup returns stored records;
+custom stores must supply it for the memory system to read association-index neighbours. Raw store lookup returns stored records;
 the `Memory` layer applies consent and invalidation before exposing them.
 
 ## Lexical retrieval and embedding-less records
 
-A record may carry `embedding: []` (and no `embedderId`): a lexical-only record. All three stores
+A record may carry `embedding: []` (and no `embedderId`): a lexical-only record. All stores
 accept it, skip it in the vector leg, and return `[]` for a vector query with an empty embedding.
-Every `lexicalQuery` matches any analyzed query term (OR) and sets `coverage`, the share of the
-query's terms the record's text and keys contain, in [0,1]. Keys are the fabric note's keywords,
-tags, context, and path. SQLite ranks by BM25 with keys weighted 3× the body;
-Postgres ranks by `ts_rank` over its english `tsvector` of the text only; the in-memory store ranks
-by coverage. The Postgres store allows a NULL embedding column for lexical-only rows.
+The Postgres store allows a NULL embedding column for lexical-only rows.
+
+**One analyzer.** `analyzeLexical(text)` NFKC-normalises and lower-cases the text, then splits it into
+words with `Intl.Segmenter` (word granularity), so Chinese, Japanese and Thai text splits into words; where
+the segmenter is missing it falls back to Unicode letter/number runs. A Latin-script token needs two or more
+characters, drops English stopwords, and is stemmed conservatively; any other script's word is kept whole,
+single characters included. Every store indexes, and every caller queries, these terms.
+
+**Three fields.** `lexicalFields(record)` analyzes a note into `body` (the text), `keys` (the fabric note's
+keywords, tags, context, path, key, and an episode's title and files) and `cues` (its `cues.entities`,
+`participants` and `questions`). Each field is a space-joined analyzed term stream; repeats stay, for term
+frequency.
+
+**Stores match and count; one scorer ranks.** `VectorStore.lexicalQuery({ ...scope, terms })` takes analyzed
+terms (`[...analyzeLexical(query)]`), never raw text: a term with anything but letters, marks and digits fails
+with `MemoryValidationError`, and terms reach SQL only as bound parameters. It returns every record in the exact
+scope that holds any term, after the ACL, invalidation and generation filters, each with its `fields` and
+`score: 0`. `VectorStore.lexicalStats(scope, terms)` returns the scope's record count, each field's summed
+length and each term's document frequency. `scoreLexical(candidates, terms, stats, weights)` ranks them by BM25F
+(k1 1.2, b 0.75; field weights default body 1, keys 3, cues 2):
+
+- `score` is relevance: BM25F over the query's saturation bound Σ idf·(k1+1), in [0,1);
+- `coverage` is confidence: the IDF-weighted share of the query terms the record matched, Σ idf(matched) over
+  Σ idf(query), in [0,1]. A rare unmatched term lowers it more than a common one, and padding a precise question
+  with common words barely moves it.
+
+Order and confidence come from the same terms. Ties break by sequence, then id. `queryLexical(store, query)`
+does the match, the stats and the scoring in one call; several scopes' stats merge with `mergeLexicalStats`, so
+IDF is taken over the union of the scopes and their scores share one scale. In a very small store an absent
+query term has the largest IDF, so confidence there is low.
+
+| Store | Match | Statistics |
+| --- | --- | --- |
+| In-memory | scans the scope's analyzed fields (cached per record) | computed directly |
+| SQLite and the markdown index | FTS5 (`tokenize='ascii'`) over `lex_text`, `lex_keys`, `lex_cues`, matching stored terms exactly | per-term counts over the exact scope, cached per scope until a write (own, or another connection's `PRAGMA data_version`) |
+| Postgres | `lex_terms && $terms` over a GIN-indexed `TEXT[]` of the distinct analyzed terms, beside `lex_body`, `lex_keys`, `lex_cues` | one indexed count per term, cached per scope until this store writes |
+
+Every store declares `lexicalModes: ["fts", "bm25"]`.
 
 `createMemory` derives its retrieval mode from the embedder: an embedder means `hybrid`
 (vector + lexical fused with `fuseRankings`), no embedder means `lexical` (the store's
 `lexicalQuery` alone). The mode is exposed as `Memory.retrieval`. `minSimilarity` checks the
-active mode's [0,1] similarity: vector cosine before fusion in hybrid mode, query-term coverage
-in lexical mode. Hybrid hits expose the vector cosine as `similarity` and their retrieval leg;
+active mode's [0,1] similarity: vector cosine before fusion in hybrid mode, IDF-weighted
+confidence (`coverage`) in lexical mode. Hybrid hits expose the vector cosine as `similarity` and their retrieval leg;
 lexical hits expose `coverage`.
 `fuseRankings` exposes each candidate's RRF `score` separately from the original hit score.
 
@@ -148,11 +182,29 @@ grants survive reopening. Share grants are isolated by tenant, resource, and par
 
 Vector search scores every row in the exact scope: O(rows × dimensions) for cosine
 scoring, followed by sorting. This is intended for about 50k notes per scope; use
-Postgres+pgvector beyond that scale. Lexical search uses the FTS5 index and BM25, with
-larger returned scores ranking first. Query text is treated as literal Unicode tokens
-joined with OR, rather than FTS operators. Both searches apply ACL and invalidation
-filters before selecting topK. The caller controls path containment; this library does
+Postgres+pgvector beyond that scale. Lexical search matches analyzed terms through the FTS5
+index, each bound as a quoted literal joined with OR, never as FTS syntax; `scoreLexical`
+ranks the matches. Both searches apply ACL and invalidation filters before selecting topK.
+
+Schema version 5 (plan 219.1 Task 3) splits the lexical index into the three analyzed fields.
+Opening a version 2, 3 or 4 file migrates it in one transaction: it adds `lex_cues`, re-analyzes
+every row, and rebuilds the FTS5 table. A newer version fails with `MemoryValidationError`. The caller controls path containment; this library does
 not enforce a filesystem root.
+
+## Postgres lexical index
+
+The Postgres store indexes the same analyzed fields as every other store (plan 219.1 Task 3): `lex_body`,
+`lex_keys`, `lex_cues` (TEXT) and `lex_terms` (the distinct terms, `TEXT[]`, GIN-indexed). PostgreSQL's text
+parser never sees the raw text, so a term matches exactly what `analyzeLexical` wrote. `buildVectorSearchDdl`
+drops the old `text_tsv` and `note_subject_tsv` columns and their indexes.
+
+A table written before these columns existed is backfilled on open, when the store runs migrations (the default),
+in the background, in batches of `POSTGRES_LEXICAL_BACKFILL_BATCH` (500) rows; each batch reads only rows whose
+`lex_terms` is still NULL, so a stopped backfill resumes where it stopped. Until no such row remains, `lexicalQuery`
+and `lexicalStats` fail with `MemoryLexicalIndexRebuildingError` (`lexical_index_rebuilding`), never a silently
+partial result, and `memory.recall` reports that failure by name. `close()` waits for a running backfill. A store
+opened with `skipMigrations` never backfills; run `backfillPostgresLexicalIndex(pool, { schema, table, batchSize })`
+until it returns `remaining: false`.
 
 ## Markdown stores (`./fabric`)
 

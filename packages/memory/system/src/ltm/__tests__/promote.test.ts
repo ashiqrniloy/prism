@@ -67,7 +67,6 @@ describe("candidate lifecycle", () => {
       metadata: { v: 1 as const, kind: "fact" as const, ...(status ? { status } : {}) },
     });
     const recall = createFabricRecall({
-      memory,
       limits: memory.limits,
       loadCandidates: async () => ({
         candidates: [row("c1", 0.9, "candidate"), row("v1", 0.9), row("c2", 0.8, "candidate"), row("v2", 0.7)],

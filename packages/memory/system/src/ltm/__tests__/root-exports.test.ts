@@ -84,9 +84,8 @@ import type {
   ResolvedMemoryFabricConfig,
   ResolvedMemoryFabricStore,
   ResolvedMergeConfig,
-  ScopePriors,
+  ScopeLevelValues,
   StorageWeights,
-  StrengthWeights,
 } from "../../index.js";
 import * as root from "../../index.js";
 import * as barrel from "../public.js";
@@ -169,9 +168,8 @@ type _StableTypes = [
   ResolvedMemoryFabricConfig,
   ResolvedMemoryFabricStore,
   ResolvedMergeConfig,
-  ScopePriors,
+  ScopeLevelValues,
   StorageWeights,
-  StrengthWeights,
 ];
 export type StableTypeCount = _StableTypes["length"];
 

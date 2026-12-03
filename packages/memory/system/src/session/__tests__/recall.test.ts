@@ -169,6 +169,19 @@ describe("recall query over the session tiers (plan 218.2 Task 7)", () => {
     assert.equal(recallObservationalMemoryQuery(ledgerEntries(), { query: "retry", limit: 0 }).reason, "limit_exceeded");
   });
 
+  // Plan 219.1 Task 3: the session tier uses the shared analyzer, so a Chinese or Japanese record is found by its words.
+  it("query_finds_a_chinese_or_japanese_record_by_its_words", () => {
+    const zh = record("eeeeeeeeeeee", "我们决定把重试预算设为三次，超过以后直接报警。");
+    const ja = record("ffffffffffff", "再試行の予算は三回までと決めました。");
+    const entries = [{ ...custom("zh", { type: OBSERVATIONS_RECORDED, observations: [discarded, zh, ja] }), sessionId: "s1" }];
+    const chinese = recallObservationalMemoryQuery(entries, { query: "重试预算是多少？" });
+    assert.equal(chinese.found, true);
+    assert.equal(chinese.hits[0]?.id, zh.id);
+    const japanese = recallObservationalMemoryQuery(entries, { query: "予算は何回？" });
+    assert.equal(japanese.found, true);
+    assert.equal(japanese.hits[0]?.id, ja.id);
+  });
+
   it("recall_entry_answer_carries_the_page_once", async () => {
     // Plan 218.3 Task 12 (Session-Bench): the model receives the tool's value, and an entry page carried its content
     // twice (content and text), ~33K characters for a 16 KB page; three in one turn overflowed W = 32K.

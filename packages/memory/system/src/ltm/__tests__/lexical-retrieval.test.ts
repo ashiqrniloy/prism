@@ -88,17 +88,20 @@ describe("fabric lexical retrieval", () => {
       reject() {},
     } as unknown as HookContext;
     const draft: ContextDraft = { messages: [user.message] };
-    const high = await createFabricContext(memory, fabric.recall, { minSimilarity: 0.9 }).build(draft, context);
-    assert.equal(JSON.stringify(high).includes("fabric-semantic"), false, "coverage 0.5 is below the 0.9 floor");
-    const low = await createFabricContext(memory, fabric.recall, { minSimilarity: 0.4 }).build(draft, context);
-    assert.equal(JSON.stringify(low).includes("fabric-semantic"), true, "coverage 0.5 clears the 0.4 floor");
+    // Confidence is IDF-weighted coverage (plan 219.1 Task 3): one note holds "canary" (df 1 of 1), none holds
+    // "billing" (df 0), so the unmatched rare term weighs more than the matched common one.
+    const confidence = Math.log(4 / 3) / (Math.log(4 / 3) + Math.log(4));
+    const high = await createFabricContext(memory, fabric.recall, { minSimilarity: 0.5 }).build(draft, context);
+    assert.equal(JSON.stringify(high).includes("fabric-semantic"), false, "confidence 0.17 is below the 0.5 floor");
+    // The delivery gate (`minScore`, default 0.2) reads the same confidence, so it is lowered with the floor.
+    const low = await createFabricContext(memory, fabric.recall, { minSimilarity: 0.1, minScore: 0.1 }).build(draft, context);
+    assert.equal(JSON.stringify(low).includes("fabric-semantic"), true, "confidence 0.17 clears the 0.1 floor");
     const blocks = low.messages.flatMap((message) => message.metadata?.contextBlocks ?? []) as Array<{
       coverageById?: Record<string, number>;
     }>;
-    assert.deepEqual(
-      blocks.flatMap((block) => Object.values(block.coverageById ?? {})),
-      [0.5],
-    );
+    const shown = blocks.flatMap((block) => Object.values(block.coverageById ?? {}));
+    assert.equal(shown.length, 1);
+    assert.ok(Math.abs(shown[0]! - confidence) < 1e-9, String(shown[0]));
   });
 
   it("multisession_query_retrieves_complementary_evidence", async () => {
@@ -115,15 +118,15 @@ describe("fabric lexical retrieval", () => {
     const current = await fabric.remember({ kind: "fact", content: "region = us-east", tRef: "2026-01-01T00:00:00Z" });
     const hits = (
       await fabric.recall("region", {
-        tRef: { from: "2026-01-01T00:00:00Z", to: "2027-01-01T00:00:00Z" },
+        time: { from: "2026-01-01T00:00:00Z", to: "2027-01-01T00:00:00Z" },
         topK: 2,
       })
     ).hits;
+    // The time cue is a prior (plan 219.1 Task 5): the current value ranks first, the historical one stays reachable.
     assert.deepEqual(
       hits.map((hit) => hit.id),
-      [current.id],
+      [current.id, old.id],
     );
-    assert.ok(!hits.some((hit) => hit.id === old.id), "a historical value is not returned as current");
   });
 });
 
@@ -173,18 +176,21 @@ describe("memory.recall tool: multi-query, snippets, budget", () => {
     assert.equal((tight.value as { hits: unknown[] }).hits.length, 1, "the best hit is always returned");
   });
 
-  it("memory_recall_empty_and_weak_results_abstain", async () => {
+  it("memory_recall_empty_abstains_and_weak_result_is_partial", async () => {
     const memory = lexicalMemory();
     const fabric = createLongTermMemory({ memory, consolidate: false });
     await fabric.remember({ kind: "fact", content: "canary rollout protects deploys" });
     const recall = fabric.tools().find((definition) => definition.name === "memory.recall")!;
     const empty = (await recall.execute({ query: "kubernetes helm" } as JsonObject, toolContext)) as ToolResult;
-    assert.match(okText(empty), /^no matching memory/);
+    assert.match(okText(empty), /^mode=lookup \(inferred\)\nconfidence=none\nno matching memory/);
     assert.deepEqual((empty.value as { unmatchedTerms: string[] }).unmatchedTerms, ["kubernete", "helm"]);
+    // Plan 219.1 Task 8: a weak match is shown as `partial` with its matched and missing terms, so the agent rephrases
+    // rather than concludes; only `none` (below the fitted floor) abstains.
     const weak = (await recall.execute({ query: "canary billing auth" } as JsonObject, toolContext)) as ToolResult;
-    assert.equal((weak.value as { hits: unknown[] }).hits.length, 0, "a weak-only result is an abstention, not a guess");
-    assert.match(okText(weak), /^no matching memory for: canary billing auth; scopes: project$/);
-    assert.deepEqual((weak.value as { unmatchedTerms: string[] }).unmatchedTerms, ["canary", "bill", "auth"]);
+    assert.equal((weak.value as { hits: unknown[] }).hits.length, 1);
+    assert.equal((weak.value as { confidence: string }).confidence, "partial");
+    assert.match(okText(weak), /^mode=lookup \(inferred\)\nconfidence=partial matched=\[canary\] missing=\[bill, auth\]\n/);
+    assert.deepEqual((weak.value as { unmatchedTerms: string[] }).unmatchedTerms, ["bill", "auth"]);
   });
 
   it("recall_summary_counts_sessions_and_pages", async () => {
@@ -204,7 +210,7 @@ describe("memory.recall tool: multi-query, snippets, budget", () => {
     const firstText = okText(first);
     assert.match(
       firstText,
-      /^7 matches in 3 sessions \(2026-01-01…2026-01-07\); showing 2; 5 more not shown; page with \{ query: "needle", page: 1 \}\./,
+      /^mode=lookup \(inferred\)\nconfidence=answer\n7 matches in 3 sessions \(2026-01-01…2026-01-07\); showing 2; 5 more not shown; page with \{ query: "needle", page: 1 \}\./,
     );
     assert.match(firstText, /Sessions: s0×3 \(2026-01-01…2026-01-07\), s1×2 \(2026-01-02…2026-01-05\), s2×2 \(2026-01-03…2026-01-06\)\./);
     const firstIds = (first.value as { hits: Array<{ id: string }> }).hits.map((hit) => hit.id);
@@ -253,6 +259,9 @@ describe("memory.recall tool: multi-query, snippets, budget", () => {
     });
     const recall = fabric.tools().find((definition) => definition.name === "memory.recall")!;
     const output = okText((await recall.execute({ query: "kubernetes helm" } as JsonObject, toolContext)) as ToolResult);
-    assert.equal(output, "no matching memory for: kubernetes helm; scopes: project, user");
+    assert.equal(
+      output,
+      "mode=lookup (inferred)\nconfidence=none\nno matching memory for: kubernetes helm; scopes: project, user; archive: searched",
+    );
   });
 });

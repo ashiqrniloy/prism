@@ -29,7 +29,8 @@ describe("plan 210 Task 1 feature ledger", () => {
   test("ledger_covers_every_config_field_kind_tool_and_command", () => {
     const surface = enumerateSurface();
     // The surface is read from the code, so it cannot shrink silently: these are the counts the ledger saw.
-    expect(surface.config).toContain("fabric:recall.gather");
+    expect(surface.config).toContain("fabric:recall.expansion");
+    expect(surface.config).toContain("fabric:retrieval.modes.gather.window");
     // Plan 219.2 Task 23.1: the dropper became Rehearsal (plan 219), and concepts left the memory kinds (plan 216 Task 3).
     expect(surface.config).toContain("om:rehearsal.policy");
     expect(surface.config).toContain("wiki:consolidate.triggers");
@@ -42,8 +43,8 @@ describe("plan 210 Task 1 feature ledger", () => {
     }
 
     // Dropping the only claim on a field, a kind, a tool or a command fails the build.
-    const withoutGather = clone(FEATURES).map((f) => (f.id === "recall.gather" ? { ...f, config: [] } : f));
-    expect(buildThrows({ features: withoutGather })).toContain("config field not in the ledger: fabric:recall.gather");
+    const withoutExpansion = clone(FEATURES).map((f) => (f.id === "recall.expansion" ? { ...f, config: [] } : f));
+    expect(buildThrows({ features: withoutExpansion })).toContain("config field not in the ledger: fabric:recall.expansion");
     const withoutFile = clone(FEATURES).map((f) => (f.kinds?.includes("file") ? { ...f, kinds: f.kinds.filter((k) => k !== "file") } : f));
     expect(buildThrows({ features: withoutFile })).toContain("kind not in the ledger: file");
     const withoutForget = clone(FEATURES).map((f) => (f.id === "safety.deletion-cascade" ? { ...f, tools: [] } : f));
@@ -52,9 +53,9 @@ describe("plan 210 Task 1 feature ledger", () => {
     expect(buildThrows({ features: withoutLint })).toContain("command not in the ledger: wiki:lint");
     // A row may not claim surface that no longer exists.
     const stale = clone(FEATURES).map((f) =>
-      f.id === "recall.gather" ? { ...f, config: [...f.config, "fabric:recall.removedField"] } : f,
+      f.id === "recall.expansion" ? { ...f, config: [...f.config, "fabric:recall.removedField"] } : f,
     );
-    expect(buildThrows({ features: stale })).toContain("recall.gather: claims unknown config fabric:recall.removedField");
+    expect(buildThrows({ features: stale })).toContain("recall.expansion: claims unknown config fabric:recall.removedField");
   });
 
   test("safety_proven_requires_a_named_passing_test", () => {

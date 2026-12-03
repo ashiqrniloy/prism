@@ -1,18 +1,21 @@
 import type { MemoryVectorHit, MemoryVectorRecord, RecallScoringOptions } from "@arnilo/prism-memory-system/core";
+import { type MemoryLimits, MemoryValidationError, RECALL_OVERSAMPLE, resolveMemoryLimits } from "@arnilo/prism-memory-system/core";
+import { expandLexicalGroups, expandLexicalQuery } from "./lexical-expansion.js";
+import { MAX_ARCHIVED_HITS } from "./lifecycle/index.js";
+import { type ConfidenceCandidate, DEFAULT_METAMEMORY_CONFIG, type MetamemoryConfig, readConfidence } from "./retrieval/confidence.js";
+import { intervalCue } from "./retrieval/cues.js";
 import {
-  lexicalDice,
-  lexicalTerms,
-  type Memory,
-  type MemoryLimits,
-  MemoryValidationError,
-  RECALL_OVERSAMPLE,
-  resolveMemoryLimits,
-} from "@arnilo/prism-memory-system/core";
-import { expandLexicalQuery } from "./lexical-expansion.js";
-import { ARCHIVE_SEARCH_COVERAGE, isActiveNote, MAX_ARCHIVED_HITS } from "./lifecycle/index.js";
+  applyRecallMode,
+  DEFAULT_RECALL_MODES_CONFIG,
+  type GatherConfig,
+  isRecallMode,
+  isWideMode,
+  orderChronology,
+  type RecallMode,
+} from "./retrieval/modes.js";
 import {
-  baseScore,
-  DEFAULT_SCOPE_PRIORS,
+  activationExplain,
+  type RecallCues,
   type ScopeCandidateLoader,
   scopeOf,
   selectWithScopeReserve,
@@ -23,7 +26,6 @@ import {
   DEFAULT_RECALL_KINDS,
   estimateNoteTokens,
   isMemoryNoteKind,
-  isMemoryNoteValidAt,
   MEMORY_NOTE_KINDS,
   type MemoryFabric,
   type MemoryFabricExplainEntry,
@@ -40,6 +42,12 @@ import {
 export interface FabricCandidate {
   readonly hit: MemoryVectorHit;
   readonly metadata: MemoryNoteMetadata;
+  /** Set by the scope loader's `activate()`: `hit.score` is then the activation, and this is its breakdown. */
+  readonly activation?: import("./retrieval/activation.js").Activation;
+  /** True when spreading activation brought the note in and the query did not match it (plan 219.1 Task 6). */
+  readonly associated?: boolean;
+  /** Episode completion: the episode this note belongs to, or an episode's members, among this recall's notes. */
+  readonly completion?: import("./retrieval/association.js").EpisodeCompletion;
 }
 
 /** Bounded candidate loader shared by recall and the write path — one store query per call. */
@@ -53,25 +61,35 @@ export type FabricCandidateLoader = (
   minSimilarity?: number,
 ) => Promise<FabricCandidate[]>;
 
-/**
- * Hits one recall ranks at most (`recall.window`). The `memory.recall` tool pages over this window with the model's
- * `topK` and `page`, so it is a ceiling the host sets; the model's arguments never raise it.
- */
-/** Below this best confidence a recall is treated as no match, so the agent abstains instead of guessing. */
-export const RECALL_NO_MATCH_CONFIDENCE = 0.34;
-
-/** Confidence the abstention floor reads: active mode similarity, else coverage/score. */
+/** A hit's match confidence: IDF-weighted lexical confidence, else vector similarity, else its score. */
 export function hitConfidence(hit: Pick<MemoryNoteHit, "coverage" | "similarity" | "score">): number {
   return hit.coverage ?? hit.similarity ?? hit.score ?? 0;
 }
 
+/**
+ * Hits one recall ranks at most (`recall.window`). The `memory.recall` tool pages over this window with the model's
+ * `topK` and `page`, so it is a ceiling the host sets; the model's arguments never raise it.
+ */
 export const DEFAULT_RECALL_WINDOW = 32;
 
 /**
- * Window one recall may inspect: the `topK` hits plus the oversampled rows a linked neighbor can
- * be promoted from. `topK` at the hard cap leaves no room to expand, which is what asking for
- * every recallable note already means.
+ * Predecessors one `history` recall reads by id at most, and the lineage steps it follows (plan 219.1 Task 7). A
+ * correction retires the note it supersedes, so the older side of a change is not in the ranked candidates; history
+ * reads it through the scopes' own `Memory.get` (consent, hold and invalidation apply).
  */
+export const MAX_HISTORY_PREDECESSORS = 16;
+export const MAX_HISTORY_DEPTH = 4;
+
+/** Ids a note names as the older side of a change: `supersedes`, an episode's `corrects`, superseding links. */
+function predecessorIds(metadata: MemoryNoteMetadata): string[] {
+  return [
+    ...(metadata.supersedes === undefined ? [] : [metadata.supersedes]),
+    ...(metadata.episode?.corrects === undefined ? [] : [metadata.episode.corrects]),
+    ...(metadata.links ?? []).filter((link) => link.relation === "supersedes" || link.relation === "corrects").map((link) => link.id),
+  ];
+}
+
+/** Window one recall may inspect: the `topK` hits plus the oversampled rows ranking chooses among. */
 export function resolveCandidateLimit(topK: number, window: number = DEFAULT_RECALL_WINDOW): number {
   return Math.min(window, topK * RECALL_OVERSAMPLE);
 }
@@ -166,156 +184,6 @@ export function noteInWindow(
   return inside(Date.parse(metadata.tRef ?? createdAt));
 }
 
-/**
- * Exchange subject overlap: Task 5 keywords with value-like numeric terms removed, so two budget
- * turns share `budget`/`finance` even when the amounts differ. Provisional until the Task 7 screen;
- * the read-time marker is a hint, never a write.
- */
-export const DEFAULT_SUBJECT_DICE = 0.5;
-
-function subjectTerms(hit: MemoryNoteHit): ReadonlySet<string> {
-  return lexicalTerms((hit.keywords ?? []).filter((term) => !/^\p{N}/u.test(term)).join(" "));
-}
-
-function subjectClass(hit: MemoryNoteHit): "active" | "archived" {
-  return hit.status === "archived" ? "archived" : "active";
-}
-
-/**
- * A term carried by nearly every exchange in one result (a speaker's name, the conversation's standing topic) names
- * the conversation, not a subject. Counted only over a result of at least `COMMON_SUBJECT_MIN_HITS` exchanges, so a
- * small same-subject history keeps every term it shares.
- */
-const COMMON_SUBJECT_SHARE = 0.8;
-const COMMON_SUBJECT_MIN_HITS = 5;
-
-function resultSubjectTerms(hits: readonly MemoryNoteHit[]): (hit: MemoryNoteHit) => ReadonlySet<string> {
-  const exchanges = hits.filter((hit) => hit.kind === "exchange");
-  const own = new Map(exchanges.map((hit) => [hit.id, subjectTerms(hit)]));
-  if (exchanges.length < COMMON_SUBJECT_MIN_HITS) return (hit) => own.get(hit.id) ?? subjectTerms(hit);
-  const frequency = new Map<string, number>();
-  for (const terms of own.values()) for (const term of terms) frequency.set(term, (frequency.get(term) ?? 0) + 1);
-  const common = new Set([...frequency].filter(([, count]) => count >= exchanges.length * COMMON_SUBJECT_SHARE).map(([term]) => term));
-  const distinct = new Map([...own].map(([id, terms]) => [id, new Set([...terms].filter((term) => !common.has(term)))]));
-  return (hit) => distinct.get(hit.id) ?? subjectTerms(hit);
-}
-
-function sameSubject(left: MemoryNoteHit, right: MemoryNoteHit, termsOf: (hit: MemoryNoteHit) => ReadonlySet<string>): boolean {
-  if (left.kind !== "exchange" || right.kind !== "exchange") return false;
-  if ((left.level ?? "project") !== (right.level ?? "project") || subjectClass(left) !== subjectClass(right)) return false;
-  const a = termsOf(left);
-  const b = termsOf(right);
-  return a.size > 0 && b.size > 0 && lexicalDice(a, b) >= DEFAULT_SUBJECT_DICE;
-}
-
-function hitTime(hit: MemoryNoteHit): number {
-  const ms = noteTime(hit, hit.ingestedAt);
-  return Number.isFinite(ms) ? ms : Date.parse(hit.ingestedAt) || 0;
-}
-
-/**
- * Read-time grouping (plan 202 Task 7): same key, an explicit `supersedes` edge, or exchange subject
- * terms shared with the group's best-ranked seed put hits in one group (terms common to nearly every
- * hit of the result do not count). Each group keeps the position of its best-ranked member and is
- * ordered newest-first; every earlier member gets a `supersededBy` hint. No hit is removed.
- */
-export function groupRecallHits(hits: readonly MemoryNoteHit[]): MemoryNoteHit[] {
-  if (hits.length < 2) return [...hits];
-  const parent = Array.from({ length: hits.length }, (_, index) => index);
-  const find = (value: number): number => {
-    let root = value;
-    while (parent[root] !== root) root = parent[root]!;
-    while (parent[value] !== value) {
-      const next = parent[value]!;
-      parent[value] = root;
-      value = next;
-    }
-    return root;
-  };
-  const union = (left: number, right: number): void => {
-    const a = find(left);
-    const b = find(right);
-    if (a !== b) parent[Math.max(a, b)] = Math.min(a, b);
-  };
-  const byKey = new Map<string, number>();
-  const byId = new Map(hits.map((hit, index) => [hit.id, index]));
-  for (const [index, hit] of hits.entries()) {
-    if (hit.key !== undefined) {
-      const identity = `${subjectClass(hit)}|${hit.level ?? "project"}|${hit.kind}|${hit.key}`;
-      const first = byKey.get(identity);
-      if (first === undefined) byKey.set(identity, index);
-      else {
-        union(index, first);
-      }
-    }
-    // A correcting episode joins the episode it corrects (plan 219 Task 1); both stay, the correction ranks first.
-    const corrected = hit.episode?.corrects === undefined ? undefined : byId.get(hit.episode.corrects);
-    if (corrected !== undefined && hits[corrected]!.kind === "episode" && subjectClass(hits[corrected]!) === subjectClass(hit))
-      union(index, corrected);
-    if (hit.supersedes !== undefined) {
-      const older = byId.get(hit.supersedes);
-      if (
-        older !== undefined &&
-        (hits[older]!.level ?? "project") === (hit.level ?? "project") &&
-        subjectClass(hits[older]!) === subjectClass(hit)
-      ) {
-        union(index, older);
-      }
-    }
-  }
-  // Subject similarity is not transitive: a hit joins the group of the best-ranked seed it is itself similar to, so
-  // a chain of loosely related turns cannot merge a whole conversation into one group and bury its best match.
-  const termsOf = resultSubjectTerms(hits);
-  const seeds: number[] = [];
-  for (let index = 0; index < hits.length; index += 1) {
-    const seed = seeds.find((candidate) => sameSubject(hits[candidate]!, hits[index]!, termsOf));
-    if (seed === undefined) seeds.push(index);
-    else union(seed, index);
-  }
-
-  const groups = new Map<number, { readonly index: number; readonly hit: MemoryNoteHit }[]>();
-  for (const [index, hit] of hits.entries()) {
-    const root = find(index);
-    groups.set(root, [...(groups.get(root) ?? []), { index, hit }]);
-  }
-  const roots: number[] = [];
-  const seen = new Set<number>();
-  for (let index = 0; index < hits.length; index += 1) {
-    const root = find(index);
-    if (seen.has(root)) continue;
-    seen.add(root);
-    roots.push(root);
-  }
-  const out: MemoryNoteHit[] = [];
-  for (const root of roots) {
-    const members = groups.get(root)!;
-    if (members.length === 1) {
-      out.push(members[0]!.hit);
-      continue;
-    }
-    const correctedIds = new Set(members.flatMap(({ hit }) => (hit.episode?.corrects === undefined ? [] : [hit.episode.corrects])));
-    members.sort(
-      (left, right) =>
-        Number(correctedIds.has(left.hit.id)) - Number(correctedIds.has(right.hit.id)) ||
-        hitTime(right.hit) - hitTime(left.hit) ||
-        right.hit.score - left.hit.score ||
-        left.hit.id.localeCompare(right.hit.id),
-    );
-    for (const [index, member] of members.entries()) {
-      if (index === 0) {
-        out.push(member.hit);
-        continue;
-      }
-      const newer = members[index - 1]!;
-      out.push({
-        ...member.hit,
-        supersededBy: { id: newer.hit.id, at: new Date(hitTime(newer.hit)).toISOString() },
-      });
-    }
-  }
-  return out;
-}
-
 function inWindow(candidate: FabricCandidate, from?: number, to?: number): boolean {
   return noteInWindow(candidate.metadata, candidate.hit.createdAt, from, to);
 }
@@ -336,7 +204,7 @@ function resolveBudget(budget: number | undefined): number | undefined {
 
 interface ChosenHit {
   readonly candidate: FabricCandidate;
-  /** True when the hit came in through a link from a seed hit, not from the query ranking. */
+  /** True when the hit came in through the association index, not from the query match. */
   readonly link: boolean;
 }
 
@@ -356,22 +224,39 @@ function verifiedFirst(chosen: readonly ChosenHit[]): ChosenHit[] {
   return out;
 }
 
+/** A ranked candidate as confidence reads it: a neighbour the association index brought in carries no match. */
+function confidenceCandidate(candidate: FabricCandidate): ConfidenceCandidate {
+  const { hit } = candidate;
+  const match = candidate.associated === true ? undefined : (hit.coverage ?? hit.similarity);
+  return {
+    id: hit.id,
+    activation: hit.score,
+    ...(match === undefined ? {} : { confidence: match }),
+    ...(candidate.associated === true ? { link: true } : {}),
+    ...(candidate.activation === undefined ? {} : { relevance: candidate.activation.relevance, terms: candidate.activation.terms }),
+  };
+}
+
 export function createFabricRecall(deps: {
   readonly onRecall?: CreateMemoryFabricOptions["onRecall"];
   readonly loadCandidates: ScopeCandidateLoader;
   readonly limits: MemoryLimits;
-  readonly memory: Memory;
-  readonly getNotes?: (ids: readonly string[], signal?: AbortSignal) => Promise<readonly MemoryVectorRecord[]>;
-  /** Additive priors applied by the scope loader; used here only for shadowed explain rows. */
-  readonly priors?: import("./scope/recall.js").ScopePriors;
   /** `recall.expansion` (plan 210 Task 3.1); absent means off. */
   readonly queryExpansion?: boolean;
   /** `recall.window`; default {@link DEFAULT_RECALL_WINDOW}. */
   readonly recallWindow?: number;
+  /** `retrieval.modes.gather`: the gather and chronology window, hit cap and MMR weight (plan 219.1 Task 7). */
+  readonly gather?: GatherConfig;
+  /** Notes by id across the active scopes; `history` reads superseded and corrected predecessors through it. */
+  readonly readNotes?: (ids: readonly string[], signal?: AbortSignal) => Promise<readonly MemoryVectorRecord[]>;
+  /** `retrieval.metamemory`: the confidence thresholds (plan 219.1 Task 8). */
+  readonly metamemory?: MetamemoryConfig;
 }): MemoryFabric["recall"] {
   const { loadCandidates, limits } = deps;
+  const gather = deps.gather ?? DEFAULT_RECALL_MODES_CONFIG.gather;
+  const metamemory = deps.metamemory ?? DEFAULT_METAMEMORY_CONFIG;
 
-  function toHit({ hit, metadata }: FabricCandidate): MemoryNoteHit {
+  function toHit({ hit, metadata, completion }: FabricCandidate): MemoryNoteHit {
     return {
       ...noteFields(metadata),
       id: hit.id,
@@ -387,13 +272,17 @@ export function createFabricRecall(deps: {
       ...(hit.retrieval === undefined ? {} : { retrieval: hit.retrieval }),
       ...(hit.similarity === undefined ? {} : { similarity: hit.similarity }),
       ...(hit.recency === undefined ? {} : { recency: hit.recency }),
+      ...(completion?.episodeOf === undefined ? {} : { episodeOf: completion.episodeOf }),
+      ...(completion?.members === undefined ? {} : { episodeMembers: completion.members }),
     };
   }
 
-  function toExplain(hit: MemoryVectorHit, link: boolean): MemoryFabricExplainEntry {
+  function toExplain(candidate: FabricCandidate, link: boolean): MemoryFabricExplainEntry {
+    const { hit } = candidate;
     return {
       id: hit.id,
       score: hit.score,
+      ...activationExplain(candidate),
       ...(hit.retrieval === undefined ? {} : { retrieval: hit.retrieval }),
       ...(hit.similarity === undefined ? {} : { similarity: hit.similarity }),
       ...(hit.recency === undefined ? {} : { recency: hit.recency }),
@@ -406,109 +295,64 @@ export function createFabricRecall(deps: {
   }
 
   return async function recall(query: string, recallOptions: MemoryFabricRecallOptions = {}): Promise<MemoryFabricRecallResult> {
-    if (
-      recallOptions.tRef &&
-      (!Number.isFinite(Date.parse(recallOptions.tRef.from)) ||
-        !Number.isFinite(Date.parse(recallOptions.tRef.to)) ||
-        Date.parse(recallOptions.tRef.from) >= Date.parse(recallOptions.tRef.to))
-    ) {
-      throw new MemoryValidationError("tRef must be a valid increasing timestamp interval");
-    }
+    // The time cue is a prior, never a filter (plan 219.1 Task 5): a bare interval is validated into a cue here.
+    const timeCue =
+      recallOptions.time === undefined ? undefined : "kind" in recallOptions.time ? recallOptions.time : intervalCue(recallOptions.time);
     const from = resolveDateBound(recallOptions.from, "from");
     const to = resolveDateBound(recallOptions.to, "to");
     if (from !== undefined && to !== undefined && from > to) throw new MemoryValidationError("from must not be after to");
-    const timeOrder = recallOptions.order === "time";
-    if (recallOptions.order !== undefined && !timeOrder && recallOptions.order !== "relevance")
-      throw new MemoryValidationError('order must be "relevance" or "time"');
+    if (recallOptions.mode !== undefined && !isRecallMode(recallOptions.mode))
+      throw new MemoryValidationError('mode must be "lookup", "gather", "chronology" or "history"');
+    const mode: RecallMode = recallOptions.mode ?? "lookup";
+    const wide = isWideMode(mode);
     const kinds = resolveRecallKinds(recallOptions.kinds);
     const preferSemantic =
-      kinds.has("episode") && kinds.size > 1 && !timeOrder && from === undefined && to === undefined && !recallOptions.tRef;
+      kinds.has("episode") && kinds.size > 1 && mode !== "chronology" && from === undefined && to === undefined && timeCue === undefined;
     const asOfMs = resolveRecallAsOf(recallOptions.asOf);
-    const topK = resolveMemoryLimits({ topK: recallOptions.topK ?? limits.topK }).topK;
+    const cues: RecallCues | undefined =
+      timeCue === undefined && (recallOptions.context?.length ?? 0) === 0
+        ? undefined
+        : {
+            ...(timeCue === undefined ? {} : { time: timeCue, reference: asOfMs }),
+            ...(recallOptions.context === undefined ? {} : { context: recallOptions.context }),
+          };
+    const topK = resolveMemoryLimits({ topK: recallOptions.topK ?? (wide ? gather.hits : limits.topK) }).topK;
+    // Gather and chronology rank a widened window (`gather.window`) and keep up to `gather.hits` of it by MMR.
+    const candidateLimit = wide ? gather.window : resolveCandidateLimit(topK, deps.recallWindow);
     const budget = resolveBudget(recallOptions.budget);
     const searchQuery = deps.queryExpansion === true ? expandLexicalQuery(query) : query;
-    // Alternates add query terms, and the store's coverage is matched terms over query terms. Scale the floor by the
-    // share of terms that are the caller's own, so the same threshold keeps its meaning ("how much of the question").
-    const floorScale = searchQuery === query ? 1 : lexicalTerms(query).size / Math.max(1, lexicalTerms(searchQuery).size);
+    // Alternates add query terms. Confidence is counted over the caller's own terms, each matched directly or through
+    // one of its alternates, so the floor and `memory.recall`'s no-match confidence keep their meaning (plan 210 Task 2).
+    const lexical = searchQuery === query ? undefined : { groups: expandLexicalGroups(query) };
     const loaded = await loadCandidates(
       searchQuery,
       kinds,
       asOfMs,
-      resolveCandidateLimit(topK, deps.recallWindow),
+      candidateLimit,
       recallOptions.signal,
       recallOptions.scoring,
-      (recallOptions.minSimilarity ?? 0.35) * floorScale,
+      recallOptions.minSimilarity ?? 0.35,
       recallOptions.touchedPaths,
       false,
       undefined,
       preferSemantic,
+      lexical,
+      cues,
     );
-    // Coverage is matched terms over the expanded query; report it over the caller's own terms, the scale the floor
-    // above already uses. Unscaled, a match found only through an alternate fell under `memory.recall`'s no-match
-    // confidence and the tool abstained, so expansion never reached the agent (plan 210 Task 2).
-    const candidates =
-      floorScale === 1
-        ? loaded.candidates
-        : loaded.candidates.map((candidate) =>
-            candidate.hit.coverage === undefined
-              ? candidate
-              : { ...candidate, hit: { ...candidate.hit, coverage: Math.min(1, candidate.hit.coverage / floorScale) } },
-          );
+    const candidates = loaded.candidates;
 
-    const eligible = candidates.filter((candidate) => {
-      if (!inWindow(candidate, from, to)) return false;
-      if (!recallOptions.tRef) return true;
-      const time = candidate.metadata.tRef ?? candidate.hit.createdAt;
-      return Date.parse(time) >= Date.parse(recallOptions.tRef.from) && Date.parse(time) < Date.parse(recallOptions.tRef.to);
-    });
+    const eligible = candidates.filter((candidate) => inWindow(candidate, from, to));
     if (preferSemantic) preferSemanticCandidates(eligible);
+    // Linked and associated notes are ranked with the rest (plan 219.1 Task 6): no expansion outside the ranking.
     const chosen = new Map<string, ChosenHit>();
-    for (const candidate of eligible.slice(0, topK)) chosen.set(candidate.hit.id, { candidate, link: false });
+    for (const candidate of eligible.slice(0, wide ? candidateLimit : topK))
+      chosen.set(candidate.hit.id, { candidate, link: candidate.associated === true });
 
-    const ids = [...new Set([...chosen.values()].flatMap(({ candidate }) => (candidate.metadata.links ?? []).map((link) => link.id)))]
-      .filter((id) => !chosen.has(id))
-      .slice(0, topK);
-    const linked = ids.length
-      ? deps.getNotes === undefined
-        ? await deps.memory.get(ids, { signal: recallOptions.signal })
-        : await deps.getNotes(ids, recallOptions.signal)
-      : [];
-    const byId = new Map<string, FabricCandidate>();
-    for (const record of linked) {
-      const metadata = parseMemoryNoteMetadata(record.metadata);
-      if (
-        !metadata ||
-        !kinds.has(metadata.kind) ||
-        !isMemoryNoteValidAt(metadata, asOfMs) ||
-        !isActiveNote(metadata, { asOfMs, allowCandidate: true })
-      )
-        continue;
-      if (!inWindow({ hit: { ...record, score: 0 }, metadata }, from, to)) continue;
-      if (recallOptions.tRef) {
-        const time = metadata.tRef ?? record.createdAt;
-        if (Date.parse(time) < Date.parse(recallOptions.tRef.from) || Date.parse(time) >= Date.parse(recallOptions.tRef.to)) continue;
-      }
-      byId.set(record.id, { hit: { ...record, score: 0 }, metadata });
-    }
-    let expansions = 0;
-    for (const { candidate } of [...chosen.values()]) {
-      if (expansions >= topK) break;
-      for (const link of candidate.metadata.links ?? []) {
-        if (expansions >= topK) break;
-        if (chosen.has(link.id)) continue;
-        const target = byId.get(link.id);
-        if (target === undefined) continue;
-        chosen.set(link.id, { candidate: target, link: true });
-        expansions += 1;
-      }
-    }
-
-    // Archive search (plan 188.4 Task 4): an explicit flag, or a weak active result, also looks at
-    // archived notes. They never mix into the active ranking: they are appended after it.
-    const bestActive = candidates.length === 0 ? 0 : baseScore(candidates[0]!.hit);
+    // Archive search (plan 188.4 Task 4): an explicit flag, or an active result short of an `answer` (plan 219.1 Task 8),
+    // also looks at archived notes. They never mix into the active ranking: they are appended after it.
+    const active = readConfidence(eligible.map(confidenceCandidate), metamemory);
     const archivedCap = recallOptions.includeArchived === true ? topK : MAX_ARCHIVED_HITS;
-    const searchArchives =
-      recallOptions.includeArchived === true || (recallOptions.archiveSearch !== false && bestActive < ARCHIVE_SEARCH_COVERAGE);
+    const searchArchives = recallOptions.includeArchived === true || (recallOptions.archiveSearch !== false && active.outcome !== "answer");
     const archivedChosen: ChosenHit[] = [];
     if (searchArchives) {
       const archivedLoaded = await loadCandidates(
@@ -524,6 +368,8 @@ export function createFabricRecall(deps: {
         true,
         from === undefined && to === undefined ? undefined : { from, to },
         preferSemantic,
+        lexical,
+        cues,
       );
       const archived = archivedLoaded.candidates.filter(
         (candidate) => candidate.metadata.status === "archived" && inWindow(candidate, from, to),
@@ -534,19 +380,43 @@ export function createFabricRecall(deps: {
       }
     }
 
-    // Time order is by resolved event date, oldest first; the relevance tie-break keeps it stable.
-    const byTime = (a: ChosenHit, b: ChosenHit) =>
-      noteTime(a.candidate.metadata, a.candidate.hit.createdAt) - noteTime(b.candidate.metadata, b.candidate.hit.createdAt) ||
-      b.candidate.hit.score - a.candidate.hit.score;
-    const ranked = timeOrder
-      ? [[...chosen.values()].sort(byTime), [...archivedChosen].sort(byTime)].flat()
-      : [...verifiedFirst([...chosen.values()]), ...archivedChosen];
-    // Group before selection so a same-subject history competes for the budget as one unit, not as
-    // unrelated hits. An explicit time order keeps its chronological contract and is not regrouped.
+    // The mode selects and orders the ranked active hits (plan 219.1 Task 7); archived hits stay appended after them.
+    const activeItems = verifiedFirst([...chosen.values()]);
+    // History reads the older side of each change by id (retired by the correction, so not ranked): bounded steps.
+    if (mode === "history" && deps.readNotes !== undefined) {
+      const seen = new Set([...chosen.keys(), ...archivedChosen.map((item) => item.candidate.hit.id)]);
+      let frontier = activeItems.map((item) => item.candidate.metadata);
+      let budgetLeft = MAX_HISTORY_PREDECESSORS;
+      for (let depth = 0; depth < MAX_HISTORY_DEPTH && budgetLeft > 0 && frontier.length > 0; depth += 1) {
+        const wanted = [...new Set(frontier.flatMap(predecessorIds))].filter((id) => !seen.has(id)).slice(0, budgetLeft);
+        if (wanted.length === 0) break;
+        for (const id of wanted) seen.add(id);
+        budgetLeft -= wanted.length;
+        const next: MemoryNoteMetadata[] = [];
+        for (const record of await deps.readNotes(wanted, recallOptions.signal)) {
+          const metadata = parseMemoryNoteMetadata(record.metadata);
+          if (metadata === undefined || !kinds.has(metadata.kind)) continue;
+          activeItems.push({ candidate: { hit: { ...record, score: 0 }, metadata }, link: false });
+          next.push(metadata);
+        }
+        frontier = next;
+      }
+    }
+    const ranked = [...activeItems, ...archivedChosen];
     const rankedById = new Map(ranked.map((item) => [item.candidate.hit.id, item]));
-    const rankedHits = timeOrder ? [] : ranked.map((item) => toHit(item.candidate));
-    if (preferSemantic) preferSemanticNotes(rankedHits, (hit) => hit);
-    const ordered = timeOrder ? ranked : groupRecallHits(rankedHits).map((hit) => rankedById.get(hit.id)!);
+    const activeHits = activeItems.map((item) => toHit(item.candidate));
+    if (preferSemantic) preferSemanticNotes(activeHits, (hit) => hit);
+    const archivedHits = archivedChosen.map((item) => toHit(item.candidate));
+    const moded =
+      mode === "history"
+        ? applyRecallMode(mode, [...activeHits, ...archivedHits], gather)
+        : [
+            ...applyRecallMode(mode, activeHits, gather, wide ? topK : undefined),
+            ...(mode === "chronology" ? orderChronology(archivedHits) : archivedHits),
+          ];
+    // History labels live on the moded hits; every other field is the candidate's own.
+    const labelled = new Map(moded.map((hit) => [hit.id, hit]));
+    const ordered = moded.map((hit) => rankedById.get(hit.id)!);
     const picked = new Set(
       selectWithScopeReserve(ordered, {
         ...(budget === undefined ? {} : { budget }),
@@ -559,14 +429,13 @@ export function createFabricRecall(deps: {
     for (const item of ordered) {
       if (!picked.has(item)) continue;
       const { candidate, link } = item;
-      const hit = toHit(candidate);
-      hits.push(hit);
+      hits.push(labelled.get(candidate.hit.id) ?? toHit(candidate));
       explain.push({
-        ...toExplain(candidate.hit, link),
+        ...toExplain(candidate, link),
         ...(candidate.metadata.links === undefined ? {} : { links: candidate.metadata.links }),
       });
     }
-    explain.push(...shadowedExplain(loaded.shadowed, deps.priors ?? DEFAULT_SCOPE_PRIORS, recallOptions.touchedPaths ?? []));
+    explain.push(...shadowedExplain(loaded.shadowed));
     // Observers are diagnostic only: a broken observer must not break a recall.
     try {
       deps.onRecall?.({
@@ -584,6 +453,17 @@ export function createFabricRecall(deps: {
     } catch {
       /* Diagnostic observers cannot affect retrieval. */
     }
-    return { hits: timeOrder ? hits : groupRecallHits(hits), explain };
+    // The result's confidence reads the active window and the archived hits it appended (plan 219.1 Task 8).
+    const confidence =
+      archivedChosen.length === 0
+        ? active
+        : readConfidence([...eligible, ...archivedChosen.map((item) => item.candidate)].map(confidenceCandidate), metamemory);
+    return {
+      hits,
+      explain,
+      confidence,
+      archiveSearched: searchArchives,
+      ...(loaded.time === undefined ? {} : { time: loaded.time }),
+    };
   };
 }

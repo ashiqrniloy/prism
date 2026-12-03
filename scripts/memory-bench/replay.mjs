@@ -22,7 +22,7 @@ import memorySystem, {
   parseMemoryNoteMetadata,
   resolveMemoryFabricConfig,
 } from "@arnilo/prism-memory-system";
-import { createHashEmbedder, lexicalTerms } from "@arnilo/prism-memory-system/core";
+import { createHashEmbedder, analyzeLexical } from "@arnilo/prism-memory-system/core";
 import { createMarkdownMemoryStores } from "@arnilo/prism-memory-system/core/fabric";
 import { parseNoteFile } from "../../packages/memory/core/src/fabric/okf.ts";
 import { scanScopedMemoryContent } from "../../packages/memory/core/src/trust.ts";
@@ -379,14 +379,14 @@ export function selectLexicalRounds(
   rounds,
   { topK = LEXICAL_COMPARATOR.topK, budgetTokens = LEXICAL_COMPARATOR.budgetTokens } = {},
 ) {
-  const queryTerms = lexicalTerms(question.question);
+  const queryTerms = analyzeLexical(question.question);
   if (!queryTerms.size || !rounds.length) return [];
   const documentFrequency = new Map();
   for (const round of rounds)
-    for (const term of new Set(lexicalTerms(round.text))) documentFrequency.set(term, (documentFrequency.get(term) ?? 0) + 1);
+    for (const term of new Set(analyzeLexical(round.text))) documentFrequency.set(term, (documentFrequency.get(term) ?? 0) + 1);
   const scored = rounds
     .map((round, index) => {
-      const terms = lexicalTerms(round.text);
+      const terms = analyzeLexical(round.text);
       let score = 0;
       for (const term of queryTerms) if (terms.has(term)) score += Math.log(1 + rounds.length / (1 + (documentFrequency.get(term) ?? 0)));
       return { round, index, score };
@@ -1588,6 +1588,10 @@ export async function replay(question, options, providers, state) {
       if (seeded) {
         if (!existsSync(seeded)) throw new Error(`MemoryBenchWriteSideMissing: no snapshot for ${question.id}`);
         await cp(seeded, tempRoot, { recursive: true, force: true });
+        // The bench's sidecars are read from the snapshot below; in the restored store they would be indexed as `file`
+        // notes the producer never had (found by plan 219.1 Task 3: IDF counts every note, so they moved rankings).
+        for (const sidecar of [EXCHANGE_ROUNDS_FILE, REHEARSAL_ROUNDS_FILE, INGEST_REPORT_FILE])
+          await rm(join(tempRoot, sidecar), { force: true });
         // The producer records note id → round id: exchange note ids carry a per-run session id, so a
         // read-side arm cannot recompute them, and evidence grading needs the mapping.
         const indexFile = join(seeded, EXCHANGE_ROUNDS_FILE);

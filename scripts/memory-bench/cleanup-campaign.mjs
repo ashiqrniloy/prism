@@ -817,6 +817,13 @@ export const C1_RETIRED_ABLATIONS = Object.freeze({
   "fabric.ontology.conceptPrior": { feature: "ontology.concept-prior", removedBy: "plan 216 Task 3" },
   // The reflector became working memory, which plan 218.4 removed; its leave-one-out has nothing to switch off.
   "om.reflector": { feature: "om.reflector", removedBy: "plan 218.4 Task 5" },
+  // The strength priors became the activation's storage/retrieval/decay terms; their weights are relative shares of
+  // `retrieval.priorBand`, so a 0.15 prior weight has no equivalent. Gate M-T measures the terms' leave-one-out instead.
+  "fabric.lifecycle.recall.retrieval": { feature: "retrieval.strength-priors", removedBy: "plan 219.1 Task 4" },
+  // `memory.recall`'s `mode` replaced the gather flag and read-time state grouping (plan 219.1 Task 7); gate M-T's
+  // RT-modes leave-one-out measures the modes instead.
+  "fabric.recall.gather": { feature: "recall.gather", removedBy: "plan 219.1 Task 7" },
+  "fabric.grouping": { feature: "recall.state-grouping", removedBy: "plan 219.1 Task 7" },
 });
 
 /**

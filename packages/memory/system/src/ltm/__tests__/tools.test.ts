@@ -4,7 +4,12 @@ import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { JsonObject, ToolDefinition, ToolExecutionContext, ToolResult } from "@arnilo/prism";
-import { createHashEmbedder, createMemoryVectorStore, MemoryValidationError } from "@arnilo/prism-memory-system/core";
+import {
+  createHashEmbedder,
+  createMemoryVectorStore,
+  MemoryLexicalIndexRebuildingError,
+  MemoryValidationError,
+} from "@arnilo/prism-memory-system/core";
 import { type CreateMemoryFabricOptions, createLongTermMemory, createMemory, type MemoryFabricToolsOptions } from "../../index.js";
 import { createLongTermMemoryTools } from "../tools.js";
 
@@ -110,7 +115,7 @@ describe("memory fabric tools", () => {
     const search = spyOn(store, "lexicalQuery");
     const lookup = async (query: string, toolContext = context()) => text(await recall.execute({ query, kinds: ["fact"] }, toolContext));
     try {
-      assert.match(await lookup("orchid"), /^no matching memory/);
+      assert.match(await lookup("orchid"), /^mode=lookup \(inferred\)\nconfidence=none\nno matching memory/);
       const afterFirst = search.mock.calls.length;
       assert.match(await lookup("ORCHID!"), /Already searched; nothing new.*no matches/i);
       assert.equal(search.mock.calls.length, afterFirst);
@@ -568,7 +573,7 @@ it("explicit_kinds_search_only_those_kinds_in_one_query", async () => {
   );
   try {
     const empty = await recall.execute({ query: "cobalt", kinds: ["fact"] });
-    assert.match(text(empty), /^no matching memory/);
+    assert.match(text(empty), /^mode=lookup \(inferred\)\nconfidence=none\nno matching memory/);
     assert.deepEqual((empty.value as { unmatchedTerms: string[] }).unmatchedTerms, ["cobalt"]);
     assert.equal(spy.mock.calls.length, 1, "no kind-discovery query follows a zero-hit call");
     spy.mockClear();
@@ -652,4 +657,29 @@ it("empty_store_recall_says_no_match_in_any_kind", async () => {
   const output = text(await find(tools, "memory.recall").execute({ query: "cobalt" }));
   assert.match(output, /no matching memory/);
   assert.ok(!output.includes("try synonyms"));
+});
+
+// Plan 219.1 Task 3: a Postgres store still backfilling its analyzed index fails lexical reads named, and
+// memory.recall reports that failure by name instead of answering "no matching memory".
+it("memory_recall_reports_a_rebuilding_lexical_index_as_a_named_failure", async () => {
+  const store = createMemoryVectorStore();
+  const rebuilding = Object.assign(Object.create(store), {
+    lexicalQuery: async () => {
+      throw new MemoryLexicalIndexRebuildingError();
+    },
+    lexicalStats: async () => {
+      throw new MemoryLexicalIndexRebuildingError();
+    },
+  });
+  const memory = createMemory({ tenantId: "t", resourceId: "r", threadId: "th", vectorStore: rebuilding });
+  const fabric = createLongTermMemory({ memory, consolidate: false });
+  const recall = fabric.tools().find((definition) => definition.name === "memory.recall")!;
+  const error = await Promise.resolve()
+    .then(() => recall.execute({ query: "canary rollout" }, context()))
+    .then(
+      () => undefined,
+      (thrown: unknown) => thrown,
+    );
+  assert.ok(error instanceof MemoryLexicalIndexRebuildingError, String(error));
+  assert.equal(error.code, "lexical_index_rebuilding");
 });

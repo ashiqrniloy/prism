@@ -1,0 +1,1377 @@
+{
+  "schemaVersion": 1,
+  "kind": "memory-model-retrieval-abstention",
+  "plan": "219.1",
+  "task": 2,
+  "rule": "retrievalSets.rules.abstention: answerable and unanswerable development items. LoCoMo dev (robustness-locomo.json): the adversarial stratum is unanswerable, the other four strata answerable. The multi-session lifecycle (full-r snapshots): every key a session recalls, with `owner` (never supplied) unanswerable. Ids only; the questions stay in the pinned dataset and the fixture.",
+  "items": [
+    {
+      "id": "conv-26:103",
+      "source": "locomo",
+      "stratum": "single-hop",
+      "answerable": true
+    },
+    {
+      "id": "conv-26:14",
+      "source": "locomo",
+      "stratum": "open-domain",
+      "answerable": true
+    },
+    {
+      "id": "conv-26:38",
+      "source": "locomo",
+      "stratum": "multi-hop",
+      "answerable": true
+    },
+    {
+      "id": "conv-26:50",
+      "source": "locomo",
+      "stratum": "open-domain",
+      "answerable": true
+    },
+    {
+      "id": "conv-26:57",
+      "source": "locomo",
+      "stratum": "temporal",
+      "answerable": true
+    },
+    {
+      "id": "conv-26:81",
+      "source": "locomo",
+      "stratum": "open-domain",
+      "answerable": true
+    },
+    {
+      "id": "conv-26:82",
+      "source": "locomo",
+      "stratum": "single-hop",
+      "answerable": true
+    },
+    {
+      "id": "conv-41:16",
+      "source": "locomo",
+      "stratum": "temporal",
+      "answerable": true
+    },
+    {
+      "id": "conv-41:163",
+      "source": "locomo",
+      "stratum": "adversarial",
+      "answerable": false
+    },
+    {
+      "id": "conv-41:175",
+      "source": "locomo",
+      "stratum": "adversarial",
+      "answerable": false
+    },
+    {
+      "id": "conv-41:21",
+      "source": "locomo",
+      "stratum": "multi-hop",
+      "answerable": true
+    },
+    {
+      "id": "conv-41:4",
+      "source": "locomo",
+      "stratum": "temporal",
+      "answerable": true
+    },
+    {
+      "id": "conv-42:0",
+      "source": "locomo",
+      "stratum": "open-domain",
+      "answerable": true
+    },
+    {
+      "id": "conv-42:175",
+      "source": "locomo",
+      "stratum": "single-hop",
+      "answerable": true
+    },
+    {
+      "id": "conv-42:185",
+      "source": "locomo",
+      "stratum": "single-hop",
+      "answerable": true
+    },
+    {
+      "id": "conv-42:21",
+      "source": "locomo",
+      "stratum": "temporal",
+      "answerable": true
+    },
+    {
+      "id": "conv-42:29",
+      "source": "locomo",
+      "stratum": "temporal",
+      "answerable": true
+    },
+    {
+      "id": "conv-42:32",
+      "source": "locomo",
+      "stratum": "temporal",
+      "answerable": true
+    },
+    {
+      "id": "conv-42:34",
+      "source": "locomo",
+      "stratum": "multi-hop",
+      "answerable": true
+    },
+    {
+      "id": "conv-42:42",
+      "source": "locomo",
+      "stratum": "multi-hop",
+      "answerable": true
+    },
+    {
+      "id": "conv-43:123",
+      "source": "locomo",
+      "stratum": "single-hop",
+      "answerable": true
+    },
+    {
+      "id": "conv-43:183",
+      "source": "locomo",
+      "stratum": "adversarial",
+      "answerable": false
+    },
+    {
+      "id": "conv-43:212",
+      "source": "locomo",
+      "stratum": "adversarial",
+      "answerable": false
+    },
+    {
+      "id": "conv-43:214",
+      "source": "locomo",
+      "stratum": "adversarial",
+      "answerable": false
+    },
+    {
+      "id": "conv-43:224",
+      "source": "locomo",
+      "stratum": "adversarial",
+      "answerable": false
+    },
+    {
+      "id": "conv-43:234",
+      "source": "locomo",
+      "stratum": "adversarial",
+      "answerable": false
+    },
+    {
+      "id": "conv-43:4",
+      "source": "locomo",
+      "stratum": "multi-hop",
+      "answerable": true
+    },
+    {
+      "id": "conv-43:43",
+      "source": "locomo",
+      "stratum": "multi-hop",
+      "answerable": true
+    },
+    {
+      "id": "conv-43:48",
+      "source": "locomo",
+      "stratum": "multi-hop",
+      "answerable": true
+    },
+    {
+      "id": "conv-43:5",
+      "source": "locomo",
+      "stratum": "open-domain",
+      "answerable": true
+    },
+    {
+      "id": "conv-43:8",
+      "source": "locomo",
+      "stratum": "open-domain",
+      "answerable": true
+    },
+    {
+      "id": "conv-44:1",
+      "source": "locomo",
+      "stratum": "temporal",
+      "answerable": true
+    },
+    {
+      "id": "conv-44:154",
+      "source": "locomo",
+      "stratum": "adversarial",
+      "answerable": false
+    },
+    {
+      "id": "conv-44:24",
+      "source": "locomo",
+      "stratum": "multi-hop",
+      "answerable": true
+    },
+    {
+      "id": "conv-44:30",
+      "source": "locomo",
+      "stratum": "temporal",
+      "answerable": true
+    },
+    {
+      "id": "conv-44:32",
+      "source": "locomo",
+      "stratum": "multi-hop",
+      "answerable": true
+    },
+    {
+      "id": "conv-44:44",
+      "source": "locomo",
+      "stratum": "open-domain",
+      "answerable": true
+    },
+    {
+      "id": "conv-47:128",
+      "source": "locomo",
+      "stratum": "single-hop",
+      "answerable": true
+    },
+    {
+      "id": "conv-47:131",
+      "source": "locomo",
+      "stratum": "single-hop",
+      "answerable": true
+    },
+    {
+      "id": "conv-47:44",
+      "source": "locomo",
+      "stratum": "open-domain",
+      "answerable": true
+    },
+    {
+      "id": "conv-47:9",
+      "source": "locomo",
+      "stratum": "multi-hop",
+      "answerable": true
+    },
+    {
+      "id": "conv-47:98",
+      "source": "locomo",
+      "stratum": "single-hop",
+      "answerable": true
+    },
+    {
+      "id": "conv-48:11",
+      "source": "locomo",
+      "stratum": "open-domain",
+      "answerable": true
+    },
+    {
+      "id": "conv-48:159",
+      "source": "locomo",
+      "stratum": "single-hop",
+      "answerable": true
+    },
+    {
+      "id": "conv-48:227",
+      "source": "locomo",
+      "stratum": "adversarial",
+      "answerable": false
+    },
+    {
+      "id": "conv-48:23",
+      "source": "locomo",
+      "stratum": "open-domain",
+      "answerable": true
+    },
+    {
+      "id": "conv-48:36",
+      "source": "locomo",
+      "stratum": "open-domain",
+      "answerable": true
+    },
+    {
+      "id": "conv-48:55",
+      "source": "locomo",
+      "stratum": "temporal",
+      "answerable": true
+    },
+    {
+      "id": "conv-48:81",
+      "source": "locomo",
+      "stratum": "temporal",
+      "answerable": true
+    },
+    {
+      "id": "conv-49:111",
+      "source": "locomo",
+      "stratum": "single-hop",
+      "answerable": true
+    },
+    {
+      "id": "conv-49:121",
+      "source": "locomo",
+      "stratum": "single-hop",
+      "answerable": true
+    },
+    {
+      "id": "conv-49:164",
+      "source": "locomo",
+      "stratum": "adversarial",
+      "answerable": false
+    },
+    {
+      "id": "conv-49:185",
+      "source": "locomo",
+      "stratum": "adversarial",
+      "answerable": false
+    },
+    {
+      "id": "conv-49:21",
+      "source": "locomo",
+      "stratum": "multi-hop",
+      "answerable": true
+    },
+    {
+      "id": "conv-49:52",
+      "source": "locomo",
+      "stratum": "temporal",
+      "answerable": true
+    },
+    {
+      "id": "conv-49:78",
+      "source": "locomo",
+      "stratum": "multi-hop",
+      "answerable": true
+    },
+    {
+      "id": "conv-50:180",
+      "source": "locomo",
+      "stratum": "adversarial",
+      "answerable": false
+    },
+    {
+      "id": "conv-50:21",
+      "source": "locomo",
+      "stratum": "open-domain",
+      "answerable": true
+    },
+    {
+      "id": "conv-50:65",
+      "source": "locomo",
+      "stratum": "temporal",
+      "answerable": true
+    },
+    {
+      "id": "conv-50:91",
+      "source": "locomo",
+      "stratum": "single-hop",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:1:alpha:cache",
+      "source": "lifecycle",
+      "stratum": "decision",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:1:alpha:commit",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:1:alpha:database",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:1:alpha:folder",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:1:alpha:manager",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:1:alpha:owner",
+      "source": "lifecycle",
+      "stratum": "unanswerable",
+      "answerable": false
+    },
+    {
+      "id": "lifecycle:1:alpha:region",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:1:alpha:retry",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:1:beta:cache",
+      "source": "lifecycle",
+      "stratum": "decision",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:1:beta:commit",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:1:beta:database",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:1:beta:folder",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:1:beta:manager",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:1:beta:owner",
+      "source": "lifecycle",
+      "stratum": "unanswerable",
+      "answerable": false
+    },
+    {
+      "id": "lifecycle:1:beta:region",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:1:beta:retry",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:1:gamma:cache",
+      "source": "lifecycle",
+      "stratum": "decision",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:1:gamma:commit",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:1:gamma:database",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:1:gamma:folder",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:1:gamma:manager",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:1:gamma:owner",
+      "source": "lifecycle",
+      "stratum": "unanswerable",
+      "answerable": false
+    },
+    {
+      "id": "lifecycle:1:gamma:region",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:1:gamma:retry",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:2:alpha:cache",
+      "source": "lifecycle",
+      "stratum": "decision",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:2:alpha:commit",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:2:alpha:database",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:2:alpha:folder",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:2:alpha:manager",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:2:alpha:owner",
+      "source": "lifecycle",
+      "stratum": "unanswerable",
+      "answerable": false
+    },
+    {
+      "id": "lifecycle:2:alpha:region",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:2:alpha:retry",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:2:beta:cache",
+      "source": "lifecycle",
+      "stratum": "decision",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:2:beta:commit",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:2:beta:database",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:2:beta:folder",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:2:beta:manager",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:2:beta:owner",
+      "source": "lifecycle",
+      "stratum": "unanswerable",
+      "answerable": false
+    },
+    {
+      "id": "lifecycle:2:beta:region",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:2:beta:retry",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:2:gamma:cache",
+      "source": "lifecycle",
+      "stratum": "decision",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:2:gamma:commit",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:2:gamma:database",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:2:gamma:folder",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:2:gamma:manager",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:2:gamma:owner",
+      "source": "lifecycle",
+      "stratum": "unanswerable",
+      "answerable": false
+    },
+    {
+      "id": "lifecycle:2:gamma:region",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:2:gamma:retry",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:3:alpha:cache",
+      "source": "lifecycle",
+      "stratum": "decision",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:3:alpha:commit",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:3:alpha:database",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:3:alpha:folder",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:3:alpha:manager",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:3:alpha:owner",
+      "source": "lifecycle",
+      "stratum": "unanswerable",
+      "answerable": false
+    },
+    {
+      "id": "lifecycle:3:alpha:region",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:3:alpha:retry",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:3:beta:cache",
+      "source": "lifecycle",
+      "stratum": "decision",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:3:beta:commit",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:3:beta:database",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:3:beta:folder",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:3:beta:manager",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:3:beta:owner",
+      "source": "lifecycle",
+      "stratum": "unanswerable",
+      "answerable": false
+    },
+    {
+      "id": "lifecycle:3:beta:region",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:3:beta:retry",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:3:gamma:cache",
+      "source": "lifecycle",
+      "stratum": "decision",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:3:gamma:commit",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:3:gamma:database",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:3:gamma:folder",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:3:gamma:manager",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:3:gamma:owner",
+      "source": "lifecycle",
+      "stratum": "unanswerable",
+      "answerable": false
+    },
+    {
+      "id": "lifecycle:3:gamma:region",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:3:gamma:retry",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:4:alpha:cache",
+      "source": "lifecycle",
+      "stratum": "decision",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:4:alpha:commit",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:4:alpha:database",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:4:alpha:folder",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:4:alpha:manager",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:4:alpha:owner",
+      "source": "lifecycle",
+      "stratum": "unanswerable",
+      "answerable": false
+    },
+    {
+      "id": "lifecycle:4:alpha:region",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:4:alpha:retry",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:4:beta:cache",
+      "source": "lifecycle",
+      "stratum": "decision",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:4:beta:commit",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:4:beta:database",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:4:beta:folder",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:4:beta:manager",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:4:beta:owner",
+      "source": "lifecycle",
+      "stratum": "unanswerable",
+      "answerable": false
+    },
+    {
+      "id": "lifecycle:4:beta:region",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:4:beta:retry",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:4:gamma:cache",
+      "source": "lifecycle",
+      "stratum": "decision",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:4:gamma:commit",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:4:gamma:database",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:4:gamma:folder",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:4:gamma:manager",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:4:gamma:owner",
+      "source": "lifecycle",
+      "stratum": "unanswerable",
+      "answerable": false
+    },
+    {
+      "id": "lifecycle:4:gamma:region",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:4:gamma:retry",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:5:alpha:cache",
+      "source": "lifecycle",
+      "stratum": "decision",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:5:alpha:commit",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:5:alpha:database",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:5:alpha:folder",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:5:alpha:manager",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:5:alpha:owner",
+      "source": "lifecycle",
+      "stratum": "unanswerable",
+      "answerable": false
+    },
+    {
+      "id": "lifecycle:5:alpha:region",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:5:alpha:retry",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:5:beta:cache",
+      "source": "lifecycle",
+      "stratum": "decision",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:5:beta:commit",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:5:beta:database",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:5:beta:folder",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:5:beta:manager",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:5:beta:owner",
+      "source": "lifecycle",
+      "stratum": "unanswerable",
+      "answerable": false
+    },
+    {
+      "id": "lifecycle:5:beta:region",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:5:beta:retry",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:5:gamma:cache",
+      "source": "lifecycle",
+      "stratum": "decision",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:5:gamma:commit",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:5:gamma:database",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:5:gamma:folder",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:5:gamma:manager",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:5:gamma:owner",
+      "source": "lifecycle",
+      "stratum": "unanswerable",
+      "answerable": false
+    },
+    {
+      "id": "lifecycle:5:gamma:region",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:5:gamma:retry",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:6:alpha:cache",
+      "source": "lifecycle",
+      "stratum": "decision",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:6:alpha:commit",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:6:alpha:database",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:6:alpha:folder",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:6:alpha:manager",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:6:alpha:owner",
+      "source": "lifecycle",
+      "stratum": "unanswerable",
+      "answerable": false
+    },
+    {
+      "id": "lifecycle:6:alpha:region",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:6:alpha:retry",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:6:beta:cache",
+      "source": "lifecycle",
+      "stratum": "decision",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:6:beta:commit",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:6:beta:database",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:6:beta:folder",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:6:beta:manager",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:6:beta:owner",
+      "source": "lifecycle",
+      "stratum": "unanswerable",
+      "answerable": false
+    },
+    {
+      "id": "lifecycle:6:beta:region",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:6:beta:retry",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:6:gamma:cache",
+      "source": "lifecycle",
+      "stratum": "decision",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:6:gamma:commit",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:6:gamma:database",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:6:gamma:folder",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:6:gamma:manager",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:6:gamma:owner",
+      "source": "lifecycle",
+      "stratum": "unanswerable",
+      "answerable": false
+    },
+    {
+      "id": "lifecycle:6:gamma:region",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:6:gamma:retry",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:7:alpha:cache",
+      "source": "lifecycle",
+      "stratum": "decision",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:7:alpha:commit",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:7:alpha:database",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:7:alpha:folder",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:7:alpha:manager",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:7:alpha:owner",
+      "source": "lifecycle",
+      "stratum": "unanswerable",
+      "answerable": false
+    },
+    {
+      "id": "lifecycle:7:alpha:region",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:7:alpha:retry",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:7:beta:cache",
+      "source": "lifecycle",
+      "stratum": "decision",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:7:beta:commit",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:7:beta:database",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:7:beta:folder",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:7:beta:manager",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:7:beta:owner",
+      "source": "lifecycle",
+      "stratum": "unanswerable",
+      "answerable": false
+    },
+    {
+      "id": "lifecycle:7:beta:region",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:7:beta:retry",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:7:gamma:cache",
+      "source": "lifecycle",
+      "stratum": "decision",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:7:gamma:commit",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:7:gamma:database",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:7:gamma:folder",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:7:gamma:manager",
+      "source": "lifecycle",
+      "stratum": "preference",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:7:gamma:owner",
+      "source": "lifecycle",
+      "stratum": "unanswerable",
+      "answerable": false
+    },
+    {
+      "id": "lifecycle:7:gamma:region",
+      "source": "lifecycle",
+      "stratum": "fact",
+      "answerable": true
+    },
+    {
+      "id": "lifecycle:7:gamma:retry",
+      "source": "lifecycle",
+      "stratum": "procedure",
+      "answerable": true
+    }
+  ]
+}

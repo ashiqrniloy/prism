@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "bun:test";
-import { createHashEmbedder, createMemoryVectorStore, type MemoryVectorHit, type VectorStore } from "@arnilo/prism-memory-system/core";
+import {
+  analyzeLexical,
+  createHashEmbedder,
+  createMemoryVectorStore,
+  type MemoryVectorHit,
+  queryLexical,
+  type VectorStore,
+} from "@arnilo/prism-memory-system/core";
 import {
   chunkText,
   indexChunks,
@@ -59,7 +66,12 @@ describe("RAG document authorization", () => {
     );
     const [embedding] = await embedder.embed(["approval policy handbook"]);
     const vector = await store.query({ ...thread, embedding: embedding!, topK: 10, authorization: alice });
-    const lexical = await store.lexicalQuery!({ ...thread, text: "approval policy handbook", topK: 10, authorization: alice });
+    const lexical = await queryLexical(store, {
+      ...thread,
+      terms: [...analyzeLexical("approval policy handbook")],
+      topK: 10,
+      authorization: alice,
+    });
     assert.ok([...vector, ...lexical].every((hit) => (hit.metadata as { _rag?: { sourceId?: string } })?._rag?.sourceId !== "secret-doc"));
 
     await store.setSourceAccess(thread, [{ sourceId: "alice-doc", principalIds: [], accessVersion: 2 }]);
@@ -127,8 +139,7 @@ describe("RAG document authorization", () => {
     // Same contract on the lexical leg, and nothing is reported once the report is not asked for.
     const lexical = await lexicalQuery({
       ...thread,
-      text: "approval policy",
-      topK: 50,
+      terms: ["approval", "policy"],
       authorization: { ...alice, accessVersion: 3 },
       onDeniedSources,
     });
@@ -144,12 +155,12 @@ describe("RAG document authorization", () => {
     assert.deepEqual(silent, vector, "the report never widens or narrows the hits");
     assert.equal(reports.length, 2, "no callback, no report");
 
-    // The lexical leg short-circuits before it reads a row (`topK < 1`), so it reports nothing; the vector
+    // The ranked lexical leg short-circuits before it reads a row (`topK < 1`), so it reports nothing; the vector
     // leg still scans its rows, so it reports what its predicate withheld even for a query that returns none.
     reports.length = 0;
-    await lexicalQuery({
+    await queryLexical(store, {
       ...thread,
-      text: "approval policy",
+      terms: ["approval", "policy"],
       topK: 0,
       authorization: { ...alice, accessVersion: 3 },
       onDeniedSources,

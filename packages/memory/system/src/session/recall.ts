@@ -1,6 +1,6 @@
 import type { SessionEntry } from "@arnilo/prism";
 import { redactSecrets } from "@arnilo/prism";
-import { lexicalCoverage, lexicalTerms, truncateWorkerText } from "@arnilo/prism-memory-system/core";
+import { lexicalCoverage, analyzeLexical, truncateWorkerText } from "@arnilo/prism-memory-system/core";
 import { entriesById, isEligibleObservationSourceEntry } from "./coverage-helpers.js";
 import { foldObservationalMemoryLedger, type ObservationalMemoryLedger } from "./ledger.js";
 import {
@@ -202,7 +202,7 @@ export function recallObservationalMemoryQuery(
       text: `Query limit must be a positive safe integer at most ${maxLimit}.`,
     };
   }
-  const terms = lexicalTerms(query);
+  const terms = analyzeLexical(query);
   if (!terms.size) {
     return { ...base, found: false, limit, reason: "invalid_query", text: "Invalid query; expected at least one search term." };
   }
@@ -267,7 +267,7 @@ export function recallObservationalMemoryQuery(
 
 /** The query scorer of `memory.recall { query }`: the share of the query's terms a description holds. */
 function recordCoverage(queryTerms: ReadonlySet<string>, description: string): number {
-  return lexicalCoverage(queryTerms, lexicalTerms(description));
+  return lexicalCoverage(queryTerms, analyzeLexical(description));
 }
 
 export function recallObservationalMemoryBranchPage(

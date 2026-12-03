@@ -26,7 +26,8 @@ const unknownKey = (key: string) => new RegExp(`unknown key "${key}"`);
 const consolidateShape = /\/consolidate does not match any allowed shape/;
 const REMOVED: readonly (readonly [Record<string, unknown>, RegExp, string])[] = [
   [{ scoped: { scopeRoot: "/tmp/x" } }, unknownKey("scoped"), "config `scoped`"],
-  [{ retrieval: "hybrid" }, unknownKey("retrieval"), "config `retrieval`"],
+  // Plan 219.1 Task 3 reuses `retrieval` as an object (`retrieval.fields`); the removed string mode fails on its type.
+  [{ retrieval: "hybrid" }, /\/ltm\/retrieval must be of type object/, "config `retrieval`"],
   [{ limits: { maxVectorDimensions: 8 } }, unknownKey("maxVectorDimensions"), "`limits.maxVectorDimensions`"],
   [{ linker: true }, unknownKey("linker"), "config `linker`"],
   [{ evolution: true }, unknownKey("evolution"), "`evolution`"],
@@ -35,6 +36,8 @@ const REMOVED: readonly (readonly [Record<string, unknown>, RegExp, string])[] =
   [{ consolidate: { decider: "model" } }, consolidateShape, "`consolidate.decider`"],
   [{ consolidate: { model: "mock/main" } }, consolidateShape, "`consolidate.model`"],
   [{ recall: { supersessionHint: "all" } }, unknownKey("supersessionHint"), "`recall.supersessionHint`"],
+  // Plan 219.1 Task 7: `memory.recall`'s `mode` replaces the gather flag, with no alias.
+  [{ recall: { gather: true } }, unknownKey("gather"), "`ltm.recall.gather`"],
   [{ lifecycle: { widen: { minProjects: 3 } } }, unknownKey("widen"), "`lifecycle.widen`"],
   // Plan 216 Task 7: long-term working memory and episode merging.
   [{ workingMemoryTemplate: "Name: {{name}}" }, unknownKey("workingMemoryTemplate"), "`ltm.workingMemoryTemplate`"],

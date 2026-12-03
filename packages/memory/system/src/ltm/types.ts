@@ -14,6 +14,8 @@ import { isMemoryId } from "../session/types.js";
 import type { MemoryNoteCoReadEvent, MemoryNoteUseEvent } from "./lifecycle/events.js";
 import { readCoReadEvents, readUseEvents } from "./lifecycle/events.js";
 import type { MemoryNoteStatus } from "./lifecycle/status.js";
+import type { ConfidenceReading } from "./retrieval/confidence.js";
+import type { AppliedTimeCue, QueryTimeCue } from "./retrieval/cues.js";
 import { isMemoryNoteStatus } from "./lifecycle/status.js";
 
 /**
@@ -505,10 +507,21 @@ export interface MemoryNoteHit extends MemoryNote {
   readonly similarity?: number;
   readonly recency?: number;
   /**
-   * Read-time hint: a newer same-subject hit this one is grouped under. It is inferred from `key`,
-   * an explicit `supersedes` edge, or exchange subject terms; nothing is deleted or invalidated.
+   * `history` mode only (plan 219.1 Task 7): the newer hit of this one's lineage chain that replaces it, through
+   * `supersedes`, an episode's `corrects`, a shared `key`, or a `supersedes`/`corrects` link. Never from text
+   * similarity; nothing is deleted or invalidated.
    */
   readonly supersededBy?: { readonly id: string; readonly at: string };
+  /** `history` mode only: hits joined to this one by a `contradicts` link (plan 221's conflict record). */
+  readonly conflictsWith?: readonly string[];
+  /**
+   * Episode completion (plan 219.1 Task 6): the episode among this recall's notes that this hit is a member of (the
+   * episode cites it, it cites the episode, or both were written from one record). `memory.read around` stays the
+   * contiguity tool.
+   */
+  readonly episodeOf?: { readonly id: string; readonly title: string };
+  /** On an episode hit: its member note ids among this recall's notes, at most 16. */
+  readonly episodeMembers?: readonly string[];
 }
 
 export interface MemoryFabricRememberInput {
@@ -584,13 +597,22 @@ export interface MemoryFabricRecallOptions {
   readonly minSimilarity?: number;
   /** Workspace-relative file paths this session touched; a `path` note earns its prior only on a glob match. */
   readonly touchedPaths?: readonly string[];
-  /** Reference-time interval, inclusive start and exclusive end. */
-  readonly tRef?: { readonly from: string; readonly to: string };
+  /**
+   * The time cue (plan 219.1 Task 5): an interval `[from, to)` or a parsed query cue (`parseTimeCue`). It is a proximity
+   * prior inside `ltm.retrieval.priorBand` over the note's own time, never a filter; the result names what it applied.
+   */
+  readonly time?: QueryTimeCue | { readonly from: string; readonly to: string };
+  /** The context cue's terms (`contextCueTerms`): a low-weight activation term, never a filter. */
+  readonly context?: readonly string[];
   /** Time-scoped recall: only notes whose resolved date (else `tRef`) falls in the window, inclusive. */
   readonly from?: string;
   readonly to?: string;
-  /** `relevance` (default) keeps the ranked order; `time` orders by resolved date, oldest first. */
-  readonly order?: "relevance" | "time";
+  /**
+   * The recall mode (plan 219.1 Task 7; default `lookup`): `lookup` ranks by activation; `gather` takes up to
+   * `retrieval.modes.gather.hits` hits from the widened window by MMR over sessions and entities; `chronology` orders
+   * gather's selection oldest first; `history` joins each hit's lineage chain, newest first.
+   */
+  readonly mode?: import("./retrieval/modes.js").RecallMode;
   /**
    * Defaults to {@link DEFAULT_RECALL_KINDS}; naming a kind is the only way to get `procedure`.
    * `["all"]` is shorthand for every kind {@link MEMORY_NOTE_KINDS} lists.
@@ -619,12 +641,22 @@ export interface MemoryFabricRecallOptions {
 export interface MemoryFabricExplainEntry {
   readonly retrieval?: "vector" | "lexical" | "hybrid";
   readonly id: string;
+  /** The activation the hit ranked by: `relevance` plus the bounded prior (`terms`). */
   readonly score: number;
+  /** Relevance on the shared [0,1] scale, before any prior (plan 219.1 Task 4). */
+  readonly relevance?: number;
+  /** IDF-weighted lexical confidence, the floor's signal. */
+  readonly confidence?: number;
+  /** Each active activation term's contribution; their sum is at most `ltm.retrieval.priorBand`. */
+  readonly terms?: Readonly<Partial<Record<import("./retrieval/activation.js").ActivationTerm, number>>>;
   /** Pre-fusion vector cosine, absent for lexical-only hits and expanded links. */
   readonly similarity?: number;
   readonly recency?: number;
   readonly importance?: number;
-  /** True when the hit arrived through a link from a seed hit instead of the query ranking. */
+  /**
+   * True when the hit entered through the association index (spreading activation from the best hits, plan 219.1
+   * Task 6) rather than the query match: its relevance is 0 and its rank comes from the band alone.
+   */
   readonly link: boolean;
   /** True for every returned hit: each one passed the `asOf` validity filter. */
   readonly valid: boolean;
@@ -636,6 +668,15 @@ export interface MemoryFabricExplainEntry {
 export interface MemoryFabricRecallResult {
   readonly hits: readonly MemoryNoteHit[];
   readonly explain: readonly MemoryFabricExplainEntry[];
+  /** The interval the time cue applied, when one resolved (plan 219.1 Task 5). */
+  readonly time?: AppliedTimeCue;
+  /**
+   * Metamemory (plan 219.1 Task 8): `answer`, `partial` or `none`, from the best lexical confidence and the routes'
+   * agreement on the top hit, under `ltm.retrieval.metamemory`'s fitted thresholds.
+   */
+  readonly confidence?: ConfidenceReading;
+  /** True when this recall also searched archived notes (asked for, or an active result short of an `answer`). */
+  readonly archiveSearched?: boolean;
 }
 
 /**
@@ -657,8 +698,6 @@ export interface CreateMemoryFabricOptions {
   readonly queryExpansion?: boolean;
   /** `recall.window`: hits one recall ranks at most. Default 32. */
   readonly recallWindow?: number;
-  /** `recall.gather` (plan 210 Task 3.1): add `gather` to the `memory.recall` tool. Default off. */
-  readonly gather?: boolean;
   /** Optional private diagnostic observer; never changes ranking or model-visible content. */
   readonly onRecall?: (event: {
     readonly query: string;
@@ -680,8 +719,11 @@ export interface CreateMemoryFabricOptions {
    * store (plan 188.5 Task 3). They take part in fusion, key shadowing, and the recall priors.
    */
   readonly readOnlyScopes?: readonly MemoryFabricScopeBinding[];
-  /** Additive scope priors; each in [0,0.5]. Defaults are path 0.15, project 0.10, agent 0.05, user 0. */
-  readonly scopePriors?: Partial<Record<MemoryNoteScope, number>>;
+  /**
+   * The activation score's band, term weights and scope level values (`ltm.retrieval`, plan 219.1 Task 4). Default
+   * band 0.1; terms scope 1, storage/retrieval/decay 0.5; levels path 1, project 2/3, team 1/2, agent 1/3, user 0.
+   */
+  readonly activation?: import("./retrieval/activation.js").ActivationConfigInput;
   /**
    * The scope-session ordinal to rank against (plan 188.4 Task 3): retrieval strength counts the
    * sessions since each use. Absent ranks as ordinal 0, which only the pre-clock stores see.

@@ -136,11 +136,11 @@ Plan 210 measured or tested every optional fabric feature. The 14 below are remo
 | `similar` links written by consolidation | a link from a near-duplicate insert to its neighbour | none; pass explicit `links` |
 | config `recall.supersessionHint` | `"all"` (default) or `"keyed-only"` marker for older group members | none: the `"all"` behaviour is the only one |
 | exchange archive keywords (`exchangeKeywords` is no longer written to exchange notes) | deterministic entities, dates and category terms added to each archived exchange | none; the exchange text is indexed as written |
-| exchange `dates` resolution (`resolveDates`) and the `memory.recall` tool parameters `from`, `to` and `order` | resolved event dates and a time window / time order on recall | none; `gather` still lists oldest first |
+| exchange `dates` resolution (`resolveDates`) and the `memory.recall` tool parameters `from`, `to` and `order` | resolved event dates and a time window / time order on recall | none; `mode: "chronology"` lists oldest first (plan 219.1 Task 7) |
 
 Measured behaviour changes (plan 210 wave 1, each negative for the feature in the leave-one-out arm): exchange keyword enrichment, the timeline (`dates`, `from`, `to`, `order`) and the `keyed-only` supersession marker. `memory.recall` results for exchange notes no longer carry enrichment keywords or resolved dates, and the `memory.recall` tool schema lost `from`, `to` and `order`. Read-time grouping of archived exchanges by shared subject terms read those keywords, so it no longer groups them; keyed notes and `supersedes` edges still group. The `similar` link and the widening wording also change what the model sees in a `memory.insert` result and the `key` parameter description.
 
-Five features are held in the experimental tier (they may change in a minor version): `recall.multiQuery`, `recall.unmatchedTerms`, `recall.stateGrouping`, `delivery.directory` and `navigation.agenticLexical`; see the fabric README's `## Compatibility`.
+Five features were held in the experimental tier (they may change in a minor version): `recall.multiQuery`, `recall.unmatchedTerms`, `recall.stateGrouping`, `delivery.directory` and `navigation.agenticLexical`; see the fabric README's `## Compatibility`. Plan 219.1 Task 7 replaced `recall.stateGrouping` with the `history` recall mode (above).
 
 ## Wiki → knowledge outside memory
 
@@ -188,6 +188,90 @@ Kept, through Rehearsal's write gate: the rejection reasons and the trust, secre
 | an approval or policy rule naming the tool `recall` | the session tool | name `memory.recall` (its effect is `read`) |
 
 With `ltm: false`, the session tier registers a read-only `memory.recall` of its own, so the `stm` profile keeps recall. A record's result value moves under `sessionRecords` (and long-term notes under `notes`, unknown ids under `unknown`).
+
+## One lexical analyzer and scorer across stores (plan 219.1 Task 3)
+
+Every store now matches analyzed terms and one BM25F scorer in `@arnilo/prism-memory-system/core` ranks them
+(core README `## Lexical retrieval and embedding-less records`). No alias is kept.
+
+| Removed or changed | Was | Migration |
+| --- | --- | --- |
+| `lexicalTerms(text)` | the analyzer's name | `analyzeLexical(text)`: the same `Set<string>`; it now segments CJK and Thai into words and stems Latin-script tokens only |
+| `tokenizeLexical(text)` | the in-memory store's tokenizer | `analyzeLexical(text)` |
+| `VectorStore.lexicalQuery({ ...scope, text, topK })` returning ranked hits | each store ranked its own way (FTS5 `bm25()`, `ts_rank`, coverage) | `lexicalQuery({ ...scope, terms })` takes analyzed terms and returns unranked candidates with their `fields`; call `queryLexical(store, { ...scope, terms: [...analyzeLexical(query)], topK })` for ranked hits. A custom store also implements `lexicalStats(scope, terms)` |
+| lexical hit `coverage` = the share of query terms matched; `score` = coverage or a store score | coverage ignored term rarity | `coverage` is IDF-weighted confidence and `score` is BM25F relevance, both in [0,1]. Re-check a host floor set on the old scale |
+| Postgres columns `text_tsv`, `note_subject_tsv` and their indexes | an english `tsvector` of the raw text and the key/entity subject | dropped on open; `lex_body`, `lex_keys`, `lex_cues`, `lex_terms` are backfilled in batches. Lexical reads fail with `MemoryLexicalIndexRebuildingError` (`lexical_index_rebuilding`) until it finishes; a store opened with `skipMigrations` needs `backfillPostgresLexicalIndex` |
+| SQLite schema version 4 (one FTS5 text plus keys) | `bm25(…, 1.0, 3.0)` over the raw text | version 5, migrated on open: three analyzed fields. A version 5 file does not open in an older release |
+| config `ltm.retrieval` | removed by plan 210 as the `"hybrid"` mode string | now an object: `ltm.retrieval.fields` (`body`, `keys`, `cues` BM25F weights; experimental). The old string still fails, on its type |
+
+## One bounded activation score (plan 219.1 Task 4)
+
+Long-term recall ranks by `relevance + min(priorBand, …)` (system README `### Retrieval`). The old additive priors
+are replaced with no alias.
+
+| Removed or changed | Was | Migration |
+| --- | --- | --- |
+| config `ltm.scopes.priors` | additive scope priors after RRF (path 0.15, project 0.1, team 0.075, agent 0.05, user 0; each up to 0.5) | `ltm.retrieval.levels`: the scope term's value per level in [0,1] (the old priors ÷ 0.15: path 1, project 2/3, team 1/2, agent 1/3, user 0), weighted by `ltm.retrieval.terms.scope`. The old key fails with `recall_priors_moved` |
+| config `ltm.lifecycle.recall` (`retrieval`, `storage`) | strength priors `w_R·σ(R) + w_S·σ(S)`, 0.05 each | `ltm.retrieval.terms.storage`, `.retrieval` and `.decay` (default 0.5 each): relative shares of the band, not absolute priors. The old key fails with `recall_priors_moved` |
+| a prior's size | up to 0.5 per scope plus 1.0 from strengths | at most `ltm.retrieval.priorBand` in total (default 0.1, capped at 0.25) |
+| one active scope | no prior applied | the same activation as several scopes |
+| `createLongTermMemory({ scopePriors })` | per-level priors | `activation: { priorBand, terms, levels }` |
+| type exports `ScopePriors`, `StrengthWeights` | — | `ScopeLevelValues`, `ActivationWeights` (and `Activation`, `ActivationConfig`, `ActivationConfigInput`, `ActivationTerm`) |
+| a recall hit's `score` | the scope-fused RRF score plus priors, or the store's relevance with one scope | the activation (relevance in [0,1] plus the prior); `explain` adds `relevance`, `confidence` and `terms` |
+
+## Query cues: time and context (plan 219.1 Task 5)
+
+A time expression in the query and the session's context now rank long-term recall instead of filtering it (system
+README `### Retrieval`). Both are activation terms inside `ltm.retrieval.priorBand`.
+
+| Removed or changed | Was | Migration |
+| --- | --- | --- |
+| `MemoryFabricRecallOptions.tRef` (`{ from, to }`) | a hard filter on the note's `tRef` (else write time) | `time: { from, to }` (or a parsed cue): a proximity prior over the note's own time, never a filter. The result's `time` names the interval applied. For a hard window on episodes use `from`/`to` with `kinds: ["episode"]` |
+| passive recall of "last week", "in March" | a reference-window filter plus `asOf` set to the window's end | the `time` prior; `asOf` is no longer moved. More forms parse ("two weeks ago", "last spring", "in 2025", "before the <episode title>") |
+| `memory.recall` with a time expression | no time handling | parsed relative to the latest user turn, removed from the query text, and named in the output (`time≈…`) |
+| — | — | new config `ltm.retrieval.time` and `ltm.retrieval.context` (each a boolean or an object, default on) and the term weight `ltm.retrieval.terms.context` (0.3); new type exports `AppliedTimeCue`, `QueryTimeCue`, `TimeInterval`, `TimeCueConfig`, `TimeCueConfigInput`, `ContextCueConfig`, `ContextCueConfigInput` |
+
+## The association index (plan 219.1 Task 6)
+
+Linked and related notes now reach recall through spreading activation over a derived association index instead of a
+one-hop link expansion (system README `### Retrieval`).
+
+| Removed or changed | Was | Migration |
+| --- | --- | --- |
+| one-hop link expansion | linked notes of the hits fetched and appended after the ranking | spreading activation (≤ 2 hops, fan-weighted) feeds the `association` term; a neighbour is ranked inside `priorBand` and eligibility-checked like any hit. Raise `ltm.retrieval.terms.association` to weigh it more, or set `ltm.retrieval.association: false` to turn it off |
+| `explain` row `link: true` | the note came from link expansion | the note entered through the association index (relevance 0) |
+| SQLite / markdown index schema v5 | — | v6, migrated on open: `memory_config.association_version` and the `semantic_memory_assoc` table, built from the stored notes on first open |
+| Postgres | — | new tables `<table>_assoc` and `<table>_assoc_state`, created and filled on open (`migrate` on) |
+| custom `VectorStore` | link expansion read `getByIds` | optional `associations(query)` and `rebuildAssociations()`; a store without them gets no spreading, and recall ranks as before |
+| — | — | new config `ltm.retrieval.association` (`{ enabled, seeds, hops, maxNodes }`); hit fields `episodeOf`, `episodeMembers`; type exports `AssociationConfig`, `AssociationConfigInput` (system) and `AssociationQuery`, `AssociationNeighbours`, `noteAssociationNode`, `associationNoteId` (`./core`) |
+
+## Recall modes (plan 219.1 Task 7)
+
+`memory.recall` takes `mode: lookup | gather | chronology | history` and infers one from the query wording when it is
+absent (system README `### Retrieval`). The first output line names the mode, for example `mode=lookup (inferred)`.
+The modes replace the gather flag, the time order and read-time state grouping, with no alias.
+
+| Removed or changed | Was | Migration |
+| --- | --- | --- |
+| config `ltm.recall.gather` and the `memory.recall` parameter `gather` | opt-in: one call returned the whole matching history, oldest first, in 3,000 tokens | `mode: "gather"` (MMR selection, up to 64 compact lines) or `mode: "chronology"` (the same, oldest first); always available. The config key fails closed with `unknown key "gather"` |
+| `MemoryFabricRecallOptions.order` (`"relevance"` / `"time"`) | time order on a library `recall()` | `mode: "chronology"` (or `"lookup"` for relevance) |
+| read-time state grouping (`groupRecallHits`, `DEFAULT_SUBJECT_DICE`): same-key notes, `supersedes` edges and exchanges with shared keywords grouped newest first, older members marked `superseded by <id> on <date>?` on every recall and in passive delivery | a hint on every recall, from text similarity too | `mode: "history"`: chains from `supersedes`, `corrects`, keys and `supersedes`/`corrects`/`contradicts` links only, the older side marked `superseded by <id> on <date>` (no question mark) or `conflicts with <ids>`. A lookup and passive delivery carry no marker. History reads the retired predecessor of a correction by id |
+| `memory.recall` output | began with the summary or the abstention line | begins with `mode=<mode>`, and ` (inferred)` when inferred. A page link repeats an explicit mode |
+| — | — | new config `ltm.retrieval.modes` (`false`, or `{ enabled, gather: { window, hits, budget, lambda } }`); hit field `conflictsWith`; `MemoryFabricRecallOptions.mode`; exports `RecallMode`, `RecallModesConfig`, `RecallModesConfigInput` |
+
+## Metamemory (plan 219.1 Task 8)
+
+Each recall states its confidence: `answer`, `partial` or `none` (system README `### Retrieval`). `memory.recall`
+prints it on the line after the mode. The fitted thresholds replace the 0.34 floors, with no alias.
+
+| Removed or changed | Was | Migration |
+| --- | --- | --- |
+| the 0.34 no-match floor (`RECALL_NO_MATCH_CONFIDENCE`) | a best shown confidence below 0.34 abstained | `none` below `ltm.retrieval.metamemory.partial` (0.0006): only a recall with no match abstains. A weak match is shown as `partial` |
+| the 0.34 archive trigger (`ARCHIVE_SEARCH_COVERAGE`) | archives searched when the first active hit's confidence was below 0.34 | archives searched when the active outcome is `partial` or `none` |
+| the `Unmatched terms in returned notes: …. Try another phrasing.` line | after the hits | the confidence line's `matched=[…] missing=[…]`, plus `try=[…]` on a partial result; the value keeps `unmatchedTerms` |
+| the abstention line `no matching memory for: <queries>; scopes: <levels>` | — | adds `; archive: searched` or `; archive: not searched`, after a `confidence=none` line |
+| probation's floor (0.34) | — | `ltm.retrieval.metamemory.answer` (0.2779) |
+| — | — | new config `ltm.retrieval.metamemory` (`false`, or `{ enabled, answer, partial }`); `MemoryFabricRecallResult.confidence` and `.archiveSearched`; tool value `confidence`, `confidenceScore`, `routesAgree`, `matchedTerms`, `suggestedTerms`; exports `ConfidenceReading`, `MetamemoryConfig`, `MetamemoryConfigInput`, `RecallConfidence`, `RouteAgreement` |
 
 ## Observational memory → `@arnilo/prism-memory-system`
 

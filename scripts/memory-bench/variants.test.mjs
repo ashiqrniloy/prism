@@ -33,7 +33,10 @@ test("historical_variants_validate_and_guard_source_drift", async () => {
       const original = await source(path);
       const transformed = transformVariantSource(path, original, [spec]);
       // `om.replaceOnReflect=off` is already in effect on the current source: plan 218 Task 2 removed the replacement.
-      if (spec !== "fabric.snippetBudget=1200" && spec !== "om.replaceOnReflect=off")
+      // `fabric.keyWeight=off` edits SQLite's bm25() only on a pre-219.1 revision; on this one it edits the scorer.
+      const preScorerOnly = spec === "fabric.keyWeight=off" && path.endsWith("sqlite/index.ts");
+      // `fabric.grouping=off` is in effect too: plan 219.1 Task 7 removed read-time grouping (the `history` mode).
+      if (spec !== "fabric.snippetBudget=1200" && spec !== "om.replaceOnReflect=off" && spec !== "fabric.grouping=off" && !preScorerOnly)
         assert.notEqual(transformed, original, `${spec}: ${path}`);
       assert.doesNotThrow(() => new Bun.Transpiler({ loader: "ts" }).transformSync(transformed));
     }
@@ -45,7 +48,7 @@ test("historical_variants_validate_and_guard_source_drift", async () => {
 });
 
 test("historical_preload_changes_real_lexical_terms_without_package_edits", async () => {
-  const code = `import {lexicalTerms} from './packages/memory/core/src/lexical.ts'; console.log(JSON.stringify([...lexicalTerms('deploying deployments')]));`;
+  const code = `import {analyzeLexical} from './packages/memory/core/src/lexical.ts'; console.log(JSON.stringify([...analyzeLexical('deploying deployments')]));`;
   assert.deepEqual(await child([], code), ["deploy", "deployment"]);
   assert.deepEqual(await child(["fabric.stem=off"], code), ["deploying", "deployments"]);
 });
@@ -163,7 +166,8 @@ test("baseline_arm_reproduces_188_8_delivery_rule", async () => {
   const long = "cobalt ".repeat(6000);
   const question = {
     id: "q",
-    question: "What color?",
+    // "project" is only in the long note, so it ranks first under BM25F length normalisation (plan 219.1 Task 3).
+    question: "What is the project color?",
     answers: ["cobalt"],
     date: "2024-01-03T00:00:00.000Z",
     sessions: [

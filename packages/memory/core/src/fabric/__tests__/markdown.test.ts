@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { runMemoryConformance } from "../../../../system/src/ltm/conformance.js";
 import { createHashEmbedder } from "../../embedder.js";
 import { MemoryValidationError } from "../../errors.js";
+import { analyzeLexical } from "../../lexical.js";
+import { queryLexical } from "../../scoring.js";
 import type { MemoryVectorRecord } from "../../types.js";
 import { createMarkdownMemoryStores, type MarkdownMemoryStores } from "../index.js";
 import { type IndexEntry, parseLogFile, parseNoteFile, renderIndexFile, renderLogFile } from "../okf.js";
@@ -196,7 +198,7 @@ test("markdown_concurrent_stores_same_root_lose_no_write", async () => {
   await b.close();
   const reopened = await open(root);
   expect(await reopened.vectorStore.countByThread(scope)).toBe(50);
-  const hits = await reopened.vectorStore.lexicalQuery({ ...scope, text: "note", topK: 50 });
+  const hits = await queryLexical(reopened.vectorStore, { ...scope, terms: [...analyzeLexical("note")], topK: 50 });
   expect(hits.length).toBe(50);
 });
 
@@ -368,8 +370,12 @@ test("markdown_layout_has_no_thread_segment_and_threads_stay_isolated", async ()
   const files = listNoteFiles(root);
   expect(files.filter((rel) => rel.startsWith("t/r/entries/")).length).toBe(2);
   expect(files.every((rel) => !rel.includes("/a/") && !rel.includes("/b/"))).toBe(true);
-  expect((await store.vectorStore.lexicalQuery({ ...threadA, text: "alpha", topK: 5 })).map((hit) => hit.id)).toEqual(["aaaa11110000"]);
-  expect((await store.vectorStore.lexicalQuery({ ...threadB, text: "beta", topK: 5 })).map((hit) => hit.id)).toEqual(["bbbb22220000"]);
+  expect(
+    (await queryLexical(store.vectorStore, { ...threadA, terms: [...analyzeLexical("alpha")], topK: 5 })).map((hit) => hit.id),
+  ).toEqual(["aaaa11110000"]);
+  expect((await queryLexical(store.vectorStore, { ...threadB, terms: [...analyzeLexical("beta")], topK: 5 })).map((hit) => hit.id)).toEqual(
+    ["bbbb22220000"],
+  );
 });
 
 test("markdown_resource_path_segments_are_validated", async () => {

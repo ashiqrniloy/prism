@@ -5,7 +5,10 @@ import {
   createHashEmbedder,
   createMemoryVectorStore,
   type Embedder,
+  type LexicalStats,
+  type MemoryLexicalCandidate,
   type MemoryVectorHit,
+  type VectorLexicalQuery,
   type VectorStore,
 } from "@arnilo/prism-memory-system/core";
 import {
@@ -329,6 +332,21 @@ describe("source lifecycle and document adapters", () => {
 
 const lexicalSpy: string[] = [];
 
+/**
+ * The store lexical contract (plan 219.1 Task 3): candidates carry analyzed fields and the shared scorer ranks them.
+ * A stub's candidates all hold every query term once, so the scorer keeps their sequence/id order.
+ */
+function asLexical(hits: readonly MemoryVectorHit[], terms: readonly string[]): MemoryLexicalCandidate[] {
+  return hits.map((hit) => ({ ...hit, score: 0, fields: { body: terms.join(" "), keys: "", cues: "" } }));
+}
+async function flatLexicalStats(_scope: unknown, terms: readonly string[]): Promise<LexicalStats> {
+  return {
+    n: 100,
+    length: { body: 100 * Math.max(1, terms.length), keys: 0, cues: 0 },
+    df: Object.fromEntries(terms.map((term) => [term, 1])),
+  };
+}
+
 /** Stub store with controllable retrieval legs; hits carry valid RAG metadata + Task-2 embedder identity. */
 function stubLegStore(vectorHits: MemoryVectorHit[], lexicalHits: MemoryVectorHit[]): VectorStore {
   return {
@@ -341,9 +359,10 @@ function stubLegStore(vectorHits: MemoryVectorHit[], lexicalHits: MemoryVectorHi
     },
     lexicalModes: ["fts"],
     async lexicalQuery(query) {
-      lexicalSpy.push(query.text);
-      return lexicalHits;
+      lexicalSpy.push(query.terms.join(" "));
+      return asLexical(lexicalHits, query.terms);
     },
+    lexicalStats: flatLexicalStats,
   };
 }
 
@@ -387,7 +406,8 @@ describe("retrieveContext / ContextProvider", () => {
     const store = stubLegStore([], []);
     await retrieveContext("grant TOPSECRET access", { embedder, store, scope, secrets: ["TOPSECRET"] });
     const captured = lexicalSpy.at(-1);
-    assert.ok(captured && !captured.includes("TOPSECRET"));
+    // The leg receives analyzed terms of the redacted query, never the secret in any case.
+    assert.ok(captured && !captured.toLowerCase().includes("topsecret"));
   });
 
   it('skips the lexical leg entirely under lexical:"off"', async () => {
@@ -405,9 +425,10 @@ describe("retrieveContext / ContextProvider", () => {
       lexicalModes: ["fts"],
       async lexicalQuery(query) {
         lexicalCalls += 1;
-        lexicalSpy.push(query.text);
+        lexicalSpy.push(query.terms.join(" "));
         return [];
       },
+      lexicalStats: flatLexicalStats,
     };
     const result = await retrieveContext("anything", { embedder, store, scope, lexical: "off" });
     assert.equal(lexicalCalls, 0);
@@ -1002,10 +1023,11 @@ describe("retrieveContext multi-scope", () => {
       ...(extras?.lexical
         ? {
             lexicalModes: ["fts"] as const,
-            async lexicalQuery(query: { text: string; threadId: string }) {
-              lexicalQueries.push(query.text);
-              return hitsByCorpus[query.threadId] ?? [];
+            async lexicalQuery(query: VectorLexicalQuery) {
+              lexicalQueries.push(query.terms.join(" "));
+              return asLexical(hitsByCorpus[query.threadId] ?? [], query.terms);
             },
+            lexicalStats: flatLexicalStats,
           }
         : {}),
     };
@@ -1081,10 +1103,11 @@ describe("retrieveContext multi-scope", () => {
         await delayed("vector", threadId);
         return [scopedHit({ ...org, corpusId: threadId }, "src#0001")];
       },
-      async lexicalQuery({ threadId }) {
+      async lexicalQuery({ threadId, terms }) {
         await delayed("lexical", threadId);
-        return [scopedHit({ ...org, corpusId: threadId }, "src#0001")];
+        return asLexical([scopedHit({ ...org, corpusId: threadId }, "src#0001")], terms);
       },
+      lexicalStats: flatLexicalStats,
       async listInvalidated({ threadId }) {
         assert.equal(this, store, "store methods retain their receiver");
         await delayed("tombstone", threadId);

@@ -79,7 +79,10 @@ export interface MemoryVectorRecord {
 export interface MemoryVectorHit extends MemoryVectorRecord {
   readonly retrieval?: "vector" | "lexical" | "hybrid";
   readonly score: number;
-  /** Share of the query's analyzed terms this record contains, in [0,1]; set by every `lexicalQuery`. */
+  /**
+   * Lexical confidence in [0,1]: the IDF-weighted share of the query's analyzed terms this record contains
+   * (`scoreLexical`); set on every lexical hit, and the lexical `score` is BM25F relevance from the same terms.
+   */
   readonly coverage?: number;
   /** Composite-score components, present only when `RecallOptions.scoring` is enabled. */
   readonly similarity?: number;
@@ -200,13 +203,16 @@ export interface MemoryVectorPage {
   readonly nextCursor?: string;
 }
 
-/** Lexical (keyword) retrieval request for stores that declare support. */
+/**
+ * Lexical (keyword) match request for stores that declare support. `terms` are analyzed query terms
+ * (`analyzeLexical` over redacted text), never raw user text. The store returns every record of the exact
+ * scope that holds any term, unscored, with its analyzed fields: `scoreLexical` ranks them (I14).
+ */
 export interface VectorLexicalQuery {
   readonly tenantId: string;
   readonly resourceId: string;
   readonly threadId: string;
-  readonly text: string;
-  readonly topK: number;
+  readonly terms: readonly string[];
   readonly signal?: AbortSignal;
   readonly authorization?: RagAccessConstraint;
   readonly ids?: readonly string[];
@@ -215,6 +221,37 @@ export interface VectorLexicalQuery {
 }
 
 export type LexicalMode = "fts" | "bm25";
+
+/** One lexical match: the record and its analyzed BM25F fields (`lexicalFields`). Unscored: `score` is 0. */
+export interface MemoryLexicalCandidate extends MemoryVectorHit {
+  readonly fields: import("./lexical.js").LexicalFields;
+}
+
+/**
+ * Collection statistics of one exact scope for BM25F: the record count, the summed token length of each field,
+ * and the document frequency of each requested term. Sums, not means, so the stats of several scopes merge exactly.
+ */
+export interface LexicalStats {
+  readonly n: number;
+  readonly length: { readonly body: number; readonly keys: number; readonly cues: number };
+  readonly df: Readonly<Record<string, number>>;
+}
+
+/** One read of the association index (plan 219.1 Task 6): the neighbours of each node in one exact scope. */
+export interface AssociationQuery extends Required<MemoryScope> {
+  /** Nodes to expand: `n:<note id>` or `e:<analyzed entity terms>` (`association.ts`). */
+  readonly nodes: readonly string[];
+  /** Neighbours returned per node at most, in node order; `fan` still counts them all. */
+  readonly perNode: number;
+  readonly signal?: AbortSignal;
+}
+
+/** One node's neighbourhood in the association index: its whole degree and its first neighbours. */
+export interface AssociationNeighbours {
+  readonly node: string;
+  readonly fan: number;
+  readonly neighbours: readonly string[];
+}
 
 /** One note's metadata for the lifecycle scan: no text and no embedding (plan 188.4 Task 2). */
 export interface MemoryVectorMetadataRow {
@@ -294,7 +331,17 @@ export interface VectorStore {
   readonly scopeCounter?: ScopeCounterStore;
   /** Lexical retrieval modes this store can execute; absent = no lexical leg. */
   readonly lexicalModes?: readonly LexicalMode[];
-  lexicalQuery?(query: VectorLexicalQuery): Promise<readonly MemoryVectorHit[]>;
+  lexicalQuery?(query: VectorLexicalQuery): Promise<readonly MemoryLexicalCandidate[]>;
+  /** BM25F statistics of one exact scope over every record in it; present exactly when `lexicalQuery` is. */
+  lexicalStats?(scope: Required<MemoryScope>, terms: readonly string[], options?: { readonly signal?: AbortSignal }): Promise<LexicalStats>;
+  /**
+   * The association index beside the lexical index (plan 219.1 Task 6, I15): edges derived from each note's cues, links
+   * and cited ids, written with the note and dropped with it in the same transaction. A store created with
+   * `associations: false` keeps no edges and answers empty.
+   */
+  associations?(query: AssociationQuery): Promise<readonly AssociationNeighbours[]>;
+  /** Drop and re-derive the whole association index from the stored notes; returns the edges written. */
+  rebuildAssociations?(options?: { readonly signal?: AbortSignal }): Promise<number>;
   /** Current generation for an exact scope; undefined = no generated records yet (or never swapped). */
   getCurrentGeneration?(scope: MemoryScope): Promise<bigint | number | undefined>;
   setCurrentGeneration?(scope: MemoryScope, generation: bigint | number): Promise<void>;
@@ -376,7 +423,7 @@ export interface RecallScoringOptions {
 }
 
 export interface RecallOptions {
-  /** [0,1] floor on the active mode's similarity: vector cosine, or lexical query coverage. */
+  /** [0,1] floor on the active mode's similarity: vector cosine, or lexical confidence (IDF-weighted coverage). */
   readonly minSimilarity?: number;
   readonly topK?: number;
   readonly messageRange?: number;
@@ -389,6 +436,17 @@ export interface RecallOptions {
   readonly explain?: boolean;
   /** Live parent-thread share; missing/expired/wrong-child grants fail closed. */
   readonly shareFromParentThreadId?: string;
+  /**
+   * Merged BM25F statistics of every active scope (`Memory.lexicalStats`, `mergeLexicalStats`), so lexical scores
+   * from several scopes share one IDF scale. Absent: this memory's own scope statistics.
+   */
+  readonly lexicalStats?: LexicalStats;
+  /**
+   * Synonym groups over the query's analyzed terms (`recall.expansion`): confidence counts a group as matched when any
+   * member matches, weighted by its first member's IDF, so alternates widen the match without diluting confidence.
+   * Members the redacted query does not contain are dropped. Absent: each term is its own group.
+   */
+  readonly lexicalGroups?: readonly (readonly string[])[];
 }
 
 export interface RecallResult {
@@ -444,6 +502,15 @@ export interface CreateMemoryOptions extends MemoryScope {
   readonly importanceFrom?: import("./scoring.js").ImportanceFromReflection;
   /** Fired after invalidation rows land, before body delete. */
   readonly onInvalidate?: (event: MemoryInvalidationEvent) => void | Promise<void>;
+  /** BM25F field weights for lexical recall; default {@link DEFAULT_LEXICAL_FIELD_WEIGHTS} (body 1, keys 3, cues 2). */
+  readonly lexicalFieldWeights?: LexicalFieldWeights;
+}
+
+/** Per-field BM25F weights: body text, keys (keywords, tags, context, path) and cues (entities, participants, questions). */
+export interface LexicalFieldWeights {
+  readonly body: number;
+  readonly keys: number;
+  readonly cues: number;
 }
 
 export interface MemoryContextProviderOptions {
@@ -462,6 +529,13 @@ export interface Memory {
   readonly retrieval?: "lexical" | "hybrid";
   remember(input: RememberInput, options?: RememberOptions): Promise<RememberResult>;
   recall(query: string, options?: RecallOptions): Promise<RecallResult>;
+  /** BM25F statistics of this memory's scope for a query's analyzed terms (redacted first); undefined without a lexical store. */
+  lexicalStats?(query: string, options?: { readonly signal?: AbortSignal }): Promise<LexicalStats | undefined>;
+  /** Neighbours of association-index nodes in this memory's scope; undefined without an association-capable store. */
+  associations?(
+    nodes: readonly string[],
+    options: { readonly perNode: number; readonly signal?: AbortSignal },
+  ): Promise<readonly AssociationNeighbours[] | undefined>;
   get(ids: readonly string[], options?: { readonly signal?: AbortSignal }): Promise<readonly MemoryVectorRecord[]>;
   /** Active note counts by kind for the memory directory; needs a `countByKind`-capable store. */
   countByKind(query?: MemoryDirectoryQuery): Promise<Readonly<Record<string, number>>>;

@@ -1,9 +1,10 @@
 import type { Database } from "bun:sqlite";
 import { closeSync, openSync } from "node:fs";
 import { assertAccessConstraint, assertAccessGrants, assertAuthorizationTenant, grantAllows, sourceIdFromRecord } from "../acl.js";
+import { ASSOCIATION_INDEX_VERSION, associationNodes, associationNoteId, noteAssociationNode } from "../association.js";
 import { resolveDirectoryAsOf, resolveDirectoryLimit } from "../directory.js";
 import { MemoryValidationError } from "../errors.js";
-import { lexicalCoverage, lexicalKeys, lexicalTermString, lexicalTerms } from "../lexical.js";
+import { lexicalFields, lexicalQueryTerms } from "../lexical.js";
 import { assertInvalidationBatch, assertShareGrant, HARD_LINEAGE_EDGES, recordBlocked } from "../lineage.js";
 import {
   compareMemoryRecord,
@@ -15,7 +16,10 @@ import {
 } from "../pagination.js";
 import { normalizeImportance } from "../scoring.js";
 import type {
+  AssociationNeighbours,
+  LexicalStats,
   MemoryInvalidationRecord,
+  MemoryLexicalCandidate,
   MemoryScope,
   MemoryShareGrant,
   MemoryVectorHit,
@@ -38,13 +42,54 @@ import {
   requireNonEmptyString,
   requireScope,
 } from "../util.js";
-import { buildSqliteMemoryDdl, buildSqliteMemoryV3Migration, SQLITE_MEMORY_APPLICATION_ID, SQLITE_MEMORY_SCHEMA_VERSION } from "./ddl.js";
+import {
+  buildSqliteLexicalDdl,
+  buildSqliteMemoryDdl,
+  buildSqliteMemoryV3Migration,
+  buildSqliteMemoryV5Migration,
+  buildSqliteMemoryV6Migration,
+  SQLITE_MEMORY_APPLICATION_ID,
+  SQLITE_MEMORY_SCHEMA_VERSION,
+} from "./ddl.js";
 
 export { buildSqliteMemoryDdl } from "./ddl.js";
 
 export interface SqliteMemoryStoresOptions {
   readonly path: string;
   readonly dimensions?: number;
+  /**
+   * Keep the association index (plan 219.1 Task 6); default true. `false` writes no edges and empties the index on
+   * open, so `associations` answers empty; turning it back on rebuilds the index on the next open.
+   */
+  readonly associations?: boolean;
+}
+
+/** Replace one note's edges; runs inside the caller's write transaction. */
+function writeAssociationRows(
+  database: Database,
+  scope: readonly [string, string, string],
+  record: Pick<MemoryVectorRecord, "id" | "metadata">,
+): number {
+  database.query("DELETE FROM semantic_memory_assoc WHERE tenant_id=? AND resource_id=? AND thread_id=? AND id=?").run(...scope, record.id);
+  const insert = database.query(
+    "INSERT OR IGNORE INTO semantic_memory_assoc (tenant_id, resource_id, thread_id, id, node) VALUES (?, ?, ?, ?, ?)",
+  );
+  const nodes = associationNodes(record);
+  for (const node of nodes) insert.run(...scope, record.id, node);
+  return nodes.length;
+}
+
+/** Empty the association index and re-derive it from every stored note; runs inside the caller's transaction. */
+function rebuildAssociationRows(database: Database): number {
+  database.exec("DELETE FROM semantic_memory_assoc");
+  let written = 0;
+  for (const row of database
+    .query<{ tenant_id: string; resource_id: string; thread_id: string; record: string }, []>(
+      "SELECT tenant_id, resource_id, thread_id, record FROM semantic_memory",
+    )
+    .all())
+    written += writeAssociationRows(database, [row.tenant_id, row.resource_id, row.thread_id], decode<MemoryVectorRecord>(row.record));
+  return written;
 }
 export interface SqliteMemoryStores {
   readonly vectorStore: Required<VectorStore>;
@@ -120,6 +165,7 @@ export async function createSqliteMemoryStores(options: SqliteMemoryStoresOption
     throw new MemoryValidationError("dimensions must be a positive integer");
   let db: Database | undefined;
   let dimensions = options.dimensions;
+  const associations = options.associations !== false;
   try {
     const openedDb = await openSqliteDatabase(options.path);
     db = openedDb;
@@ -130,17 +176,33 @@ export async function createSqliteMemoryStores(options: SqliteMemoryStoresOption
         const tables = openedDb.query("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").all();
         if (app === 0 && version === 0 && tables.length === 0) {
           openedDb.exec(buildSqliteMemoryDdl());
-          openedDb.query("INSERT INTO memory_config VALUES (1, ?)").run(dimensions ?? null);
+          openedDb.query("INSERT INTO memory_config (id, dimensions) VALUES (1, ?)").run(dimensions ?? null);
         } else if (app !== SQLITE_MEMORY_APPLICATION_ID) {
           throw new MemoryValidationError("Unknown SQLite memory schema");
-        } else if (version === 2 || version === 3) {
+        } else if (version === 2 || version === 3 || version === 4 || version === 5) {
           if (version === 2) openedDb.exec(buildSqliteMemoryV3Migration());
-          // Backfill only keyed notes. The UPDATE trigger keeps the FTS index in sync.
-          const keyed = openedDb.query<{ rowid: number; record: string }, []>(
-            "SELECT rowid, record FROM semantic_memory WHERE json_type(record, '$.metadata.fabric.key')='text'",
-          );
-          const update = openedDb.query("UPDATE semantic_memory SET lex_keys=? WHERE rowid=?");
-          for (const row of keyed.all()) update.run(lexicalTermString(lexicalKeys(decode<MemoryVectorRecord>(row.record))), row.rowid);
+          // v5: drop the two-field index, re-analyze every row into the three fields, then build the new index once.
+          const hasCues = openedDb
+            .query<{ name: string }, []>("PRAGMA table_info(semantic_memory)")
+            .all()
+            .some((column) => column.name === "lex_cues");
+          if (version < 5) {
+            openedDb.exec(buildSqliteMemoryV5Migration("semantic_memory", !hasCues));
+            const all = openedDb.query<{ rowid: number; record: string }, []>("SELECT rowid, record FROM semantic_memory");
+            const update = openedDb.query("UPDATE semantic_memory SET lex_text=?, lex_keys=?, lex_cues=? WHERE rowid=?");
+            for (const row of all.all()) {
+              const fields = lexicalFields(decode<MemoryVectorRecord>(row.record));
+              update.run(fields.body, fields.keys, fields.cues, row.rowid);
+            }
+            openedDb.exec(buildSqliteLexicalDdl());
+            openedDb.exec("INSERT INTO semantic_memory_fts(semantic_memory_fts) VALUES ('rebuild')");
+          }
+          // v6: the association index arrives empty; the version check below fills it.
+          const hasAssociationVersion = openedDb
+            .query<{ name: string }, []>("PRAGMA table_info(memory_config)")
+            .all()
+            .some((column) => column.name === "association_version");
+          openedDb.exec(buildSqliteMemoryV6Migration("semantic_memory", !hasAssociationVersion));
           openedDb.exec(`PRAGMA user_version = ${SQLITE_MEMORY_SCHEMA_VERSION}`);
         } else if (version !== SQLITE_MEMORY_SCHEMA_VERSION) {
           throw new MemoryValidationError("Unknown SQLite memory schema");
@@ -148,8 +210,19 @@ export async function createSqliteMemoryStores(options: SqliteMemoryStoresOption
         openedDb.exec(
           "CREATE INDEX IF NOT EXISTS semantic_memory_session ON semantic_memory(tenant_id,resource_id,thread_id,json_extract(record,'$.metadata.fabric.session'),json_extract(record,'$.metadata.fabric.tRef'),id)",
         );
-        const stored = openedDb.query<{ dimensions: number | null }, []>("SELECT dimensions FROM memory_config WHERE id = 1").get();
+        const stored = openedDb
+          .query<{ dimensions: number | null; association_version: number | null }, []>(
+            "SELECT dimensions, association_version FROM memory_config WHERE id = 1",
+          )
+          .get();
         if (!stored) throw new MemoryValidationError("Missing SQLite memory configuration");
+        // The association index is derived: built by another version, or with the setting flipped, it is rebuilt here.
+        const associationVersion = associations ? ASSOCIATION_INDEX_VERSION : null;
+        if (stored.association_version !== associationVersion) {
+          if (associations) rebuildAssociationRows(openedDb);
+          else openedDb.exec("DELETE FROM semantic_memory_assoc");
+          openedDb.query("UPDATE memory_config SET association_version = ? WHERE id = 1").run(associationVersion);
+        }
         if (dimensions !== undefined && stored.dimensions !== null && dimensions !== stored.dimensions)
           throw new MemoryValidationError("SQLite memory dimensions mismatch");
         dimensions ??= stored.dimensions ?? undefined;
@@ -178,6 +251,14 @@ export async function createSqliteMemoryStores(options: SqliteMemoryStoresOption
   // that max is a full JSON scan, so cache it until a write can have changed it.
   const generationFallbacks = new Map<string, bigint | number | undefined>();
   const generationKey = (scope: MemoryScope): string => scopeArgs(scope).join("\0");
+  // BM25F statistics per scope, valid for one write version: own writes clear it, and another connection's commit
+  // changes `PRAGMA data_version`.
+  const statsCache = new Map<string, { n: number; length: LexicalStats["length"]; df: Map<string, number> }>();
+  let statsDataVersion: number | undefined;
+  const writeVersionChanged = (): void => {
+    statsCache.clear();
+    generationFallbacks.clear();
+  };
   function requireScanScope(query: VectorScanMetadataQuery): { readonly tenantId: string; readonly resourceId: string } {
     if (!Number.isInteger(query.limit) || query.limit < 1) throw new MemoryValidationError("scan limit must be a positive integer");
     return {
@@ -245,10 +326,16 @@ export async function createSqliteMemoryStores(options: SqliteMemoryStoresOption
     generationFallbacks.set(key, max);
     return max;
   }
-  function rank(query: VectorQuery | VectorLexicalQuery, candidates: MemoryVectorHit[]): MemoryVectorHit[] {
+  function rank(query: VectorQuery, candidates: MemoryVectorHit[]): MemoryVectorHit[] {
+    if (!Number.isInteger(query.topK) || query.topK < 1) throw new MemoryValidationError("topK must be a positive integer");
+    const hits = visible(query, candidates);
+    hits.sort((a, b) => b.score - a.score || a.sequence - b.sequence || a.id.localeCompare(b.id));
+    return hits.slice(0, query.topK);
+  }
+  /** The predicates every leg shares: ids, generation, invalidation and ACL (with the opt-in denial report). */
+  function visible<T extends MemoryVectorHit>(query: VectorQuery | VectorLexicalQuery, candidates: T[]): T[] {
     assertNotAborted(query.signal);
     scopeArgs(query);
-    if (!Number.isInteger(query.topK) || query.topK < 1) throw new MemoryValidationError("topK must be a positive integer");
     if (query.ids && query.ids.length > HARD_LINEAGE_EDGES) throw new MemoryValidationError("query ids exceed hard cap");
     const auth = query.authorization ? assertAccessConstraint(query.authorization) : undefined;
     if (auth) assertAuthorizationTenant(auth, query.tenantId);
@@ -274,8 +361,7 @@ export async function createSqliteMemoryStores(options: SqliteMemoryStoresOption
       return true;
     });
     if (auth) query.onDeniedSources?.([...denied].map(([sourceId, reason]) => ({ sourceId, reason })));
-    hits.sort((a, b) => b.score - a.score || a.sequence - b.sequence || a.id.localeCompare(b.id));
-    return hits.slice(0, query.topK);
+    return hits;
   }
   const vectorStore: Required<VectorStore> = {
     authorization: "acl",
@@ -296,30 +382,33 @@ export async function createSqliteMemoryStores(options: SqliteMemoryStoresOption
               throw new MemoryValidationError("Invalid embedderId");
             const importance = normalizeImportance(record.importance);
             const index = lifecycleColumns(record, importance);
+            const fields = lexicalFields(record);
             database
               .query(
                 `INSERT INTO semantic_memory
-                   (tenant_id, resource_id, thread_id, id, text, record, lex_text, lex_keys, status, storage, last_use_ordinal)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   (tenant_id, resource_id, thread_id, id, text, record, lex_text, lex_keys, lex_cues, status, storage, last_use_ordinal)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                  ON CONFLICT(tenant_id,resource_id,thread_id,id) DO UPDATE SET
                    text=excluded.text, record=excluded.record, lex_text=excluded.lex_text, lex_keys=excluded.lex_keys,
-                   status=excluded.status, storage=excluded.storage, last_use_ordinal=excluded.last_use_ordinal`,
+                   lex_cues=excluded.lex_cues, status=excluded.status, storage=excluded.storage, last_use_ordinal=excluded.last_use_ordinal`,
               )
               .run(
                 ...scope,
                 record.id,
                 record.text,
                 encode({ ...record, ...(importance !== undefined ? { importance } : {}) }),
-                lexicalTermString(record.text),
-                lexicalTermString(lexicalKeys(record)),
+                fields.body,
+                fields.keys,
+                fields.cues,
                 index.status,
                 index.storage,
                 index.lastUseOrdinal,
               );
+            if (associations) writeAssociationRows(database, scope, record);
           }
         })
         .immediate();
-      generationFallbacks.clear();
+      writeVersionChanged();
     },
     async query(query) {
       assertNotAborted(query.signal);
@@ -335,24 +424,105 @@ export async function createSqliteMemoryStores(options: SqliteMemoryStoresOption
     },
     async lexicalQuery(query) {
       assertNotAborted(query.signal);
-      requireNonEmptyString(query.text, "text");
-      // Analyzed terms, each quoted: user text is literal tokens, never FTS operators.
-      const terms = lexicalTerms(query.text);
-      const match = [...terms].map((t) => `"${t}"`).join(" OR ");
-      // Keys (keywords, tags, context, path) weigh three times the body.
-      const matches = match
-        ? database
-            .query<{ record: string; score: number; lex_text: string; lex_keys: string }, [string, string, string, string]>(
-              "SELECT m.record, m.lex_text, m.lex_keys, -bm25(semantic_memory_fts, 1.0, 3.0) AS score FROM semantic_memory_fts JOIN semantic_memory m ON m.rowid=semantic_memory_fts.rowid WHERE semantic_memory_fts MATCH ? AND m.tenant_id=? AND m.resource_id=? AND m.thread_id=?",
-            )
-            .all(match, ...scopeArgs(query))
-            .map((row) => {
-              const record = decode<MemoryVectorRecord>(row.record);
-              const docTerms = new Set(`${row.lex_text} ${row.lex_keys}`.split(" ").filter(Boolean));
-              return { ...record, score: row.score, coverage: lexicalCoverage(terms, docTerms) };
-            })
-        : [];
-      return rank(query, matches);
+      scopeArgs(query);
+      const terms = lexicalQueryTerms(query.terms);
+      if (terms.length === 0) return [];
+      // Analyzed terms, each quoted: they are letters, marks and digits only, never FTS operators.
+      const match = terms.map((term) => `"${term}"`).join(" OR ");
+      const matches = database
+        .query<{ record: string; lex_text: string; lex_keys: string; lex_cues: string }, [string, string, string, string]>(
+          "SELECT m.record, m.lex_text, m.lex_keys, m.lex_cues FROM semantic_memory_fts JOIN semantic_memory m ON m.rowid=semantic_memory_fts.rowid WHERE semantic_memory_fts MATCH ? AND m.tenant_id=? AND m.resource_id=? AND m.thread_id=?",
+        )
+        .all(match, ...scopeArgs(query))
+        .map(
+          (row): MemoryLexicalCandidate => ({
+            ...decode<MemoryVectorRecord>(row.record),
+            score: 0,
+            fields: { body: row.lex_text, keys: row.lex_keys, cues: row.lex_cues },
+          }),
+        );
+      return visible(query, matches);
+    },
+    async lexicalStats(scope, terms, options = {}) {
+      assertNotAborted(options.signal);
+      const args = scopeArgs(scope);
+      const wanted = lexicalQueryTerms(terms);
+      const dataVersion = database.query<{ data_version: number }, []>("PRAGMA data_version").get()?.data_version;
+      if (dataVersion !== statsDataVersion) {
+        statsDataVersion = dataVersion;
+        statsCache.clear();
+      }
+      const key = args.join("\0");
+      let cached = statsCache.get(key);
+      if (cached === undefined) {
+        const tokens = (column: string) =>
+          `COALESCE(SUM(CASE WHEN ${column}='' THEN 0 ELSE length(${column})-length(replace(${column},' ',''))+1 END),0)`;
+        const row = database
+          .query<{ n: number; body: number; keys: number; cues: number }, [string, string, string]>(
+            `SELECT COUNT(*) AS n, ${tokens("lex_text")} AS body, ${tokens("lex_keys")} AS keys, ${tokens("lex_cues")} AS cues FROM semantic_memory WHERE tenant_id=? AND resource_id=? AND thread_id=?`,
+          )
+          .get(...args);
+        cached = { n: row?.n ?? 0, length: { body: row?.body ?? 0, keys: row?.keys ?? 0, cues: row?.cues ?? 0 }, df: new Map() };
+        statsCache.set(key, cached);
+      }
+      const missing = wanted.filter((term) => !cached.df.has(term));
+      // One statement per 100 uncached terms (SQLite caps compound selects at 500): a count per term over this exact scope.
+      for (let offset = 0; offset < missing.length; offset += 100) {
+        const batch = missing.slice(offset, offset + 100);
+        const sql = batch
+          .map(
+            () =>
+              "SELECT ? AS term, COUNT(*) AS df FROM semantic_memory_fts JOIN semantic_memory m ON m.rowid=semantic_memory_fts.rowid WHERE semantic_memory_fts MATCH ? AND m.tenant_id=? AND m.resource_id=? AND m.thread_id=?",
+          )
+          .join(" UNION ALL ");
+        const params = batch.flatMap((term) => [term, `"${term}"`, ...args]);
+        for (const row of database.query<{ term: string; df: number }, string[]>(sql).all(...params)) cached.df.set(row.term, row.df);
+      }
+      return { n: cached.n, length: { ...cached.length }, df: Object.fromEntries(wanted.map((term) => [term, cached.df.get(term) ?? 0])) };
+    },
+    async associations(query) {
+      assertNotAborted(query.signal);
+      const args = scopeArgs(query);
+      if (!Number.isSafeInteger(query.perNode) || query.perNode < 1)
+        throw new MemoryValidationError("association perNode must be a positive integer");
+      const nodes = [...new Set(query.nodes)];
+      if (!associations || nodes.length === 0) return [];
+      const ids = nodes.flatMap((node) => {
+        const id = associationNoteId(node);
+        return id === undefined ? [] : [id];
+      });
+      const marks = (values: readonly string[]) => values.map(() => "?").join(",");
+      // A note node meets the nodes it wrote and the notes that wrote it; any node meets the notes that wrote it.
+      const edges = `SELECT 'n:' || id AS node, node AS other FROM semantic_memory_assoc
+          WHERE tenant_id=? AND resource_id=? AND thread_id=? AND id IN (${ids.length === 0 ? "NULL" : marks(ids)})
+        UNION ALL
+        SELECT node, 'n:' || id AS other FROM semantic_memory_assoc
+          WHERE tenant_id=? AND resource_id=? AND thread_id=? AND node IN (${marks(nodes)})`;
+      const rows = database
+        .query<{ node: string; other: string; fan: number }, (string | number)[]>(
+          `SELECT node, other, fan FROM (
+             SELECT node, other, COUNT(*) OVER (PARTITION BY node) AS fan,
+                    ROW_NUMBER() OVER (PARTITION BY node ORDER BY other) AS rn
+             FROM (${edges})
+           ) WHERE rn <= ? ORDER BY node, other`,
+        )
+        .all(...args, ...ids, ...args, ...nodes, query.perNode);
+      const found = new Map<string, { fan: number; neighbours: string[] }>();
+      for (const row of rows) {
+        const entry = found.get(row.node) ?? { fan: row.fan, neighbours: [] };
+        entry.neighbours.push(row.other);
+        found.set(row.node, entry);
+      }
+      return nodes.flatMap((node): AssociationNeighbours[] => {
+        const entry = found.get(node);
+        return entry === undefined ? [] : [{ node, fan: entry.fan, neighbours: entry.neighbours }];
+      });
+    },
+    async rebuildAssociations(options = {}) {
+      assertNotAborted(options.signal);
+      if (!associations) return 0;
+      const written = database.transaction(() => rebuildAssociationRows(database)).immediate();
+      return written;
     },
     async delete(filter, opts = {}) {
       assertNotAborted(opts.signal);
@@ -366,14 +536,20 @@ export async function createSqliteMemoryStores(options: SqliteMemoryStoresOption
             .all(s.tenantId, s.resourceId);
           let deleted = 0;
           for (const row of candidates)
-            if ((s.threadId === undefined || s.threadId === row.thread_id) && (!filter.ids || filter.ids.includes(row.id)))
-              deleted += database
+            if ((s.threadId === undefined || s.threadId === row.thread_id) && (!filter.ids || filter.ids.includes(row.id))) {
+              const removed = database
                 .query("DELETE FROM semantic_memory WHERE tenant_id=? AND resource_id=? AND thread_id=? AND id=? RETURNING id")
                 .all(s.tenantId, s.resourceId, row.thread_id, row.id).length;
+              // The note's edges and every edge naming it go in the same transaction (I15).
+              database
+                .query("DELETE FROM semantic_memory_assoc WHERE tenant_id=? AND resource_id=? AND thread_id=? AND (id=? OR node=?)")
+                .run(s.tenantId, s.resourceId, row.thread_id, row.id, noteAssociationNode(row.id));
+              deleted += removed;
+            }
           return deleted;
         })
         .immediate();
-      generationFallbacks.clear();
+      writeVersionChanged();
       return deleted;
     },
     async getByIds(scope, ids, options = {}) {

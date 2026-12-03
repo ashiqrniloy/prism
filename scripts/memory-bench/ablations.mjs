@@ -87,9 +87,40 @@ const paths = new Set([
   "fabric.lessons.nudge",
   "fabric.cues",
   // Plan 210 Task 5 (gate C-1): the tuning-tier fields its arms set. Each is an existing product field.
-  "fabric.lifecycle.recall.retrieval",
+  // Plan 219.1 Task 4: the activation score's band and term weights (gate M-T's leave-one-out arms).
+  "fabric.retrieval.priorBand",
+  "fabric.retrieval.terms.scope",
+  // Plan 219.1 Task 9: `RT-cues` drops the Rehearsal-written cue field from the lexical match (field weight 0).
+  "fabric.retrieval.fields.cues",
+  "fabric.retrieval.terms.storage",
+  "fabric.retrieval.terms.retrieval",
+  "fabric.retrieval.terms.decay",
+  // Plan 219.1 Task 5: the query cues' leave-one-out arms (`RT-time`: terms.time=0; `RT-context`: retrieval.context=false).
+  "fabric.retrieval.terms.time",
+  "fabric.retrieval.terms.context",
+  "fabric.retrieval.time",
+  "fabric.retrieval.context",
+  // Plan 219.1 Task 6: spreading activation's leave-one-out (`RT-association`: terms.association=0, or association=false,
+  // which also keeps no index) and its bounds.
+  "fabric.retrieval.terms.association",
+  "fabric.retrieval.association",
+  "fabric.retrieval.association.seeds",
+  "fabric.retrieval.association.hops",
+  "fabric.retrieval.association.maxNodes",
+  // Plan 219.1 Task 7: the recall modes' leave-one-out (`RT-modes`: retrieval.modes=false) and the gather bounds.
+  // `fabric.recall.gather` left with the plan 210 flag (`mode: "gather"` replaces it).
+  "fabric.retrieval.modes",
+  "fabric.retrieval.modes.enabled",
+  "fabric.retrieval.modes.gather.window",
+  "fabric.retrieval.modes.gather.hits",
+  "fabric.retrieval.modes.gather.budget",
+  "fabric.retrieval.modes.gather.lambda",
+  // Plan 219.1 Task 8: metamemory's leave-one-out (`RT-meta`: retrieval.metamemory=false) and its fitted thresholds.
+  "fabric.retrieval.metamemory",
+  "fabric.retrieval.metamemory.enabled",
+  "fabric.retrieval.metamemory.answer",
+  "fabric.retrieval.metamemory.partial",
   "fabric.recall.expansion",
-  "fabric.recall.gather",
   "fabric.inject.cardExcerpt",
   "fabric.inject.minScore",
   "fabric.decisions",

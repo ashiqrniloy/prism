@@ -214,6 +214,7 @@ export function setupSessionTiers(
       await log.append(session, record as unknown as JsonValue);
     },
     defersCandidateUse: (session) => config.rehearsal.enabled && ltm !== undefined && read(session).enabled,
+    scope: (session) => scope.get(session)?.text,
   };
   if (options.recallTool) prism.tools.register(createSessionRecallTool(recall), { when: (session) => read(session).enabled });
 

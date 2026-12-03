@@ -12,7 +12,7 @@ import type { JsonObject, ModelClient, ProviderRequestOptions, SessionEntry, Too
 import { redactSecrets } from "@arnilo/prism";
 import {
   joinWorkerText,
-  lexicalTerms,
+  analyzeLexical,
   type MemoryWorkerLimitOptions,
   resolveMemoryWorkerLimits,
   runMemoryWorkerLoop,
@@ -121,7 +121,7 @@ function wordTokens(text: string): string[] {
 /** The terms a harm pairing compares: the lexical terms of every token outside {@link HARM_STOPLIST}. */
 function harmTerms(text: string): Set<string> {
   const terms = new Set<string>();
-  for (const token of wordTokens(text)) if (!HARM_STOPLIST.has(token)) for (const term of lexicalTerms(token)) terms.add(term);
+  for (const token of wordTokens(text)) if (!HARM_STOPLIST.has(token)) for (const term of analyzeLexical(token)) terms.add(term);
   return terms;
 }
 
@@ -146,7 +146,7 @@ export function pairHarm(
   const entities = note.entities.map((entity) => entity.toLowerCase()).filter((entity) => entity.length >= 3 && !HARM_STOPLIST.has(entity));
   if (entities.some((entity) => text.includes(entity))) return "entity";
   if (note.episode !== undefined) {
-    const title = wordTokens(note.episode.title).filter((word) => /^\d+$/.test(word) || lexicalTerms(word).size > 0);
+    const title = wordTokens(note.episode.title).filter((word) => /^\d+$/.test(word) || analyzeLexical(word).size > 0);
     if (title.length >= 2 && title.every((word) => words.has(word))) return "title";
   }
   if (identityOnly) return undefined;

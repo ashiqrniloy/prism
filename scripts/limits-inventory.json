@@ -3621,6 +3621,13 @@
       "reason": "ACL record shape bound (groups on one principal or grant)"
     },
     {
+      "name": "MAX_ASSOCIATION_NODES_PER_NOTE",
+      "file": "packages/memory/core/src/association.ts",
+      "class": "format",
+      "default": 128,
+      "reason": "derivation bound: nodes one note adds to the derived association index; the note fields it reads (cues, links, cited ids) are bounded at write, so a valid note never reaches it"
+    },
+    {
       "name": "DEFAULT_LIST_LIMIT",
       "file": "packages/memory/core/src/directory.ts",
       "class": "policy",
@@ -3831,6 +3838,13 @@
       "config": "repointSource({ pageSize })"
     },
     {
+      "name": "DEFAULT_LEXICAL_FIELD_WEIGHTS",
+      "file": "packages/memory/core/src/scoring.ts",
+      "class": "format",
+      "default": "Object.freeze({ body: 1, keys: 3, cues: 2 })",
+      "reason": "scoring weight, not a limit"
+    },
+    {
       "name": "DEFAULT_MAX_ENTRY_TEXT_CHARS",
       "file": "packages/memory/core/src/vector-memory.ts",
       "class": "policy",
@@ -3997,6 +4011,14 @@
       "class": "policy",
       "default": "Object.freeze({ maxNotes: 2, budgetTokens: 200 })",
       "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.delivery.probation.maxNotes / .budgetTokens"
+    },
+    {
+      "name": "PROBATION_FALLBACK_MIN_CHARS",
+      "file": "packages/memory/system/src/ltm/delivery/probation.ts",
+      "class": "policy",
+      "default": 4,
+      "pending": "plan 239 Task 6",
+      "hint": "word.value"
     },
     {
       "name": "DEFAULT_CAPTURE_RULES_TOKENS",
@@ -4188,6 +4210,13 @@
       "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.lifecycle.capacity"
     },
     {
+      "name": "DEFAULT_EPISODE_CAPACITY",
+      "file": "packages/memory/system/src/ltm/lifecycle/capacity.ts",
+      "class": "policy",
+      "default": "Object.freeze({ notes: 200, tokens: 60_000 })",
+      "pending": "plan 239 Task 6"
+    },
+    {
       "name": "DEFAULT_EXCHANGE_CAPACITY",
       "file": "packages/memory/system/src/ltm/lifecycle/capacity.ts",
       "class": "policy",
@@ -4265,24 +4294,10 @@
       "reason": "scoring weight, not a limit"
     },
     {
-      "name": "DEFAULT_STRENGTH_WEIGHTS",
-      "file": "packages/memory/system/src/ltm/lifecycle/strength.ts",
-      "class": "format",
-      "default": "Object.freeze({ retrieval: 0.05, storage: 0.05 })",
-      "reason": "scoring weight, not a limit"
-    },
-    {
       "name": "MAX_STORAGE_WEIGHT",
       "file": "packages/memory/system/src/ltm/lifecycle/strength.ts",
       "class": "format",
       "default": 10,
-      "reason": "scoring range, not a bound on work"
-    },
-    {
-      "name": "MAX_STRENGTH_WEIGHT",
-      "file": "packages/memory/system/src/ltm/lifecycle/strength.ts",
-      "class": "format",
-      "default": 0.5,
       "reason": "scoring range, not a bound on work"
     },
     {
@@ -4321,11 +4336,18 @@
       "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.recall.window"
     },
     {
-      "name": "DEFAULT_SUBJECT_DICE",
+      "name": "MAX_HISTORY_DEPTH",
       "file": "packages/memory/system/src/ltm/recall.ts",
       "class": "format",
-      "default": 0.5,
-      "reason": "similarity threshold, not a bound on work"
+      "default": 4,
+      "reason": "design bound: lineage steps one history recall follows, one batched read each; not a host value"
+    },
+    {
+      "name": "MAX_HISTORY_PREDECESSORS",
+      "file": "packages/memory/system/src/ltm/recall.ts",
+      "class": "format",
+      "default": 16,
+      "reason": "design bound: predecessors one history recall reads by id (one batch per step), so its cost stays fixed; not a host value"
     },
     {
       "name": "DEFAULT_DERIVABLE_FROM",
@@ -4349,25 +4371,196 @@
       "reason": "derivability check shape: files one check reads (the repository's own instruction files)"
     },
     {
+      "name": "DEFAULT_ACTIVATION_CONFIG",
+      "file": "packages/memory/system/src/ltm/retrieval/activation.ts",
+      "class": "format",
+      "default": "Object.freeze({ priorBand: DEFAULT_PRIOR_BAND, terms: DEFAULT_ACTIVATION_WEIGHTS, levels: DEFAULT_SCOPE_LEVELS, time: DEFAULT_TIME_CUE_CONFIG, context: DEFAU...",
+      "reason": "scoring weight, not a limit"
+    },
+    {
+      "name": "DEFAULT_ACTIVATION_WEIGHTS",
+      "file": "packages/memory/system/src/ltm/retrieval/activation.ts",
+      "class": "format",
+      "default": "Object.freeze({ scope: 1, storage: 0.5, retrieval: 0.5, decay: 0.5, time: 1, context: 0.3, association: 1, priming: 1, })",
+      "reason": "scoring weight, not a limit"
+    },
+    {
+      "name": "DEFAULT_PRIOR_BAND",
+      "file": "packages/memory/system/src/ltm/retrieval/activation.ts",
+      "class": "format",
+      "default": 0.1,
+      "reason": "scoring weight, not a limit"
+    },
+    {
+      "name": "DEFAULT_SCOPE_LEVELS",
+      "file": "packages/memory/system/src/ltm/retrieval/activation.ts",
+      "class": "format",
+      "default": "Object.freeze({ path: 1, project: 2 / 3, team: 0.5, agent: 1 / 3, user: 0 })",
+      "reason": "scoring weight, not a limit"
+    },
+    {
+      "name": "MAX_PRIOR_BAND",
+      "file": "packages/memory/system/src/ltm/retrieval/activation.ts",
+      "class": "format",
+      "default": 0.25,
+      "reason": "scoring range, not a bound on work"
+    },
+    {
+      "name": "DEFAULT_ASSOCIATION_CONFIG",
+      "file": "packages/memory/system/src/ltm/retrieval/association.ts",
+      "class": "format",
+      "default": "Object.freeze({ enabled: true, seeds: DEFAULT_ASSOCIATION_SEEDS, hops: DEFAULT_ASSOCIATION_HOPS, maxNodes: DEFAULT_ASSOCIATION_MAX_NODES, })",
+      "reason": "not a limit"
+    },
+    {
+      "name": "DEFAULT_ASSOCIATION_HOPS",
+      "file": "packages/memory/system/src/ltm/retrieval/association.ts",
+      "class": "policy",
+      "default": 2,
+      "hint": "input.hops",
+      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.retrieval.association.hops"
+    },
+    {
+      "name": "DEFAULT_ASSOCIATION_MAX_NODES",
+      "file": "packages/memory/system/src/ltm/retrieval/association.ts",
+      "class": "policy",
+      "default": 64,
+      "hint": "input.maxNodes",
+      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.retrieval.association.maxNodes"
+    },
+    {
+      "name": "DEFAULT_ASSOCIATION_SEEDS",
+      "file": "packages/memory/system/src/ltm/retrieval/association.ts",
+      "class": "policy",
+      "default": 5,
+      "hint": "input.seeds",
+      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.retrieval.association.seeds"
+    },
+    {
+      "name": "MAX_ASSOCIATION_HOPS",
+      "file": "packages/memory/system/src/ltm/retrieval/association.ts",
+      "class": "format",
+      "default": 2,
+      "hint": "input.hops",
+      "reason": "design bound (I15): spreading is at most two hops, so its cost stays fixed; not a host value"
+    },
+    {
+      "name": "MAX_EPISODE_MEMBERS",
+      "file": "packages/memory/system/src/ltm/retrieval/association.ts",
+      "class": "format",
+      "default": 16,
+      "reason": "rendering bound: member ids one episode hit lists, not a bound on work"
+    },
+    {
+      "name": "DEFAULT_CONTEXT_CUE_CONFIG",
+      "file": "packages/memory/system/src/ltm/retrieval/cues.ts",
+      "class": "format",
+      "default": "Object.freeze({ enabled: true, scope: true, paths: true, maxTerms: DEFAULT_CONTEXT_CUE_TERMS, })",
+      "reason": "not a limit"
+    },
+    {
+      "name": "DEFAULT_CONTEXT_CUE_TERMS",
+      "file": "packages/memory/system/src/ltm/retrieval/cues.ts",
+      "class": "policy",
+      "default": 64,
+      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.retrieval.context.maxTerms"
+    },
+    {
+      "name": "DEFAULT_TIME_CUE_CONFIG",
+      "file": "packages/memory/system/src/ltm/retrieval/cues.ts",
+      "class": "format",
+      "default": "Object.freeze({ enabled: true, episodes: true })",
+      "reason": "not a limit"
+    },
+    {
+      "name": "MAX_ANCHOR_WORDS",
+      "file": "packages/memory/system/src/ltm/retrieval/cues.ts",
+      "class": "format",
+      "default": 6,
+      "reason": "parser grammar: words an episode anchor phrase takes, not a bound on work"
+    },
+    {
+      "name": "DEFAULT_GATHER_BUDGET",
+      "file": "packages/memory/system/src/ltm/retrieval/modes.ts",
+      "class": "policy",
+      "default": 3000,
+      "hint": "g.budget",
+      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.retrieval.modes.gather.budget"
+    },
+    {
+      "name": "DEFAULT_GATHER_HITS",
+      "file": "packages/memory/system/src/ltm/retrieval/modes.ts",
+      "class": "policy",
+      "default": 64,
+      "hint": "g.hits",
+      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.retrieval.modes.gather.hits"
+    },
+    {
+      "name": "DEFAULT_GATHER_LAMBDA",
+      "file": "packages/memory/system/src/ltm/retrieval/modes.ts",
+      "class": "policy",
+      "default": 0.7,
+      "hint": "g.lambda",
+      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.retrieval.modes.gather.lambda"
+    },
+    {
+      "name": "DEFAULT_GATHER_WINDOW",
+      "file": "packages/memory/system/src/ltm/retrieval/modes.ts",
+      "class": "policy",
+      "default": 256,
+      "hint": "g.window",
+      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.retrieval.modes.gather.window"
+    },
+    {
+      "name": "DEFAULT_RECALL_MODES_CONFIG",
+      "file": "packages/memory/system/src/ltm/retrieval/modes.ts",
+      "class": "format",
+      "default": "Object.freeze({ enabled: true, gather: Object.freeze({ window: DEFAULT_GATHER_WINDOW, hits: DEFAULT_GATHER_HITS, budget: DEFAULT_GATHER_BUDGET, lambda: DEFAU...",
+      "reason": "not a limit"
+    },
+    {
+      "name": "GATHER_EXCERPT_CHARS",
+      "file": "packages/memory/system/src/ltm/retrieval/modes.ts",
+      "class": "format",
+      "default": 160,
+      "reason": "render shape: one gather or chronology line; gather.budget bounds the result"
+    },
+    {
+      "name": "DEFAULT_CONFIDENCE_ANSWER",
+      "file": "packages/memory/system/src/ltm/retrieval/confidence.ts",
+      "class": "policy",
+      "default": 0.2779,
+      "hint": "input.answer",
+      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.retrieval.metamemory.answer"
+    },
+    {
+      "name": "DEFAULT_CONFIDENCE_PARTIAL",
+      "file": "packages/memory/system/src/ltm/retrieval/confidence.ts",
+      "class": "policy",
+      "default": 0.0006,
+      "hint": "input.partial",
+      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.retrieval.metamemory.partial"
+    },
+    {
+      "name": "DEFAULT_METAMEMORY_CONFIG",
+      "file": "packages/memory/system/src/ltm/retrieval/confidence.ts",
+      "class": "format",
+      "default": "Object.freeze({ enabled: true, answer: DEFAULT_CONFIDENCE_ANSWER, partial: DEFAULT_CONFIDENCE_PARTIAL, })",
+      "reason": "not a limit"
+    },
+    {
+      "name": "MAX_SUGGESTED_TERMS",
+      "file": "packages/memory/system/src/ltm/retrieval/confidence.ts",
+      "class": "format",
+      "default": 3,
+      "reason": "render shape: the cue terms one partial result names; drawn from hits the recall already returned"
+    },
+    {
       "name": "SLUG_CAP",
       "file": "packages/memory/system/src/ltm/scope/identity.ts",
       "class": "format",
       "default": 40,
       "reason": "identifier length"
-    },
-    {
-      "name": "DEFAULT_SCOPE_PRIORS",
-      "file": "packages/memory/system/src/ltm/scope/recall.ts",
-      "class": "format",
-      "default": "Object.freeze({ path: 0.15, project: 0.1, team: 0.075, agent: 0.05, user: 0 })",
-      "reason": "scoring weight, not a limit"
-    },
-    {
-      "name": "MAX_SCOPE_PRIOR",
-      "file": "packages/memory/system/src/ltm/scope/recall.ts",
-      "class": "format",
-      "default": 0.5,
-      "reason": "scoring range, not a bound on work"
     },
     {
       "name": "SCOPE_DEPTH",
@@ -4487,6 +4680,13 @@
       "class": "policy",
       "default": 0.2,
       "config": "packageConfig[\"@arnilo/prism-memory-system\"].context.keepRecentTokens"
+    },
+    {
+      "name": "DEFAULT_MEMORY_WORKER_OUTPUT_TOKENS",
+      "file": "packages/memory/system/src/session/config.ts",
+      "class": "policy",
+      "default": 16384,
+      "pending": "plan 239 Task 6"
     },
     {
       "name": "DEFAULT_MEMORY_WORKER_THINKING_LEVEL",

@@ -1,7 +1,7 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { createSecretRedactor } from "@arnilo/prism";
-import type { MemoryVectorRecord } from "@arnilo/prism-memory-system/core";
+import { analyzeLexical, type MemoryVectorRecord, queryLexical } from "@arnilo/prism-memory-system/core";
 import {
   assertFiniteVector,
   createHashEmbedder,
@@ -36,20 +36,48 @@ describe("@arnilo/prism-memory-system", () => {
       record({ id: "b", text: "cooking pasta gets approval rating", sequence: 2 }),
       record({ id: "c", text: "approval policy draft", sequence: 3, tenantId: "other" }),
     ]);
-    const hits = await store.lexicalQuery!({ tenantId: "t1", resourceId: "r1", threadId: "th1", text: "approval policy", topK: 5 });
+    const hits = await queryLexical(store, {
+      tenantId: "t1",
+      resourceId: "r1",
+      threadId: "th1",
+      terms: [...analyzeLexical("approval policy")],
+      topK: 5,
+    });
     assert.deepEqual(
       hits.map((entry) => entry.id),
       ["a", "b"],
     );
-    assert.equal(hits[0]?.score, 1); // both query terms matched
-    assert.ok(hits[1] && hits[1].score < 1);
+    // One scorer: score is BM25F relevance in [0,1), confidence (`coverage`) the IDF-weighted share of terms matched.
+    assert.equal(hits[0]?.coverage, 1); // both query terms matched
+    assert.ok(hits[1] && hits[1].coverage! < 1 && hits[1].score < hits[0]!.score);
+    assert.ok(hits.every((hit) => hit.score > 0 && hit.score < 1 && hit.retrieval === "lexical"));
     assert.equal(
-      (await store.lexicalQuery!({ tenantId: "t1", resourceId: "r1", threadId: "th1", text: "approval policy", topK: 1 })).length,
+      (
+        await queryLexical(store, {
+          tenantId: "t1",
+          resourceId: "r1",
+          threadId: "th1",
+          terms: [...analyzeLexical("approval policy")],
+          topK: 1,
+        })
+      ).length,
       1,
     );
-    assert.equal((await store.lexicalQuery!({ tenantId: "t1", resourceId: "r1", threadId: "th1", text: "zzz qqq", topK: 5 })).length, 0);
     assert.equal(
-      (await store.lexicalQuery!({ tenantId: "other", resourceId: "r1", threadId: "th1", text: "approval policy", topK: 5 }))[0]?.id,
+      (await queryLexical(store, { tenantId: "t1", resourceId: "r1", threadId: "th1", terms: [...analyzeLexical("zzz qqq")], topK: 5 }))
+        .length,
+      0,
+    );
+    assert.equal(
+      (
+        await queryLexical(store, {
+          tenantId: "other",
+          resourceId: "r1",
+          threadId: "th1",
+          terms: [...analyzeLexical("approval policy")],
+          topK: 5,
+        })
+      )[0]?.id,
       "c",
     );
   });

@@ -151,6 +151,7 @@ export async function setupLongTermMemory(
       resourceId: scope.resourceId,
       threadId: config.scopes.threadId,
       vectorStore,
+      lexicalFieldWeights: config.retrieval.fields,
       ...(config.limits === undefined ? {} : { limits: config.limits }),
     }),
   }));
@@ -170,7 +171,7 @@ export async function setupLongTermMemory(
     notify: (message) => prism.status.note("warn", message),
     ...(config.consolidate === undefined ? {} : { consolidate: config.consolidate }),
     ...(config.workerLimits === undefined ? {} : { workerLimits: config.workerLimits }),
-    scopePriors: config.scopes.priors,
+    activation: config.retrieval,
     touchedPaths: touchedPathsFor,
     lifecycle: config.lifecycle,
     clock: () => sessionClock,
@@ -209,7 +210,6 @@ export async function setupLongTermMemory(
   const fabric = createLongTermMemory({
     ...fabricOptions,
     queryExpansion: config.recall.expansion,
-    gather: config.recall.gather,
     recallWindow: config.recall.window,
     vectorStore,
     ...(team === undefined ? {} : { readOnlyScopes: [{ level: "team" as const, memory: team.memory }] }),
@@ -445,7 +445,8 @@ export async function setupLongTermMemory(
   // --- tools: `when` gates visibility and callability per session (the kernel blocks hidden calls).
   const tracker = createFabricCitationTracker();
   const tools = createLongTermMemoryTools({
-    gather: config.recall.gather,
+    modes: config.retrieval.modes,
+    metamemory: config.retrieval.metamemory,
     recallWindow: config.recall.window,
     memory,
     remember: fabric.remember,
@@ -476,6 +477,7 @@ export async function setupLongTermMemory(
       pin: (id, pinned, signal) => fabric.pin(id, pinned, signal === undefined ? {} : { signal }),
     },
     touchedPaths: touchedPathsFor,
+    cues: { time: config.retrieval.time, context: config.retrieval.context },
     ...(sessionRecall === undefined ? {} : { session: sessionRecall, ltmActive: (context: SessionContext) => enabled.get(context) }),
   })(config.tools);
   for (const tool of tools) {
@@ -505,11 +507,12 @@ export async function setupLongTermMemory(
     config.delivery.probation === false
       ? undefined
       : {
-          channel: createFabricProbation(recall, config.delivery.probation),
+          channel: createFabricProbation(recall, config.delivery.probation, config.retrieval.metamemory.answer),
           ...(sessionRecall?.recordNotes === undefined
             ? {}
             : { delivered: (session: SessionContext, ids: readonly string[]) => sessionRecall.recordNotes!(session, "probation", ids) }),
         },
+    config.retrieval.time,
   );
   // A person's edit of `rules.md` is folded into notes once per session, before the first block is built.
   const rulesReconciled = new Set<string>();
@@ -747,6 +750,10 @@ export async function setupLongTermMemory(
             projection.refresh();
           }
         }),
+      // The association index is derived: the command rebuilds it from the notes on any store that keeps one.
+      config.retrieval.association.enabled && vectorStore.rebuildAssociations !== undefined
+        ? (signal) => vectorStore.rebuildAssociations!(signal === undefined ? {} : { signal })
+        : undefined,
     ),
   );
   const bundle = {
@@ -851,9 +858,11 @@ interface ResolvedFabricStores {
 
 /** The configured vector store. Postgres resolves the connection ref and loads `pg` only when configured. */
 async function resolveStore(prism: PackageAPI<unknown>, config: ResolvedMemoryFabricConfig): Promise<ResolvedFabricStores | undefined> {
+  // `ltm.retrieval.association: false` keeps no association index at all (plan 219.1 Task 6).
+  const associations = config.retrieval.association.enabled;
   if (config.store === "memory") {
     prism.status.note("warn", "memory-fabric: no durable store configured; memory is lost when the process exits");
-    return { vectorStore: createMemoryVectorStore() };
+    return { vectorStore: createMemoryVectorStore({ associations }) };
   }
   if ("markdown" in config.store) {
     const jail = createFabricFileJail(config.tools.root!);
@@ -866,6 +875,7 @@ async function resolveStore(prism: PackageAPI<unknown>, config: ResolvedMemoryFa
       ...(config.limits === undefined ? {} : { limits: config.limits }),
       classifyNote: (record) => unreadableNoteReason(record.metadata),
       reviewEdit: reviewEpisodeEdit,
+      associations,
     });
     return {
       vectorStore: stores.vectorStore,
@@ -884,7 +894,7 @@ async function resolveStore(prism: PackageAPI<unknown>, config: ResolvedMemoryFa
     await mkdir(dirname(path), { recursive: true });
     await jail.resolve(path);
     const { createSqliteMemoryStores } = await import("@arnilo/prism-memory-system/core/sqlite");
-    return createSqliteMemoryStores({ path });
+    return createSqliteMemoryStores({ path, associations });
   }
   const postgres = config.store.postgres;
   if (!postgres?.connection) {
@@ -899,12 +909,18 @@ async function resolveStore(prism: PackageAPI<unknown>, config: ResolvedMemoryFa
   const { createPostgresMemoryStores, createPostgresVectorStore } = await import("@arnilo/prism-memory-system/core/postgres");
   const stores = await createPostgresMemoryStores({
     connectionString: secret.value,
+    associations,
     ...(postgres.schema === undefined ? {} : { schema: postgres.schema }),
   });
   // Preserve the existing custom vector table while sharing the pool.
   if (postgres.table) {
     try {
-      const vectorStore = await createPostgresVectorStore({ pool: stores.pool, schema: stores.schema, table: postgres.table });
+      const vectorStore = await createPostgresVectorStore({
+        pool: stores.pool,
+        schema: stores.schema,
+        table: postgres.table,
+        associations,
+      });
       return { ...stores, vectorStore };
     } catch (error) {
       await stores.close();
@@ -935,15 +951,22 @@ interface FabricReindexOptions {
 /** The markdown store's `reconcile`/`rebuild`, or undefined for a store that keeps its own index. */
 type FabricReindex = (options: FabricReindexOptions) => Promise<MarkdownReconcileCounts>;
 
-function createMemoryReindexCommand(reindex: FabricReindex | undefined): PackageCommand {
+function createMemoryReindexCommand(
+  reindex: FabricReindex | undefined,
+  rebuildAssociations?: (signal?: AbortSignal) => Promise<number>,
+): PackageCommand {
   const args: JsonSchema = { type: "object", additionalProperties: false, properties: { full: { type: "boolean" } } };
   return {
     name: "memory:reindex",
     description:
-      "Reindex the markdown memory store from its files; pass full to re-read every note. Reports indexed, removed, and malformed counts.",
+      "Reindex the markdown memory store from its files (pass full to re-read every note), then rebuild the association index from the notes. Reports indexed, removed, malformed and association edge counts.",
     args,
     async run(rawArgs: JsonObject): Promise<JsonObject> {
       if (!reindex) {
+        if (rebuildAssociations !== undefined) {
+          const associations = await rebuildAssociations();
+          return { ok: true, associations, text: `Rebuilt the association index: ${associations} edge(s).` };
+        }
         return {
           ok: false,
           reason: "no_file_index",
@@ -951,10 +974,13 @@ function createMemoryReindexCommand(reindex: FabricReindex | undefined): Package
         };
       }
       const report = await reindex({ full: rawArgs.full === true });
+      // A partial file pass rebuilds the association index on the run that completes it.
+      const associations = report.complete && rebuildAssociations !== undefined ? await rebuildAssociations() : undefined;
       return {
         ok: true,
         ...report,
-        text: `Reindexed ${report.indexed} note(s), removed ${report.removed}, ${report.malformed} malformed${report.unreadable > 0 ? `, ${report.unreadable} unreadable (${formatReasons(report.unreadableReasons)}; written by a newer version, kept as written)` : ""}${report.complete ? "" : " (partial pass; run memory:reindex again to continue)"}.`,
+        ...(associations === undefined ? {} : { associations }),
+        text: `Reindexed ${report.indexed} note(s), removed ${report.removed}, ${report.malformed} malformed${report.unreadable > 0 ? `, ${report.unreadable} unreadable (${formatReasons(report.unreadableReasons)}; written by a newer version, kept as written)` : ""}${associations === undefined ? "" : `; association index ${associations} edge(s)`}${report.complete ? "" : " (partial pass; run memory:reindex again to continue)"}.`,
       };
     },
   };

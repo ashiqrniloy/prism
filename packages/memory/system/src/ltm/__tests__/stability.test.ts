@@ -78,13 +78,12 @@ describe("config stability tiers", () => {
     assert.deepEqual([...documented.entries()].sort(), [...schemaTiers.entries()].sort());
   });
 
-  // Plan 210 Task 7: the five owner holds. A feature here has no measured benefit and no shown-harmless removal, so it
+  // Plan 210 Task 7: the owner holds (read-time state grouping left with plan 219.1 Task 7, replaced by `history`). A feature here has no measured benefit and no shown-harmless removal, so it
   // is outside the API level 1 promise. The README lists each under "May change in a minor version".
   it("experimental_tier_enforced_by_stability_test", () => {
     const experimentalFeatures = [
       "Multi-query recall",
       "`unmatchedTerms` in recall results",
-      "Read-time state grouping",
       "The memory directory",
       "Agentic lexical navigation",
     ];

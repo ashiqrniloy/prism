@@ -62,6 +62,9 @@ export async function indexSources(options: IndexSourcesOptions): Promise<IndexS
         embedder: options.embedder,
         store: options.store,
         scope: options.scope,
+        // One pass indexes many sources into one scope: advancing the generation per file would hide the files
+        // indexed before it (multi-source sync, as `sync.ts` does).
+        advanceGeneration: false,
         ...(options.signal ? { signal: options.signal } : {}),
       });
       indexed += result.indexed;
@@ -88,6 +91,9 @@ export async function indexSources(options: IndexSourcesOptions): Promise<IndexS
         embedder: options.embedder,
         store: options.store,
         scope: options.scope,
+        // One pass indexes many sources into one scope: advancing the generation per file would hide the files
+        // indexed before it (multi-source sync, as `sync.ts` does).
+        advanceGeneration: false,
         ...(options.signal ? { signal: options.signal } : {}),
       });
       indexed += result.indexed;

@@ -38,8 +38,6 @@ export const DEFAULT_ARCHIVE_CONFIG: ArchiveConfig = Object.freeze({
 
 export const MAX_ARCHIVE_BELOW = 1_000;
 
-/** Without `includeArchived`, archived notes are searched only when the best active hit is weaker. */
-export const ARCHIVE_SEARCH_COVERAGE = 0.34;
 /** At most this many archived hits are appended to a weak active result. */
 export const MAX_ARCHIVED_HITS = 3;
 

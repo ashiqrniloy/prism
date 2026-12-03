@@ -154,7 +154,7 @@ try {
         [
           [providerToolCall(toolCallContent("c1", "memory.recall", { query: "retry budget" })), providerDone()],
           [providerTextDelta("nothing"), providerDone()],
-          [providerToolCall(toolCallContent("c2", "memory.recall", { query: "changelog preference" })), providerDone()],
+          [providerToolCall(toolCallContent("c2", "memory.recall", { query: "changelogs" })), providerDone()],
           [providerTextDelta("recalled"), providerDone()],
         ],
         {

@@ -6,7 +6,7 @@
  * byte-identical, and nothing changes until the next turn or the next LTM retraction epoch.
  */
 import { type ContextBlock, type ContextDraft, type HookContext, type Message, withContextBlocks } from "@arnilo/prism";
-import { lexicalTerms } from "@arnilo/prism-memory-system/core";
+import { analyzeLexical } from "@arnilo/prism-memory-system/core";
 import type { WikiOntologyPort } from "./ontology/port.js";
 import { conceptInPlay, conceptPointerLine } from "./ontology/pointer.js";
 import { WIKI_SCOPE_LEVELS } from "./ontology/types.js";
@@ -57,7 +57,7 @@ export function createWikiPointer(deps: { readonly port: () => WikiOntologyPort;
       const before = turns.get(sessionId);
       if (before === undefined || before.key !== user.id) {
         await port.refresh(context.signal === undefined ? {} : { signal: context.signal });
-        const terms = lexicalTerms(user.text.slice(0, 4000));
+        const terms = analyzeLexical(user.text.slice(0, 4000));
         const touched = paths.get(sessionId) ?? [];
         let chosen: { readonly id: string; readonly subject: string; readonly uses: number } | undefined;
         for (const scope of WIKI_SCOPE_LEVELS) {

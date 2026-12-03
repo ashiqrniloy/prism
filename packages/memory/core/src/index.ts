@@ -4,6 +4,7 @@
 // inside the package; its own tests import it by relative path. The Postgres stores are the one
 // heavy dependency and live under `@arnilo/prism-memory-system/core/postgres`.
 export { assertAccessConstraint } from "./acl.js";
+export { associationNoteId, noteAssociationNode } from "./association.js";
 export type {
   MemoryDirectoryQuery,
   MemoryTagCount,
@@ -18,6 +19,7 @@ export {
   MemoryAbortError,
   MemoryConflictError,
   MemoryError,
+  MemoryLexicalIndexRebuildingError,
   MemoryLimitError,
   MemoryScopeError,
   type MemoryValidationCode,
@@ -29,10 +31,12 @@ export {
   type RetrievalLeg,
 } from "./fusion.js";
 export {
+  analyzeLexical,
+  type LexicalFields,
   lexicalCoverage,
   lexicalDice,
+  lexicalFields,
   lexicalMatches,
-  lexicalTerms,
   stemLexical,
 } from "./lexical.js";
 export {
@@ -80,9 +84,15 @@ export {
 } from "./repoint.js";
 export { validateAgainstJsonSchema } from "./schema.js";
 export {
+  DEFAULT_LEXICAL_FIELD_WEIGHTS,
   deriveEntryImportance,
   type ImportanceFromReflection,
+  mergeLexicalStats,
+  queryLexical,
   RECALL_OVERSAMPLE,
+  type RankedLexicalQuery,
+  resolveLexicalFieldWeights,
+  scoreLexical,
   type ResolvedRecallScoring,
   rerankRecallHits,
   resolveRecallScoring,
@@ -97,7 +107,11 @@ export type {
   CreateMemoryOptions,
   Embedder,
   ExportMemoryOptions,
+  LexicalFieldWeights,
   LexicalMode,
+  AssociationNeighbours,
+  AssociationQuery,
+  LexicalStats,
   Memory,
   MemoryConsent,
   MemoryConsentInput,
@@ -110,6 +124,7 @@ export type {
   MemoryInvalidationEvent,
   MemoryInvalidationReason,
   MemoryInvalidationRecord,
+  MemoryLexicalCandidate,
   MemoryRecallExplanation,
   MemoryRetentionPolicy,
   MemoryRetentionResult,
@@ -164,7 +179,6 @@ export {
   createMemoryVectorStore,
   type MemoryVectorStoreOptions,
   selectAdjacentRecords,
-  tokenizeLexical,
 } from "./vector-memory.js";
 export {
   DEFAULT_MAX_TASK_STATE_BYTES,

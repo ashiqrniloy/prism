@@ -7,8 +7,8 @@
  */
 import { isAbsolute, relative, resolve } from "node:path";
 import type { JsonSchema } from "@arnilo/prism";
-import type { MemoryWorkerLimitOptions } from "@arnilo/prism-memory-system/core";
-import { MemoryValidationError } from "@arnilo/prism-memory-system/core";
+import type { LexicalFieldWeights, MemoryWorkerLimitOptions } from "@arnilo/prism-memory-system/core";
+import { DEFAULT_LEXICAL_FIELD_WEIGHTS, MemoryValidationError, resolveLexicalFieldWeights } from "@arnilo/prism-memory-system/core";
 import { type MemoryFabricCuesConfig, type ResolvedFabricCuesOptions, resolveFabricCuesOptions } from "./delivery/cues.js";
 import {
   type MemoryFabricProbationConfig,
@@ -43,21 +43,37 @@ import {
   DEFAULT_DUPLICATE_DICE,
   DEFAULT_EXCHANGE_CAPACITY,
   DEFAULT_STORAGE_WEIGHTS,
-  DEFAULT_STRENGTH_WEIGHTS,
   DEFAULT_VERIFY_AFTER_SESSIONS,
   type ExchangeCapacityLimits,
   MAX_ARCHIVE_BELOW,
   MAX_DUPLICATE_DICE,
   MAX_STORAGE_WEIGHT,
-  MAX_STRENGTH_WEIGHT,
   type MemoryNoteDecay,
   MIN_DUPLICATE_DICE,
   type StorageWeights,
-  type StrengthWeights,
 } from "./lifecycle/index.js";
+import {
+  ACTIVATION_TERMS,
+  type ActivationConfig,
+  type ActivationConfigInput,
+  DEFAULT_ACTIVATION_WEIGHTS,
+  DEFAULT_PRIOR_BAND,
+  DEFAULT_SCOPE_LEVELS,
+  MAX_PRIOR_BAND,
+  recallPriorsMovedError,
+  resolveActivationConfig,
+} from "./retrieval/activation.js";
+import {
+  DEFAULT_ASSOCIATION_HOPS,
+  DEFAULT_ASSOCIATION_MAX_NODES,
+  DEFAULT_ASSOCIATION_SEEDS,
+  MAX_ASSOCIATION_HOPS,
+} from "./retrieval/association.js";
+import { DEFAULT_CONTEXT_CUE_TERMS } from "./retrieval/cues.js";
+import { DEFAULT_CONFIDENCE_ANSWER, DEFAULT_CONFIDENCE_PARTIAL } from "./retrieval/confidence.js";
+import { DEFAULT_GATHER_BUDGET, DEFAULT_GATHER_HITS, DEFAULT_GATHER_LAMBDA, DEFAULT_GATHER_WINDOW } from "./retrieval/modes.js";
 
 import { projectResourceId, resolveProjectIdentity } from "./scope/identity.js";
-import { resolveScopePriors, type ScopePriors } from "./scope/recall.js";
 import {
   DEFAULT_EPISODE_MAX_EXCERPT_BYTES,
   type FabricScopeLevel,
@@ -77,15 +93,8 @@ export interface ResolvedFabricScope {
 /** The scope levels this fabric instance reads and writes, narrowest first. */
 export interface MemoryFabricScopesConfig {
   readonly tenantId?: string;
-  /** Additive recall priors, each in [0,0.5]. Defaults: path 0.15, project 0.10, agent 0.05, user 0. */
-  readonly priors?: {
-    readonly path?: number;
-    readonly project?: number;
-    /** Shared team notes: between project and agent. Default 0.075. */
-    readonly team?: number;
-    readonly agent?: number;
-    readonly user?: number;
-  };
+  /** Retired (plan 219.1 Task 4): any value fails with `recall_priors_moved`; use `retrieval.levels` and `retrieval.terms.scope`. */
+  readonly priors?: unknown;
   /** User-wide preferences. Default `true`. */
   readonly user?: boolean;
   /** Lessons proven across projects. Default `true`. */
@@ -169,8 +178,8 @@ export interface MemoryFabricLifecycleConfig {
   readonly decay?: Partial<Record<Exclude<MemoryNoteKind, "file">, number>>;
   /** Storage-strength coefficients. Default `{explicit:1, sessions:0.5, helpful:0.5, harmful:1, outcome:0.5}`. */
   readonly storageWeights?: Partial<StorageWeights>;
-  /** Recall priors for R and S, each default 0.05 and capped at 0.5. */
-  readonly recall?: { readonly retrieval?: number; readonly storage?: number };
+  /** Retired (plan 219.1 Task 4): any value fails with `recall_priors_moved`; use the `retrieval.terms` strength weights. */
+  readonly recall?: unknown;
   /**
    * Archive thresholds: a note archives only when both strengths are below them and it is past the
    * grace window. Provisional until plan 188.6.
@@ -206,7 +215,6 @@ export interface ResolvedLifecycleConfig {
   readonly verifyAfterSessions: number;
   readonly decay: MemoryNoteDecay;
   readonly storageWeights: StorageWeights;
-  readonly recall: StrengthWeights;
   readonly archive: ArchiveConfig;
   readonly capacity: Readonly<Record<"user" | "agent" | "project", CapacityLimits>>;
   readonly episodeCapacity: CapacityLimits;
@@ -239,14 +247,8 @@ export const memoryFabricLifecycleSchema: JsonSchema = {
       additionalProperties: false,
       properties: Object.fromEntries(STORAGE_TERMS.map((term) => [term, { type: "number", minimum: 0, maximum: MAX_STORAGE_WEIGHT }])),
     },
-    recall: {
-      type: "object",
-      additionalProperties: false,
-      properties: {
-        retrieval: { type: "number", minimum: 0, maximum: MAX_STRENGTH_WEIGHT },
-        storage: { type: "number", minimum: 0, maximum: MAX_STRENGTH_WEIGHT },
-      },
-    },
+    // Retired (plan 219.1 Task 4): any value reaches the resolver, which fails with `recall_priors_moved`.
+    recall: { description: "Retired: moved to ltm.retrieval.terms. Any value fails with recall_priors_moved." },
     archive: {
       type: "object",
       additionalProperties: false,
@@ -319,15 +321,7 @@ export function resolveLifecycleConfig(value: MemoryFabricLifecycleConfig | unde
     const input = value?.storageWeights?.[term];
     if (input !== undefined) storageWeights[term] = bounded(`lifecycle.storageWeights.${term}`, input, 0, MAX_STORAGE_WEIGHT);
   }
-  const recall = {
-    retrieval: bounded(
-      "lifecycle.recall.retrieval",
-      value?.recall?.retrieval ?? DEFAULT_STRENGTH_WEIGHTS.retrieval,
-      0,
-      MAX_STRENGTH_WEIGHT,
-    ),
-    storage: bounded("lifecycle.recall.storage", value?.recall?.storage ?? DEFAULT_STRENGTH_WEIGHTS.storage, 0, MAX_STRENGTH_WEIGHT),
-  };
+  if (value?.recall !== undefined) throw recallPriorsMovedError("lifecycle.recall");
   const archive = {
     retrievalBelow: bounded(
       "lifecycle.archive.retrievalBelow",
@@ -383,7 +377,6 @@ export function resolveLifecycleConfig(value: MemoryFabricLifecycleConfig | unde
     verifyAfterSessions,
     decay,
     storageWeights,
-    recall,
     archive,
     capacity: capacity as unknown as Readonly<Record<"user" | "agent" | "project", CapacityLimits>>,
     episodeCapacity,
@@ -528,6 +521,12 @@ export interface MemoryFabricConfig {
   /** Opt-in recall variants (plan 210 Task 3.1); unset, recall is unchanged. */
   readonly recall?: MemoryFabricRecallConfig;
   /**
+   * Lexical retrieval (plan 219.1 Task 3): `fields` weighs a note's three analyzed BM25F fields: `body` (the text),
+   * `keys` (keywords, tags, context, path, key) and `cues` (entities, participants, questions). Default body 1, keys 3,
+   * cues 2; a tuning field.
+   */
+  readonly retrieval?: { readonly fields?: Partial<LexicalFieldWeights> } & ActivationConfigInput;
+  /**
    * Opt-in decision-model gates. Absent keeps every incumbent path and makes no decision call. The
    * model must declare the `decisions` capability; only already-scoped text is sent.
    */
@@ -550,12 +549,6 @@ export interface MemoryFabricRecallConfig {
    * small fixed English table: no model call, no embeddings. Default `false`; a query with no table term is unchanged.
    */
   readonly expansion?: boolean;
-  /**
-   * Adds `gather` to the `memory.recall` tool: one call returns the whole matching history (up to the 32-hit recall
-   * window), oldest first, in a larger snippet budget, instead of a five-hit relevance page. For list and multi-hop
-   * questions. Default `false`: the tool schema and results are unchanged.
-   */
-  readonly gather?: boolean;
   /**
    * Hits one recall ranks at most: the window `memory.recall` pages over with the model's `topK` and `page`, and the
    * candidates `inject` picks from. Default 32. The model's arguments never raise it.
@@ -581,8 +574,6 @@ export interface ResolvedMemoryFabricConfig {
     readonly threadId: string;
     /** Enabled levels, narrowest first. Never empty. */
     readonly active: readonly ResolvedFabricScope[];
-    /** Additive priors after RRF; `path` only arms on a touched-path glob match. */
-    readonly priors: ScopePriors;
     /** The project details, when the project scope is active. */
     readonly project?: {
       readonly resourceId: string;
@@ -605,9 +596,10 @@ export interface ResolvedMemoryFabricConfig {
   readonly lifecycle: ResolvedLifecycleConfig;
   readonly recall: {
     readonly expansion: boolean;
-    readonly gather: boolean;
     readonly window: number;
   };
+  /** Lexical field weights and the activation score's band, term weights and scope level values. */
+  readonly retrieval: { readonly fields: LexicalFieldWeights } & ActivationConfig;
   /** Opt-in decision gates; `false` keeps every incumbent path. */
   readonly decisions: false | ResolvedDecisionsConfig;
   readonly workerLimits?: MemoryWorkerLimitOptions;
@@ -699,16 +691,9 @@ const fabricConfigSchema: JsonSchema = {
       additionalProperties: false,
       properties: {
         tenantId: { type: "string", minLength: 1, maxLength: 256 },
+        // Retired (plan 219.1 Task 4): any value reaches the resolver, which fails with `recall_priors_moved`.
         priors: {
-          type: "object",
-          additionalProperties: false,
-          properties: {
-            path: { type: "number", minimum: 0, maximum: 0.5 },
-            project: { type: "number", minimum: 0, maximum: 0.5 },
-            team: { type: "number", minimum: 0, maximum: 0.5 },
-            agent: { type: "number", minimum: 0, maximum: 0.5 },
-            user: { type: "number", minimum: 0, maximum: 0.5 },
-          },
+          description: "Retired: moved to ltm.retrieval.levels and ltm.retrieval.terms.scope. Any value fails with recall_priors_moved.",
         },
         user: { type: "boolean", default: true },
         agent: { type: "boolean", default: true },
@@ -821,8 +806,121 @@ const fabricConfigSchema: JsonSchema = {
       additionalProperties: false,
       properties: {
         expansion: { type: "boolean", default: false },
-        gather: { type: "boolean", default: false },
         window: { type: "integer", minimum: 1, default: DEFAULT_RECALL_WINDOW },
+      },
+    },
+    retrieval: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        fields: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            body: { type: "number", minimum: 0, default: DEFAULT_LEXICAL_FIELD_WEIGHTS.body },
+            keys: { type: "number", minimum: 0, default: DEFAULT_LEXICAL_FIELD_WEIGHTS.keys },
+            cues: { type: "number", minimum: 0, default: DEFAULT_LEXICAL_FIELD_WEIGHTS.cues },
+          },
+        },
+        priorBand: { type: "number", minimum: 0, maximum: MAX_PRIOR_BAND, default: DEFAULT_PRIOR_BAND },
+        terms: {
+          type: "object",
+          additionalProperties: false,
+          properties: Object.fromEntries(
+            ACTIVATION_TERMS.map((term) => [term, { type: "number", minimum: 0, default: DEFAULT_ACTIVATION_WEIGHTS[term] }]),
+          ),
+        },
+        levels: {
+          type: "object",
+          additionalProperties: false,
+          properties: Object.fromEntries(
+            Object.entries(DEFAULT_SCOPE_LEVELS).map(([level, value]) => [
+              level,
+              { type: "number", minimum: 0, maximum: 1, default: value },
+            ]),
+          ),
+        },
+        // Query cues (plan 219.1 Task 5): each a boolean or an object; both default on and rank only inside the band.
+        time: {
+          anyOf: [
+            { type: "boolean" },
+            {
+              type: "object",
+              additionalProperties: false,
+              properties: { enabled: { type: "boolean", default: true }, episodes: { type: "boolean", default: true } },
+            },
+          ],
+        },
+        context: {
+          anyOf: [
+            { type: "boolean" },
+            {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                enabled: { type: "boolean", default: true },
+                scope: { type: "boolean", default: true },
+                paths: { type: "boolean", default: true },
+                maxTerms: { type: "integer", minimum: 1, default: DEFAULT_CONTEXT_CUE_TERMS },
+              },
+            },
+          ],
+        },
+        // Spreading activation over the association index (plan 219.1 Task 6); `false` also keeps no index.
+        association: {
+          anyOf: [
+            { type: "boolean" },
+            {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                enabled: { type: "boolean", default: true },
+                seeds: { type: "integer", minimum: 1, default: DEFAULT_ASSOCIATION_SEEDS },
+                hops: { type: "integer", minimum: 1, maximum: MAX_ASSOCIATION_HOPS, default: DEFAULT_ASSOCIATION_HOPS },
+                maxNodes: { type: "integer", minimum: 1, default: DEFAULT_ASSOCIATION_MAX_NODES },
+              },
+            },
+          ],
+        },
+        // Recall modes (plan 219.1 Task 7): `mode` on memory.recall and its inference; `false` makes every call a lookup.
+        modes: {
+          anyOf: [
+            { type: "boolean" },
+            {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                enabled: { type: "boolean", default: true },
+                gather: {
+                  type: "object",
+                  additionalProperties: false,
+                  properties: {
+                    window: { type: "integer", minimum: 1, default: DEFAULT_GATHER_WINDOW },
+                    hits: { type: "integer", minimum: 1, default: DEFAULT_GATHER_HITS },
+                    budget: { type: "integer", minimum: 1, default: DEFAULT_GATHER_BUDGET },
+                    lambda: { type: "number", minimum: 0, maximum: 1, default: DEFAULT_GATHER_LAMBDA },
+                  },
+                },
+              },
+            },
+          ],
+        },
+        // Metamemory (plan 219.1 Task 8): answer/partial/none thresholds fitted on the development abstention set; `false`
+        // keeps no partial outcome (a result is shown at or above `partial`).
+        metamemory: {
+          anyOf: [
+            { type: "boolean" },
+            {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                enabled: { type: "boolean", default: true },
+                answer: { type: "number", minimum: 0, maximum: 1, default: DEFAULT_CONFIDENCE_ANSWER },
+                partial: { type: "number", minimum: 0, maximum: 1, default: DEFAULT_CONFIDENCE_PARTIAL },
+              },
+            },
+          ],
+        },
       },
     },
     lifecycle: memoryFabricLifecycleSchema,
@@ -872,8 +970,37 @@ const TUNING_CONFIG_FIELDS: ReadonlySet<string> = new Set([
   "inject.topK",
   "inject.budgetTokens",
   "recall.expansion",
-  "recall.gather",
   "recall.window",
+  "retrieval.fields",
+  "retrieval.priorBand",
+  "retrieval.terms",
+  ...ACTIVATION_TERMS.map((term) => `retrieval.terms.${term}`),
+  "retrieval.levels",
+  ...Object.keys(DEFAULT_SCOPE_LEVELS).map((level) => `retrieval.levels.${level}`),
+  "retrieval.time",
+  "retrieval.time.enabled",
+  "retrieval.time.episodes",
+  "retrieval.context",
+  "retrieval.context.enabled",
+  "retrieval.context.scope",
+  "retrieval.context.paths",
+  "retrieval.context.maxTerms",
+  "retrieval.association",
+  "retrieval.association.enabled",
+  "retrieval.association.seeds",
+  "retrieval.association.hops",
+  "retrieval.association.maxNodes",
+  "retrieval.modes",
+  "retrieval.modes.enabled",
+  "retrieval.modes.gather",
+  "retrieval.modes.gather.window",
+  "retrieval.modes.gather.hits",
+  "retrieval.modes.gather.budget",
+  "retrieval.modes.gather.lambda",
+  "retrieval.metamemory",
+  "retrieval.metamemory.enabled",
+  "retrieval.metamemory.answer",
+  "retrieval.metamemory.partial",
   "rules.maxTokens",
   "exchanges.maxSteps",
   "lessons.minTurnsBetweenNudges",
@@ -883,12 +1010,6 @@ const TUNING_CONFIG_FIELDS: ReadonlySet<string> = new Set([
   "cues.maxPerTurn",
   "delivery.probation.maxNotes",
   "delivery.probation.budgetTokens",
-  "scopes.priors",
-  "scopes.priors.path",
-  "scopes.priors.project",
-  "scopes.priors.team",
-  "scopes.priors.agent",
-  "scopes.priors.user",
   "tools.maxFileBytes",
   "tools.maxViewEntries",
   "limits.maxEntryTextChars",
@@ -906,8 +1027,6 @@ const TUNING_CONFIG_FIELDS: ReadonlySet<string> = new Set([
   "lifecycle.storageWeights.helpful",
   "lifecycle.storageWeights.harmful",
   "lifecycle.storageWeights.outcome",
-  "lifecycle.recall.retrieval",
-  "lifecycle.recall.storage",
   "lifecycle.archive.retrievalBelow",
   "lifecycle.archive.storageBelow",
   "lifecycle.archive.graceSessions",
@@ -1008,16 +1127,26 @@ function resolveInject(input: false | MemoryFabricInjectConfig | undefined): fal
   return input;
 }
 
-function resolveGather(value: unknown): boolean {
-  if (value === undefined) return false;
-  if (typeof value === "boolean") return value;
-  throw new MemoryValidationError("recall.gather must be a boolean");
-}
-
 function resolveRecallWindow(value: unknown): number {
   if (value === undefined) return DEFAULT_RECALL_WINDOW;
   if (typeof value === "number" && Number.isSafeInteger(value) && value >= 1) return value;
   throw new MemoryValidationError("recall.window must be a positive integer");
+}
+
+function resolveRetrievalFields(value: unknown): LexicalFieldWeights {
+  if (value === undefined) return DEFAULT_LEXICAL_FIELD_WEIGHTS;
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new MemoryValidationError("retrieval.fields must be an object of body, keys and cues weights");
+  const unknown = Object.keys(value).filter((name) => !Object.hasOwn(DEFAULT_LEXICAL_FIELD_WEIGHTS, name));
+  if (unknown.length) throw new MemoryValidationError(`retrieval.fields has unknown field ${unknown.join(", ")}`);
+  return resolveLexicalFieldWeights(value as Partial<LexicalFieldWeights>);
+}
+
+/** The activation keys of `retrieval`, without the lexical `fields`. */
+function activationInput(value: MemoryFabricConfig["retrieval"]): ActivationConfigInput | undefined {
+  if (value === undefined) return undefined;
+  const { fields: _fields, ...rest } = value;
+  return rest;
 }
 
 function resolveExpansion(value: unknown): boolean {
@@ -1080,9 +1209,9 @@ function resolveExpandedConfig(config: MemoryFabricConfig, preset: ResolvedMemor
     lifecycle: { ...lifecycle, archive: { ...lifecycle.archive, lessonSessions: lessons.archiveAfterSessions } },
     recall: {
       expansion: resolveExpansion(config.recall?.expansion),
-      gather: resolveGather(config.recall?.gather),
       window: resolveRecallWindow(config.recall?.window),
     },
+    retrieval: { fields: resolveRetrievalFields(config.retrieval?.fields), ...resolveActivationConfig(activationInput(config.retrieval)) },
     decisions: resolveDecisionsConfig(config.decisions),
     ...(config.workerLimits === undefined ? {} : { workerLimits: config.workerLimits }),
   };
@@ -1142,7 +1271,7 @@ function resolveExchangesConfig(config: MemoryFabricConfig, active: readonly Res
  */
 function resolveScopes(config: MemoryFabricConfig): { scopes: ResolvedMemoryFabricConfig["scopes"]; warning?: string } {
   const tenantId = config.scopes?.tenantId ?? DEFAULT_TENANT;
-  const priors = resolveScopePriors(config.scopes?.priors);
+  if (config.scopes?.priors !== undefined) throw recallPriorsMovedError("scopes.priors");
   const configuredRoot = resolve(config.scopes?.project === false ? process.cwd() : (config.scopes?.project?.root ?? process.cwd()));
   const user = config.scopes?.user !== false;
   const agent = config.scopes?.agent !== false;
@@ -1184,7 +1313,6 @@ function resolveScopes(config: MemoryFabricConfig): { scopes: ResolvedMemoryFabr
     scopes: {
       tenantId,
       threadId: DEFAULT_THREAD,
-      priors,
       active,
       ...(project === undefined ? {} : { project }),
     },

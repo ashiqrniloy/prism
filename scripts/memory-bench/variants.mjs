@@ -14,7 +14,8 @@ export const VARIANT_PATHS = {
   // 188.8's passive delivery rule (whole notes, 600 tokens, top 3, similarity 0.35) so the held-out
   // baseline reproduces 188.8 post-fix instead of the 4000/12/0.2 delivery 188.9 Task 5 shipped.
   "fabric.delivery=188.8": [`${fabric}config.ts`, `${fabric}context.ts`],
-  "fabric.keyWeight=off": ["packages/memory/core/src/sqlite/index.ts"],
+  // Plan 219.1 Task 3 moved the keys weight from SQLite's FTS5 bm25() into the shared BM25F scorer's defaults.
+  "fabric.keyWeight=off": ["packages/memory/core/src/sqlite/index.ts", "packages/memory/core/src/scoring.ts"],
   // Plan 218.4 Task 3 removed `workers/wm.ts` with working memory; the dates live in the serializer and the render.
   "om.dates=off": [`${om}serialize.ts`, `${om}render.ts`],
   "om.taskState=off": [`${om}workers/stm.ts`, `${om}render.ts`],
@@ -81,7 +82,14 @@ export function transformVariantSource(path, source, input = []) {
   // Plan 216 Task 4 moved and renamed the session tiers; a pinned pre-move revision keeps the old text.
   const replaceEither = (anchors, after) => replace(anchors.find((anchor) => source.split(anchor).length === 2) ?? anchors[0], after);
   const active = (spec) => specs.includes(spec) && VARIANT_PATHS[spec].includes(path);
-  if (active("fabric.stem=off")) replace("terms.add(stemLexical(raw));", "terms.add(raw);");
+  // Plan 219.1 Task 3 moved stemming into `analyzeLexicalTokens`; a pinned pre-219.1 revision keeps `lexicalTerms`.
+  if (active("fabric.stem=off")) {
+    const [before, after] = [
+      ["out.push(stemLexical(raw));", "out.push(raw);"],
+      ["terms.add(stemLexical(raw));", "terms.add(raw);"],
+    ].find(([anchor]) => source.split(anchor).length === 2) ?? ["out.push(stemLexical(raw));", ""];
+    replace(before, after);
+  }
   if (active("fabric.multiQuery=off")) {
     replace(
       "Pass `query`, or `queries` with up to 4 phrasings (synonyms, aliases) fused into one ranked list.",
@@ -106,8 +114,8 @@ export function transformVariantSource(path, source, input = []) {
   for (const budget of [600, 1200, 2400]) {
     if (active(`fabric.snippetBudget=${budget}`)) {
       replace(
-        'const budget = typeof args.budget === "number" ? args.budget : gather ? GATHER_BUDGET_TOKENS : 1200;',
-        `const budget = typeof args.budget === "number" ? args.budget : gather ? GATHER_BUDGET_TOKENS : ${budget};`,
+        'const budget = typeof args.budget === "number" ? args.budget : wide ? modes.gather.budget : 1200;',
+        `const budget = typeof args.budget === "number" ? args.budget : wide ? modes.gather.budget : ${budget};`,
       );
       replace(
         "Ceiling on the summed tokens of the rendered snippet lines; default 1200.",
@@ -134,8 +142,20 @@ export function transformVariantSource(path, source, input = []) {
         "inject.budgetTokens ?? 600,",
       );
       replace("inject.topK ?? 12,", "inject.topK ?? 3,");
-      replace(
-        `          const { hits, lines: semanticLines } = fitInjection(
+      // Plan 219.1 Task 3 renamed `lexicalTerms` to `analyzeLexical`; a pinned pre-219.1 revision keeps the old name.
+      replaceEither(
+        [
+          `          const { hits, lines: semanticLines } = fitInjection(
+            eligible,
+            analyzeLexical(query),
+            inject.budgetTokens ?? 600,
+            inject.topK ?? 3,
+            eligible.length,
+            inject.minScore,
+            fullTextScore,
+            inject.cardExcerpt,
+          );`,
+          `          const { hits, lines: semanticLines } = fitInjection(
             eligible,
             lexicalTerms(query),
             inject.budgetTokens ?? 600,
@@ -145,6 +165,7 @@ export function transformVariantSource(path, source, input = []) {
             fullTextScore,
             inject.cardExcerpt,
           );`,
+        ],
         `          const hits: MemoryNoteHit[] = [];
           const semanticLines: string[] = ["Cite the ids you use as [id]."];
           let tokens = Math.ceil(semanticLines[0]!.length / 4);
@@ -160,7 +181,17 @@ export function transformVariantSource(path, source, input = []) {
       );
     }
   }
-  if (active("fabric.keyWeight=off")) replace("-bm25(semantic_memory_fts, 1.0, 3.0)", "-bm25(semantic_memory_fts, 1.0, 1.0)");
+  if (active("fabric.keyWeight=off")) {
+    // A pre-219.1 revision weighs keys in SQLite's bm25(); a later one in DEFAULT_LEXICAL_FIELD_WEIGHTS. Each file is
+    // transformed where it carries the weight and must otherwise show the other layout, so drift still fails.
+    const weights = "DEFAULT_LEXICAL_FIELD_WEIGHTS: LexicalFieldWeights = Object.freeze({ body: 1, keys: 3, cues: 2 });";
+    if (path.endsWith("sqlite/index.ts")) {
+      if (source.includes("bm25(semantic_memory_fts"))
+        replace("-bm25(semantic_memory_fts, 1.0, 3.0)", "-bm25(semantic_memory_fts, 1.0, 1.0)");
+      else if (!source.includes("lex_keys")) throw new Error(`MemoryBenchVariant source drift: ${path}`);
+    } else if (source.includes("DEFAULT_LEXICAL_FIELD_WEIGHTS")) replace(weights, weights.replace("keys: 3", "keys: 1"));
+    else if (source.includes("scoreLexical")) throw new Error(`MemoryBenchVariant source drift: ${path}`);
+  }
   if (active("om.dates=off")) {
     if (path === `${om}serialize.ts`) {
       // Plan 218 Task 4.1: message lines lead with their role (`label`); before it, the kind.
@@ -272,11 +303,21 @@ export function benchmarkCalendarClock(): number {
   }
   // Plan 210 Task 5 leave-one-out switches. Each removes one feature's effect and nothing else.
   if (active("fabric.unmatchedTerms=off")) {
-    replace(
-      'if (unmatchedTerms.length && hits.length > 0)\n              lines.push(`Unmatched terms in returned notes: ${unmatchedTerms.join(", ")}. Try another phrasing.`);',
-      "",
-    );
-    replace("                unmatchedTerms,\n                page,", "                page,");
+    // Plan 219.1 Task 8 moved the terms into the confidence line; a pinned earlier revision has the rephrase line.
+    const termLine = "            const termLists =\n              unmatchedTerms.length && hits.length > 0";
+    if (source.includes(termLine)) {
+      replace(termLine, "            const termLists =\n              hits.length < 0");
+      replace(
+        "                matchedTerms: [...queryTerms].filter((term) => matchedTerms.has(term)),\n                unmatchedTerms,\n",
+        "",
+      );
+    } else {
+      replace(
+        'if (unmatchedTerms.length && hits.length > 0)\n              lines.push(`Unmatched terms in returned notes: ${unmatchedTerms.join(", ")}. Try another phrasing.`);',
+        "",
+      );
+      replace("                unmatchedTerms,\n                page,", "                page,");
+    }
   }
   if (active("fabric.navigation=off")) {
     replace(
@@ -295,7 +336,10 @@ export function benchmarkCalendarClock(): number {
       '          if (args.around !== undefined || args.session !== undefined || args.page !== undefined)\n            throw new MemoryValidationError("navigation is disabled in this benchmark arm");\n          if ([args.path, args.id, args.ids, args.around, args.session].filter((value) => value !== undefined).length !== 1)',
     );
   }
-  if (active("fabric.grouping=off")) replace("  if (hits.length < 2) return [...hits];", "  if (hits.length >= 0) return [...hits];");
+  // Read-time grouping left with plan 219.1 Task 7 (the `history` recall mode replaced it): only a pinned earlier
+  // revision still has the function this switch turns off.
+  if (active("fabric.grouping=off") && source.includes("export function groupRecallHits("))
+    replace("  if (hits.length < 2) return [...hits];", "  if (hits.length >= 0) return [...hits];");
   if (active("fabric.aggregation=off")) {
     replace(
       " For aggregation questions, list the instances and their ids before counting or totalling, and issue two or three differently-worded queries.",
@@ -305,12 +349,26 @@ export function benchmarkCalendarClock(): number {
       ", preceded by a grouped summary: matches, distinct sessions, per-session counts and dates, and how many more are not shown.",
       ".",
     );
-    replace(
-      'const summaryReserve = Math.ceil((renderRecallSummary(summaryInput).join("\\n").length || 0) / 4);',
-      "const summaryReserve = 0;",
-    );
-    replace("if (hits.length > 0 && top >= RECALL_NO_MATCH_CONFIDENCE) {", "if (hits.length < 0) {");
-    replace("          if (top < RECALL_NO_MATCH_CONFIDENCE) {", "          if (hits.length < 0) {");
+    // Plan 219.1 Task 7 adds the mode line's reserve and Task 8 the confidence line's; a pinned earlier revision has
+    // the summary's alone.
+    const withConfidence =
+      'const summaryReserve =\n              modeReserve + confidenceReserve + Math.ceil((renderRecallSummary(summaryInput).join("\\n").length || 0) / 4);';
+    const withMode = 'const summaryReserve = modeReserve + Math.ceil((renderRecallSummary(summaryInput).join("\\n").length || 0) / 4);';
+    if (source.includes(withConfidence)) replace(withConfidence, "const summaryReserve = modeReserve + confidenceReserve;");
+    else if (source.includes(withMode)) replace(withMode, "const summaryReserve = modeReserve;");
+    else
+      replace(
+        'const summaryReserve = Math.ceil((renderRecallSummary(summaryInput).join("\\n").length || 0) / 4);',
+        "const summaryReserve = 0;",
+      );
+    // Plan 219.1 Task 8: the metamemory outcome replaced the 0.34 floor; either way the abstention goes with the summary.
+    if (source.includes('if (hits.length > 0 && outcome !== "none") {')) {
+      replace('if (hits.length > 0 && outcome !== "none") {', "if (hits.length < 0) {");
+      replace('            if (outcome === "none") {', "            if (hits.length < 0) {");
+    } else {
+      replace("if (hits.length > 0 && top >= RECALL_NO_MATCH_CONFIDENCE) {", "if (hits.length < 0) {");
+      replace("          if (top < RECALL_NO_MATCH_CONFIDENCE) {", "          if (hits.length < 0) {");
+    }
   }
   if (active("ontology.pointer=off")) replace("            if (!conceptInPlay(record, terms, touched)) continue;", "            continue;");
   if (active("lifecycle.exchangeExempt=on"))

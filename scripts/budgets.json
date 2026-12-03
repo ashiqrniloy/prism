@@ -468,9 +468,9 @@
     }
   },
   "hosts": {
-    "$comment": "[2026-11-17] plan 236 Task 3 (connectA2A: packages/hosts/a2a/src/connect.ts and proxy.ts, the README section \"Connecting to an A2A agent\", and the regenerated host-builder indexes): measured 917800 packed / 4125088 unpacked bytes / 339 files (+6.6% / +5.8% over the plan 224 Task 7 baseline, past the 5% headroom). The growth since plan 224 is the host-library work of plans 228-236 (headless, remote, ag-ui, and the new a2a subpath with its README) that ships as source; no dependency added. Plan 224 Task 7 (2026-11-10): measured 860648 packed / 3898036 unpacked bytes / 322 files. All ten host/driver source trees, both bins, kit data and skills share one tarball. Replaces the leaf host-builder tarball budget; no dependency added. Task 1 heavy protocol SDKs are optional peers.",
+    "$comment": "[2026-12-03] plan 219.1 Task 6: the regenerated host-builder indexes (api.json gains the association index types and options): packedBytes 917800 -> 963755 (+45955), 65 bytes past the 5% tolerance; unpacked unchanged. No hosts code changed. [2026-11-17] plan 236 Task 3 (connectA2A: packages/hosts/a2a/src/connect.ts and proxy.ts, the README section \"Connecting to an A2A agent\", and the regenerated host-builder indexes): measured 917800 packed / 4125088 unpacked bytes / 339 files (+6.6% / +5.8% over the plan 224 Task 7 baseline, past the 5% headroom). The growth since plan 224 is the host-library work of plans 228-236 (headless, remote, ag-ui, and the new a2a subpath with its README) that ships as source; no dependency added. Plan 224 Task 7 (2026-11-10): measured 860648 packed / 3898036 unpacked bytes / 322 files. All ten host/driver source trees, both bins, kit data and skills share one tarball. Replaces the leaf host-builder tarball budget; no dependency added. Task 1 heavy protocol SDKs are optional peers.",
     "packedBytes": {
-      "baseline": 917800,
+      "baseline": 963755,
       "tolerance": 0.05
     },
     "unpackedBytes": {
@@ -479,13 +479,13 @@
     }
   },
   "memory-system": {
-    "$comment": "[2026-11-22] plan 240 Task 8 (0.14.0): measured 468819 packed / 1715368 unpacked (+9.7% / +9.0% over the plan 218 Task 3 baseline). Growth is the memory track since then: plan 218.3 (session memory as the only compaction, recall of originals, WM look-ahead and scope steps; the chunk store removed), plan 218.5 Task 1 (verbatim user records) and plan 240 Task 4 (defaults), with their README sections. Tests are not packed. No dependency added. Rebaselined to the measurement, 5% headroom kept. [2026-11-12] plan 218 Task 3: measured 427458 packed / 1573067 unpacked (+6.1% / +5.6% over the plan 224 Task 8 baseline, past the 5% headroom). Growth is the session tiers' new source and the README sections that ship with them, from plans 217 and 218 Tasks 1-3 on this tree: session/scope.ts, workers/wm.ts (replacing workers/reflector.ts), salience.ts, protections.ts, the worker unknown-tool refusal, and the README's Episode scope, Working memory and compression text. Tests are not packed. No dependency added. Rebaselined to the measurement, 5% headroom kept. Plan 224 Task 8 (2026-11-10): consolidated experimental source bundle; no dependency added. Measured pack, 5% headroom.",
+    "$comment": "[2026-12-03] plan 219.1 Task 6 (the association index: core association.ts, the SQLite v6 and PostgreSQL association tables, ltm/retrieval/association.ts, the README Retrieval section), on top of plan 219.1 Tasks 3-5 (one BM25F scorer, the activation score, query cues): packedBytes 468819 -> 496949 (+28130), and unpackedBytes 1715368 -> 1804369 (+89001), both past the 5% tolerance. No dependency, no kernel change. [2026-11-22] plan 240 Task 8 (0.14.0): measured 468819 packed / 1715368 unpacked (+9.7% / +9.0% over the plan 218 Task 3 baseline). Growth is the memory track since then: plan 218.3 (session memory as the only compaction, recall of originals, WM look-ahead and scope steps; the chunk store removed), plan 218.5 Task 1 (verbatim user records) and plan 240 Task 4 (defaults), with their README sections. Tests are not packed. No dependency added. Rebaselined to the measurement, 5% headroom kept. [2026-11-12] plan 218 Task 3: measured 427458 packed / 1573067 unpacked (+6.1% / +5.6% over the plan 224 Task 8 baseline, past the 5% headroom). Growth is the session tiers' new source and the README sections that ship with them, from plans 217 and 218 Tasks 1-3 on this tree: session/scope.ts, workers/wm.ts (replacing workers/reflector.ts), salience.ts, protections.ts, the worker unknown-tool refusal, and the README's Episode scope, Working memory and compression text. Tests are not packed. No dependency added. Rebaselined to the measurement, 5% headroom kept. Plan 224 Task 8 (2026-11-10): consolidated experimental source bundle; no dependency added. Measured pack, 5% headroom.",
     "packedBytes": {
-      "baseline": 468819,
+      "baseline": 496949,
       "tolerance": 0.05
     },
     "unpackedBytes": {
-      "baseline": 1715368,
+      "baseline": 1804369,
       "tolerance": 0.05
     }
   },
