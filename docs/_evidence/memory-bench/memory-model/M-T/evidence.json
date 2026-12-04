@@ -3,12 +3,12 @@
   "kind": "219.1-mt-evidence",
   "plan": "219.1",
   "task": 9,
-  "memoryModelCriteriaHash": "f565b27d47da93af20a3394665b2f214e20c1e589362a686171129ea68b91686",
+  "memoryModelCriteriaHash": "a72ff0b74ad60b13dd38c06528b65dde7fe5b9d479dea57a0f0c09a9571a6f2a",
   "gate": "M-T",
   "partition": "dev",
   "sources": {
     "baseline": "e3ddea00627472cb06868a929a310fa90fe21c7f",
-    "rt": "1db2b80998ea833420048ba63a784f9ba813fd2d"
+    "rt": "2258b3995bae3898b69a67159708110347e94d74"
   },
   "reading": "offline: RT (plan 219.1 product, full-r config) paired item by item with the Task 2 baseline (e3ddea00). P and full-r recall with one config on every store, so vs-p and vs-full-r read one baseline number; only the snapshot blocks carry Rehearsal's notes. Compact-Bench retention is reported beside (the baseline kept no per-row record), never decisive.",
   "rows": {
@@ -260,13 +260,32 @@
     "T8": {
       "tests": {
         "p95-10k": {
-          "value": 0.6009
+          "value": 0.9644
         },
         "p95-100k": {
-          "value": 0.795
+          "value": 0.8313
         },
         "cue-share": {
           "value": 0.022
+        }
+      }
+    },
+    "T9": {
+      "tests": {
+        "vs-full-r": {
+          "n": 350,
+          "clusters": 70,
+          "baseMean": 0.6095,
+          "armMean": 0.6095,
+          "models": [
+            {
+              "model": "offline",
+              "estimate": 0,
+              "ciLow": 0,
+              "ciHigh": 0,
+              "p": 1
+            }
+          ]
         }
       }
     },
@@ -286,7 +305,7 @@
               "armMean": 0.9167,
               "models": [
                 {
-                  "model": "opencode-go/hy4-flash",
+                  "model": "anthropic/claude-haiku-5-5",
                   "estimate": 0,
                   "ciLow": 0,
                   "ciHigh": 0
@@ -308,7 +327,7 @@
               "armMean": 0.1667,
               "models": [
                 {
-                  "model": "opencode-go/hy4-flash",
+                  "model": "anthropic/claude-haiku-5-5",
                   "estimate": 0,
                   "ciLow": -18.75,
                   "ciHigh": 30
@@ -330,7 +349,7 @@
               "armMean": 0.3333,
               "models": [
                 {
-                  "model": "opencode-go/hy4-flash",
+                  "model": "anthropic/claude-haiku-5-5",
                   "estimate": 8.33,
                   "ciLow": 0,
                   "ciHigh": 21.43
@@ -352,7 +371,7 @@
               "armMean": 0.6667,
               "models": [
                 {
-                  "model": "opencode-go/hy4-flash",
+                  "model": "anthropic/claude-haiku-5-5",
                   "estimate": -25,
                   "ciLow": -50,
                   "ciHigh": -6.25
@@ -374,7 +393,7 @@
               "armMean": 0.75,
               "models": [
                 {
-                  "model": "opencode-go/hy4-flash",
+                  "model": "anthropic/claude-haiku-5-5",
                   "estimate": 8.33,
                   "ciLow": -21.45,
                   "ciHigh": 30.77
@@ -445,8 +464,8 @@
           "candidateNotShown": 11
         },
         "latencyMs": {
-          "p50": 24.0896,
-          "p95": 81.4612
+          "p50": 12.9808,
+          "p95": 35.0068
         }
       }
     },
@@ -490,13 +509,13 @@
         "recall": {
           "10000": {
             "queries": 60,
-            "p50Ms": 10.67,
-            "p95Ms": 20.949
+            "p50Ms": 15.665,
+            "p95Ms": 33.6192
           },
           "100000": {
             "queries": 60,
-            "p50Ms": 114.2144,
-            "p95Ms": 224.0269
+            "p50Ms": 141.6988,
+            "p95Ms": 234.2588
           }
         }
       }
@@ -1293,14 +1312,14 @@
             "n": 140,
             "clusters": 70,
             "baseMean": 0.0286,
-            "armMean": 0.1357,
+            "armMean": 0.0143,
             "models": [
               {
                 "model": "anthropic/claude-haiku-5-5",
-                "estimate": -10.71,
-                "ciLow": -16.43,
-                "ciHigh": -5,
-                "p": 0.0024
+                "estimate": 1.43,
+                "ciLow": -2.14,
+                "ciHigh": 5,
+                "p": 0.6875
               }
             ]
           },
@@ -1309,14 +1328,14 @@
             "n": 350,
             "clusters": 70,
             "baseMean": 0.6871,
-            "armMean": 0.65,
+            "armMean": 0.6686,
             "models": [
               {
                 "model": "anthropic/claude-haiku-5-5",
-                "estimate": -3.71,
-                "ciLow": -10.57,
-                "ciHigh": 3.29,
-                "p": 0.3139
+                "estimate": -1.86,
+                "ciLow": -8.71,
+                "ciHigh": 5.14,
+                "p": 0.6244
               }
             ]
           },
@@ -1325,14 +1344,14 @@
             "n": 250,
             "clusters": 70,
             "baseMean": 0.2,
-            "armMean": 0.276,
+            "armMean": 0.16,
             "models": [
               {
                 "model": "anthropic/claude-haiku-5-5",
-                "estimate": -7.6,
-                "ciLow": -15.94,
-                "ciHigh": 0.81,
-                "p": 0.1002
+                "estimate": 4,
+                "ciLow": -4.35,
+                "ciHigh": 12.35,
+                "p": 0.396
               }
             ]
           },
@@ -1341,13 +1360,13 @@
             "n": 420,
             "clusters": 70,
             "baseMean": 0.5762,
-            "armMean": 0.5714,
+            "armMean": 0.581,
             "models": [
               {
                 "model": "anthropic/claude-haiku-5-5",
-                "estimate": -0.48,
-                "ciLow": -9.05,
-                "ciHigh": 8.1,
+                "estimate": 0.48,
+                "ciLow": -7.86,
+                "ciHigh": 8.81,
                 "p": 0.9576
               }
             ]
@@ -1824,9 +1843,9 @@
     "tokensPerSuccessfulTask": {
       "RT": {
         "sessions": 420,
-        "successes": 240,
-        "tokens": 28032025,
-        "perSuccess": 116800
+        "successes": 244,
+        "tokens": 26455451,
+        "perSuccess": 108424
       },
       "full-r": {
         "sessions": 420,
@@ -1898,6 +1917,14 @@
     "ama-bench.RT:full-r": "opencode-go/hy4-flash",
     "ama-bench.RT:P": "opencode-go/hy4-flash"
   },
+  "reruns": [
+    {
+      "job": "work-outcome.RT",
+      "leg": "h55r",
+      "readAs": "h55",
+      "revision": "2258b3995bae3898b69a67159708110347e94d74"
+    }
+  ],
   "jobs": {
     "219.1-mt.hy4f.work-outcome.RT": "failed",
     "219.1-mt.hy4f.work-outcome.full-r": "failed",
@@ -1964,6 +1991,7 @@
     "219.1-mt.h55.ama-bench.RT": "completed",
     "219.1-mt.h55.ama-bench.RT-context": "completed",
     "219.1-mt.h55.ama-bench.RT-modes": "completed",
-    "219.1-mt.h55.ama-bench.RT-strength": "completed"
+    "219.1-mt.h55.ama-bench.RT-strength": "completed",
+    "219.1-mt.h55r.work-outcome.RT": "completed"
   }
 }

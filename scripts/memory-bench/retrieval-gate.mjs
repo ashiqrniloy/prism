@@ -497,6 +497,13 @@ export const MT_WORKTREE = ".cache/memory-bench/219.1/base-tree";
  */
 export const MT_RT_REVISION = "1db2b80998ea833420048ba63a784f9ba813fd2d";
 export const MT_RT_WORKTREE = ".cache/memory-bench/219.1/rt-tree";
+/**
+ * The re-measured RT (owner, 2026-12-05: "commit and start"): the delivery-floor fix and every product fix since
+ * 1db2b809, pinned at its own commit and tree. Only the Haiku rerun leg (`h55r`) runs from it; `rt-tree` stays as the
+ * product the other RT jobs measured.
+ */
+export const MT_RT2_REVISION = "2258b3995bae3898b69a67159708110347e94d74";
+export const MT_RT2_WORKTREE = ".cache/memory-bench/219.1/rt2-tree";
 export const MT_CACHE = ".cache/memory-bench/219.1";
 export const MT_RUNS = `${MT_EVIDENCE}/runs`;
 export const MT_MANIFEST = `${MT_DIR}/manifest.json`;
@@ -585,17 +592,36 @@ export const MT_CODEX_MAP = Object.freeze({
  * checkpoints, and its gate-record entry naming the jobs it may run. A pair is read inside one leg, never across two;
  * `MT_LEG_ORDER` is the preference when a pair completed on more than one.
  */
+/** The Haiku rerun leg (owner, 2026-12-05): the Haiku leg's models, RT from `rt2-tree`, its own job ids. */
+export const MT_RERUN_ROUTE = "haiku-rerun";
+export const MT_RERUN_KEY = "h55r";
 export const MT_LEGS = Object.freeze({
   [MT_DS_ROUTE]: Object.freeze({ key: MT_DS_KEY, map: MT_DS_MAP, record: "deepseekLeg" }),
   [MT_CODEX_ROUTE]: Object.freeze({ key: MT_CODEX_KEY, map: MT_CODEX_MAP, record: "haikuLeg" }),
+  [MT_RERUN_ROUTE]: Object.freeze({
+    key: MT_RERUN_KEY,
+    map: MT_CODEX_MAP,
+    record: "haikuRerunLeg",
+    rtWorktree: MT_RT2_WORKTREE,
+    supersedes: MT_CODEX_KEY,
+  }),
 });
+/**
+ * A rerun leg's report stands in for the leg it supersedes, job by job: `work-outcome.RT` on `h55r` is read as the
+ * Haiku leg's RT, paired with that leg's `full-r` (same models, same partition); the superseded report stays on disk.
+ */
+export function rerunReportKey(has, key, suite, arm) {
+  const rerun = Object.values(MT_LEGS).find((leg) => leg.supersedes === key && has(`219.1-mt.${leg.key}.${suite}.${arm}`));
+  return rerun ? rerun.key : key;
+}
 export const MT_LEG_ORDER = Object.freeze([MT_CODEX_KEY, MT_DS_KEY]);
 const legByKey = (key) => Object.values(MT_LEGS).find((leg) => leg.key === key);
 const providerOf = (ref) => ref.slice(0, ref.indexOf("/"));
 
 /** One approved job moved to a leg: refs swapped in one pass, its id, cache and checkpoints its own. */
 export function onLeg(job, leg) {
-  const { cwd, ...rest } = job;
+  const { cwd: jobCwd, ...rest } = job;
+  const cwd = leg.rtWorktree && job.tree === "rt" ? leg.rtWorktree : jobCwd;
   const refs = new RegExp(
     Object.keys(leg.map)
       .map((ref) => ref.replace(/[./-]/g, (c) => `\\${c}`))
@@ -887,6 +913,7 @@ export async function buildMTManifest({ root = "." } = {}) {
     harnessPaths,
     baseTree: { revision: MT_BASE_REVISION, worktree: MT_WORKTREE, arms: [...MT_BASE_ARMS] },
     rtTree: { revision: MT_RT_REVISION, worktree: MT_RT_WORKTREE, harness: "this checkout's gate harness, byte-identical" },
+    rt2Tree: { revision: MT_RT2_REVISION, worktree: MT_RT2_WORKTREE, leg: MT_RERUN_KEY },
     productRevision: Object.fromEntries(
       [...new Set(jobs.map((job) => job.role))].map((arm) => [
         arm,
@@ -1090,18 +1117,23 @@ function assertPinnedTree({ root, run, worktree, revision, harness }) {
   return { worktree, revision: head };
 }
 
-/** Both pinned trees: the base arms' (e3ddea00) and the RT family's (plan 219.1's commit plus the gate harness). */
-export function assertMTWorktree({ root = ".", run = Bun.spawnSync } = {}) {
+/**
+ * The pinned trees the given jobs run from (all three when no jobs are named): the base arms' (e3ddea00), the RT
+ * family's (plan 219.1's commit plus the gate harness) and the rerun leg's (the fixed RT, plus the gate harness).
+ */
+export function assertMTWorktree({ root = ".", run = Bun.spawnSync, jobs } = {}) {
+  const used = (worktree) => !jobs || jobs.some((job) => job.cwd === worktree);
   return [
-    assertPinnedTree({ root, run, worktree: MT_WORKTREE, revision: MT_BASE_REVISION }),
-    assertPinnedTree({ root, run, worktree: MT_RT_WORKTREE, revision: MT_RT_REVISION, harness: true }),
-  ];
+    used(MT_WORKTREE) && assertPinnedTree({ root, run, worktree: MT_WORKTREE, revision: MT_BASE_REVISION }),
+    used(MT_RT_WORKTREE) && assertPinnedTree({ root, run, worktree: MT_RT_WORKTREE, revision: MT_RT_REVISION, harness: true }),
+    used(MT_RT2_WORKTREE) && assertPinnedTree({ root, run, worktree: MT_RT2_WORKTREE, revision: MT_RT2_REVISION, harness: true }),
+  ].filter(Boolean);
 }
 
 export async function preflightMT(manifest, options = {}) {
-  if (manifest.jobs.some((job) => job.cwd)) assertMTWorktree(options);
+  if (manifest.jobs.some((job) => job.cwd)) assertMTWorktree({ ...options, jobs: manifest.jobs });
   if (manifest.route === MT_FALLBACK_PROVIDER) return preflightMTFallback(manifest, options);
-  if (manifest.route === MT_CODEX_ROUTE) return preflightMTLeg(manifest, MT_LEGS[MT_CODEX_ROUTE]);
+  if (manifest.route === MT_CODEX_ROUTE || manifest.route === MT_RERUN_ROUTE) return preflightMTLeg(manifest, MT_LEGS[manifest.route]);
   return preflightM3(manifest, { ...options, allowedRoutes: MT_ROUTES });
 }
 
@@ -1231,7 +1263,14 @@ export async function buildMTLiveEvidence({ root = ".", reports, offline, gate }
   // The DeepSeek leg (owner, 2026-12-04): a pair reads from it when every arm of the pair ran there, else from the
   // OpenCode Go leg; a pair never mixes the two models.
   const legOf = (suite, ...arms) => MT_LEG_ORDER.find((key) => arms.every((arm) => all.has(mtJobId(suite, arm, key)))) ?? M3_MODEL.key;
-  const getIn = (key, suite, arm) => all.get(mtJobId(suite, arm, key));
+  const getIn = (key, suite, arm) =>
+    all.get(
+      mtJobId(
+        suite,
+        arm,
+        rerunReportKey((id) => all.has(id), key, suite, arm),
+      ),
+    );
   const get = (suite, arm) => getIn(legOf(suite, arm), suite, arm);
   const legs = {};
   const onLeg = (name, key, entry) => {
@@ -1400,6 +1439,14 @@ export async function buildMTLiveEvidence({ root = ".", reports, offline, gate }
     },
     ...(deferred.size ? { deferred: { to: deferredTo, jobs: [...deferred].sort() } } : {}),
     legs,
+    // A rerun leg's completed job is read in place of the job it supersedes (owner, 2026-12-05).
+    reruns: Object.values(MT_LEGS)
+      .filter((leg) => leg.supersedes)
+      .flatMap((leg) =>
+        (record.live?.[leg.record]?.jobs ?? [])
+          .filter((name) => all.get(`219.1-mt.${leg.key}.${name}`)?.status === "completed")
+          .map((name) => ({ job: name, leg: leg.key, readAs: leg.supersedes, revision: MT_RT2_REVISION })),
+      ),
     jobs: Object.fromEntries([
       ...mtJobs().map((job) => {
         const status = all.get(job.id)?.status;

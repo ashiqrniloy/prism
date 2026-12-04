@@ -252,6 +252,104 @@
     "disposition": "unmeasured",
     "moved": "plan 219 Task 7 (amendment 7)"
   },
+  "laterGates": [
+    {
+      "feature": "retrieval.strength-priors",
+      "gate": "M-T",
+      "plan": "219.1",
+      "arm": "RT-strength",
+      "verdict": "keep at its default: AMA-Bench removal +0.23 [-3.24, 3.83] (Haiku); LoCoMo leave-one-out not run on the Haiku leg; agent-work and lifecycle rows deferred to plan 223 Task 0.5",
+      "date": "2026-12-05"
+    },
+    {
+      "feature": "recall.multi-query",
+      "gate": "M-T",
+      "plan": "219.1",
+      "arm": "RT (inside; no leave-one-out)",
+      "verdict": "keep at its default: always available, measured only inside RT (RT vs full-r: LoCoMo -1.67 [-9.68, 7.27], AMA-Bench +0.77 [-2.08, 3.89], W1-W3 at or above full-r in point estimate); stays experimental",
+      "date": "2026-12-05"
+    },
+    {
+      "feature": "recall.unmatched-terms",
+      "gate": "M-T",
+      "plan": "219.1",
+      "arm": "RT-unmatched",
+      "verdict": "keep at its default: LoCoMo leave-one-out not run (underpowered at 60 questions, owner cut 2026-12-04); the confidence line's matched/missing now carries it",
+      "date": "2026-12-05"
+    },
+    {
+      "feature": "recall.state-grouping",
+      "gate": "M-T",
+      "plan": "219.1",
+      "arm": "RT-modes (replaced)",
+      "verdict": "replaced by retrieval.recall-modes (history mode); removing the modes costs AMA-Bench -4.28 [-8.49, -0.45] (Haiku)",
+      "date": "2026-12-05"
+    },
+    {
+      "feature": "navigation.agentic-lexical",
+      "gate": "M-T",
+      "plan": "219.1",
+      "arm": "RT (inside; no leave-one-out)",
+      "verdict": "keep at its default: measured only inside RT; stays experimental",
+      "date": "2026-12-05"
+    },
+    {
+      "feature": "recall.gather",
+      "gate": "M-T",
+      "plan": "219.1",
+      "arm": "RT-modes (subsumed)",
+      "verdict": "subsumed by retrieval.recall-modes (mode gather); see that row",
+      "date": "2026-12-05"
+    },
+    {
+      "feature": "recall.expansion",
+      "gate": "M-T",
+      "plan": "219.1",
+      "arm": "RT+expansion",
+      "verdict": "stays off: the add-one arm was not run (owner cut 2026-12-04); a default changes only on a measured gain",
+      "date": "2026-12-05"
+    },
+    {
+      "feature": "decisions.P5",
+      "gate": "M-T",
+      "plan": "219.1",
+      "arm": "none",
+      "verdict": "not measured at gate M-T: the decision gates need a decisions-capable route (clef on Ollama Cloud); stays at its default",
+      "date": "2026-12-05"
+    },
+    {
+      "feature": "retrieval.query-cues",
+      "gate": "M-T",
+      "plan": "219.1",
+      "arm": "RT-time, RT-context",
+      "verdict": "keep at its default: AMA-Bench removal of time -2.16 [-6.60, 2.71] (hy4-flash), of context +1.62 [-1.85, 5.21] (Haiku); LoCoMo, agent-work and lifecycle rows missing or deferred",
+      "date": "2026-12-05"
+    },
+    {
+      "feature": "retrieval.association-index",
+      "gate": "M-T",
+      "plan": "219.1",
+      "arm": "RT-assoc",
+      "verdict": "keep at its default: AMA-Bench removal -3.20 [-9.03, 2.08] (hy4-flash); other rows missing or deferred",
+      "date": "2026-12-05"
+    },
+    {
+      "feature": "retrieval.recall-modes",
+      "gate": "M-T",
+      "plan": "219.1",
+      "arm": "RT-modes",
+      "verdict": "keep at its default: AMA-Bench removal -4.28 [-8.49, -0.45] (Haiku): the modes help; other rows missing or deferred",
+      "date": "2026-12-05"
+    },
+    {
+      "feature": "retrieval.metamemory",
+      "gate": "M-T",
+      "plan": "219.1",
+      "arm": "RT-meta",
+      "verdict": "keep at its default: AMA-Bench removal -1.81 [-5.90, 2.78] (hy4-flash); other rows missing or deferred",
+      "date": "2026-12-05"
+    }
+  ],
   "features": [
     {
       "feature": "retrieval.lexical",

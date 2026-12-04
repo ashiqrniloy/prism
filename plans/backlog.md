@@ -2135,6 +2135,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Why: plan 218.3's D2 replay showed every failure was a recording miss. Plan 218.5 Task 1 shipped the deterministic fix (verbatim user messages); the extraction-pass candidate is unmeasured.
 
 ## Owner word on the gate M-T criteria amendments
+- Review (plan 219.1 Task 9, 2026-12-05): resolved. The owner approved amendments 14 and 17 on 2026-12-03 (memory-model amendment 18).
 - Section: Further Actions
 - Priority: P1
 - Source: plans/219.2-Phase-11-Part-O20.2-Memory-System-Gate-M-3-Fixes-Long-Term-Memory-Defects-And-Test-Harness-Repairs.md
@@ -2142,6 +2143,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Why: these amendments are `awaitingOwnerApproval`, and plan 219.1's gate M-T reads its sizes and R1 fixture from them.
 
 ## Gate M-T reads the gate M-3 fixes live
+- Review (plan 219.1 Task 9, 2026-12-05): moved. The owner's cut (2026-12-04) deferred the probation and `tiered` pairs and the lifecycle `full-r` arm to plan 223 Task 0.5; see "Plan 223 Task 0.5 runs gate M-T's deferred jobs".
 - Section: Further Actions
 - Priority: P1
 - Source: plans/219.2-Phase-11-Part-O20.2-Memory-System-Gate-M-3-Fixes-Long-Term-Memory-Defects-And-Test-Harness-Repairs.md
@@ -2168,3 +2170,38 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Source: plans/219.2-Phase-11-Part-O20.2-Memory-System-Gate-M-3-Fixes-Long-Term-Memory-Defects-And-Test-Harness-Repairs.md
 - Compromise: `stm.cost` fails when no OM-before cache exists. The plan 202 Task 5 harness is pinned at `2fd3c592` instead of retired.
 - Implications: a fresh checkout reads `stm.cost` as a fail until the cache is built. Retiring the Task 5 harness would remove `task5-comparison.test.mjs` and its fixture worktree.
+
+## Gate M-T row T6 reads the metamemory outcome
+- Section: Further Actions
+- Priority: P1
+- Source: plans/219.1-Phase-11-Part-O20.1-Memory-System-Retrieval-One-Scorer-Bounded-Activation-Cues-Recall-Modes-And-Metamemory.md
+- What: score AUROC and false abstentions on the Task 8 reading (`answer`/`partial`/`none` at the fitted thresholds), not on the best match score.
+- Why: as built the row cannot pass whatever the product does (offline AUROC 0.56 on the max score).
+
+## Lifecycle factRecall counts only facts a session asks for
+- Section: Further Actions
+- Priority: P1
+- Source: plans/219.1-Phase-11-Part-O20.1-Memory-System-Retrieval-One-Scorer-Bounded-Activation-Cues-Recall-Modes-And-Metamemory.md
+- What: the live multi-session lifecycle `factRecall` counts a fact session 4 never asks for; count only facts a session's questions need.
+- Why: the live row reads 0/21, a harness artefact that hides the real reading.
+
+## Plan 223 Task 0.5 runs gate M-T's deferred jobs
+- Section: Further Actions
+- Priority: P1
+- Source: plans/219.1-Phase-11-Part-O20.1-Memory-System-Retrieval-One-Scorer-Bounded-Activation-Cues-Recall-Modes-And-Metamemory.md
+- What: run the work-outcome and lifecycle leave-one-outs, the probation and `tiered` pairs and the lifecycle `full-r` arm on the fixed RT (2258b399 or later), with the live start-memory metric `D` on both arms.
+- Why: no retrieval stage can be switched off until these rows exist; gate M-T kept every default.
+
+## Power the agent-work non-inferiority rule
+- Section: Further Actions
+- Priority: P2
+- Source: plans/219.1-Phase-11-Part-O20.1-Memory-System-Retrieval-One-Scorer-Bounded-Activation-Cues-Recall-Modes-And-Metamemory.md
+- What: at 70 dev personas the W2/W3 confidence intervals are about ±7 points, wider than the 2-point margin; read the rule on the held-out extension or a larger dev set before plan 223 uses it.
+- Why: otherwise the rule can never show non-inferiority and always keeps every stage.
+
+## Paraphrase and non-English recall (gate M-T row T5)
+- Section: Further Actions
+- Priority: P2
+- Source: plans/219.1-Phase-11-Part-O20.1-Memory-System-Retrieval-One-Scorer-Bounded-Activation-Cues-Recall-Modes-And-Metamemory.md
+- What: T5 misses on lexical retrieval; plan 219.3's optional dense leg is the planned answer.
+- Why: no lexical change in plan 219.1 moved T5.

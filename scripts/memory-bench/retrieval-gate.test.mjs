@@ -18,7 +18,9 @@ import {
   MT_LEGS,
   MT_LIVE_ARMS,
   MT_LOCOMO_EXTRA_ARMS,
+  MT_RERUN_ROUTE,
   MT_RT_WORKTREE,
+  MT_RT2_WORKTREE,
   MT_SUITE_ARMS,
   MT_WORKTREE,
   mtJobs,
@@ -28,6 +30,7 @@ import {
   pairedEntry,
   pairRows,
   rankingBandViolations,
+  rerunReportKey,
 } from "./retrieval-gate.mjs";
 import { frozenMemoryModelHash } from "./robustness.mjs";
 
@@ -228,5 +231,23 @@ describe("gate M-T row T9 (owner, 2026-12-05)", () => {
     const entry = deliveryEntry(base, worse);
     expect(entry.models[0].estimate).toBe(-25);
     expect(entry.models[0].ciLow).toBeLessThan(-2);
+  });
+});
+
+describe("gate M-T Haiku rerun leg (owner, 2026-12-05)", () => {
+  test("RT jobs on the rerun leg run from rt2-tree; base arms keep the base tree", () => {
+    const leg = MT_LEGS[MT_RERUN_ROUTE];
+    const jobs = mtJobs().filter((job) => job.suite === "work-outcome" && ["RT", "full-r"].includes(job.arm));
+    const moved = Object.fromEntries(jobs.map((job) => [job.arm, onLeg(job, leg)]));
+    expect(moved.RT.cwd).toBe(MT_RT2_WORKTREE);
+    expect(moved["full-r"].cwd).toBe(MT_WORKTREE);
+    expect(moved.RT.id).toContain(".h55r.");
+    expect(moved.RT.provider).toBe("anthropic");
+  });
+  test("a completed rerun job is read in place of the job it supersedes, and only that job", () => {
+    const has = (id) => id === "219.1-mt.h55r.work-outcome.RT";
+    expect(rerunReportKey(has, "h55", "work-outcome", "RT")).toBe("h55r");
+    expect(rerunReportKey(has, "h55", "work-outcome", "full-r")).toBe("h55");
+    expect(rerunReportKey(has, "dsf", "work-outcome", "RT")).toBe("dsf");
   });
 });

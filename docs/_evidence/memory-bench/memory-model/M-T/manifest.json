@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-04T13:40:54.868Z",
+  "generatedAt": "2026-12-04T19:20:47.044Z",
   "kind": "219.1-mt-gate-manifest",
   "schemaVersion": 1,
   "plan": "219.1",
@@ -9,7 +9,7 @@
   "status": "proposal",
   "executable": false,
   "criteriaHash": "dd1add49cd1d4f023c8ecf027145ac69d10d764137db87cb015166bd80e80ea7",
-  "memoryModelCriteriaHash": "f565b27d47da93af20a3394665b2f214e20c1e589362a686171129ea68b91686",
+  "memoryModelCriteriaHash": "a72ff0b74ad60b13dd38c06528b65dde7fe5b9d479dea57a0f0c09a9571a6f2a",
   "rows": [
     "T1",
     "T2",
@@ -18,7 +18,8 @@
     "T5",
     "T6",
     "T7",
-    "T8"
+    "T8",
+    "T9"
   ],
   "fixtures": {
     "multi-session-lifecycle": "9600c271a97e92ae6891e685623564e528818998e3fc70d85a09d4e6e7222144",
@@ -30,7 +31,7 @@
     "packages/memory/core/src",
     "src"
   ],
-  "harnessHash": "f66ee1914b651627ad5337dad05b895112e0df541619dc8a11b7f364ddfa60f7",
+  "harnessHash": "194d50e047a64824cd98e497b17182589b4b9f89eb27e3f0c550e1d43f9f6f82",
   "harnessPaths": [
     "scripts/memory-bench/rehearsal-gate.mjs",
     "scripts/memory-bench/work-outcome/run.mjs",
@@ -67,6 +68,11 @@
     "revision": "1db2b80998ea833420048ba63a784f9ba813fd2d",
     "worktree": ".cache/memory-bench/219.1/rt-tree",
     "harness": "this checkout's gate harness, byte-identical"
+  },
+  "rt2Tree": {
+    "revision": "2258b3995bae3898b69a67159708110347e94d74",
+    "worktree": ".cache/memory-bench/219.1/rt2-tree",
+    "leg": "h55r"
   },
   "productRevision": {
     "RT": "retrieval-4f71fd9ff3c7ef5b0785229781ed5c62",
@@ -1635,5 +1641,5 @@
       ]
     }
   ],
-  "manifestHash": "dee72bc75cc3ce29542044df1716db782bfa85c863d240a955b0a5c272496dba"
+  "manifestHash": "24c3be636f6c3a4b72e552b09d13366da5b740ceccfe823b09d4c4e6a6c0d751"
 }

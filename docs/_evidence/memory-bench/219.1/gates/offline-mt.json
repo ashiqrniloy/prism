@@ -5,7 +5,7 @@
   "plan": "219.1",
   "task": 9,
   "partition": "dev",
-  "sourceRevision": "1db2b80998ea833420048ba63a784f9ba813fd2d",
+  "sourceRevision": "2258b3995bae3898b69a67159708110347e94d74",
   "datasets": {
     "locomo": "79fa87e90f04081343b8c8debecb80a9a6842b76a7aa537dc9fdf651ea698ff4",
     "locomoDraw": "4a6af7d6859ecc74ac335caab8b9afc72f92fc8fd84893721877e5faa9ac8cab",
@@ -46,7 +46,7 @@
               "candidateRecall32": 0.7667,
               "shownCoverage": 0.5468,
               "allRequired": 0.4667,
-              "hit5": 0.6333,
+              "hit5": 0.65,
               "abstained": 0,
               "missStages": {
                 "neverCandidate": 14,
@@ -54,8 +54,8 @@
                 "candidateNotShown": 7
               },
               "latencyMs": {
-                "p50": 9.1483,
-                "p95": 49.7659
+                "p50": 5.0693,
+                "p95": 9.2205
               }
             },
             "byAbility": {
@@ -71,8 +71,8 @@
                   "neverCandidate": 3
                 },
                 "latencyMs": {
-                  "p50": 7.3654,
-                  "p95": 49.7659
+                  "p50": 4.6784,
+                  "p95": 9.0869
                 }
               },
               "multi-hop": {
@@ -89,8 +89,8 @@
                   "candidateNotShown": 4
                 },
                 "latencyMs": {
-                  "p50": 9.8027,
-                  "p95": 76.7795
+                  "p50": 5.3876,
+                  "p95": 38.7394
                 }
               },
               "open-domain": {
@@ -107,8 +107,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 7.453,
-                  "p95": 31.3262
+                  "p50": 6.0352,
+                  "p95": 9.1251
                 }
               },
               "single-hop": {
@@ -117,14 +117,14 @@
                 "candidateRecall32": 0.9167,
                 "shownCoverage": 0.9167,
                 "allRequired": 0.9167,
-                "hit5": 0.8333,
+                "hit5": 0.9167,
                 "abstained": 0,
                 "missStages": {
                   "neverCandidate": 1
                 },
                 "latencyMs": {
-                  "p50": 9.1483,
-                  "p95": 57.4277
+                  "p50": 5.0252,
+                  "p95": 9.8627
                 }
               },
               "temporal": {
@@ -141,8 +141,8 @@
                   "shownToModel": 1
                 },
                 "latencyMs": {
-                  "p50": 11.6875,
-                  "p95": 55.1781
+                  "p50": 3.6983,
+                  "p95": 13.5009
                 }
               }
             }
@@ -162,8 +162,8 @@
                 "candidateNotShown": 11
               },
               "latencyMs": {
-                "p50": 24.0896,
-                "p95": 81.4612
+                "p50": 12.9808,
+                "p95": 35.0068
               }
             },
             "byAbility": {
@@ -179,8 +179,8 @@
                   "shownToModel": 6
                 },
                 "latencyMs": {
-                  "p50": 11.2421,
-                  "p95": 31.3598
+                  "p50": 4.9577,
+                  "p95": 11.7333
                 }
               },
               "ip": {
@@ -196,8 +196,8 @@
                   "neverCandidate": 2
                 },
                 "latencyMs": {
-                  "p50": 21.1452,
-                  "p95": 55.9939
+                  "p50": 10.1026,
+                  "p95": 18.557
                 }
               },
               "kv": {
@@ -213,8 +213,8 @@
                   "candidateNotShown": 3
                 },
                 "latencyMs": {
-                  "p50": 20.7696,
-                  "p95": 62.3322
+                  "p50": 11.7816,
+                  "p95": 30.3443
                 }
               },
               "path": {
@@ -230,8 +230,8 @@
                   "candidateNotShown": 7
                 },
                 "latencyMs": {
-                  "p50": 27.4497,
-                  "p95": 88.7285
+                  "p50": 14.6276,
+                  "p95": 36.9202
                 }
               },
               "pr": {
@@ -247,8 +247,8 @@
                   "neverCandidate": 1
                 },
                 "latencyMs": {
-                  "p50": 24.0552,
-                  "p95": 68.1798
+                  "p50": 11.4267,
+                  "p95": 23.0189
                 }
               },
               "sha": {
@@ -264,8 +264,8 @@
                   "shownToModel": 12
                 },
                 "latencyMs": {
-                  "p50": 4.5721,
-                  "p95": 23.3819
+                  "p50": 2.0052,
+                  "p95": 9.5626
                 }
               },
               "url": {
@@ -281,8 +281,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 32.2438,
-                  "p95": 75.5617
+                  "p50": 18.6977,
+                  "p95": 36.4528
                 }
               }
             }
@@ -302,8 +302,8 @@
                 "shownToModel": 55
               },
               "latencyMs": {
-                "p50": 2.92,
-                "p95": 8.511
+                "p50": 3.2673,
+                "p95": 5.2855
               }
             },
             "byAbility": {
@@ -319,8 +319,8 @@
                   "shownToModel": 3
                 },
                 "latencyMs": {
-                  "p50": 3.4817,
-                  "p95": 13.0339
+                  "p50": 3.8435,
+                  "p95": 6.4742
                 }
               },
               "fact": {
@@ -335,8 +335,8 @@
                   "shownToModel": 14
                 },
                 "latencyMs": {
-                  "p50": 3.0158,
-                  "p95": 5.8866
+                  "p50": 3.3357,
+                  "p95": 5.2134
                 }
               },
               "preference": {
@@ -351,8 +351,8 @@
                   "shownToModel": 16
                 },
                 "latencyMs": {
-                  "p50": 2.8812,
-                  "p95": 8.511
+                  "p50": 3.3975,
+                  "p95": 4.8788
                 }
               },
               "procedure": {
@@ -367,8 +367,8 @@
                   "shownToModel": 22
                 },
                 "latencyMs": {
-                  "p50": 2.9039,
-                  "p95": 7.2507
+                  "p50": 3.2569,
+                  "p95": 5.1223
                 }
               },
               "unanswerable": {
@@ -381,8 +381,8 @@
                 "abstained": null,
                 "missStages": {},
                 "latencyMs": {
-                  "p50": 2.1799,
-                  "p95": 8.469
+                  "p50": 2.7598,
+                  "p95": 3.4891
                 }
               }
             },
@@ -399,8 +399,8 @@
                   "shownToModel": 28
                 },
                 "latencyMs": {
-                  "p50": 2.4944,
-                  "p95": 3.948
+                  "p50": 3.3845,
+                  "p95": 5.2213
                 }
               },
               "opencode-go/hy4-flash-free": {
@@ -415,8 +415,8 @@
                   "shownToModel": 27
                 },
                 "latencyMs": {
-                  "p50": 3.1802,
-                  "p95": 11.4165
+                  "p50": 3.2474,
+                  "p95": 5.4195
                 }
               }
             }
@@ -436,8 +436,8 @@
                 "candidateNotShown": 1
               },
               "latencyMs": {
-                "p50": 7.7327,
-                "p95": 11.5457
+                "p50": 7.498,
+                "p95": 14.9657
               }
             },
             "byAbility": {
@@ -455,8 +455,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 7.7327,
-                  "p95": 11.5457
+                  "p50": 7.498,
+                  "p95": 14.9657
                 }
               }
             },
@@ -475,8 +475,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 7.7327,
-                  "p95": 11.5457
+                  "p50": 7.498,
+                  "p95": 14.9657
                 }
               }
             }
@@ -485,7 +485,7 @@
       },
       "T5": {
         "paraphraseHit5": 0.125,
-        "originalHit5": 0.6042,
+        "originalHit5": 0.625,
         "paraphrase": {
           "pooled": {
             "n": 48,
@@ -501,8 +501,8 @@
               "shownToModel": 1
             },
             "latencyMs": {
-              "p50": 12.7017,
-              "p95": 46.1255
+              "p50": 8.2569,
+              "p95": 16.7168
             }
           },
           "byAbility": {
@@ -519,8 +519,8 @@
                 "candidateNotShown": 1
               },
               "latencyMs": {
-                "p50": 12.4182,
-                "p95": 29.3656
+                "p50": 9.2804,
+                "p95": 15.8207
               }
             },
             "open-domain": {
@@ -537,8 +537,8 @@
                 "shownToModel": 1
               },
               "latencyMs": {
-                "p50": 11.4782,
-                "p95": 40.9828
+                "p50": 8.1903,
+                "p95": 14.6389
               }
             },
             "single-hop": {
@@ -553,8 +553,8 @@
                 "neverCandidate": 9
               },
               "latencyMs": {
-                "p50": 11.5752,
-                "p95": 63.1638
+                "p50": 7.0256,
+                "p95": 23.1601
               }
             },
             "temporal": {
@@ -570,8 +570,8 @@
                 "candidateNotShown": 2
               },
               "latencyMs": {
-                "p50": 13.8327,
-                "p95": 102.3744
+                "p50": 8.0913,
+                "p95": 16.7168
               }
             }
           }
@@ -588,8 +588,8 @@
             "abstained": 0,
             "missStages": {},
             "latencyMs": {
-              "p50": 0.5536,
-              "p95": 0.9396
+              "p50": 0.5985,
+              "p95": 1.1529
             }
           },
           "byAbility": {
@@ -603,8 +603,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.369,
-                "p95": 0.5242
+                "p50": 0.3541,
+                "p95": 0.4974
               }
             },
             "es": {
@@ -617,8 +617,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.5128,
-                "p95": 0.5128
+                "p50": 0.4738,
+                "p95": 0.4738
               }
             },
             "fr": {
@@ -631,8 +631,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.5201,
-                "p95": 0.6472
+                "p50": 0.4146,
+                "p95": 0.4733
               }
             },
             "ja": {
@@ -645,8 +645,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.6477,
-                "p95": 0.9396
+                "p50": 0.7056,
+                "p95": 1.1529
               }
             },
             "pt": {
@@ -659,8 +659,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.4974,
-                "p95": 0.4974
+                "p50": 0.4124,
+                "p95": 0.4124
               }
             },
             "zh": {
@@ -673,8 +673,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.5536,
-                "p95": 2.4176
+                "p50": 0.7782,
+                "p95": 3.567
               }
             }
           }
@@ -749,13 +749,13 @@
         "recall": {
           "10000": {
             "queries": 60,
-            "p50Ms": 10.67,
-            "p95Ms": 20.949
+            "p50Ms": 15.665,
+            "p95Ms": 33.6192
           },
           "100000": {
             "queries": 60,
-            "p50Ms": 114.2144,
-            "p95Ms": 224.0269
+            "p50Ms": 141.6988,
+            "p95Ms": 234.2588
           }
         }
       },
@@ -1379,7 +1379,7 @@
             "candidateGold": 1,
             "selectedGold": 1,
             "allRequired": true,
-            "hit5": false,
+            "hit5": true,
             "confidence": 0.7941,
             "outcome": "answer",
             "abstained": false,
@@ -6342,7 +6342,7 @@
               "candidateRecall32": 0.7667,
               "shownCoverage": 0.5468,
               "allRequired": 0.4667,
-              "hit5": 0.6333,
+              "hit5": 0.65,
               "abstained": 0,
               "missStages": {
                 "neverCandidate": 14,
@@ -6350,8 +6350,8 @@
                 "candidateNotShown": 7
               },
               "latencyMs": {
-                "p50": 8.0605,
-                "p95": 35.3522
+                "p50": 3.9773,
+                "p95": 8.0109
               }
             },
             "byAbility": {
@@ -6367,8 +6367,8 @@
                   "neverCandidate": 3
                 },
                 "latencyMs": {
-                  "p50": 7.3586,
-                  "p95": 23.1915
+                  "p50": 3.3932,
+                  "p95": 6.2511
                 }
               },
               "multi-hop": {
@@ -6385,8 +6385,8 @@
                   "candidateNotShown": 4
                 },
                 "latencyMs": {
-                  "p50": 7.5747,
-                  "p95": 47.8874
+                  "p50": 3.2084,
+                  "p95": 6.4967
                 }
               },
               "open-domain": {
@@ -6403,8 +6403,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 7.136,
-                  "p95": 44.0095
+                  "p50": 4.8412,
+                  "p95": 10.3289
                 }
               },
               "single-hop": {
@@ -6413,14 +6413,14 @@
                 "candidateRecall32": 0.9167,
                 "shownCoverage": 0.9167,
                 "allRequired": 0.9167,
-                "hit5": 0.8333,
+                "hit5": 0.9167,
                 "abstained": 0,
                 "missStages": {
                   "neverCandidate": 1
                 },
                 "latencyMs": {
-                  "p50": 7.6085,
-                  "p95": 22.2233
+                  "p50": 3.9002,
+                  "p95": 8.0109
                 }
               },
               "temporal": {
@@ -6437,8 +6437,8 @@
                   "shownToModel": 1
                 },
                 "latencyMs": {
-                  "p50": 14.8753,
-                  "p95": 46.9388
+                  "p50": 3.9773,
+                  "p95": 7.2646
                 }
               }
             }
@@ -6458,8 +6458,8 @@
                 "candidateNotShown": 11
               },
               "latencyMs": {
-                "p50": 23.8285,
-                "p95": 87.3274
+                "p50": 13.0941,
+                "p95": 34.9236
               }
             },
             "byAbility": {
@@ -6475,8 +6475,8 @@
                   "shownToModel": 6
                 },
                 "latencyMs": {
-                  "p50": 9.6383,
-                  "p95": 27.0731
+                  "p50": 4.4643,
+                  "p95": 10.5838
                 }
               },
               "ip": {
@@ -6492,8 +6492,8 @@
                   "neverCandidate": 2
                 },
                 "latencyMs": {
-                  "p50": 19.9822,
-                  "p95": 50.6817
+                  "p50": 10.856,
+                  "p95": 20.6391
                 }
               },
               "kv": {
@@ -6509,8 +6509,8 @@
                   "candidateNotShown": 3
                 },
                 "latencyMs": {
-                  "p50": 20.928,
-                  "p95": 81.8588
+                  "p50": 11.7983,
+                  "p95": 27.8248
                 }
               },
               "path": {
@@ -6526,8 +6526,8 @@
                   "candidateNotShown": 7
                 },
                 "latencyMs": {
-                  "p50": 26.0414,
-                  "p95": 90.5364
+                  "p50": 14.4613,
+                  "p95": 37.3
                 }
               },
               "pr": {
@@ -6543,8 +6543,8 @@
                   "neverCandidate": 1
                 },
                 "latencyMs": {
-                  "p50": 25.3997,
-                  "p95": 112.0112
+                  "p50": 11.944,
+                  "p95": 20.274
                 }
               },
               "sha": {
@@ -6560,8 +6560,8 @@
                   "shownToModel": 12
                 },
                 "latencyMs": {
-                  "p50": 4.4305,
-                  "p95": 54.3626
+                  "p50": 2.1468,
+                  "p95": 12.1671
                 }
               },
               "url": {
@@ -6577,8 +6577,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 30.4056,
-                  "p95": 109.1471
+                  "p50": 18.2008,
+                  "p95": 31.1159
                 }
               }
             }
@@ -6598,8 +6598,8 @@
                 "shownToModel": 55
               },
               "latencyMs": {
-                "p50": 2.5665,
-                "p95": 4.7369
+                "p50": 3.03,
+                "p95": 4.9677
               }
             },
             "byAbility": {
@@ -6615,8 +6615,8 @@
                   "shownToModel": 3
                 },
                 "latencyMs": {
-                  "p50": 2.6114,
-                  "p95": 3.8848
+                  "p50": 3.0259,
+                  "p95": 4.457
                 }
               },
               "fact": {
@@ -6631,8 +6631,8 @@
                   "shownToModel": 14
                 },
                 "latencyMs": {
-                  "p50": 2.5006,
-                  "p95": 4.7369
+                  "p50": 2.9609,
+                  "p95": 4.94
                 }
               },
               "preference": {
@@ -6647,8 +6647,8 @@
                   "shownToModel": 16
                 },
                 "latencyMs": {
-                  "p50": 2.5994,
-                  "p95": 4.3437
+                  "p50": 3.2353,
+                  "p95": 4.9677
                 }
               },
               "procedure": {
@@ -6663,8 +6663,8 @@
                   "shownToModel": 22
                 },
                 "latencyMs": {
-                  "p50": 2.5146,
-                  "p95": 4.9482
+                  "p50": 3.1111,
+                  "p95": 5.0142
                 }
               },
               "unanswerable": {
@@ -6677,8 +6677,8 @@
                 "abstained": null,
                 "missStages": {},
                 "latencyMs": {
-                  "p50": 2.1187,
-                  "p95": 4.2832
+                  "p50": 2.6394,
+                  "p95": 3.5723
                 }
               }
             },
@@ -6695,8 +6695,8 @@
                   "shownToModel": 28
                 },
                 "latencyMs": {
-                  "p50": 2.3953,
-                  "p95": 3.3946
+                  "p50": 3.1002,
+                  "p95": 5.0142
                 }
               },
               "opencode-go/hy4-flash-free": {
@@ -6711,8 +6711,8 @@
                   "shownToModel": 27
                 },
                 "latencyMs": {
-                  "p50": 2.8059,
-                  "p95": 5.3745
+                  "p50": 3.0131,
+                  "p95": 4.9677
                 }
               }
             }
@@ -6732,8 +6732,8 @@
                 "candidateNotShown": 1
               },
               "latencyMs": {
-                "p50": 5.0226,
-                "p95": 7.8193
+                "p50": 4.9203,
+                "p95": 13.4697
               }
             },
             "byAbility": {
@@ -6751,8 +6751,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 5.0226,
-                  "p95": 7.8193
+                  "p50": 4.9203,
+                  "p95": 13.4697
                 }
               }
             },
@@ -6771,8 +6771,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 5.0226,
-                  "p95": 7.8193
+                  "p50": 4.9203,
+                  "p95": 13.4697
                 }
               }
             }
@@ -6781,7 +6781,7 @@
       },
       "T5": {
         "paraphraseHit5": 0.125,
-        "originalHit5": 0.6042,
+        "originalHit5": 0.625,
         "paraphrase": {
           "pooled": {
             "n": 48,
@@ -6797,8 +6797,8 @@
               "shownToModel": 1
             },
             "latencyMs": {
-              "p50": 11.2149,
-              "p95": 48.3461
+              "p50": 7.0368,
+              "p95": 18.4641
             }
           },
           "byAbility": {
@@ -6815,8 +6815,8 @@
                 "candidateNotShown": 1
               },
               "latencyMs": {
-                "p50": 10.094,
-                "p95": 67.2754
+                "p50": 6.7067,
+                "p95": 11.7322
               }
             },
             "open-domain": {
@@ -6833,8 +6833,8 @@
                 "shownToModel": 1
               },
               "latencyMs": {
-                "p50": 11.2149,
-                "p95": 41.8615
+                "p50": 8.1332,
+                "p95": 18.4641
               }
             },
             "single-hop": {
@@ -6849,8 +6849,8 @@
                 "neverCandidate": 9
               },
               "latencyMs": {
-                "p50": 9.2447,
-                "p95": 43.087
+                "p50": 6.9255,
+                "p95": 18.756
               }
             },
             "temporal": {
@@ -6866,8 +6866,8 @@
                 "candidateNotShown": 2
               },
               "latencyMs": {
-                "p50": 14.1257,
-                "p95": 48.5431
+                "p50": 5.7178,
+                "p95": 31.0644
               }
             }
           }
@@ -6884,8 +6884,8 @@
             "abstained": 0,
             "missStages": {},
             "latencyMs": {
-              "p50": 0.4852,
-              "p95": 0.677
+              "p50": 0.4686,
+              "p95": 0.9294
             }
           },
           "byAbility": {
@@ -6899,8 +6899,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.339,
-                "p95": 0.4674
+                "p50": 0.9294,
+                "p95": 3.2821
               }
             },
             "es": {
@@ -6913,8 +6913,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.4931,
-                "p95": 0.4931
+                "p50": 0.4113,
+                "p95": 0.4113
               }
             },
             "fr": {
@@ -6927,8 +6927,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.4414,
-                "p95": 0.572
+                "p50": 0.4649,
+                "p95": 0.6789
               }
             },
             "ja": {
@@ -6941,8 +6941,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.6242,
-                "p95": 0.677
+                "p50": 0.4916,
+                "p95": 0.5257
               }
             },
             "pt": {
@@ -6955,8 +6955,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.4731,
-                "p95": 0.4731
+                "p50": 0.7351,
+                "p95": 0.7351
               }
             },
             "zh": {
@@ -6969,8 +6969,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.4464,
-                "p95": 1.3835
+                "p50": 0.4016,
+                "p95": 0.8391
               }
             }
           }
@@ -7045,13 +7045,13 @@
         "recall": {
           "10000": {
             "queries": 60,
-            "p50Ms": 9.6615,
-            "p95Ms": 17.5776
+            "p50Ms": 13.7566,
+            "p95Ms": 22.1273
           },
           "100000": {
             "queries": 60,
-            "p50Ms": 95.7132,
-            "p95Ms": 176.6588
+            "p50Ms": 116.5437,
+            "p95Ms": 178.1263
           }
         }
       },
@@ -7675,7 +7675,7 @@
             "candidateGold": 1,
             "selectedGold": 1,
             "allRequired": true,
-            "hit5": false,
+            "hit5": true,
             "confidence": 0.7941,
             "outcome": "answer",
             "abstained": false,
@@ -12638,7 +12638,7 @@
               "candidateRecall32": 0.7667,
               "shownCoverage": 0.5468,
               "allRequired": 0.4667,
-              "hit5": 0.6333,
+              "hit5": 0.65,
               "abstained": 0,
               "missStages": {
                 "neverCandidate": 14,
@@ -12646,8 +12646,8 @@
                 "candidateNotShown": 7
               },
               "latencyMs": {
-                "p50": 7.2165,
-                "p95": 31.7377
+                "p50": 3.8185,
+                "p95": 8.1029
               }
             },
             "byAbility": {
@@ -12663,8 +12663,8 @@
                   "neverCandidate": 3
                 },
                 "latencyMs": {
-                  "p50": 6.8386,
-                  "p95": 31.6989
+                  "p50": 3.2328,
+                  "p95": 7.1115
                 }
               },
               "multi-hop": {
@@ -12681,8 +12681,8 @@
                   "candidateNotShown": 4
                 },
                 "latencyMs": {
-                  "p50": 8.3827,
-                  "p95": 51.3748
+                  "p50": 3.8166,
+                  "p95": 12.8143
                 }
               },
               "open-domain": {
@@ -12699,8 +12699,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 6.8688,
-                  "p95": 15.2364
+                  "p50": 4.4993,
+                  "p95": 16.4918
                 }
               },
               "single-hop": {
@@ -12709,14 +12709,14 @@
                 "candidateRecall32": 0.9167,
                 "shownCoverage": 0.9167,
                 "allRequired": 0.9167,
-                "hit5": 0.8333,
+                "hit5": 0.9167,
                 "abstained": 0,
                 "missStages": {
                   "neverCandidate": 1
                 },
                 "latencyMs": {
-                  "p50": 11.5353,
-                  "p95": 59.9947
+                  "p50": 3.8673,
+                  "p95": 8.1029
                 }
               },
               "temporal": {
@@ -12733,8 +12733,8 @@
                   "shownToModel": 1
                 },
                 "latencyMs": {
-                  "p50": 6.4719,
-                  "p95": 25.5861
+                  "p50": 3.7014,
+                  "p95": 6.9209
                 }
               }
             }
@@ -12754,8 +12754,8 @@
                 "candidateNotShown": 11
               },
               "latencyMs": {
-                "p50": 23.9056,
-                "p95": 89.7214
+                "p50": 13.3479,
+                "p95": 34.3147
               }
             },
             "byAbility": {
@@ -12771,8 +12771,8 @@
                   "shownToModel": 6
                 },
                 "latencyMs": {
-                  "p50": 8.8657,
-                  "p95": 25.9583
+                  "p50": 4.6697,
+                  "p95": 11.4741
                 }
               },
               "ip": {
@@ -12788,8 +12788,8 @@
                   "neverCandidate": 2
                 },
                 "latencyMs": {
-                  "p50": 21.4585,
-                  "p95": 56.2463
+                  "p50": 10.6897,
+                  "p95": 23.5203
                 }
               },
               "kv": {
@@ -12805,8 +12805,8 @@
                   "candidateNotShown": 3
                 },
                 "latencyMs": {
-                  "p50": 19.9754,
-                  "p95": 74.8883
+                  "p50": 11.4634,
+                  "p95": 26.6607
                 }
               },
               "path": {
@@ -12822,8 +12822,8 @@
                   "candidateNotShown": 7
                 },
                 "latencyMs": {
-                  "p50": 27.9037,
-                  "p95": 92.3737
+                  "p50": 14.8441,
+                  "p95": 36.8823
                 }
               },
               "pr": {
@@ -12839,8 +12839,8 @@
                   "neverCandidate": 1
                 },
                 "latencyMs": {
-                  "p50": 19.0305,
-                  "p95": 101.1954
+                  "p50": 12.1856,
+                  "p95": 37.2417
                 }
               },
               "sha": {
@@ -12856,8 +12856,8 @@
                   "shownToModel": 12
                 },
                 "latencyMs": {
-                  "p50": 3.7201,
-                  "p95": 46.4495
+                  "p50": 2.023,
+                  "p95": 18.6432
                 }
               },
               "url": {
@@ -12873,8 +12873,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 28.0045,
-                  "p95": 96.0577
+                  "p50": 19.0972,
+                  "p95": 30.4225
                 }
               }
             }
@@ -12894,8 +12894,8 @@
                 "shownToModel": 55
               },
               "latencyMs": {
-                "p50": 2.5684,
-                "p95": 4.4972
+                "p50": 3.2177,
+                "p95": 5.4644
               }
             },
             "byAbility": {
@@ -12911,8 +12911,8 @@
                   "shownToModel": 3
                 },
                 "latencyMs": {
-                  "p50": 2.4368,
-                  "p95": 3.9929
+                  "p50": 3.2183,
+                  "p95": 4.5232
                 }
               },
               "fact": {
@@ -12927,8 +12927,8 @@
                   "shownToModel": 14
                 },
                 "latencyMs": {
-                  "p50": 2.6872,
-                  "p95": 4.4972
+                  "p50": 3.2648,
+                  "p95": 5.4644
                 }
               },
               "preference": {
@@ -12943,8 +12943,8 @@
                   "shownToModel": 16
                 },
                 "latencyMs": {
-                  "p50": 2.4982,
-                  "p95": 5.0651
+                  "p50": 3.2752,
+                  "p95": 4.5664
                 }
               },
               "procedure": {
@@ -12959,8 +12959,8 @@
                   "shownToModel": 22
                 },
                 "latencyMs": {
-                  "p50": 2.6433,
-                  "p95": 4.0907
+                  "p50": 3.3169,
+                  "p95": 6.7823
                 }
               },
               "unanswerable": {
@@ -12973,8 +12973,8 @@
                 "abstained": null,
                 "missStages": {},
                 "latencyMs": {
-                  "p50": 2.0419,
-                  "p95": 3.1321
+                  "p50": 2.6951,
+                  "p95": 3.4365
                 }
               }
             },
@@ -12991,8 +12991,8 @@
                   "shownToModel": 28
                 },
                 "latencyMs": {
-                  "p50": 2.2893,
-                  "p95": 3.1659
+                  "p50": 3.2587,
+                  "p95": 5.7567
                 }
               },
               "opencode-go/hy4-flash-free": {
@@ -13007,8 +13007,8 @@
                   "shownToModel": 27
                 },
                 "latencyMs": {
-                  "p50": 2.8521,
-                  "p95": 5.9277
+                  "p50": 3.185,
+                  "p95": 5.2202
                 }
               }
             }
@@ -13028,8 +13028,8 @@
                 "candidateNotShown": 1
               },
               "latencyMs": {
-                "p50": 4.9997,
-                "p95": 8.1906
+                "p50": 4.5037,
+                "p95": 14.8551
               }
             },
             "byAbility": {
@@ -13047,8 +13047,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 4.9997,
-                  "p95": 8.1906
+                  "p50": 4.5037,
+                  "p95": 14.8551
                 }
               }
             },
@@ -13067,8 +13067,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 4.9997,
-                  "p95": 8.1906
+                  "p50": 4.5037,
+                  "p95": 14.8551
                 }
               }
             }
@@ -13077,7 +13077,7 @@
       },
       "T5": {
         "paraphraseHit5": 0.125,
-        "originalHit5": 0.6042,
+        "originalHit5": 0.625,
         "paraphrase": {
           "pooled": {
             "n": 48,
@@ -13093,8 +13093,8 @@
               "shownToModel": 1
             },
             "latencyMs": {
-              "p50": 12.0311,
-              "p95": 39.6985
+              "p50": 7.9356,
+              "p95": 14.0773
             }
           },
           "byAbility": {
@@ -13111,8 +13111,8 @@
                 "candidateNotShown": 1
               },
               "latencyMs": {
-                "p50": 10.4653,
-                "p95": 48.3634
+                "p50": 6.4824,
+                "p95": 12.9398
               }
             },
             "open-domain": {
@@ -13129,8 +13129,8 @@
                 "shownToModel": 1
               },
               "latencyMs": {
-                "p50": 10.5318,
-                "p95": 56.3241
+                "p50": 7.4091,
+                "p95": 14.1184
               }
             },
             "single-hop": {
@@ -13145,8 +13145,8 @@
                 "neverCandidate": 9
               },
               "latencyMs": {
-                "p50": 14.409,
-                "p95": 39.1103
+                "p50": 8.6278,
+                "p95": 17.9418
               }
             },
             "temporal": {
@@ -13162,8 +13162,8 @@
                 "candidateNotShown": 2
               },
               "latencyMs": {
-                "p50": 14.5719,
-                "p95": 39.6985
+                "p50": 7.9356,
+                "p95": 14.0773
               }
             }
           }
@@ -13180,8 +13180,8 @@
             "abstained": 0,
             "missStages": {},
             "latencyMs": {
-              "p50": 0.4802,
-              "p95": 0.6143
+              "p50": 0.8049,
+              "p95": 1.0957
             }
           },
           "byAbility": {
@@ -13195,8 +13195,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.3145,
-                "p95": 0.4517
+                "p50": 0.5165,
+                "p95": 0.9695
               }
             },
             "es": {
@@ -13209,8 +13209,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.4802,
-                "p95": 0.4802
+                "p50": 0.8049,
+                "p95": 0.8049
               }
             },
             "fr": {
@@ -13223,8 +13223,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.4314,
-                "p95": 0.5352
+                "p50": 0.8167,
+                "p95": 1.0821
               }
             },
             "ja": {
@@ -13237,8 +13237,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.5833,
-                "p95": 0.6143
+                "p50": 0.9172,
+                "p95": 1.0957
               }
             },
             "pt": {
@@ -13251,8 +13251,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.4172,
-                "p95": 0.4172
+                "p50": 1.0141,
+                "p95": 1.0141
               }
             },
             "zh": {
@@ -13265,8 +13265,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.4099,
-                "p95": 1.3352
+                "p50": 0.6438,
+                "p95": 1.5625
               }
             }
           }
@@ -13341,13 +13341,13 @@
         "recall": {
           "10000": {
             "queries": 60,
-            "p50Ms": 10.1099,
-            "p95Ms": 17.5384
+            "p50Ms": 14.1771,
+            "p95Ms": 20.3208
           },
           "100000": {
             "queries": 60,
-            "p50Ms": 96.0037,
-            "p95Ms": 185.086
+            "p50Ms": 120.6342,
+            "p95Ms": 183.749
           }
         }
       },
@@ -13971,7 +13971,7 @@
             "candidateGold": 1,
             "selectedGold": 1,
             "allRequired": true,
-            "hit5": false,
+            "hit5": true,
             "confidence": 0.7941,
             "outcome": "answer",
             "abstained": false,
@@ -18934,7 +18934,7 @@
               "candidateRecall32": 0.7667,
               "shownCoverage": 0.5468,
               "allRequired": 0.4667,
-              "hit5": 0.6333,
+              "hit5": 0.65,
               "abstained": 0,
               "missStages": {
                 "neverCandidate": 14,
@@ -18942,8 +18942,8 @@
                 "candidateNotShown": 7
               },
               "latencyMs": {
-                "p50": 7.6521,
-                "p95": 32.3921
+                "p50": 4.0932,
+                "p95": 10.1764
               }
             },
             "byAbility": {
@@ -18959,8 +18959,8 @@
                   "neverCandidate": 3
                 },
                 "latencyMs": {
-                  "p50": 8.1317,
-                  "p95": 21.1269
+                  "p50": 3.7808,
+                  "p95": 10.3721
                 }
               },
               "multi-hop": {
@@ -18977,8 +18977,8 @@
                   "candidateNotShown": 4
                 },
                 "latencyMs": {
-                  "p50": 7.6521,
-                  "p95": 40.4242
+                  "p50": 3.5016,
+                  "p95": 10.1764
                 }
               },
               "open-domain": {
@@ -18995,8 +18995,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 6.8493,
-                  "p95": 26.5904
+                  "p50": 3.982,
+                  "p95": 12.0002
                 }
               },
               "single-hop": {
@@ -19005,14 +19005,14 @@
                 "candidateRecall32": 0.9167,
                 "shownCoverage": 0.9167,
                 "allRequired": 0.9167,
-                "hit5": 0.8333,
+                "hit5": 0.9167,
                 "abstained": 0,
                 "missStages": {
                   "neverCandidate": 1
                 },
                 "latencyMs": {
-                  "p50": 6.8731,
-                  "p95": 52.3317
+                  "p50": 4.7353,
+                  "p95": 11.7457
                 }
               },
               "temporal": {
@@ -19029,8 +19029,8 @@
                   "shownToModel": 1
                 },
                 "latencyMs": {
-                  "p50": 8.0891,
-                  "p95": 81.7027
+                  "p50": 4.0932,
+                  "p95": 9.1203
                 }
               }
             }
@@ -19050,8 +19050,8 @@
                 "candidateNotShown": 11
               },
               "latencyMs": {
-                "p50": 24.4464,
-                "p95": 84.3572
+                "p50": 13.0341,
+                "p95": 33.2125
               }
             },
             "byAbility": {
@@ -19067,8 +19067,8 @@
                   "shownToModel": 6
                 },
                 "latencyMs": {
-                  "p50": 8.9215,
-                  "p95": 26.2805
+                  "p50": 5.056,
+                  "p95": 12.6988
                 }
               },
               "ip": {
@@ -19084,8 +19084,8 @@
                   "neverCandidate": 2
                 },
                 "latencyMs": {
-                  "p50": 18.6374,
-                  "p95": 53.9192
+                  "p50": 10.9669,
+                  "p95": 18.8739
                 }
               },
               "kv": {
@@ -19101,8 +19101,8 @@
                   "candidateNotShown": 3
                 },
                 "latencyMs": {
-                  "p50": 19.5415,
-                  "p95": 62.9972
+                  "p50": 11.1966,
+                  "p95": 22.0081
                 }
               },
               "path": {
@@ -19118,8 +19118,8 @@
                   "candidateNotShown": 7
                 },
                 "latencyMs": {
-                  "p50": 27.9537,
-                  "p95": 90.1285
+                  "p50": 14.5739,
+                  "p95": 36.5242
                 }
               },
               "pr": {
@@ -19135,8 +19135,8 @@
                   "neverCandidate": 1
                 },
                 "latencyMs": {
-                  "p50": 20.5031,
-                  "p95": 60.5708
+                  "p50": 12.4514,
+                  "p95": 20.3737
                 }
               },
               "sha": {
@@ -19152,8 +19152,8 @@
                   "shownToModel": 12
                 },
                 "latencyMs": {
-                  "p50": 2.7909,
-                  "p95": 26.7906
+                  "p50": 1.7116,
+                  "p95": 8.8253
                 }
               },
               "url": {
@@ -19169,8 +19169,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 33.4852,
-                  "p95": 74.5432
+                  "p50": 18.2632,
+                  "p95": 31.7049
                 }
               }
             }
@@ -19190,8 +19190,8 @@
                 "shownToModel": 55
               },
               "latencyMs": {
-                "p50": 2.599,
-                "p95": 5.1559
+                "p50": 3.1573,
+                "p95": 5.8584
               }
             },
             "byAbility": {
@@ -19207,8 +19207,8 @@
                   "shownToModel": 3
                 },
                 "latencyMs": {
-                  "p50": 2.7488,
-                  "p95": 5.0286
+                  "p50": 2.9793,
+                  "p95": 4.3343
                 }
               },
               "fact": {
@@ -19223,8 +19223,8 @@
                   "shownToModel": 14
                 },
                 "latencyMs": {
-                  "p50": 2.5293,
-                  "p95": 5.429
+                  "p50": 3.1293,
+                  "p95": 5.7452
                 }
               },
               "preference": {
@@ -19239,8 +19239,8 @@
                   "shownToModel": 16
                 },
                 "latencyMs": {
-                  "p50": 2.7706,
-                  "p95": 4.6029
+                  "p50": 3.2294,
+                  "p95": 5.5743
                 }
               },
               "procedure": {
@@ -19255,8 +19255,8 @@
                   "shownToModel": 22
                 },
                 "latencyMs": {
-                  "p50": 2.5305,
-                  "p95": 4.9574
+                  "p50": 3.3972,
+                  "p95": 5.5036
                 }
               },
               "unanswerable": {
@@ -19269,8 +19269,8 @@
                 "abstained": null,
                 "missStages": {},
                 "latencyMs": {
-                  "p50": 2.0763,
-                  "p95": 3.1066
+                  "p50": 2.9844,
+                  "p95": 6.7048
                 }
               }
             },
@@ -19287,8 +19287,8 @@
                   "shownToModel": 28
                 },
                 "latencyMs": {
-                  "p50": 2.2379,
-                  "p95": 3.0257
+                  "p50": 3.2023,
+                  "p95": 5.8584
                 }
               },
               "opencode-go/hy4-flash-free": {
@@ -19303,8 +19303,8 @@
                   "shownToModel": 27
                 },
                 "latencyMs": {
-                  "p50": 2.9353,
-                  "p95": 5.4373
+                  "p50": 3.0932,
+                  "p95": 6.7048
                 }
               }
             }
@@ -19324,8 +19324,8 @@
                 "candidateNotShown": 1
               },
               "latencyMs": {
-                "p50": 5.0435,
-                "p95": 7.9686
+                "p50": 4.6504,
+                "p95": 10.1949
               }
             },
             "byAbility": {
@@ -19343,8 +19343,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 5.0435,
-                  "p95": 7.9686
+                  "p50": 4.6504,
+                  "p95": 10.1949
                 }
               }
             },
@@ -19363,8 +19363,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 5.0435,
-                  "p95": 7.9686
+                  "p50": 4.6504,
+                  "p95": 10.1949
                 }
               }
             }
@@ -19373,7 +19373,7 @@
       },
       "T5": {
         "paraphraseHit5": 0.125,
-        "originalHit5": 0.6042,
+        "originalHit5": 0.625,
         "paraphrase": {
           "pooled": {
             "n": 48,
@@ -19389,8 +19389,8 @@
               "shownToModel": 1
             },
             "latencyMs": {
-              "p50": 11.3086,
-              "p95": 52.5516
+              "p50": 7.7793,
+              "p95": 15.6102
             }
           },
           "byAbility": {
@@ -19407,8 +19407,8 @@
                 "candidateNotShown": 1
               },
               "latencyMs": {
-                "p50": 9.3693,
-                "p95": 67.8741
+                "p50": 8.66,
+                "p95": 22.3318
               }
             },
             "open-domain": {
@@ -19425,8 +19425,8 @@
                 "shownToModel": 1
               },
               "latencyMs": {
-                "p50": 9.0698,
-                "p95": 45.3555
+                "p50": 7.9726,
+                "p95": 13.8129
               }
             },
             "single-hop": {
@@ -19441,8 +19441,8 @@
                 "neverCandidate": 9
               },
               "latencyMs": {
-                "p50": 12.7608,
-                "p95": 34.9381
+                "p50": 6.3134,
+                "p95": 22.469
               }
             },
             "temporal": {
@@ -19458,8 +19458,8 @@
                 "candidateNotShown": 2
               },
               "latencyMs": {
-                "p50": 11.3086,
-                "p95": 53.5059
+                "p50": 5.912,
+                "p95": 15.5458
               }
             }
           }
@@ -19476,8 +19476,8 @@
             "abstained": 0,
             "missStages": {},
             "latencyMs": {
-              "p50": 0.4665,
-              "p95": 0.5926
+              "p50": 0.7308,
+              "p95": 1.0383
             }
           },
           "byAbility": {
@@ -19491,8 +19491,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.3964,
-                "p95": 0.4212
+                "p50": 0.549,
+                "p95": 0.6865
               }
             },
             "es": {
@@ -19505,8 +19505,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.4948,
-                "p95": 0.4948
+                "p50": 0.7348,
+                "p95": 0.7348
               }
             },
             "fr": {
@@ -19519,8 +19519,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.515,
-                "p95": 0.526
+                "p50": 0.6559,
+                "p95": 0.9349
               }
             },
             "ja": {
@@ -19533,8 +19533,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.5362,
-                "p95": 0.5926
+                "p50": 0.9052,
+                "p95": 1.0383
               }
             },
             "pt": {
@@ -19547,8 +19547,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.404,
-                "p95": 0.404
+                "p50": 0.6859,
+                "p95": 0.6859
               }
             },
             "zh": {
@@ -19561,8 +19561,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.3977,
-                "p95": 1.0812
+                "p50": 0.5768,
+                "p95": 1.3812
               }
             }
           }
@@ -19637,13 +19637,13 @@
         "recall": {
           "10000": {
             "queries": 60,
-            "p50Ms": 10.1973,
-            "p95Ms": 17.4017
+            "p50Ms": 13.0967,
+            "p95Ms": 21.9243
           },
           "100000": {
             "queries": 60,
-            "p50Ms": 124.2511,
-            "p95Ms": 231.6903
+            "p50Ms": 117.4252,
+            "p95Ms": 187.8807
           }
         }
       },
@@ -20267,7 +20267,7 @@
             "candidateGold": 1,
             "selectedGold": 1,
             "allRequired": true,
-            "hit5": false,
+            "hit5": true,
             "confidence": 0.7941,
             "outcome": "answer",
             "abstained": false,
@@ -25230,7 +25230,7 @@
               "candidateRecall32": 0.7667,
               "shownCoverage": 0.5468,
               "allRequired": 0.4667,
-              "hit5": 0.6333,
+              "hit5": 0.65,
               "abstained": 0,
               "missStages": {
                 "neverCandidate": 14,
@@ -25238,8 +25238,8 @@
                 "candidateNotShown": 7
               },
               "latencyMs": {
-                "p50": 7.2145,
-                "p95": 39.9621
+                "p50": 4.1149,
+                "p95": 9.2711
               }
             },
             "byAbility": {
@@ -25255,8 +25255,8 @@
                   "neverCandidate": 3
                 },
                 "latencyMs": {
-                  "p50": 6.8417,
-                  "p95": 45.7038
+                  "p50": 3.6768,
+                  "p95": 6.5923
                 }
               },
               "multi-hop": {
@@ -25273,8 +25273,8 @@
                   "candidateNotShown": 4
                 },
                 "latencyMs": {
-                  "p50": 6.5694,
-                  "p95": 31.5492
+                  "p50": 4.3594,
+                  "p95": 8.9371
                 }
               },
               "open-domain": {
@@ -25291,8 +25291,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 7.2145,
-                  "p95": 42.2193
+                  "p50": 4.0483,
+                  "p95": 7.225
                 }
               },
               "single-hop": {
@@ -25301,14 +25301,14 @@
                 "candidateRecall32": 0.9167,
                 "shownCoverage": 0.9167,
                 "allRequired": 0.9167,
-                "hit5": 0.8333,
+                "hit5": 0.9167,
                 "abstained": 0,
                 "missStages": {
                   "neverCandidate": 1
                 },
                 "latencyMs": {
-                  "p50": 7.1876,
-                  "p95": 38.9206
+                  "p50": 4.1149,
+                  "p95": 10.6843
                 }
               },
               "temporal": {
@@ -25325,8 +25325,8 @@
                   "shownToModel": 1
                 },
                 "latencyMs": {
-                  "p50": 8.519,
-                  "p95": 40.06
+                  "p50": 3.9022,
+                  "p95": 10.2154
                 }
               }
             }
@@ -25346,8 +25346,8 @@
                 "candidateNotShown": 11
               },
               "latencyMs": {
-                "p50": 22.67,
-                "p95": 61.7028
+                "p50": 13.0203,
+                "p95": 26.7648
               }
             },
             "byAbility": {
@@ -25363,8 +25363,8 @@
                   "shownToModel": 6
                 },
                 "latencyMs": {
-                  "p50": 7.299,
-                  "p95": 30.3892
+                  "p50": 4.8394,
+                  "p95": 13.9594
                 }
               },
               "ip": {
@@ -25380,8 +25380,8 @@
                   "neverCandidate": 2
                 },
                 "latencyMs": {
-                  "p50": 20.977,
-                  "p95": 48.2877
+                  "p50": 11.2675,
+                  "p95": 21.8968
                 }
               },
               "kv": {
@@ -25397,8 +25397,8 @@
                   "candidateNotShown": 3
                 },
                 "latencyMs": {
-                  "p50": 19.6227,
-                  "p95": 53.0184
+                  "p50": 11.5691,
+                  "p95": 23.3677
                 }
               },
               "path": {
@@ -25414,8 +25414,8 @@
                   "candidateNotShown": 7
                 },
                 "latencyMs": {
-                  "p50": 25.7808,
-                  "p95": 66.6755
+                  "p50": 14.4875,
+                  "p95": 28.1688
                 }
               },
               "pr": {
@@ -25431,8 +25431,8 @@
                   "neverCandidate": 1
                 },
                 "latencyMs": {
-                  "p50": 20.8029,
-                  "p95": 53.0135
+                  "p50": 11.0271,
+                  "p95": 20.3943
                 }
               },
               "sha": {
@@ -25448,8 +25448,8 @@
                   "shownToModel": 12
                 },
                 "latencyMs": {
-                  "p50": 2.6789,
-                  "p95": 21.8826
+                  "p50": 1.7308,
+                  "p95": 8.6701
                 }
               },
               "url": {
@@ -25465,8 +25465,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 31.3556,
-                  "p95": 62.7685
+                  "p50": 18.4231,
+                  "p95": 28.8106
                 }
               }
             }
@@ -25486,8 +25486,8 @@
                 "shownToModel": 55
               },
               "latencyMs": {
-                "p50": 2.3804,
-                "p95": 3.5369
+                "p50": 3.1497,
+                "p95": 5.001
               }
             },
             "byAbility": {
@@ -25503,8 +25503,8 @@
                   "shownToModel": 3
                 },
                 "latencyMs": {
-                  "p50": 2.3937,
-                  "p95": 3.3953
+                  "p50": 3.1497,
+                  "p95": 5.547
                 }
               },
               "fact": {
@@ -25519,8 +25519,8 @@
                   "shownToModel": 14
                 },
                 "latencyMs": {
-                  "p50": 2.4461,
-                  "p95": 3.401
+                  "p50": 3.2841,
+                  "p95": 4.4696
                 }
               },
               "preference": {
@@ -25535,8 +25535,8 @@
                   "shownToModel": 16
                 },
                 "latencyMs": {
-                  "p50": 2.4564,
-                  "p95": 3.8914
+                  "p50": 3.4015,
+                  "p95": 7.9805
                 }
               },
               "procedure": {
@@ -25551,8 +25551,8 @@
                   "shownToModel": 22
                 },
                 "latencyMs": {
-                  "p50": 2.3342,
-                  "p95": 3.5839
+                  "p50": 2.9424,
+                  "p95": 4.4436
                 }
               },
               "unanswerable": {
@@ -25565,8 +25565,8 @@
                 "abstained": null,
                 "missStages": {},
                 "latencyMs": {
-                  "p50": 1.7783,
-                  "p95": 2.9323
+                  "p50": 2.6246,
+                  "p95": 3.8419
                 }
               }
             },
@@ -25583,8 +25583,8 @@
                   "shownToModel": 28
                 },
                 "latencyMs": {
-                  "p50": 2.2436,
-                  "p95": 3.401
+                  "p50": 3.1816,
+                  "p95": 4.7803
                 }
               },
               "opencode-go/hy4-flash-free": {
@@ -25599,8 +25599,8 @@
                   "shownToModel": 27
                 },
                 "latencyMs": {
-                  "p50": 2.5296,
-                  "p95": 3.628
+                  "p50": 3.0695,
+                  "p95": 5.2446
                 }
               }
             }
@@ -25620,8 +25620,8 @@
                 "candidateNotShown": 1
               },
               "latencyMs": {
-                "p50": 5.3437,
-                "p95": 10.4006
+                "p50": 4.5494,
+                "p95": 13.0436
               }
             },
             "byAbility": {
@@ -25639,8 +25639,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 5.3437,
-                  "p95": 10.4006
+                  "p50": 4.5494,
+                  "p95": 13.0436
                 }
               }
             },
@@ -25659,8 +25659,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 5.3437,
-                  "p95": 10.4006
+                  "p50": 4.5494,
+                  "p95": 13.0436
                 }
               }
             }
@@ -25669,7 +25669,7 @@
       },
       "T5": {
         "paraphraseHit5": 0.125,
-        "originalHit5": 0.6042,
+        "originalHit5": 0.625,
         "paraphrase": {
           "pooled": {
             "n": 48,
@@ -25685,8 +25685,8 @@
               "shownToModel": 1
             },
             "latencyMs": {
-              "p50": 10.0541,
-              "p95": 40.5742
+              "p50": 7.6143,
+              "p95": 18.6714
             }
           },
           "byAbility": {
@@ -25703,8 +25703,8 @@
                 "candidateNotShown": 1
               },
               "latencyMs": {
-                "p50": 9.2518,
-                "p95": 37.1694
+                "p50": 6.9748,
+                "p95": 14.0317
               }
             },
             "open-domain": {
@@ -25721,8 +25721,8 @@
                 "shownToModel": 1
               },
               "latencyMs": {
-                "p50": 12.5184,
-                "p95": 40.5742
+                "p50": 7.1946,
+                "p95": 26.2187
               }
             },
             "single-hop": {
@@ -25737,8 +25737,8 @@
                 "neverCandidate": 9
               },
               "latencyMs": {
-                "p50": 9.6628,
-                "p95": 41.6904
+                "p50": 9.5506,
+                "p95": 19.3685
               }
             },
             "temporal": {
@@ -25754,8 +25754,8 @@
                 "candidateNotShown": 2
               },
               "latencyMs": {
-                "p50": 13.7094,
-                "p95": 47.2875
+                "p50": 7.2832,
+                "p95": 13.1809
               }
             }
           }
@@ -25772,8 +25772,8 @@
             "abstained": 0,
             "missStages": {},
             "latencyMs": {
-              "p50": 0.5822,
-              "p95": 1.1187
+              "p50": 0.587,
+              "p95": 1.1354
             }
           },
           "byAbility": {
@@ -25787,8 +25787,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.4021,
-                "p95": 0.5288
+                "p50": 0.3614,
+                "p95": 0.4765
               }
             },
             "es": {
@@ -25801,8 +25801,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.5404,
-                "p95": 0.5404
+                "p50": 0.4746,
+                "p95": 0.4746
               }
             },
             "fr": {
@@ -25815,8 +25815,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.5035,
-                "p95": 0.5822
+                "p50": 0.4122,
+                "p95": 0.5146
               }
             },
             "ja": {
@@ -25829,8 +25829,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.6949,
-                "p95": 0.8163
+                "p50": 0.6095,
+                "p95": 1.1155
               }
             },
             "pt": {
@@ -25843,8 +25843,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.4858,
-                "p95": 0.4858
+                "p50": 0.469,
+                "p95": 0.469
               }
             },
             "zh": {
@@ -25857,8 +25857,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.6262,
-                "p95": 2.2123
+                "p50": 0.7278,
+                "p95": 1.5894
               }
             }
           }
@@ -25933,13 +25933,13 @@
         "recall": {
           "10000": {
             "queries": 60,
-            "p50Ms": 9.2039,
-            "p95Ms": 15.5348
+            "p50Ms": 15.0187,
+            "p95Ms": 27.5828
           },
           "100000": {
             "queries": 60,
-            "p50Ms": 109.1255,
-            "p95Ms": 188.0943
+            "p50Ms": 121.2104,
+            "p95Ms": 175.4698
           }
         }
       },
@@ -26563,7 +26563,7 @@
             "candidateGold": 1,
             "selectedGold": 1,
             "allRequired": true,
-            "hit5": false,
+            "hit5": true,
             "confidence": 0.7941,
             "outcome": "answer",
             "abstained": false,
@@ -31534,8 +31534,8 @@
                 "candidateNotShown": 7
               },
               "latencyMs": {
-                "p50": 7.9378,
-                "p95": 30.874
+                "p50": 4.2786,
+                "p95": 9.0947
               }
             },
             "byAbility": {
@@ -31551,8 +31551,8 @@
                   "neverCandidate": 3
                 },
                 "latencyMs": {
-                  "p50": 6.9483,
-                  "p95": 32.306
+                  "p50": 3.7048,
+                  "p95": 6.1382
                 }
               },
               "multi-hop": {
@@ -31569,8 +31569,8 @@
                   "candidateNotShown": 4
                 },
                 "latencyMs": {
-                  "p50": 7.7272,
-                  "p95": 35.7507
+                  "p50": 3.6709,
+                  "p95": 7.5384
                 }
               },
               "open-domain": {
@@ -31587,8 +31587,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 7.3529,
-                  "p95": 24.9673
+                  "p50": 5.1578,
+                  "p95": 9.8296
                 }
               },
               "single-hop": {
@@ -31603,8 +31603,8 @@
                   "neverCandidate": 1
                 },
                 "latencyMs": {
-                  "p50": 8.7727,
-                  "p95": 30.874
+                  "p50": 3.9016,
+                  "p95": 8.4408
                 }
               },
               "temporal": {
@@ -31621,8 +31621,8 @@
                   "shownToModel": 1
                 },
                 "latencyMs": {
-                  "p50": 8.133,
-                  "p95": 51.4955
+                  "p50": 3.5634,
+                  "p95": 15.8955
                 }
               }
             }
@@ -31642,8 +31642,8 @@
                 "candidateNotShown": 11
               },
               "latencyMs": {
-                "p50": 22.4862,
-                "p95": 68.5389
+                "p50": 13.0539,
+                "p95": 25.1463
               }
             },
             "byAbility": {
@@ -31659,8 +31659,8 @@
                   "shownToModel": 6
                 },
                 "latencyMs": {
-                  "p50": 9.7414,
-                  "p95": 32.2484
+                  "p50": 4.9626,
+                  "p95": 12.4599
                 }
               },
               "ip": {
@@ -31676,8 +31676,8 @@
                   "neverCandidate": 2
                 },
                 "latencyMs": {
-                  "p50": 19.0229,
-                  "p95": 59.5081
+                  "p50": 11.4274,
+                  "p95": 18.2507
                 }
               },
               "kv": {
@@ -31693,8 +31693,8 @@
                   "candidateNotShown": 3
                 },
                 "latencyMs": {
-                  "p50": 20.5483,
-                  "p95": 83.7221
+                  "p50": 11.8917,
+                  "p95": 23.8414
                 }
               },
               "path": {
@@ -31710,8 +31710,8 @@
                   "candidateNotShown": 7
                 },
                 "latencyMs": {
-                  "p50": 24.8635,
-                  "p95": 66.5901
+                  "p50": 14.4992,
+                  "p95": 25.4886
                 }
               },
               "pr": {
@@ -31727,8 +31727,8 @@
                   "neverCandidate": 1
                 },
                 "latencyMs": {
-                  "p50": 21.4106,
-                  "p95": 60.8092
+                  "p50": 11.9094,
+                  "p95": 22.3714
                 }
               },
               "sha": {
@@ -31744,8 +31744,8 @@
                   "shownToModel": 12
                 },
                 "latencyMs": {
-                  "p50": 3.4687,
-                  "p95": 19.7412
+                  "p50": 1.6469,
+                  "p95": 8.5287
                 }
               },
               "url": {
@@ -31761,8 +31761,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 33.61,
-                  "p95": 80.1749
+                  "p50": 18.3024,
+                  "p95": 27.1192
                 }
               }
             }
@@ -31782,8 +31782,8 @@
                 "shownToModel": 55
               },
               "latencyMs": {
-                "p50": 2.576,
-                "p95": 4.2607
+                "p50": 3.0651,
+                "p95": 5.015
               }
             },
             "byAbility": {
@@ -31799,8 +31799,8 @@
                   "shownToModel": 3
                 },
                 "latencyMs": {
-                  "p50": 2.5606,
-                  "p95": 4.5712
+                  "p50": 3.1025,
+                  "p95": 4.3463
                 }
               },
               "fact": {
@@ -31815,8 +31815,8 @@
                   "shownToModel": 14
                 },
                 "latencyMs": {
-                  "p50": 2.6174,
-                  "p95": 3.81
+                  "p50": 3.1524,
+                  "p95": 4.5342
                 }
               },
               "preference": {
@@ -31831,8 +31831,8 @@
                   "shownToModel": 16
                 },
                 "latencyMs": {
-                  "p50": 2.4793,
-                  "p95": 3.8852
+                  "p50": 3.0368,
+                  "p95": 4.9947
                 }
               },
               "procedure": {
@@ -31847,8 +31847,8 @@
                   "shownToModel": 22
                 },
                 "latencyMs": {
-                  "p50": 2.6551,
-                  "p95": 4.6177
+                  "p50": 3.16,
+                  "p95": 5.1659
                 }
               },
               "unanswerable": {
@@ -31861,8 +31861,8 @@
                 "abstained": null,
                 "missStages": {},
                 "latencyMs": {
-                  "p50": 2.217,
-                  "p95": 2.9791
+                  "p50": 2.6294,
+                  "p95": 4.002
                 }
               }
             },
@@ -31879,8 +31879,8 @@
                   "shownToModel": 28
                 },
                 "latencyMs": {
-                  "p50": 2.291,
-                  "p95": 3.2327
+                  "p50": 2.952,
+                  "p95": 5.2434
                 }
               },
               "opencode-go/hy4-flash-free": {
@@ -31895,8 +31895,8 @@
                   "shownToModel": 27
                 },
                 "latencyMs": {
-                  "p50": 2.8484,
-                  "p95": 4.5626
+                  "p50": 3.1563,
+                  "p95": 4.9947
                 }
               }
             }
@@ -31916,8 +31916,8 @@
                 "candidateNotShown": 1
               },
               "latencyMs": {
-                "p50": 5.7111,
-                "p95": 8.9652
+                "p50": 4.4666,
+                "p95": 13.1898
               }
             },
             "byAbility": {
@@ -31935,8 +31935,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 5.7111,
-                  "p95": 8.9652
+                  "p50": 4.4666,
+                  "p95": 13.1898
                 }
               }
             },
@@ -31955,8 +31955,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 5.7111,
-                  "p95": 8.9652
+                  "p50": 4.4666,
+                  "p95": 13.1898
                 }
               }
             }
@@ -31981,8 +31981,8 @@
               "shownToModel": 1
             },
             "latencyMs": {
-              "p50": 9.8573,
-              "p95": 56.8856
+              "p50": 8.671,
+              "p95": 14.0957
             }
           },
           "byAbility": {
@@ -31999,8 +31999,8 @@
                 "candidateNotShown": 1
               },
               "latencyMs": {
-                "p50": 8.744,
-                "p95": 46.0051
+                "p50": 8.3813,
+                "p95": 12.6145
               }
             },
             "open-domain": {
@@ -32017,8 +32017,8 @@
                 "shownToModel": 1
               },
               "latencyMs": {
-                "p50": 9.17,
-                "p95": 61.0698
+                "p50": 8.649,
+                "p95": 14.0957
               }
             },
             "single-hop": {
@@ -32033,8 +32033,8 @@
                 "neverCandidate": 9
               },
               "latencyMs": {
-                "p50": 9.7893,
-                "p95": 62.2678
+                "p50": 8.4384,
+                "p95": 16.1937
               }
             },
             "temporal": {
@@ -32050,8 +32050,8 @@
                 "candidateNotShown": 2
               },
               "latencyMs": {
-                "p50": 12.847,
-                "p95": 48.8932
+                "p50": 9.1576,
+                "p95": 13.3157
               }
             }
           }
@@ -32068,8 +32068,8 @@
             "abstained": 0,
             "missStages": {},
             "latencyMs": {
-              "p50": 0.5392,
-              "p95": 0.7772
+              "p50": 0.5465,
+              "p95": 1.0897
             }
           },
           "byAbility": {
@@ -32083,8 +32083,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.3293,
-                "p95": 0.4952
+                "p50": 0.5226,
+                "p95": 1.1008
               }
             },
             "es": {
@@ -32097,8 +32097,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.5392,
-                "p95": 0.5392
+                "p50": 0.8072,
+                "p95": 0.8072
               }
             },
             "fr": {
@@ -32111,8 +32111,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.447,
-                "p95": 0.5981
+                "p50": 0.7786,
+                "p95": 0.7817
               }
             },
             "ja": {
@@ -32125,8 +32125,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.6167,
-                "p95": 0.6464
+                "p50": 0.5465,
+                "p95": 1.0897
               }
             },
             "pt": {
@@ -32139,8 +32139,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.4455,
-                "p95": 0.4455
+                "p50": 0.6289,
+                "p95": 0.6289
               }
             },
             "zh": {
@@ -32153,8 +32153,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.5245,
-                "p95": 1.0705
+                "p50": 0.422,
+                "p95": 0.8504
               }
             }
           }
@@ -32229,13 +32229,13 @@
         "recall": {
           "10000": {
             "queries": 60,
-            "p50Ms": 9.4875,
-            "p95Ms": 17.1988
+            "p50Ms": 13.1449,
+            "p95Ms": 21.5092
           },
           "100000": {
             "queries": 60,
-            "p50Ms": 120.48,
-            "p95Ms": 207.288
+            "p50Ms": 117.9651,
+            "p95Ms": 183.7657
           }
         }
       },
@@ -37822,7 +37822,7 @@
               "candidateRecall32": 0.7667,
               "shownCoverage": 0.5468,
               "allRequired": 0.4667,
-              "hit5": 0.6333,
+              "hit5": 0.65,
               "abstained": 0,
               "missStages": {
                 "neverCandidate": 14,
@@ -37830,8 +37830,8 @@
                 "candidateNotShown": 7
               },
               "latencyMs": {
-                "p50": 6.8676,
-                "p95": 30.0245
+                "p50": 3.9534,
+                "p95": 8.4747
               }
             },
             "byAbility": {
@@ -37847,8 +37847,8 @@
                   "neverCandidate": 3
                 },
                 "latencyMs": {
-                  "p50": 6.7514,
-                  "p95": 30.0245
+                  "p50": 4.3337,
+                  "p95": 8.4832
                 }
               },
               "multi-hop": {
@@ -37865,8 +37865,8 @@
                   "candidateNotShown": 4
                 },
                 "latencyMs": {
-                  "p50": 7.7995,
-                  "p95": 27.2725
+                  "p50": 3.8422,
+                  "p95": 7.4432
                 }
               },
               "open-domain": {
@@ -37883,8 +37883,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 6.9309,
-                  "p95": 46.7379
+                  "p50": 4.816,
+                  "p95": 11.2491
                 }
               },
               "single-hop": {
@@ -37893,14 +37893,14 @@
                 "candidateRecall32": 0.9167,
                 "shownCoverage": 0.9167,
                 "allRequired": 0.9167,
-                "hit5": 0.8333,
+                "hit5": 0.9167,
                 "abstained": 0,
                 "missStages": {
                   "neverCandidate": 1
                 },
                 "latencyMs": {
-                  "p50": 6.5049,
-                  "p95": 46.7543
+                  "p50": 3.9534,
+                  "p95": 8.4747
                 }
               },
               "temporal": {
@@ -37917,8 +37917,8 @@
                   "shownToModel": 1
                 },
                 "latencyMs": {
-                  "p50": 5.9985,
-                  "p95": 30.212
+                  "p50": 3.6762,
+                  "p95": 8.3578
                 }
               }
             }
@@ -37938,8 +37938,8 @@
                 "candidateNotShown": 11
               },
               "latencyMs": {
-                "p50": 24.3083,
-                "p95": 89.9948
+                "p50": 12.9959,
+                "p95": 26.6993
               }
             },
             "byAbility": {
@@ -37955,8 +37955,8 @@
                   "shownToModel": 6
                 },
                 "latencyMs": {
-                  "p50": 8.1239,
-                  "p95": 27.1973
+                  "p50": 5.1381,
+                  "p95": 11.8701
                 }
               },
               "ip": {
@@ -37972,8 +37972,8 @@
                   "neverCandidate": 2
                 },
                 "latencyMs": {
-                  "p50": 22.6824,
-                  "p95": 50.2057
+                  "p50": 11.6218,
+                  "p95": 20.0726
                 }
               },
               "kv": {
@@ -37989,8 +37989,8 @@
                   "candidateNotShown": 3
                 },
                 "latencyMs": {
-                  "p50": 19.0408,
-                  "p95": 69.0374
+                  "p50": 11.5082,
+                  "p95": 28.172
                 }
               },
               "path": {
@@ -38006,8 +38006,8 @@
                   "candidateNotShown": 7
                 },
                 "latencyMs": {
-                  "p50": 27.9395,
-                  "p95": 100.6452
+                  "p50": 14.1981,
+                  "p95": 26.6691
                 }
               },
               "pr": {
@@ -38023,8 +38023,8 @@
                   "neverCandidate": 1
                 },
                 "latencyMs": {
-                  "p50": 21.4839,
-                  "p95": 64.6225
+                  "p50": 11.552,
+                  "p95": 22.5393
                 }
               },
               "sha": {
@@ -38040,8 +38040,8 @@
                   "shownToModel": 12
                 },
                 "latencyMs": {
-                  "p50": 2.9489,
-                  "p95": 25.7979
+                  "p50": 1.5554,
+                  "p95": 9.6081
                 }
               },
               "url": {
@@ -38057,8 +38057,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 32.2807,
-                  "p95": 64.7785
+                  "p50": 19.3283,
+                  "p95": 30.5597
                 }
               }
             }
@@ -38078,8 +38078,8 @@
                 "shownToModel": 55
               },
               "latencyMs": {
-                "p50": 2.4785,
-                "p95": 3.9958
+                "p50": 3.0122,
+                "p95": 4.9652
               }
             },
             "byAbility": {
@@ -38095,8 +38095,8 @@
                   "shownToModel": 3
                 },
                 "latencyMs": {
-                  "p50": 2.5963,
-                  "p95": 4.1032
+                  "p50": 2.8025,
+                  "p95": 4.6908
                 }
               },
               "fact": {
@@ -38111,8 +38111,8 @@
                   "shownToModel": 14
                 },
                 "latencyMs": {
-                  "p50": 2.5376,
-                  "p95": 3.5287
+                  "p50": 2.9823,
+                  "p95": 3.9101
                 }
               },
               "preference": {
@@ -38127,8 +38127,8 @@
                   "shownToModel": 16
                 },
                 "latencyMs": {
-                  "p50": 2.642,
-                  "p95": 3.8345
+                  "p50": 3.1315,
+                  "p95": 4.9652
                 }
               },
               "procedure": {
@@ -38143,8 +38143,8 @@
                   "shownToModel": 22
                 },
                 "latencyMs": {
-                  "p50": 2.3533,
-                  "p95": 3.7188
+                  "p50": 3.2619,
+                  "p95": 5.8376
                 }
               },
               "unanswerable": {
@@ -38157,8 +38157,8 @@
                 "abstained": null,
                 "missStages": {},
                 "latencyMs": {
-                  "p50": 2.0845,
-                  "p95": 2.5684
+                  "p50": 2.5268,
+                  "p95": 3.0923
                 }
               }
             },
@@ -38175,8 +38175,8 @@
                   "shownToModel": 28
                 },
                 "latencyMs": {
-                  "p50": 2.5291,
-                  "p95": 4.2733
+                  "p50": 3.0641,
+                  "p95": 5.1209
                 }
               },
               "opencode-go/hy4-flash-free": {
@@ -38191,8 +38191,8 @@
                   "shownToModel": 27
                 },
                 "latencyMs": {
-                  "p50": 2.4164,
-                  "p95": 3.7902
+                  "p50": 2.9235,
+                  "p95": 4.8155
                 }
               }
             }
@@ -38212,8 +38212,8 @@
                 "candidateNotShown": 1
               },
               "latencyMs": {
-                "p50": 5.5968,
-                "p95": 6.8208
+                "p50": 4.063,
+                "p95": 14.591
               }
             },
             "byAbility": {
@@ -38231,8 +38231,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 5.5968,
-                  "p95": 6.8208
+                  "p50": 4.063,
+                  "p95": 14.591
                 }
               }
             },
@@ -38251,8 +38251,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 5.5968,
-                  "p95": 6.8208
+                  "p50": 4.063,
+                  "p95": 14.591
                 }
               }
             }
@@ -38261,7 +38261,7 @@
       },
       "T5": {
         "paraphraseHit5": 0.125,
-        "originalHit5": 0.6042,
+        "originalHit5": 0.625,
         "paraphrase": {
           "pooled": {
             "n": 48,
@@ -38277,8 +38277,8 @@
               "shownToModel": 1
             },
             "latencyMs": {
-              "p50": 6.4183,
-              "p95": 25.4463
+              "p50": 5.6105,
+              "p95": 10.4906
             }
           },
           "byAbility": {
@@ -38295,8 +38295,8 @@
                 "candidateNotShown": 1
               },
               "latencyMs": {
-                "p50": 6.5617,
-                "p95": 25.3221
+                "p50": 5.4726,
+                "p95": 9.8664
               }
             },
             "open-domain": {
@@ -38313,8 +38313,8 @@
                 "shownToModel": 1
               },
               "latencyMs": {
-                "p50": 6.78,
-                "p95": 27.3354
+                "p50": 4.9929,
+                "p95": 9.899
               }
             },
             "single-hop": {
@@ -38329,8 +38329,8 @@
                 "neverCandidate": 9
               },
               "latencyMs": {
-                "p50": 5.8319,
-                "p95": 23.5254
+                "p50": 5.9913,
+                "p95": 16.5964
               }
             },
             "temporal": {
@@ -38346,8 +38346,8 @@
                 "candidateNotShown": 2
               },
               "latencyMs": {
-                "p50": 5.9182,
-                "p95": 34.5468
+                "p50": 5.3723,
+                "p95": 13.4294
               }
             }
           }
@@ -38364,8 +38364,8 @@
             "abstained": 0,
             "missStages": {},
             "latencyMs": {
-              "p50": 0.5447,
-              "p95": 0.9107
+              "p50": 0.5765,
+              "p95": 0.837
             }
           },
           "byAbility": {
@@ -38379,8 +38379,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.3266,
-                "p95": 0.3787
+                "p50": 0.3556,
+                "p95": 0.3619
               }
             },
             "es": {
@@ -38393,8 +38393,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.5438,
-                "p95": 0.5438
+                "p50": 0.5731,
+                "p95": 0.5731
               }
             },
             "fr": {
@@ -38407,8 +38407,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.458,
-                "p95": 0.5484
+                "p50": 0.5788,
+                "p95": 0.6881
               }
             },
             "ja": {
@@ -38421,8 +38421,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.6224,
-                "p95": 0.9107
+                "p50": 0.6952,
+                "p95": 0.837
               }
             },
             "pt": {
@@ -38435,8 +38435,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.5612,
-                "p95": 0.5612
+                "p50": 0.5517,
+                "p95": 0.5517
               }
             },
             "zh": {
@@ -38449,8 +38449,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.4707,
-                "p95": 1.0229
+                "p50": 0.5042,
+                "p95": 1.4506
               }
             }
           }
@@ -38522,13 +38522,13 @@
         "recall": {
           "10000": {
             "queries": 60,
-            "p50Ms": 9.4385,
-            "p95Ms": 16.4586
+            "p50Ms": 13.6652,
+            "p95Ms": 20.6695
           },
           "100000": {
             "queries": 60,
-            "p50Ms": 109.7303,
-            "p95Ms": 207.4965
+            "p50Ms": 118.026,
+            "p95Ms": 193.4005
           }
         }
       },
@@ -39152,7 +39152,7 @@
             "candidateGold": 1,
             "selectedGold": 1,
             "allRequired": true,
-            "hit5": false,
+            "hit5": true,
             "confidence": 0.7941,
             "outcome": "answer",
             "abstained": false,
@@ -44115,7 +44115,7 @@
               "candidateRecall32": 0.7667,
               "shownCoverage": 0.5468,
               "allRequired": 0.4667,
-              "hit5": 0.6333,
+              "hit5": 0.65,
               "abstained": 0,
               "missStages": {
                 "neverCandidate": 14,
@@ -44123,8 +44123,8 @@
                 "candidateNotShown": 7
               },
               "latencyMs": {
-                "p50": 6.7739,
-                "p95": 33.2957
+                "p50": 4.2067,
+                "p95": 8.771
               }
             },
             "byAbility": {
@@ -44140,8 +44140,8 @@
                   "neverCandidate": 3
                 },
                 "latencyMs": {
-                  "p50": 6.9901,
-                  "p95": 37.8999
+                  "p50": 4.1311,
+                  "p95": 5.9243
                 }
               },
               "multi-hop": {
@@ -44158,8 +44158,8 @@
                   "candidateNotShown": 4
                 },
                 "latencyMs": {
-                  "p50": 6.2107,
-                  "p95": 24.3466
+                  "p50": 3.243,
+                  "p95": 8.8707
                 }
               },
               "open-domain": {
@@ -44176,8 +44176,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 6.5282,
-                  "p95": 33.2957
+                  "p50": 4.4236,
+                  "p95": 8.771
                 }
               },
               "single-hop": {
@@ -44186,14 +44186,14 @@
                 "candidateRecall32": 0.9167,
                 "shownCoverage": 0.9167,
                 "allRequired": 0.9167,
-                "hit5": 0.8333,
+                "hit5": 0.9167,
                 "abstained": 0,
                 "missStages": {
                   "neverCandidate": 1
                 },
                 "latencyMs": {
-                  "p50": 9.7208,
-                  "p95": 36.831
+                  "p50": 3.5073,
+                  "p95": 7.0354
                 }
               },
               "temporal": {
@@ -44210,8 +44210,8 @@
                   "shownToModel": 1
                 },
                 "latencyMs": {
-                  "p50": 6.7569,
-                  "p95": 32.4403
+                  "p50": 4.8784,
+                  "p95": 12.5511
                 }
               }
             }
@@ -44231,8 +44231,8 @@
                 "candidateNotShown": 11
               },
               "latencyMs": {
-                "p50": 24.1902,
-                "p95": 73.6798
+                "p50": 13.2689,
+                "p95": 26.2085
               }
             },
             "byAbility": {
@@ -44248,8 +44248,8 @@
                   "shownToModel": 6
                 },
                 "latencyMs": {
-                  "p50": 7.8597,
-                  "p95": 20.6097
+                  "p50": 4.7129,
+                  "p95": 11.5306
                 }
               },
               "ip": {
@@ -44265,8 +44265,8 @@
                   "neverCandidate": 2
                 },
                 "latencyMs": {
-                  "p50": 20.5205,
-                  "p95": 61.8541
+                  "p50": 10.8695,
+                  "p95": 18.5855
                 }
               },
               "kv": {
@@ -44282,8 +44282,8 @@
                   "candidateNotShown": 3
                 },
                 "latencyMs": {
-                  "p50": 19.7485,
-                  "p95": 53.9064
+                  "p50": 12.093,
+                  "p95": 25.7381
                 }
               },
               "path": {
@@ -44299,8 +44299,8 @@
                   "candidateNotShown": 7
                 },
                 "latencyMs": {
-                  "p50": 28.5236,
-                  "p95": 79.5095
+                  "p50": 14.4833,
+                  "p95": 26.0625
                 }
               },
               "pr": {
@@ -44316,8 +44316,8 @@
                   "neverCandidate": 1
                 },
                 "latencyMs": {
-                  "p50": 20.0388,
-                  "p95": 72.8588
+                  "p50": 12.8091,
+                  "p95": 23.0764
                 }
               },
               "sha": {
@@ -44333,8 +44333,8 @@
                   "shownToModel": 12
                 },
                 "latencyMs": {
-                  "p50": 3.2781,
-                  "p95": 26.6746
+                  "p50": 1.5254,
+                  "p95": 8.7462
                 }
               },
               "url": {
@@ -44350,8 +44350,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 31.5545,
-                  "p95": 69.912
+                  "p50": 18.7946,
+                  "p95": 30.9831
                 }
               }
             }
@@ -44371,8 +44371,8 @@
                 "shownToModel": 55
               },
               "latencyMs": {
-                "p50": 2.6252,
-                "p95": 3.87
+                "p50": 3.1844,
+                "p95": 5.628
               }
             },
             "byAbility": {
@@ -44388,8 +44388,8 @@
                   "shownToModel": 3
                 },
                 "latencyMs": {
-                  "p50": 2.805,
-                  "p95": 3.613
+                  "p50": 3.6087,
+                  "p95": 4.6566
                 }
               },
               "fact": {
@@ -44404,8 +44404,8 @@
                   "shownToModel": 14
                 },
                 "latencyMs": {
-                  "p50": 2.5704,
-                  "p95": 3.87
+                  "p50": 3.1838,
+                  "p95": 4.7514
                 }
               },
               "preference": {
@@ -44420,8 +44420,8 @@
                   "shownToModel": 16
                 },
                 "latencyMs": {
-                  "p50": 2.6754,
-                  "p95": 4.1255
+                  "p50": 3.3857,
+                  "p95": 5.7711
                 }
               },
               "procedure": {
@@ -44436,8 +44436,8 @@
                   "shownToModel": 22
                 },
                 "latencyMs": {
-                  "p50": 2.6273,
-                  "p95": 3.8076
+                  "p50": 3.1557,
+                  "p95": 5.1969
                 }
               },
               "unanswerable": {
@@ -44450,8 +44450,8 @@
                 "abstained": null,
                 "missStages": {},
                 "latencyMs": {
-                  "p50": 2.3174,
-                  "p95": 3.1914
+                  "p50": 2.6654,
+                  "p95": 3.3648
                 }
               }
             },
@@ -44468,8 +44468,8 @@
                   "shownToModel": 28
                 },
                 "latencyMs": {
-                  "p50": 2.5568,
-                  "p95": 3.8785
+                  "p50": 3.2338,
+                  "p95": 5.7711
                 }
               },
               "opencode-go/hy4-flash-free": {
@@ -44484,8 +44484,8 @@
                   "shownToModel": 27
                 },
                 "latencyMs": {
-                  "p50": 2.6785,
-                  "p95": 3.8076
+                  "p50": 3.1429,
+                  "p95": 5.2312
                 }
               }
             }
@@ -44505,8 +44505,8 @@
                 "candidateNotShown": 1
               },
               "latencyMs": {
-                "p50": 6.0644,
-                "p95": 10.8027
+                "p50": 4.3185,
+                "p95": 11.0505
               }
             },
             "byAbility": {
@@ -44524,8 +44524,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 6.0644,
-                  "p95": 10.8027
+                  "p50": 4.3185,
+                  "p95": 11.0505
                 }
               }
             },
@@ -44544,8 +44544,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 6.0644,
-                  "p95": 10.8027
+                  "p50": 4.3185,
+                  "p95": 11.0505
                 }
               }
             }
@@ -44554,7 +44554,7 @@
       },
       "T5": {
         "paraphraseHit5": 0.125,
-        "originalHit5": 0.6042,
+        "originalHit5": 0.625,
         "paraphrase": {
           "pooled": {
             "n": 48,
@@ -44570,8 +44570,8 @@
               "shownToModel": 1
             },
             "latencyMs": {
-              "p50": 9.6949,
-              "p95": 44.5392
+              "p50": 8.2006,
+              "p95": 14.8007
             }
           },
           "byAbility": {
@@ -44588,8 +44588,8 @@
                 "candidateNotShown": 1
               },
               "latencyMs": {
-                "p50": 10.5302,
-                "p95": 42.632
+                "p50": 8.2006,
+                "p95": 14.2929
               }
             },
             "open-domain": {
@@ -44606,8 +44606,8 @@
                 "shownToModel": 1
               },
               "latencyMs": {
-                "p50": 8.5907,
-                "p95": 44.5392
+                "p50": 7.6311,
+                "p95": 15.2853
               }
             },
             "single-hop": {
@@ -44622,8 +44622,8 @@
                 "neverCandidate": 9
               },
               "latencyMs": {
-                "p50": 9.8297,
-                "p95": 52.294
+                "p50": 5.8152,
+                "p95": 14.8007
               }
             },
             "temporal": {
@@ -44639,8 +44639,8 @@
                 "candidateNotShown": 2
               },
               "latencyMs": {
-                "p50": 8.8139,
-                "p95": 50.0995
+                "p50": 8.5195,
+                "p95": 17.5216
               }
             }
           }
@@ -44657,8 +44657,8 @@
             "abstained": 0,
             "missStages": {},
             "latencyMs": {
-              "p50": 0.5256,
-              "p95": 0.7914
+              "p50": 0.6274,
+              "p95": 1.4081
             }
           },
           "byAbility": {
@@ -44672,8 +44672,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.3372,
-                "p95": 0.4886
+                "p50": 0.5431,
+                "p95": 0.5943
               }
             },
             "es": {
@@ -44686,8 +44686,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.668,
-                "p95": 0.668
+                "p50": 0.8522,
+                "p95": 0.8522
               }
             },
             "fr": {
@@ -44700,8 +44700,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.451,
-                "p95": 0.5256
+                "p50": 0.6274,
+                "p95": 0.7942
               }
             },
             "ja": {
@@ -44714,8 +44714,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.6362,
-                "p95": 0.7914
+                "p50": 0.8806,
+                "p95": 1.4411
               }
             },
             "pt": {
@@ -44728,8 +44728,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.4631,
-                "p95": 0.4631
+                "p50": 0.6289,
+                "p95": 0.6289
               }
             },
             "zh": {
@@ -44742,8 +44742,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.4573,
-                "p95": 1.0607
+                "p50": 0.5671,
+                "p95": 1.2484
               }
             }
           }
@@ -44818,13 +44818,13 @@
         "recall": {
           "10000": {
             "queries": 60,
-            "p50Ms": 10.2286,
-            "p95Ms": 19.7211
+            "p50Ms": 14.4358,
+            "p95Ms": 20.1024
           },
           "100000": {
             "queries": 60,
-            "p50Ms": 88.1814,
-            "p95Ms": 154.968
+            "p50Ms": 115.8344,
+            "p95Ms": 186.1242
           }
         }
       },
@@ -45448,7 +45448,7 @@
             "candidateGold": 1,
             "selectedGold": 1,
             "allRequired": true,
-            "hit5": false,
+            "hit5": true,
             "confidence": 0.7941,
             "outcome": "answer",
             "abstained": false,
@@ -50411,7 +50411,7 @@
               "candidateRecall32": 0.7667,
               "shownCoverage": 0.5468,
               "allRequired": 0.4667,
-              "hit5": 0.6333,
+              "hit5": 0.65,
               "abstained": 0,
               "missStages": {
                 "neverCandidate": 14,
@@ -50419,8 +50419,8 @@
                 "candidateNotShown": 7
               },
               "latencyMs": {
-                "p50": 7.4506,
-                "p95": 20.2642
+                "p50": 4.3002,
+                "p95": 9.1649
               }
             },
             "byAbility": {
@@ -50436,8 +50436,8 @@
                   "neverCandidate": 3
                 },
                 "latencyMs": {
-                  "p50": 6.0165,
-                  "p95": 42.4338
+                  "p50": 4.0129,
+                  "p95": 5.2603
                 }
               },
               "multi-hop": {
@@ -50454,8 +50454,8 @@
                   "candidateNotShown": 4
                 },
                 "latencyMs": {
-                  "p50": 7.5435,
-                  "p95": 20.2642
+                  "p50": 2.9097,
+                  "p95": 7.9125
                 }
               },
               "open-domain": {
@@ -50472,8 +50472,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 5.7089,
-                  "p95": 52.2238
+                  "p50": 4.8062,
+                  "p95": 9.1649
                 }
               },
               "single-hop": {
@@ -50482,14 +50482,14 @@
                 "candidateRecall32": 0.9167,
                 "shownCoverage": 0.9167,
                 "allRequired": 0.9167,
-                "hit5": 0.8333,
+                "hit5": 0.9167,
                 "abstained": 0,
                 "missStages": {
                   "neverCandidate": 1
                 },
                 "latencyMs": {
-                  "p50": 6.8674,
-                  "p95": 13.7555
+                  "p50": 4.6666,
+                  "p95": 12.0299
                 }
               },
               "temporal": {
@@ -50506,8 +50506,8 @@
                   "shownToModel": 1
                 },
                 "latencyMs": {
-                  "p50": 7.5017,
-                  "p95": 19.1594
+                  "p50": 4.3002,
+                  "p95": 13.0042
                 }
               }
             }
@@ -50527,8 +50527,8 @@
                 "candidateNotShown": 11
               },
               "latencyMs": {
-                "p50": 23.9481,
-                "p95": 60.6315
+                "p50": 13.0565,
+                "p95": 26.3877
               }
             },
             "byAbility": {
@@ -50544,8 +50544,8 @@
                   "shownToModel": 6
                 },
                 "latencyMs": {
-                  "p50": 7.7905,
-                  "p95": 26.21
+                  "p50": 4.899,
+                  "p95": 12.7291
                 }
               },
               "ip": {
@@ -50561,8 +50561,8 @@
                   "neverCandidate": 2
                 },
                 "latencyMs": {
-                  "p50": 20.8478,
-                  "p95": 64.1036
+                  "p50": 11.2903,
+                  "p95": 20.4997
                 }
               },
               "kv": {
@@ -50578,8 +50578,8 @@
                   "candidateNotShown": 3
                 },
                 "latencyMs": {
-                  "p50": 21.6813,
-                  "p95": 62.8148
+                  "p50": 11.4185,
+                  "p95": 24.4761
                 }
               },
               "path": {
@@ -50595,8 +50595,8 @@
                   "candidateNotShown": 7
                 },
                 "latencyMs": {
-                  "p50": 26.47,
-                  "p95": 56.9067
+                  "p50": 14.7205,
+                  "p95": 26.8844
                 }
               },
               "pr": {
@@ -50612,8 +50612,8 @@
                   "neverCandidate": 1
                 },
                 "latencyMs": {
-                  "p50": 22.7508,
-                  "p95": 41.9331
+                  "p50": 12.2576,
+                  "p95": 20.0335
                 }
               },
               "sha": {
@@ -50629,8 +50629,8 @@
                   "shownToModel": 12
                 },
                 "latencyMs": {
-                  "p50": 2.2734,
-                  "p95": 16.6567
+                  "p50": 2.0474,
+                  "p95": 9.7454
                 }
               },
               "url": {
@@ -50646,8 +50646,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 31.0316,
-                  "p95": 74.6804
+                  "p50": 17.9502,
+                  "p95": 29.5286
                 }
               }
             }
@@ -50667,8 +50667,8 @@
                 "shownToModel": 55
               },
               "latencyMs": {
-                "p50": 2.4412,
-                "p95": 3.898
+                "p50": 3.0765,
+                "p95": 5.4317
               }
             },
             "byAbility": {
@@ -50684,8 +50684,8 @@
                   "shownToModel": 3
                 },
                 "latencyMs": {
-                  "p50": 2.4536,
-                  "p95": 3.7352
+                  "p50": 2.9249,
+                  "p95": 4.5983
                 }
               },
               "fact": {
@@ -50700,8 +50700,8 @@
                   "shownToModel": 14
                 },
                 "latencyMs": {
-                  "p50": 2.5641,
-                  "p95": 3.898
+                  "p50": 3.0279,
+                  "p95": 4.9808
                 }
               },
               "preference": {
@@ -50716,8 +50716,8 @@
                   "shownToModel": 16
                 },
                 "latencyMs": {
-                  "p50": 2.5663,
-                  "p95": 4.5577
+                  "p50": 3.1564,
+                  "p95": 4.4258
                 }
               },
               "procedure": {
@@ -50732,8 +50732,8 @@
                   "shownToModel": 22
                 },
                 "latencyMs": {
-                  "p50": 2.5231,
-                  "p95": 3.6996
+                  "p50": 3.2589,
+                  "p95": 5.8055
                 }
               },
               "unanswerable": {
@@ -50746,8 +50746,8 @@
                 "abstained": null,
                 "missStages": {},
                 "latencyMs": {
-                  "p50": 1.9545,
-                  "p95": 2.8228
+                  "p50": 2.7489,
+                  "p95": 4.6815
                 }
               }
             },
@@ -50764,8 +50764,8 @@
                   "shownToModel": 28
                 },
                 "latencyMs": {
-                  "p50": 2.4365,
-                  "p95": 3.898
+                  "p50": 3.1564,
+                  "p95": 4.9808
                 }
               },
               "opencode-go/hy4-flash-free": {
@@ -50780,8 +50780,8 @@
                   "shownToModel": 27
                 },
                 "latencyMs": {
-                  "p50": 2.4536,
-                  "p95": 4.1601
+                  "p50": 3.0437,
+                  "p95": 5.6344
                 }
               }
             }
@@ -50801,8 +50801,8 @@
                 "candidateNotShown": 1
               },
               "latencyMs": {
-                "p50": 5.5956,
-                "p95": 9.0929
+                "p50": 4.0451,
+                "p95": 9.2937
               }
             },
             "byAbility": {
@@ -50820,8 +50820,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 5.5956,
-                  "p95": 9.0929
+                  "p50": 4.0451,
+                  "p95": 9.2937
                 }
               }
             },
@@ -50840,8 +50840,8 @@
                   "candidateNotShown": 1
                 },
                 "latencyMs": {
-                  "p50": 5.5956,
-                  "p95": 9.0929
+                  "p50": 4.0451,
+                  "p95": 9.2937
                 }
               }
             }
@@ -50850,7 +50850,7 @@
       },
       "T5": {
         "paraphraseHit5": 0.125,
-        "originalHit5": 0.6042,
+        "originalHit5": 0.625,
         "paraphrase": {
           "pooled": {
             "n": 48,
@@ -50866,8 +50866,8 @@
               "shownToModel": 1
             },
             "latencyMs": {
-              "p50": 10.1621,
-              "p95": 41.2565
+              "p50": 8.4175,
+              "p95": 14.4577
             }
           },
           "byAbility": {
@@ -50884,8 +50884,8 @@
                 "candidateNotShown": 1
               },
               "latencyMs": {
-                "p50": 10.0229,
-                "p95": 29.8185
+                "p50": 8.381,
+                "p95": 17.2849
               }
             },
             "open-domain": {
@@ -50902,8 +50902,8 @@
                 "shownToModel": 1
               },
               "latencyMs": {
-                "p50": 10.1621,
-                "p95": 40.1824
+                "p50": 7.0353,
+                "p95": 14.0802
               }
             },
             "single-hop": {
@@ -50918,8 +50918,8 @@
                 "neverCandidate": 9
               },
               "latencyMs": {
-                "p50": 11.9564,
-                "p95": 60.6671
+                "p50": 8.4242,
+                "p95": 15.4872
               }
             },
             "temporal": {
@@ -50935,8 +50935,8 @@
                 "candidateNotShown": 2
               },
               "latencyMs": {
-                "p50": 9.8319,
-                "p95": 41.2565
+                "p50": 8.2204,
+                "p95": 12.7744
               }
             }
           }
@@ -50953,8 +50953,8 @@
             "abstained": 0,
             "missStages": {},
             "latencyMs": {
-              "p50": 0.5397,
-              "p95": 1.0001
+              "p50": 0.6527,
+              "p95": 1.1673
             }
           },
           "byAbility": {
@@ -50968,8 +50968,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.5205,
-                "p95": 0.7126
+                "p50": 0.4542,
+                "p95": 0.6038
               }
             },
             "es": {
@@ -50982,8 +50982,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.5376,
-                "p95": 0.5376
+                "p50": 0.6527,
+                "p95": 0.6527
               }
             },
             "fr": {
@@ -50996,8 +50996,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.4957,
-                "p95": 0.6389
+                "p50": 0.6383,
+                "p95": 0.9099
               }
             },
             "ja": {
@@ -51010,8 +51010,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.7064,
-                "p95": 0.8474
+                "p50": 0.6858,
+                "p95": 1.1195
               }
             },
             "pt": {
@@ -51024,8 +51024,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.4877,
-                "p95": 0.4877
+                "p50": 0.5161,
+                "p95": 0.5161
               }
             },
             "zh": {
@@ -51038,8 +51038,8 @@
               "abstained": 0,
               "missStages": {},
               "latencyMs": {
-                "p50": 0.444,
-                "p95": 2.2102
+                "p50": 0.8633,
+                "p95": 3.9323
               }
             }
           }
@@ -51114,13 +51114,13 @@
         "recall": {
           "10000": {
             "queries": 60,
-            "p50Ms": 9.9694,
-            "p95Ms": 16.5346
+            "p50Ms": 13.3611,
+            "p95Ms": 19.4802
           },
           "100000": {
             "queries": 60,
-            "p50Ms": 85.5239,
-            "p95Ms": 167.48
+            "p50Ms": 116.9512,
+            "p95Ms": 177.8281
           }
         }
       },
@@ -51744,7 +51744,7 @@
             "candidateGold": 1,
             "selectedGold": 1,
             "allRequired": true,
-            "hit5": false,
+            "hit5": true,
             "confidence": 0.7941,
             "outcome": "answer",
             "abstained": false,
@@ -56692,5 +56692,5 @@
       }
     }
   },
-  "durationSeconds": 734
+  "durationSeconds": 470
 }

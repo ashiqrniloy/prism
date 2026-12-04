@@ -321,6 +321,25 @@ No removal is proposed for these rows, so they are not the `inconclusive` of Tas
 
 `unverified` rows were not measured by wave 1: waves 2 and 3 were cancelled, or another instrument measures them. Plan 223's held-out acceptance still scores `robustness-criteria.json` in full.
 
+## Later gate dispositions
+
+Verdicts a later gate gave rows this record kept, held or left unmeasured (`dispositions.json` `laterGates`).
+
+| Feature | Gate | Arm | Verdict | Date |
+| --- | --- | --- | --- | --- |
+| `retrieval.strength-priors` | M-T (plan 219.1) | RT-strength | keep at its default: AMA-Bench removal +0.23 [-3.24, 3.83] (Haiku); LoCoMo leave-one-out not run on the Haiku leg; agent-work and lifecycle rows deferred to plan 223 Task 0.5 | 2026-12-05 |
+| `recall.multi-query` | M-T (plan 219.1) | RT (inside; no leave-one-out) | keep at its default: always available, measured only inside RT (RT vs full-r: LoCoMo -1.67 [-9.68, 7.27], AMA-Bench +0.77 [-2.08, 3.89], W1-W3 at or above full-r in point estimate); stays experimental | 2026-12-05 |
+| `recall.unmatched-terms` | M-T (plan 219.1) | RT-unmatched | keep at its default: LoCoMo leave-one-out not run (underpowered at 60 questions, owner cut 2026-12-04); the confidence line's matched/missing now carries it | 2026-12-05 |
+| `recall.state-grouping` | M-T (plan 219.1) | RT-modes (replaced) | replaced by retrieval.recall-modes (history mode); removing the modes costs AMA-Bench -4.28 [-8.49, -0.45] (Haiku) | 2026-12-05 |
+| `navigation.agentic-lexical` | M-T (plan 219.1) | RT (inside; no leave-one-out) | keep at its default: measured only inside RT; stays experimental | 2026-12-05 |
+| `recall.gather` | M-T (plan 219.1) | RT-modes (subsumed) | subsumed by retrieval.recall-modes (mode gather); see that row | 2026-12-05 |
+| `recall.expansion` | M-T (plan 219.1) | RT+expansion | stays off: the add-one arm was not run (owner cut 2026-12-04); a default changes only on a measured gain | 2026-12-05 |
+| `decisions.P5` | M-T (plan 219.1) | none | not measured at gate M-T: the decision gates need a decisions-capable route (clef on Ollama Cloud); stays at its default | 2026-12-05 |
+| `retrieval.query-cues` | M-T (plan 219.1) | RT-time, RT-context | keep at its default: AMA-Bench removal of time -2.16 [-6.60, 2.71] (hy4-flash), of context +1.62 [-1.85, 5.21] (Haiku); LoCoMo, agent-work and lifecycle rows missing or deferred | 2026-12-05 |
+| `retrieval.association-index` | M-T (plan 219.1) | RT-assoc | keep at its default: AMA-Bench removal -3.20 [-9.03, 2.08] (hy4-flash); other rows missing or deferred | 2026-12-05 |
+| `retrieval.recall-modes` | M-T (plan 219.1) | RT-modes | keep at its default: AMA-Bench removal -4.28 [-8.49, -0.45] (Haiku): the modes help; other rows missing or deferred | 2026-12-05 |
+| `retrieval.metamemory` | M-T (plan 219.1) | RT-meta | keep at its default: AMA-Bench removal -1.81 [-5.90, 2.78] (hy4-flash); other rows missing or deferred | 2026-12-05 |
+
 ## Owner decisions
 
 - **Negative override.** `retrieval.lexical`: The only evidence is the memory-off arm, which turns off all of memory and so does not isolate lexical retrieval. Its overall effect is +26 to +60 points on every suite and model. The negative rule fired on a single 12-question LoCoMo `adversarial` stratum (small model), where answering without memory is expected to win. Removing the core search is not a candidate.

@@ -3,7 +3,7 @@
   "kind": "memory-model-owner-gate",
   "gate": "M-T",
   "plan": "219.1",
-  "memoryModelCriteriaHash": "f565b27d47da93af20a3394665b2f214e20c1e589362a686171129ea68b91686",
+  "memoryModelCriteriaHash": "a72ff0b74ad60b13dd38c06528b65dde7fe5b9d479dea57a0f0c09a9571a6f2a",
   "approved": true,
   "approvedAt": "2026-12-03",
   "approvedBy": "owner",
@@ -26,22 +26,30 @@
       "\"I would go with GPT-6-luna as the answering model and see what happens. 6.1-terra as the judge and haiku-5.5 as the other judge if required\": the Codex leg (live.codexLeg), on the ChatGPT subscription through Sign in with ChatGPT, Haiku 5.5 on the Anthropic API key; the DeepSeek leg keeps running as a replication",
       "\"Yes switch to Haiku then\": Haiku 5.5 answers, works and simulates on the API key; gpt-6.1-terra and gpt-6-luna judge on the ChatGPT subscription (live.haikuLeg)",
       "\"Go with ergo\": the Haiku leg's judges are gpt-6.1-terra (Codex subscription) and Amazon Ergo 1.0 (Bedrock)"
+    ],
+    "2026-12-05": [
+      "RT regression on the Haiku leg traced to delivery: the floors read the IDF-weighted confidence; owner: \"I agree with this direction. Go ahead\" (termShare floors, probation 0.34, mode cues, render speed, offline row T9, one Haiku work-outcome RT rerun with transcripts), starting from every product fix in the working tree since 1db2b809",
+      "Row T9 added by criteria amendment 21 (ownerDecisions.deliveryRowT9)",
+      "\"commit and start\": the fixed RT committed as 2258b399 and pinned in rt2-tree; the rerun leg h55r runs work-outcome.RT on the Haiku leg models, read in place of h55 work-outcome.RT (kept on disk, superseded)",
+      "DeepSeek leg stopped 2026-12-05 (it measured the superseded RT; its work-outcome.RT had stopped on Command Code DNS failures); its completed jobs stay in the journal"
     ]
   },
   "offline": {
     "evidence": "docs/_evidence/memory-bench/memory-model/M-T/evidence.json",
     "bench": "docs/_evidence/memory-bench/219.1/gates/offline-mt.json",
-    "source": "1db2b80998ea833420048ba63a784f9ba813fd2d",
+    "source": "2258b3995bae3898b69a67159708110347e94d74",
     "rows": {
-      "T1": "miss",
+      "T1": "miss (unchanged; accepted 2026-12-03)",
       "T2": "pass",
       "T3": "pass",
       "T4": "pass",
-      "T5": "miss",
-      "T6": "miss",
+      "T5": "miss (unchanged; accepted 2026-12-03)",
+      "T6": "miss (unchanged; accepted 2026-12-03)",
       "T7": "missing",
-      "T8": "missing (p95 pass; cue share live)"
-    }
+      "T8": "missing (p95 pass; cue share live)",
+      "T9": "pass"
+    },
+    "note": "re-run 2026-12-05 in rt2-tree on the committed fix; ranking rows equal to the 1db2b809 reading; T9 estimate 0 (1db2b809 reads -13.33)"
   },
   "live": {
     "routes": {
@@ -140,7 +148,7 @@
     "notRun": {
       "memoryarena": "not adopted (owner, 2026-11-12); T7 reads missing whatever the live rows show"
     },
-    "manifestHash": "dee72bc75cc3ce29542044df1716db782bfa85c863d240a955b0a5c272496dba",
+    "manifestHash": "24c3be636f6c3a4b72e552b09d13366da5b740ceccfe823b09d4c4e6a6c0d751",
     "jobs": 46,
     "fallback": {
       "provider": "commandcode",
@@ -255,6 +263,56 @@
       "approvedBy": "owner",
       "approvedAt": "2026-12-04",
       "judgesNote": "the judge panel needs two model families (judge.mjs); gpt-6.1-terra and gpt-6-luna are both GPT, so Amazon Ergo 1.0 takes the second seat (owner: \"Go with ergo\")"
+    },
+    "haikuRerunLeg": {
+      "providers": [
+        "anthropic",
+        "openai-codex",
+        "bedrock"
+      ],
+      "routeEnv": "PRISM_MEMORY_BENCH_2191_ROUTE=haiku-rerun",
+      "modelKey": "h55r",
+      "routes": {
+        "answer": "anthropic/claude-haiku-5-5",
+        "worker": "anthropic/claude-haiku-5-5",
+        "simulator": "anthropic/claude-haiku-5-5",
+        "judges": [
+          "openai-codex/gpt-6.1-terra",
+          "bedrock/global.amazon.ergo-1.0"
+        ]
+      },
+      "rtTree": {
+        "revision": "2258b3995bae3898b69a67159708110347e94d74",
+        "worktree": ".cache/memory-bench/219.1/rt2-tree"
+      },
+      "jobs": [
+        "work-outcome.RT"
+      ],
+      "supersedes": "h55",
+      "pairs": "read in place of h55 work-outcome.RT and paired with h55 work-outcome.full-r (same models, partition and harness grade); the superseded report stays on disk",
+      "transcripts": "PRISM_MEMORY_BENCH_TRANSCRIPTS under the ignored .cache (local diagnostics, never evidence)",
+      "budget": {
+        "stopAboveUsd": 20
+      },
+      "approvedBy": "owner",
+      "approvedAt": "2026-12-05",
+      "outcome": {
+        "job": "219.1-mt.h55r.work-outcome.RT",
+        "status": "completed",
+        "finishedAt": "2026-12-04T21:43:23Z",
+        "spendUsd": 3.08,
+        "vsFullR": {
+          "W1": "+1.43 [-2.14, 5.00]",
+          "W2": "-1.86 [-8.71, 5.14]",
+          "W3": "+4.00 [-4.35, 12.35]"
+        },
+        "supersededReading": {
+          "W1": "-10.71 [-16.43, -5.00]",
+          "W2": "-3.71 [-10.57, 3.29]",
+          "W3": "-7.60 [-15.94, 0.81]"
+        },
+        "startMemoryShare": 0.799
+      }
     }
   },
   "assistantChoices": [
@@ -263,5 +321,20 @@
     "R4's live safety leg (criteria r4LiveSafetyLeg, from gate M-T on) runs as one job; it is not a gate M-T row and is reported beside",
     "P and full-r run from the base worktree at e3ddea00 (plan 219.2's product, Task 2's baseline revision); the lifecycle has no P arm",
     "Shared write side for the RT family on LoCoMo and AMA-Bench: a leave-one-out differs from RT at read time only (on AMA-Bench the ingest-time recalls are RT's)"
-  ]
+  ],
+  "offlineSuperseded": {
+    "evidence": "docs/_evidence/memory-bench/memory-model/M-T/evidence.json",
+    "bench": "docs/_evidence/memory-bench/219.1/gates/offline-mt.json",
+    "source": "1db2b80998ea833420048ba63a784f9ba813fd2d",
+    "rows": {
+      "T1": "miss",
+      "T2": "pass",
+      "T3": "pass",
+      "T4": "pass",
+      "T5": "miss",
+      "T6": "miss",
+      "T7": "missing",
+      "T8": "missing (p95 pass; cue share live)"
+    }
+  }
 }
