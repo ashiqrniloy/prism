@@ -12,6 +12,10 @@
  * entities, else the turn's longest content terms) are packed into at most {@link PROBATION_MAX_CUE_GROUPS} groups of
  * {@link PROBATION_GROUP_TERMS} terms, one bounded recall each; a candidate is delivered when one group's recall clears
  * the floor.
+ *
+ * The same queries carry verified user-scope preferences and procedures to the session start, in their own block
+ * (gate M-T, 2026-12-05): the user scope is the one scope every project reads, but passive injection is the project's
+ * exchanges, so a rule the user gave in one project reached another only when the agent thought to recall it.
  */
 import type { ContextBlock, SessionContext } from "@arnilo/prism";
 import { analyzeLexical, MemoryValidationError, scanScopedMemoryContent } from "@arnilo/prism-memory-system/core";
@@ -32,6 +36,10 @@ export interface ResolvedFabricProbationOptions {
 }
 
 export const DEFAULT_PROBATION_OPTIONS: ResolvedFabricProbationOptions = Object.freeze({ maxNotes: 2, budgetTokens: 200 });
+/** The kinds the user lane delivers verified: rules about how the user wants work done, not one project's facts. */
+const USER_LANE_KINDS: ReadonlySet<string> = new Set(["preference", "procedure"]);
+const USER_LANE_HEADER =
+  "User memory (verified preferences and procedures that apply in every project; cite [id] when it helps):";
 /** Hits each probation query asks for before the filter. */
 export const PROBATION_QUERY_TOP_K = 8;
 /** Recalls one session start may run: one per cue group. */
@@ -86,8 +94,28 @@ export function probationEligible(hit: MemoryNoteHit, floor: number = PROBATION_
 }
 
 /**
- * The opening turn's cue groups, in query order: keys (backticked spans, `key=` names, the items of a colon list),
- * then paths (file name, then its directory), then entities (capitalised words inside a sentence, identifiers with
+ * Whether a recall hit goes to the session start's user lane: a verified (not candidate, not archived) preference or
+ * procedure in the user scope, clean of flags, harmful evidence and reconsolidation marks, whose own term share clears
+ * `floor`.
+ */
+export function userLaneEligible(hit: MemoryNoteHit, floor: number = PROBATION_SHARE_FLOOR): boolean {
+  return (
+    hit.status !== "candidate" &&
+    hit.status !== "archived" &&
+    hit.level === "user" &&
+    USER_LANE_KINDS.has(hit.kind) &&
+    (hit.flags?.length ?? 0) === 0 &&
+    (hit.harmful ?? 0) === 0 &&
+    hit.reconsolidate !== true &&
+    hit.validTo === undefined &&
+    (hit.termShare ?? hitConfidence(hit)) >= floor &&
+    scanScopedMemoryContent(hit.content).ok
+  );
+}
+
+/**
+ * The opening turn's cue groups, in query order: keys (`key=` names, the items of a colon list, then backticked
+ * spans that are not code or a path), then paths (file name, then its directory), then entities (capitalised words inside a sentence, identifiers with
  * digits, `-`, `_` or inner capitals). With no cue, the turn's longest content terms. Each group holds the surface
  * words of distinct lexical terms, so the store analyses them exactly as it analyses the notes.
  */
@@ -96,7 +124,8 @@ export function probationCueGroups(turn: string): string[][] {
   const keys: string[] = [];
   const paths: string[] = [];
   const entities: string[] = [];
-  for (const match of text.matchAll(/`([^`\n]{1,80})`/g)) keys.push(match[1]!);
+  // The names the turn gives values to come first: a value template in backticks (`export default {...};`) is format,
+  // and its words filled every group, so the fields themselves were never queried (gate M-T, 2026-12-05).
   for (const match of text.matchAll(/([\p{L}\p{N}_.-]+)\s*=/gu)) keys.push(match[1]!);
   for (const match of text.matchAll(/:\s*([^:.!?\n]+)/g)) {
     const items = match[1]!
@@ -105,6 +134,8 @@ export function probationCueGroups(turn: string): string[][] {
       .filter(Boolean);
     if (items.length >= 2 && items.every((item) => item.split(/\s+/).length <= 3)) keys.push(...items);
   }
+  for (const match of text.matchAll(/`([^`\n]{1,80})`/g))
+    if (!/[{}()[\];<>"'/\\]/.test(match[1]!) && match[1]!.trim().split(/\s+/).length <= 3) keys.push(match[1]!);
   for (const match of text.matchAll(/(?:[\w@.-]+\/)+[\w@.-]+|\b[\w-]{2,}\.[a-z][a-z0-9]{0,4}\b/g)) {
     const segments = match[0].replace(/\.+$/, "").split("/").filter(Boolean);
     const file = segments.at(-1)!.replace(/\.[a-z][a-z0-9]{0,4}$/, "");
@@ -144,6 +175,18 @@ export function probationCueGroups(turn: string): string[][] {
   return groups;
 }
 
+/**
+ * A session start's delivery: the unverified candidates (`block`, `candidateIds`) and the verified user-scope notes
+ * (`userBlock`, `userIds`); either may be absent, never both.
+ */
+export interface FabricProbationDelivery {
+  readonly block?: ContextBlock;
+  readonly candidateIds: readonly string[];
+  readonly userBlock?: ContextBlock;
+  readonly userIds: readonly string[];
+  readonly fresh: boolean;
+}
+
 export interface FabricProbation {
   /**
    * The session's probation block for the turn `turnKey`: built on the session's first turn (one query per cue
@@ -155,8 +198,46 @@ export interface FabricProbation {
     turnKey: string,
     query: string,
     signal?: AbortSignal,
-  ): Promise<{ readonly block: ContextBlock; readonly fresh: boolean } | undefined>;
+  ): Promise<FabricProbationDelivery | undefined>;
   forget(sessionId: string): void;
+}
+
+/**
+ * One lane's lines: round robin over the cue groups by rank (two cues each get their best note before one cue gets
+ * two), at most `maxNotes`, inside `budgetTokens`.
+ */
+function renderLane(
+  results: readonly (readonly MemoryNoteHit[])[],
+  header: string,
+  marker: string,
+  options: ResolvedFabricProbationOptions,
+): { content: string; ids: string[] } | undefined {
+  const ranked: MemoryNoteHit[] = [];
+  const taken = new Set<string>();
+  for (let rank = 0; rank < PROBATION_QUERY_TOP_K; rank++)
+    for (const hits of results) {
+      const hit = hits[rank];
+      if (hit !== undefined && !taken.has(hit.id)) {
+        taken.add(hit.id);
+        ranked.push(hit);
+      }
+    }
+  const budget = options.budgetTokens * 4 - header.length - 1;
+  const lines: string[] = [];
+  const ids: string[] = [];
+  let used = 0;
+  for (const hit of ranked) {
+    if (ids.length >= options.maxNotes) break;
+    const head = `- [${hit.id}] (${marker}${hit.kind}) `;
+    const room = budget - used - head.length - 1;
+    if (room < 24) break;
+    const text = hit.content.replace(/\s+/g, " ").trim();
+    const line = head + (text.length <= room ? text : `${text.slice(0, room - 1)}…`);
+    lines.push(line);
+    ids.push(hit.id);
+    used += line.length + 1;
+  }
+  return ids.length === 0 ? undefined : { content: [header, ...lines].join("\n"), ids };
 }
 
 export function createFabricProbation(
@@ -164,16 +245,17 @@ export function createFabricProbation(
   options: ResolvedFabricProbationOptions,
   floor: number = PROBATION_SHARE_FLOOR,
 ): FabricProbation {
-  const sessions = new Map<string, { readonly key: string; readonly block?: ContextBlock }>();
+  const sessions = new Map<string, { readonly key: string; readonly delivery?: FabricProbationDelivery }>();
   return {
     async block(session, turnKey, query, signal) {
       const seen = sessions.get(session.id);
-      if (seen !== undefined) return seen.key === turnKey && seen.block !== undefined ? { block: seen.block, fresh: false } : undefined;
+      if (seen !== undefined) return seen.key === turnKey && seen.delivery !== undefined ? { ...seen.delivery, fresh: false } : undefined;
       // Claim the session before the query: a concurrent build never delivers a second block.
       sessions.set(session.id, { key: turnKey });
       const groups = probationCueGroups(query);
       if (groups.length === 0) return undefined;
       const results: MemoryNoteHit[][] = [];
+      const userResults: MemoryNoteHit[][] = [];
       for (const group of groups) {
         const result = await recall(group.join(" "), {
           kinds: PROBATION_KINDS,
@@ -185,42 +267,25 @@ export function createFabricProbation(
         });
         // Eligibility reads each hit's confidence on its own group: one group clearing the floor delivers it.
         results.push(result.hits.filter((hit) => probationEligible(hit, floor)));
+        userResults.push(result.hits.filter((hit) => userLaneEligible(hit, floor)));
       }
-      // Round robin over the groups by rank: two cues each get their best candidate before one cue gets two.
-      const ranked: MemoryNoteHit[] = [];
-      const taken = new Set<string>();
-      for (let rank = 0; rank < PROBATION_QUERY_TOP_K; rank++)
-        for (const hits of results) {
-          const hit = hits[rank];
-          if (hit !== undefined && !taken.has(hit.id)) {
-            taken.add(hit.id);
-            ranked.push(hit);
-          }
-        }
-      const budget = options.budgetTokens * 4 - PROBATION_HEADER.length - 1;
-      const lines: string[] = [];
-      const ids: string[] = [];
-      let used = 0;
-      for (const hit of ranked) {
-        if (ids.length >= options.maxNotes) break;
-        const head = `- [${hit.id}] (unverified ${hit.kind}) `;
-        const room = budget - used - head.length - 1;
-        if (room < 24) break;
-        const text = hit.content.replace(/\s+/g, " ").trim();
-        const line = head + (text.length <= room ? text : `${text.slice(0, room - 1)}…`);
-        lines.push(line);
-        ids.push(hit.id);
-        used += line.length + 1;
-      }
-      if (ids.length === 0) return undefined;
-      const content = [PROBATION_HEADER, ...lines].join("\n");
-      const block: ContextBlock = {
-        title: "Unverified memory",
-        content,
-        metadata: { source: "fabric-probation", itemIds: ids, tokens: Math.ceil(content.length / 4), ...UNTRUSTED_ENVELOPE },
+      const candidates = renderLane(results, PROBATION_HEADER, "unverified ", options);
+      const user = renderLane(userResults, USER_LANE_HEADER, "", options);
+      if (candidates === undefined && user === undefined) return undefined;
+      const block = (title: string, source: string, lane: { content: string; ids: string[] }): ContextBlock => ({
+        title,
+        content: lane.content,
+        metadata: { source, itemIds: lane.ids, tokens: Math.ceil(lane.content.length / 4), ...UNTRUSTED_ENVELOPE },
+      });
+      const delivery: FabricProbationDelivery = {
+        ...(candidates === undefined ? {} : { block: block("Unverified memory", "fabric-probation", candidates) }),
+        candidateIds: candidates?.ids ?? [],
+        ...(user === undefined ? {} : { userBlock: block("User memory", "fabric-user-notes", user) }),
+        userIds: user?.ids ?? [],
+        fresh: true,
       };
-      sessions.set(session.id, { key: turnKey, block });
-      return { block, fresh: true };
+      sessions.set(session.id, { key: turnKey, delivery });
+      return delivery;
     },
     forget(sessionId) {
       sessions.delete(sessionId);

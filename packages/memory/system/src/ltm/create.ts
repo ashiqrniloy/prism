@@ -101,6 +101,9 @@ export function noteScopeKey(level: MemoryNoteScope | undefined, appliesTo: read
 }
 
 /** One bounded candidate batch for recall and write-time checks. */
+/** The recall floor on a vector or hybrid store when the caller sets none: cosine similarity. */
+export const DEFAULT_RECALL_FLOOR = 0.35;
+
 export async function recallIndexedCandidates(
   source: Memory,
   query: string,
@@ -118,7 +121,11 @@ export async function recallIndexedCandidates(
     lexical?: ScopeLexicalRecall;
   },
 ): Promise<FabricCandidate[]> {
-  const { recallWindow, minSimilarity, scoring, signal, allowArchived = false, lexical } = options;
+  const { recallWindow, scoring, signal, allowArchived = false, lexical } = options;
+  // The default floor follows the store's mode, as `memory.recall`'s does: a cosine floor on a vector or hybrid store,
+  // none on a lexical one, where a weak match stays and the confidence reading labels it `partial` (gate M-T,
+  // 2026-12-05: a fixed 0.35 term share dropped a two-of-seven-term match before the reading saw it).
+  const minSimilarity = options.minSimilarity ?? (source.retrieval === "lexical" ? undefined : DEFAULT_RECALL_FLOOR);
   const recalled = await source.recall(query, {
     minSimilarity,
     // The recall window, or a wider `limit` a gather or chronology recall asked for (`retrieval.modes.gather.window`).

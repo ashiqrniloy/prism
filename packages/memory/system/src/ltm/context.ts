@@ -433,11 +433,13 @@ export function createFabricContext(
           const text = latestUserText(draft.messages) ?? contentToText(opening.message!.content);
           const delivered = await probation.channel.block(context.session, opening.id, text, context.signal);
           if (delivered !== undefined) {
-            tailBlocks.push(delivered.block);
+            // The verified user lane first: it is trusted more than the unverified candidates beside it.
+            if (delivered.userBlock !== undefined) tailBlocks.push(delivered.userBlock);
+            if (delivered.block !== undefined) tailBlocks.push(delivered.block);
             if (delivered.fresh) {
-              const ids = (delivered.block.metadata?.itemIds ?? []) as readonly string[];
-              tracker.show(sessionId, ids);
-              await probation.delivered?.(context.session, ids);
+              tracker.show(sessionId, [...delivered.userIds, ...delivered.candidateIds]);
+              // Only candidates start verification by use; a user-lane note is already verified.
+              if (delivered.candidateIds.length > 0) await probation.delivered?.(context.session, delivered.candidateIds);
             }
           }
         }

@@ -11,7 +11,7 @@
  * note it reaches that the query did not match is read through the scope's own `Memory` and checked like any hit
  * (kind, validity, status, invalidation and consent), then ranked with relevance 0: it can enter only inside the band.
  */
-import { type LexicalStats, type MemoryVectorHit, mergeLexicalStats, type RecallScoringOptions } from "@arnilo/prism-memory-system/core";
+import { type LexicalStats, mergeLexicalStats, type RecallScoringOptions } from "@arnilo/prism-memory-system/core";
 import { isActiveNote } from "../lifecycle/index.js";
 import type { FabricCandidate } from "../recall.js";
 import { completeEpisodes, spreadActivation } from "../retrieval/association.js";
@@ -339,7 +339,3 @@ export function activationExplain(
   };
 }
 
-/** The hit's mode similarity before activation, used by the floor: vector cosine, else lexical confidence. */
-export function baseScore(hit: MemoryVectorHit): number {
-  return hit.similarity ?? hit.coverage ?? hit.score;
-}

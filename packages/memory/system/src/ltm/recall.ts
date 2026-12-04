@@ -332,7 +332,8 @@ export function createFabricRecall(deps: {
       candidateLimit,
       recallOptions.signal,
       recallOptions.scoring,
-      recallOptions.minSimilarity ?? 0.35,
+      // Unset: the store's mode picks the default (`DEFAULT_RECALL_FLOOR` on vector or hybrid, none on lexical).
+      recallOptions.minSimilarity,
       recallOptions.touchedPaths,
       false,
       undefined,

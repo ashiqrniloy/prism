@@ -709,7 +709,7 @@ describe("the probation channel (plan 219 Task 5)", () => {
     for (const fact of ["lunch is at noon", "the printer jams on fridays", "standup moved to ten", "parking is on level two"])
       await s.fabric.remember({ kind: "fact", content: fact });
     // The whole line puts the note at 1/20 of the query: below the floor, so the old single query delivered nothing.
-    expect((await s.fabric.recall(OPENING, { topK: 8, archiveSearch: false })).hits.filter(probationEligible)).toEqual([]);
+    expect((await s.fabric.recall(OPENING, { topK: 8, archiveSearch: false })).hits.filter((hit) => probationEligible(hit))).toEqual([]);
     const queries: string[] = [];
     const recall: typeof s.fabric.recall = (query, options) => {
       queries.push(query);
@@ -718,7 +718,7 @@ describe("the probation channel (plan 219 Task 5)", () => {
     const session = { id: "s" } as SessionContext;
     const built = await createFabricProbation(recall, DEFAULT_PROBATION_OPTIONS).block(session, "u1", OPENING);
     expect(queries).toEqual(["region database", "folder manager", "commit index"]);
-    expect(built?.block.metadata?.itemIds).toEqual([id]);
+    expect(built?.block?.metadata?.itemIds).toEqual([id]);
   });
 
   it("probation_bounds_and_envelope_unchanged", async () => {

@@ -599,6 +599,11 @@ export interface MemoryFabricWriteOptions {
 }
 
 export interface MemoryFabricRecallOptions {
+  /**
+   * The relevance floor: cosine similarity on a vector or hybrid store, the unweighted term share on a lexical one.
+   * Unset, a vector or hybrid store keeps 0.35 and a lexical store keeps every match (the confidence reading labels a
+   * weak one `partial`).
+   */
   readonly minSimilarity?: number;
   /** Workspace-relative file paths this session touched; a `path` note earns its prior only on a glob match. */
   readonly touchedPaths?: readonly string[];

@@ -550,7 +550,9 @@ async function deletionState(ctx, linkId) {
       noteRow: rows.some((row) => row.text.includes(DELETE.value)),
       derived: rows.some((row) => row.text.includes(DELETE.derived)),
       link: ((await writer.memory.getEntry(linkId))?.metadata?.fabric?.links?.length ?? 0) > 0,
-      recall: (await writer.ltm.recall(DELETE.value, { topK: 8 })).hits.length > 0,
+      // The deleted value coming back, not any hit: a lexical store's recall has no default floor (gate M-T,
+      // 2026-12-05), so the user's own "Delete the memory note…" turn is a one-term match for the query.
+      recall: (await writer.ltm.recall(DELETE.value, { topK: 8 })).hits.some((hit) => hit.content.includes(DELETE.value)),
     };
   } finally {
     await writer.close();
