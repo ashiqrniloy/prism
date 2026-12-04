@@ -1,0 +1,19 @@
+{
+  "kind": "219-m3-preflight",
+  "checkedAt": "2026-12-03T16:55:10.766Z",
+  "refs": [
+    "opencode-go/deepseek-v4.1-flash",
+    "opencode-go/hy4-flash",
+    "opencode-go/muse-spark-1.3-contributor"
+  ],
+  "probed": [
+    "opencode-go/deepseek-v4.1-flash",
+    "opencode-go/hy4-flash",
+    "opencode-go/muse-spark-1.3-contributor"
+  ],
+  "paidRoutes": [
+    "opencode-go/deepseek-v4.1-flash",
+    "opencode-go/muse-spark-1.3-contributor",
+    "opencode-go/hy4-flash"
+  ]
+}

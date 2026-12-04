@@ -27,8 +27,9 @@
  * Exit codes: 0 completed, 1 failed or token ceiling, 5 provider usage limit (QuotaExhausted; the campaign waits).
  */
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { createAgent, createMemorySessionStore, providerDone, providerTextDelta, providerToolCall, toolCallContent } from "@arnilo/prism";
 import { providerPackage } from "@arnilo/prism/provider-kit";
 import memorySystem from "@arnilo/prism-memory-system";
@@ -38,7 +39,7 @@ import { requireAttemptReservation, stableHash } from "../journal.mjs";
 import { isQuotaText, QUOTA_EXIT_CODE, QUOTA_FAILURE, QuotaExhausted } from "../quota.mjs";
 import { liveProviders, loadEnv, missingUsageCount, refOf } from "../run.mjs";
 import { BASELINE_ARM_IDS, baselineArmConfigHash, createBaselineRuntime, mem0Settings } from "../work-outcome/baseline-arms.mjs";
-import { M3_DISPOSE_TIMEOUT_MS, M3_WORK_ARMS } from "../work-outcome/memory-arms.mjs";
+import { M3_DISPOSE_TIMEOUT_MS, M3_WORK_ARMS, RT_LIVE_ARM_IDS } from "../work-outcome/memory-arms.mjs";
 import { AMA_BENCH_DRAW_FILE, AMA_BENCH_PARTITIONS, AMA_BENCH_UPSTREAM } from "./draw.mjs";
 
 export const AMA_BENCH_REPORT_KIND = "219-ama-bench-job";
@@ -209,6 +210,8 @@ export const AMA_ARMS = Object.freeze({
   "full-r": M3_WORK_ARMS["full-r"],
   session: M3_WORK_ARMS.session,
   P: Object.freeze({ ltm: Object.freeze({ preset: "conversational" }) }),
+  // Plan 219.1 Task 9 (gate M-T): `RT` and the retrieval leave-one-outs (`full-r` with one stage dropped).
+  ...Object.fromEntries(RT_LIVE_ARM_IDS.map((id) => [id, M3_WORK_ARMS[id]])),
   // Plan 219.2 Task 16: the external baselines (`work-outcome/baseline-arms.mjs`): no memory system, their own packages.
   ...Object.fromEntries(BASELINE_ARM_IDS.map((id) => [id, Object.freeze({ baseline: id })])),
 });
@@ -584,7 +587,7 @@ export async function openJudges(judges) {
       agent: await createAgent({
         model: judge.model,
         ...(judge.thinkingLevel ? { thinkingLevel: judge.thinkingLevel } : {}),
-        packages: [providerPackage(`ama-bench-judge-${judge.id.replace(/[^\w-]/g, "-")}`, judge.providers)],
+        packages: [providerPackage(`ama-bench-judge-${judge.id.replace(/[^\w-]/g, "-").toLowerCase()}`, judge.providers)],
         slots: { store: createMemorySessionStore() },
         limits: { ...RUN_LIMITS, maxTurns: 2 },
       }),
@@ -670,8 +673,10 @@ export function episodeCheckpoint({ job, protocol, root = AMA_BENCH_CHECKPOINTS 
 }
 
 /** Everything that makes two jobs comparable; a changed value starts the episodes over. */
-export function amaProtocol({ arm, config, model, worker, judges, drawSha256, datasetSha256, productHash }) {
+export function amaProtocol({ arm, config, model, worker, judges, drawSha256, datasetSha256, productHash, ingestFrom }) {
   const body = {
+    // Plan 219.1 Task 9: an arm answering from a shared ingest is a different protocol (its ingest is the producer's).
+    ...(ingestFrom ? { ingest: "shared" } : {}),
     benchmark: "ama-bench",
     productHash,
     revision: 4, // Per-question recall counts and diagnosis (plan 219.2 Task 20).
@@ -710,12 +715,51 @@ async function pool(items, concurrency, run) {
   if (stop) throw stop;
 }
 
+const episodeDir = (root, episodeId) => join(root, episodeId.replace(/[^\w.+-]/g, "_"));
+
+/** Keep a post-ingest store (and its ingest record) for the arms that read it (`--share-ingest`). */
+async function keepIngest(root, episodeId, dir, ingested) {
+  if (!ingested.store?.sqliteSha256) throw new AmaRunFault(`episode ${episodeId}: the ingest left no store to share`);
+  const target = episodeDir(root, episodeId);
+  await rm(target, { recursive: true, force: true });
+  await mkdir(dirname(target), { recursive: true, mode: 0o700 });
+  await cp(dir, target, { recursive: true });
+  await writeFile(`${target}.ingest.json`, `${JSON.stringify(ingested)}\n`);
+}
+
+/** Restore a kept post-ingest store; its ingest is reported as shared, with the producer's store hash. */
+async function restoreIngest(root, episodeId, dir) {
+  const source = episodeDir(root, episodeId);
+  if (!existsSync(source) || !existsSync(`${source}.ingest.json`))
+    throw new AmaRunFault(`episode ${episodeId}: no shared ingest at ${source}`);
+  await rm(dir, { recursive: true, force: true });
+  await cp(source, dir, { recursive: true });
+  const kept = JSON.parse(await readFile(`${source}.ingest.json`, "utf8"));
+  const sqliteSha256 = await fileSha256(join(dir, "memory", "notes.sqlite"));
+  if (!sqliteSha256 || !kept.store?.sqliteSha256) throw new AmaRunFault(`episode ${episodeId}: the shared ingest kept no store`);
+  if (sqliteSha256 !== kept.store.sqliteSha256) throw new AmaRunFault(`episode ${episodeId}: the shared ingest changed after it was kept`);
+  return { ...kept, ingest: { ...kept.ingest, shared: true, calls: 0, inputTokens: 0, outputTokens: 0 } };
+}
+
 /**
  * Run one arm over `episodes` (dataset rows). `routes` = { providers, model, worker, thinkingLevel } for the answer
  * agent and its memory worker; `judges` = two { id, providers, model }. Resumes finished episodes from `checkpoint`.
  * A usage limit or token ceiling propagates (the caller writes the report); any other fault fails only its episode.
  */
-export async function runAmaJob({ episodes, config, routes, judges, storeRoot, checkpoint, concurrency = 1, quota, account }) {
+export async function runAmaJob({
+  episodes,
+  config,
+  routes,
+  judges,
+  storeRoot,
+  checkpoint,
+  concurrency = 1,
+  quota,
+  account,
+  shareIngest,
+  ingestFrom,
+}) {
+  if (shareIngest && ingestFrom) throw new Error("AmaBenchArguments: --share-ingest and --ingest-from are exclusive");
   if (judges.length !== 2) throw new Error("AmaBenchArguments: two judges are required");
   const panel = await openJudges(judges);
   const done = new Map();
@@ -728,11 +772,16 @@ export async function runAmaJob({ episodes, config, routes, judges, storeRoot, c
         done.set(episodeId, saved);
         return;
       }
-      const dir = join(storeRoot, episodeId.replace(/[^\w.+-]/g, "_"));
+      // Absolute: a relative root nests the SQLite file under the tools root at a path naming the job, so a kept store
+      // restored into another job opened an empty one (plan 219.1 Task 9 smoke).
+      const dir = resolve(storeRoot, episodeId.replace(/[^\w.+-]/g, "_"));
       const snapshot = `${dir}.ingested`;
       try {
         await account?.();
-        const ingested = await ingestEpisode({ episode, config, routes, dir, quota });
+        // Plan 219.1 Task 9: arms that differ only at read time answer from one ingested store (`--ingest-from`), the
+        // one their producer kept (`--share-ingest`); a missing source fails the episode (unpaired, never re-ingested).
+        const ingested = ingestFrom ? await restoreIngest(ingestFrom, episodeId, dir) : await ingestEpisode({ episode, config, routes, dir, quota });
+        if (shareIngest) await keepIngest(shareIngest, episodeId, dir, ingested);
         await rm(snapshot, { recursive: true, force: true });
         await cp(dir, snapshot, { recursive: true });
         const questions = [];
@@ -964,6 +1013,8 @@ export async function runAmaOffline({
   concurrency = 1,
   drawSha256 = null,
   datasetSha256 = null,
+  shareIngest,
+  ingestFrom,
 }) {
   assertAmaPartition(partition);
   const offline = offlineRoutes();
@@ -978,6 +1029,7 @@ export async function runAmaOffline({
     judges: offline.judges.map((judge) => judge.id),
     drawSha256,
     datasetSha256,
+    ingestFrom,
   });
   const result = await runAmaJob({
     episodes,
@@ -988,6 +1040,8 @@ export async function runAmaOffline({
     storeRoot: join(storeRoot, jobId.replace(/[^\w.+-]/g, "_"), protocol.hash.slice(0, 16)),
     checkpoint: checkpointRoot ? episodeCheckpoint({ job: jobId, protocol: protocol.hash, root: checkpointRoot }) : undefined,
     concurrency,
+    shareIngest,
+    ingestFrom,
   });
   const route = (s) => ({
     inputTokens: s.inputTokens,
@@ -1046,6 +1100,9 @@ export function parseAmaArgs(argv) {
     else if (arg === "--output") options.output = next();
     else if (arg === "--episodes") options.episodes = next().split(",").filter(Boolean);
     else if (arg === "--concurrency") options.concurrency = Number(next());
+    // Plan 219.1 Task 9: keep each post-ingest store for read-time arms (`--share-ingest`), or answer from one (`--ingest-from`).
+    else if (arg === "--share-ingest") options.shareIngest = resolve(next());
+    else if (arg === "--ingest-from") options.ingestFrom = resolve(next());
     else if (arg === "--offline") options.offline = true;
     // The campaign passes its previous attempt's report; this job resumes from its episode checkpoints instead.
     else if (arg === "--resume") next();
@@ -1137,6 +1194,7 @@ export async function runAmaLive(options) {
     partition: options.partition,
     maxInputTokens: options.maxInputTokens,
     usageSource: "wire-proxy",
+    ...(options.shareIngest ? { ingest: "producer" } : options.ingestFrom ? { ingest: "shared" } : {}),
   };
   const write = (body) => writeFile(options.output, `${JSON.stringify(body, null, 2)}\n`);
   const productHash = await memoryProductHash();
@@ -1161,6 +1219,7 @@ export async function runAmaLive(options) {
       judges: options.judges,
       drawSha256,
       datasetSha256: fileSha256,
+      ingestFrom: options.ingestFrom,
     });
     answer = await liveProviders([refOf(options.model), refOf(options.worker)], join(wire, "answer"), {
       freeOnly: false,
@@ -1192,6 +1251,8 @@ export async function runAmaLive(options) {
       concurrency: options.concurrency,
       quota,
       account,
+      shareIngest: options.shareIngest,
+      ingestFrom: options.ingestFrom,
     });
     await account().catch((error) => {
       if (error.message !== "AmaBenchTokenCeiling") throw error;
@@ -1256,6 +1317,8 @@ async function runAmaOfflineCli(options) {
     concurrency: options.concurrency,
     drawSha256,
     datasetSha256: fileSha256,
+    shareIngest: options.shareIngest,
+    ingestFrom: options.ingestFrom,
   });
   await writeFile(options.output, `${JSON.stringify(report, null, 2)}\n`);
   return report.status === "completed" ? 0 : 1;

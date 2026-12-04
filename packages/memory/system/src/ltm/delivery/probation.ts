@@ -17,7 +17,6 @@ import type { ContextBlock, SessionContext } from "@arnilo/prism";
 import { analyzeLexical, MemoryValidationError, scanScopedMemoryContent } from "@arnilo/prism-memory-system/core";
 import { UNTRUSTED_ENVELOPE } from "../context.js";
 import { hitConfidence } from "../recall.js";
-import { DEFAULT_CONFIDENCE_ANSWER } from "../retrieval/confidence.js";
 import type { MemoryFabric, MemoryNoteHit, MemoryNoteKind } from "../types.js";
 
 export interface MemoryFabricProbationConfig {
@@ -37,7 +36,12 @@ export const DEFAULT_PROBATION_OPTIONS: ResolvedFabricProbationOptions = Object.
 export const PROBATION_QUERY_TOP_K = 8;
 /** Recalls one session start may run: one per cue group. */
 export const PROBATION_MAX_CUE_GROUPS = 3;
-/** Terms per cue group: one shared term then scores 1/2, above the answer floor (fitted 0.2779; it was 0.34); three would score 0.33. */
+/**
+ * The share of a cue group's terms a candidate must hold. On the unweighted term share, not the IDF-weighted
+ * confidence: the metamemory thresholds are fitted on large stores and an IDF weight sinks in a small one (gate M-T).
+ */
+export const PROBATION_SHARE_FLOOR = 0.34;
+/** Terms per cue group: one shared term then scores 1/2, above {@link PROBATION_SHARE_FLOOR}; three would score 0.33. */
 export const PROBATION_GROUP_TERMS = 2;
 /** A fallback term (no explicit cue in the turn) is at least this long: short words are the noise the floor keeps out. */
 const PROBATION_FALLBACK_MIN_CHARS = 4;
@@ -64,10 +68,9 @@ export function resolveFabricProbationOptions(
 
 /**
  * Whether a recall hit may be delivered on probation: a clean Rehearsal candidate in the project or user scope whose
- * own match clears `floor`, the calibrated `answer` threshold (`ltm.retrieval.metamemory.answer`, plan 219.1 Task 8): a
- * note delivered unasked needs a confident match, not merely a shown one.
+ * own term share clears `floor` ({@link PROBATION_SHARE_FLOOR}).
  */
-export function probationEligible(hit: MemoryNoteHit, floor: number = DEFAULT_CONFIDENCE_ANSWER): boolean {
+export function probationEligible(hit: MemoryNoteHit, floor: number = PROBATION_SHARE_FLOOR): boolean {
   return (
     hit.status === "candidate" &&
     hit.generated !== undefined &&
@@ -77,7 +80,7 @@ export function probationEligible(hit: MemoryNoteHit, floor: number = DEFAULT_CO
     (hit.harmful ?? 0) === 0 &&
     hit.reconsolidate !== true &&
     hit.validTo === undefined &&
-    hitConfidence(hit) >= floor &&
+    (hit.termShare ?? hitConfidence(hit)) >= floor &&
     scanScopedMemoryContent(hit.content).ok
   );
 }
@@ -159,7 +162,7 @@ export interface FabricProbation {
 export function createFabricProbation(
   recall: MemoryFabric["recall"],
   options: ResolvedFabricProbationOptions,
-  floor: number = DEFAULT_CONFIDENCE_ANSWER,
+  floor: number = PROBATION_SHARE_FLOOR,
 ): FabricProbation {
   const sessions = new Map<string, { readonly key: string; readonly block?: ContextBlock }>();
   return {
@@ -175,7 +178,7 @@ export function createFabricProbation(
         const result = await recall(group.join(" "), {
           kinds: PROBATION_KINDS,
           topK: PROBATION_QUERY_TOP_K,
-          // The calibrated floor, not the recall default: a candidate between them would never reach eligibility.
+          // The probation floor, not the recall default: a candidate between them would never reach eligibility.
           minSimilarity: floor,
           archiveSearch: false,
           ...(signal === undefined ? {} : { signal }),

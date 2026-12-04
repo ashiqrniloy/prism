@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+- **Scored hits carry `termShare` (plan 219.1 Task 9).** `MemoryVectorHit.termShare` is the unweighted share of query terms a hit matches, beside the IDF-weighted `coverage`; `RecallOptions.minSimilarity` reads it on lexical stores, so floors stay on one scale whatever the store's size.
+- **Faster analysis of ASCII text (plan 219.1 Task 9).** The lexical analyzer skips word segmentation on ASCII-only text; it yields the same tokens.
+
+- **Faster lexical recall and markdown writes; results and file bytes unchanged (2026-12-04).**
+  - **Lexical leg:** `queryLexical` fetches a query's highest-IDF terms first and stops when the terms left out cannot change the top `topK`; otherwise one more fetch adds only the terms that can. It returns exactly what scoring every matching record returns, on every store. A store now sees one or two `lexicalQuery` calls per query, each with a subset of the terms, and `lexicalStats` is read before the first. A query with `onDeniedSources` is still fetched whole in one call. Only the returned hits are copied.
+  - **Markdown store:** `index.md` is no longer sorted and joined whole on every write. The store keeps its order between writes and renders only the block a write changed; the file is still written whole. Two entries whose title and path the collation holds equal are now ordered by code unit, not by insertion.
+  - **Markdown store:** once `log.md` holds 2,000 entries, a write no longer parses and renders the whole `log-<year>.md`. The store keeps that file's sections in memory while it is open and re-reads the file if it changed on disk.
+
 - **Behaviour change: the dispose pass is an episode end (plan 219 Task 7, owner 2026-11-30 after the gate M-3 smoke; experimental).** A session disposed with turns since its last episode end now ends its episode in Rehearsal's best-effort pass. STM covers the unscanned tail, Rehearsal judges with the episode-end rules (high and critical records protected, `write_episode` offered), and `memory.session.episode.ended` is recorded; the report's trigger stays `dispose`. Before, the pass judged like a mid-episode pass and saw no records below `stm.triggerTokens` (10,000), so a host that never ran `memory:episode:end` got no long-term notes from its sessions (the smoke: 23 records judged in six sessions, all retained, none written). It is still bounded by `rehearsal.disposeTimeoutMs`.
 
 - **Reconsolidation and verification by use (plan 219 Task 5; experimental).** Candidates earn trust by use, and a wrong note is corrected where it was used (design §5.9).

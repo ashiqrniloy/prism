@@ -48,8 +48,12 @@ const TOKEN = /[\p{L}\p{M}\p{N}]+/gu;
 // Latin letters, digits and marks only: these tokens take the length floor, the stopwords and the stemmer.
 const LATIN_TOKEN = /^[\p{Script=Latin}\p{N}\p{M}]+$/u;
 
+// ASCII text: Unicode word segmentation never splits a run of ASCII letters and digits (UAX #29 WB5–WB10), so the
+// regex alone yields the same tokens, without the segmenter's per-segment cost (gate M-T: recall rendering).
+const ASCII = /^[\x00-\x7f]*$/;
+
 function* wordsOf(text: string): Generator<string> {
-  if (WORD_SEGMENTER === undefined) {
+  if (WORD_SEGMENTER === undefined || ASCII.test(text)) {
     yield* text.match(TOKEN) ?? [];
     return;
   }

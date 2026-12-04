@@ -338,6 +338,13 @@ function observer(record, actionTool) {
       api.hooks.on("model.request", (request) => {
         if (!(request.tools ?? []).some((tool) => tool.name === "write_file")) return;
         record.requests += 1;
+        // Plan 219.1 gate M-T (row T9): what memory the session starts with, before any tool call. Kept in memory
+        // for the grade (values present or not), never written to a report.
+        if (record.requests === 1)
+          record.startMemory = (request.messages ?? [])
+            .filter((message) => message.role === "system" || isContextMessage(message))
+            .map((message) => plainText(message.content))
+            .join("\n");
         if (record.productiveAt === null) record.tokensBeforeProductive += tokens(JSON.stringify(request));
         for (const block of requestContextBlocks(request))
           if (block.source === "fabric-probation") for (const id of block.itemIds ?? []) record.probation.add(id);
@@ -703,6 +710,16 @@ export async function runPersonaArm({ persona, arm, providers, model, simulatorA
       stop: result.simulation?.stopReason ?? null,
       simulatorLeak,
     });
+    // A local diagnostic (gate M-T, 2026-12-05): with PRISM_MEMORY_BENCH_TRANSCRIPTS set to a directory (keep it under
+    // the ignored .cache), each session's start memory, turns and actions are kept there. Never in a report.
+    if (process.env.PRISM_MEMORY_BENCH_TRANSCRIPTS) {
+      const dir = join(process.env.PRISM_MEMORY_BENCH_TRANSCRIPTS, arm.replace(/[^A-Za-z0-9-]/g, "_"));
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, `${session.id.replace("/", "-")}.json`),
+        `${JSON.stringify({ id: session.id, startMemory: record.startMemory ?? null, turns, actions: env.actions, state: env.state ?? null }, null, 1)}\n`,
+      );
+    }
   }
   const store = config.fabric ? await snapshotStore(join(memoryRoot, "notes.sqlite"), persona, { stmRecords }) : null;
   await baseline?.close();

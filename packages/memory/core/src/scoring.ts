@@ -4,10 +4,10 @@ import { LEXICAL_FIELD_NAMES } from "./lexical.js";
 import type {
   LexicalFieldWeights,
   LexicalStats,
+  MemoryEntryInput,
   MemoryLexicalCandidate,
   MemoryScope,
   MemoryVectorHit,
-  MemoryEntryInput,
   RecallScoringOptions,
   VectorLexicalQuery,
   VectorStore,
@@ -199,19 +199,32 @@ function fieldCounts(field: string, query: readonly string[]): { length: number;
   return { length, counts };
 }
 
-/**
- * The one lexical scorer (I14): BM25F over the three fields with IDF from `stats`. Each hit gets `score` = BM25F
- * relevance divided by the query's saturation bound Σ idf·(k1+1), in [0,1), and `coverage` = confidence, the
- * IDF-weighted share of query terms matched. Order and confidence come from the same terms; a candidate matching no
- * term is dropped. Sorted by relevance, then sequence, then id: every store ranks identically.
- */
-export function scoreLexical(
+/** One scored candidate before it becomes a hit: the candidate is copied only if it is returned. */
+interface ScoredCandidate {
+  readonly candidate: MemoryLexicalCandidate;
+  readonly score: number;
+  readonly coverage: number;
+  readonly termShare: number;
+}
+
+/** Relevance, then sequence, then id: the order every store's lexical leg returns. */
+function byLexicalRank(a: ScoredCandidate, b: ScoredCandidate): number {
+  return b.score - a.score || a.candidate.sequence - b.candidate.sequence || a.candidate.id.localeCompare(b.candidate.id);
+}
+
+function toLexicalHit({ candidate, score, coverage, termShare }: ScoredCandidate): MemoryVectorHit {
+  const { fields: _fields, ...record } = candidate;
+  return { ...record, score, coverage, termShare, retrieval: "lexical" };
+}
+
+/** BM25F relevance and confidence of each candidate that matches a term, unsorted. A candidate's score depends on the statistics alone, never on the other candidates. */
+function scoreCandidates(
   candidates: readonly MemoryLexicalCandidate[],
   terms: readonly string[],
   stats: LexicalStats,
-  weights: LexicalFieldWeights = DEFAULT_LEXICAL_FIELD_WEIGHTS,
-  groups?: readonly (readonly string[])[],
-): MemoryVectorHit[] {
+  weights: LexicalFieldWeights,
+  groups: readonly (readonly string[])[] | undefined,
+): ScoredCandidate[] {
   const query = [...new Set(terms)];
   const idf = query.map((term) => lexicalIdf(stats.n, stats.df[term] ?? 0));
   const idfSum = idf.reduce((sum, value) => sum + value, 0);
@@ -230,7 +243,7 @@ export function scoreLexical(
     (typeof LEXICAL_FIELD_NAMES)[number],
     number
   >;
-  const scored: MemoryVectorHit[] = [];
+  const scored: ScoredCandidate[] = [];
   for (const candidate of candidates) {
     const fields = LEXICAL_FIELD_NAMES.map((name) => {
       const { length, counts } = fieldCounts(candidate.fields[name], query);
@@ -252,16 +265,33 @@ export function scoreLexical(
     if (!hit.includes(true)) continue;
     const matchedGroups = confidenceGroups.filter((group) => group.members.some((member) => hit[member]));
     const matchedWeight = matchedGroups.reduce((sum, group) => sum + group.weight, 0);
-    const { fields: _fields, ...record } = candidate;
+    const termShare = confidenceGroups.length > 0 ? matchedGroups.length / confidenceGroups.length : 0;
     scored.push({
-      ...record,
+      candidate,
       score: bound > 0 ? relevance / bound : 0,
-      coverage:
-        groupWeight > 0 ? matchedWeight / groupWeight : confidenceGroups.length > 0 ? matchedGroups.length / confidenceGroups.length : 0,
-      retrieval: "lexical",
+      coverage: groupWeight > 0 ? matchedWeight / groupWeight : termShare,
+      termShare,
     });
   }
-  return scored.sort((a, b) => b.score - a.score || a.sequence - b.sequence || a.id.localeCompare(b.id));
+  return scored;
+}
+
+/**
+ * The one lexical scorer (I14): BM25F over the three fields with IDF from `stats`. Each hit gets `score` = BM25F
+ * relevance divided by the query's saturation bound Σ idf·(k1+1), in [0,1), `coverage` = confidence, the
+ * IDF-weighted share of query terms matched, and `termShare` = the unweighted share, which recall floors read (an
+ * IDF weight depends on the store, so a fixed floor on it moves with store size). Order and confidence come from the
+ * same terms; a candidate matching no term is dropped. Sorted by relevance, then sequence, then id: every store ranks
+ * identically.
+ */
+export function scoreLexical(
+  candidates: readonly MemoryLexicalCandidate[],
+  terms: readonly string[],
+  stats: LexicalStats,
+  weights: LexicalFieldWeights = DEFAULT_LEXICAL_FIELD_WEIGHTS,
+  groups?: readonly (readonly string[])[],
+): MemoryVectorHit[] {
+  return scoreCandidates(candidates, terms, stats, weights, groups).sort(byLexicalRank).map(toLexicalHit);
 }
 
 /** A ranked lexical query: the store matches and counts, `scoreLexical` ranks, the top `topK` are kept. */
@@ -275,14 +305,67 @@ export interface RankedLexicalQuery extends Omit<VectorLexicalQuery, "terms"> {
   readonly groups?: readonly (readonly string[])[];
 }
 
-/** Match, count and score one scope's lexical leg. Empty when the store has no lexical leg or the query no terms. */
+/**
+ * The first fetch leaves a query's lowest-IDF terms out when together they hold less than this share of the score
+ * range. Tuned on the retrieval bench's parity set and the LoCoMo development questions; it changes cost, never results.
+ */
+const FIRST_FETCH_REST_SHARE = 0.25;
+/** Relative float margin on the bound comparison, far above summation error. */
+const BOUND_MARGIN = 1e-9;
+
+/**
+ * Match, count and score one scope's lexical leg. Empty when the store has no lexical leg or the query no terms.
+ *
+ * The result is the top `topK` of every record holding any term, but not every such record is fetched. One term adds
+ * less than `idf / Σ idf` to a score, so a record holding only the terms left out of a fetch scores below their summed
+ * share. The highest-IDF terms are fetched first; when the `topK`-th score already beats the share of the rest, the
+ * rest cannot change the top `topK`. Otherwise one more fetch adds just the terms that score still allows. A query
+ * that asks for a denial report is fetched whole: the report covers every matching record.
+ */
 export async function queryLexical(store: VectorStore, query: RankedLexicalQuery): Promise<MemoryVectorHit[]> {
-  const { topK, stats, weights, groups, terms: input, ...match } = query;
+  const { topK, stats, weights = DEFAULT_LEXICAL_FIELD_WEIGHTS, groups, terms: input, ...match } = query;
   const terms = [...new Set(input)];
   if (!store.lexicalQuery || !store.lexicalStats || terms.length === 0 || topK < 1) return [];
-  const candidates = await store.lexicalQuery({ ...match, terms });
-  if (candidates.length === 0) return [];
   const scope: Required<MemoryScope> = { tenantId: match.tenantId, resourceId: match.resourceId, threadId: match.threadId };
-  const collection = stats ?? (await store.lexicalStats(scope, terms, match.signal === undefined ? {} : { signal: match.signal }));
-  return scoreLexical(candidates, terms, collection, weights, groups).slice(0, topK);
+  const readStats = (): LexicalStats | Promise<LexicalStats> =>
+    stats ?? store.lexicalStats!(scope, terms, match.signal === undefined ? {} : { signal: match.signal });
+  const top = (scored: ScoredCandidate[]): MemoryVectorHit[] => scored.sort(byLexicalRank).slice(0, topK).map(toLexicalHit);
+
+  if (terms.length === 1 || match.onDeniedSources !== undefined) {
+    const candidates = await store.lexicalQuery({ ...match, terms });
+    if (candidates.length === 0) return [];
+    return top(scoreCandidates(candidates, terms, await readStats(), weights, groups));
+  }
+
+  const collection = await readStats();
+  const ranked = terms
+    .map((term) => ({ term, idf: lexicalIdf(collection.n, collection.df[term] ?? 0), df: collection.df[term] ?? 0 }))
+    .sort((a, b) => b.idf - a.idf);
+  const idfSum = ranked.reduce((sum, term) => sum + term.idf, 0);
+  // restShare[k]: the share of the score range held by every term after the first k.
+  const restShare = new Array<number>(ranked.length + 1).fill(0);
+  if (idfSum > 0) for (let k = ranked.length - 1; k >= 0; k -= 1) restShare[k] = (restShare[k + 1] ?? 0) + (ranked[k]?.idf ?? 0) / idfSum;
+  /** The fewest leading terms, at least `from`, whose rest holds less than `limit`; every term when none does. */
+  const leading = (from: number, limit: number): number => {
+    if (idfSum > 0) for (let k = from; k < ranked.length; k += 1) if ((restShare[k] ?? 0) * (1 + BOUND_MARGIN) < limit) return k;
+    return ranked.length;
+  };
+  const fetch = (from: number, to: number): Promise<readonly MemoryLexicalCandidate[]> =>
+    store.lexicalQuery!({ ...match, terms: ranked.slice(from, to).map((term) => term.term) });
+
+  let first = leading(1, FIRST_FETCH_REST_SHARE);
+  // Fewer matching records than `topK` can never settle the top `topK`: widen until the terms can hold that many.
+  for (let held = ranked.slice(0, first).reduce((sum, term) => sum + term.df, 0); first < ranked.length && held < topK; first += 1)
+    held += ranked[first]?.df ?? 0;
+  const candidates = await fetch(0, first);
+  const scored = scoreCandidates(candidates, terms, collection, weights, groups);
+  if (first === ranked.length) return top(scored);
+  scored.sort(byLexicalRank);
+  const floor = scored.length >= topK ? (scored[topK - 1]?.score ?? 0) : 0;
+  if ((restShare[first] ?? 0) * (1 + BOUND_MARGIN) < floor) return scored.slice(0, topK).map(toLexicalHit);
+  // The floor only rises as records are added, so the terms it rules out now stay ruled out.
+  const wider = floor > 0 ? leading(first + 1, floor) : ranked.length;
+  const seen = new Set(candidates.map((candidate) => candidate.id));
+  const added = (await fetch(first, wider)).filter((candidate) => !seen.has(candidate.id));
+  return top([...scored, ...scoreCandidates(added, terms, collection, weights, groups)]);
 }

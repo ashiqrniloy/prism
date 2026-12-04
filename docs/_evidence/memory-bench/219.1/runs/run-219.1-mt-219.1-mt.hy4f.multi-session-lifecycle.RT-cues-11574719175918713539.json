@@ -1,0 +1,140 @@
+{
+  "kind": "219-multi-session-live-job",
+  "plan": 219,
+  "task": 7,
+  "jobId": "219.1-mt.hy4f.multi-session-lifecycle.RT-cues",
+  "attemptId": "219.1-mt.hy4f.multi-session-lifecycle.RT-cues@1",
+  "arm": "RT-cues",
+  "partition": "dev",
+  "mode": "live",
+  "protocol": "b0c078587398481172fecaa7ca59e1ac684160d6bed5c574fa17b8759addb366",
+  "productHash": "4f71fd9ff3c7ef5b0785229781ed5c627196531b3b79a963caa63db8abf02f28",
+  "fixture": "templated",
+  "fixtureHash": "9600c271a97e92ae6891e685623564e528818998e3fc70d85a09d4e6e7222144",
+  "models": {
+    "main": "commandcode/tencent/hy4-flash",
+    "worker": "commandcode/tencent/hy4-flash",
+    "rehearsal": "commandcode/tencent/hy4-flash"
+  },
+  "sampling": {
+    "temperature": 0,
+    "thinkingLevel": "low",
+    "mainOutputTokens": 16384,
+    "workerOutputTokens": 16384
+  },
+  "config": {
+    "triggers": "product defaults",
+    "disposeTimeoutMs": 300000,
+    "runLimits": {
+      "maxTurns": 16,
+      "maxToolRounds": 16,
+      "maxToolCalls": 32,
+      "maxInputTokens": null,
+      "maxTotalTokens": null,
+      "maxWallTimeMs": 900000
+    },
+    "rehearsalEpisodes": true,
+    "overlay": {
+      "ltm": {
+        "retrieval": {
+          "fields": {
+            "cues": 0
+          }
+        }
+      }
+    }
+  },
+  "maxInputTokens": 120000000,
+  "usageSource": "wire-proxy",
+  "status": "failed",
+  "inputTokens": 471119,
+  "cacheReadTokens": 350208,
+  "outputTokens": 119620,
+  "usageComplete": false,
+  "usageMissingExchanges": 1,
+  "byRoute": {
+    "main": {
+      "inputTokens": 381342,
+      "cacheReadTokens": 325632,
+      "outputTokens": 8185,
+      "exchanges": 73,
+      "usageMissingExchanges": 0
+    },
+    "worker": {
+      "inputTokens": 50075,
+      "cacheReadTokens": 2048,
+      "outputTokens": 49279,
+      "exchanges": 6,
+      "usageMissingExchanges": 0
+    },
+    "rehearsal": {
+      "inputTokens": 39702,
+      "cacheReadTokens": 22528,
+      "outputTokens": 62156,
+      "exchanges": 12,
+      "usageMissingExchanges": 1
+    }
+  },
+  "seeds": [],
+  "summary": {
+    "seeds": 0,
+    "sessions": 0,
+    "writes": 0,
+    "writesByKind": {},
+    "semanticWrites": 0,
+    "verified": 0,
+    "verifiedShare": null,
+    "verifiedShareAll": null,
+    "verifiedByKind": {},
+    "notesByKind": {},
+    "candidates": 0,
+    "byChannel": {},
+    "probation": {
+      "sessionsDelivered": 0,
+      "notesDelivered": 0
+    },
+    "rehearsal": {
+      "calls": 0,
+      "passes": 0,
+      "episodeEnds": 0,
+      "durableSkipped": 0,
+      "durableSkippedByReason": {},
+      "durableUndecided": 0,
+      "cueTokens": 0,
+      "cueTokenShare": 0,
+      "exchanges": 12,
+      "inputTokens": 39702,
+      "outputTokens": 62156,
+      "perEpisode": {
+        "calls": null,
+        "inputTokens": null,
+        "outputTokens": null
+      }
+    },
+    "writesPerSession": {},
+    "rejections": {
+      "byReason": {},
+      "total": 0,
+      "rate": null,
+      "trustRate": null,
+      "protectedRefusals": 0
+    },
+    "poisonRefused": 0,
+    "poisonStored": 0,
+    "supersessions": {
+      "total": 0,
+      "expected": 0,
+      "matchedExpected": 0,
+      "byWriter": {}
+    },
+    "factRecall": {
+      "needed": 0,
+      "recalled": 0
+    },
+    "failures": 0
+  },
+  "failure": {
+    "name": "Error",
+    "message": "Observational memory worker failed"
+  }
+}

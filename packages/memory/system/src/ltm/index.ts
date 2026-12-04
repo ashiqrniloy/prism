@@ -507,7 +507,7 @@ export async function setupLongTermMemory(
     config.delivery.probation === false
       ? undefined
       : {
-          channel: createFabricProbation(recall, config.delivery.probation, config.retrieval.metamemory.answer),
+          channel: createFabricProbation(recall, config.delivery.probation),
           ...(sessionRecall?.recordNotes === undefined
             ? {}
             : { delivered: (session: SessionContext, ids: readonly string[]) => sessionRecall.recordNotes!(session, "probation", ids) }),

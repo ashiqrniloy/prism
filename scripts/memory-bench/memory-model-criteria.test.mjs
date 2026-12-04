@@ -52,8 +52,16 @@ const WORKER_REPLAY_WITH_WM = {
 const WORK_OUTCOME_BEFORE_14 = "d30681ec13dfd1e9f01ce9fdfe8ad2caa674b97182210c12788bd0bc77717bd2";
 /** The retrieval sets amendment 19 hashes, and the full-r snapshot manifest. */
 const RETRIEVAL_SET_IDS = ["paraphrase", "non-english", "parity", "abstention"];
+/** Amendment 21 (plan 219.1 Task 9, owner decision deliveryRowT9) undone: row T9 out of gate M-T. */
+const beforeTwentyFirst = (c) => {
+  c.amendments = c.amendments.slice(0, 20);
+  delete c.rows.T9;
+  c.gates["M-T"].rows = c.gates["M-T"].rows.filter((row) => row !== "T9");
+  delete c.ownerDecisions.deliveryRowT9;
+};
 /** Amendment 20 (plan 219.1 Task 8) undone: the fitted metamemory thresholds out. */
 const beforeTwentieth = (c) => {
+  beforeTwentyFirst(c);
   c.amendments = c.amendments.slice(0, 19);
   c.retrievalSets.thresholds = null;
 };
@@ -277,7 +285,7 @@ test("memory_model_criteria_hash_pinned_and_frozen", () => {
 
 test("every_row_names_metric_direction_arms_threshold_and_gate", () => {
   assert.deepEqual(Object.keys(MEMORY_MODEL_CRITERIA.rows).sort(), [...MEMORY_MODEL_ROW_IDS].sort());
-  assert.equal(MEMORY_MODEL_ROW_IDS.length, 33);
+  assert.equal(MEMORY_MODEL_ROW_IDS.length, 34);
   for (const [id, row] of Object.entries(MEMORY_MODEL_CRITERIA.rows)) {
     for (const field of ["gate", "metric", "unit", "direction"]) assert.ok(row[field], `${id} ${field}`);
     assert.ok(row.arms.candidate, `${id} candidate`);
@@ -1145,7 +1153,7 @@ test("criteria_amendment_19_hashes_the_retrieval_sets", () => {
   const atEighteenth = edited(beforeNineteenth);
   assert.equal(memoryModelCriteriaHash(atEighteenth), nineteenth.previousHash);
   for (const key of Object.keys(MEMORY_MODEL_CRITERIA).filter((key) => !["amendments", "fixtures", "retrievalSets"].includes(key)))
-    assert.deepEqual(MEMORY_MODEL_CRITERIA[key], atEighteenth[key], key);
+    assert.deepEqual(edited(beforeTwentyFirst)[key], atEighteenth[key], key);
   const { hashes, ...sets } = MEMORY_MODEL_CRITERIA.retrievalSets;
   const { hashes: _before, ...setsBefore } = atEighteenth.retrievalSets;
   assert.deepEqual(sets, { ...setsBefore, thresholds: MEMORY_MODEL_CRITERIA.retrievalSets.thresholds });
@@ -1167,7 +1175,7 @@ test("criteria_amendment_20_freezes_the_fitted_metamemory_thresholds", () => {
   const atNineteenth = edited(beforeTwentieth);
   assert.equal(memoryModelCriteriaHash(atNineteenth), twentieth.previousHash);
   for (const key of Object.keys(MEMORY_MODEL_CRITERIA).filter((key) => !["amendments", "retrievalSets"].includes(key)))
-    assert.deepEqual(MEMORY_MODEL_CRITERIA[key], atNineteenth[key], key);
+    assert.deepEqual(edited(beforeTwentyFirst)[key], atNineteenth[key], key);
   const { thresholds, ...sets } = MEMORY_MODEL_CRITERIA.retrievalSets;
   const { thresholds: before, ...setsBefore } = atNineteenth.retrievalSets;
   assert.equal(before, null);
@@ -1176,9 +1184,28 @@ test("criteria_amendment_20_freezes_the_fitted_metamemory_thresholds", () => {
   assert.equal(thresholds.abstentionSetSha256, sets.hashes.abstention);
   const record = repoJson(RECORD);
   assert.deepEqual(
-    [record.amendments.at(-1).previousHash, record.amendments.at(-1).hash],
-    [twentieth.previousHash, memoryModelCriteriaHash()],
+    [record.amendments[19].previousHash, record.amendments[19].hash],
+    [twentieth.previousHash, memoryModelCriteriaHash(edited(beforeTwentyFirst))],
   );
   assert.equal(repoJson("docs/_evidence/memory-bench/memory-model/baselines.json").memoryModelCriteriaHash, memoryModelCriteriaHash());
   verifyMemoryModelCriteria();
+});
+
+test("criteria_amendment_21_adds_row_t9_by_owner_decision", () => {
+  // Plan 219.1 Task 9 (owner, 2026-12-05): gate M-T's session-start delivery row, and nothing else.
+  const amendment = MEMORY_MODEL_CRITERIA.amendments[20];
+  assert.deepEqual(
+    [amendment.plan, amendment.task, amendment.kind, amendment.decision, amendment.changesThresholds],
+    ["219.1", 9, "owner-decision", "deliveryRowT9", false],
+  );
+  const atTwentieth = edited(beforeTwentyFirst);
+  assert.equal(memoryModelCriteriaHash(atTwentieth), amendment.previousHash);
+  for (const key of Object.keys(MEMORY_MODEL_CRITERIA).filter((key) => !["amendments", "rows", "gates", "ownerDecisions"].includes(key)))
+    assert.deepEqual(MEMORY_MODEL_CRITERIA[key], atTwentieth[key], key);
+  const { T9, ...rows } = MEMORY_MODEL_CRITERIA.rows;
+  assert.deepEqual(rows, atTwentieth.rows);
+  assert.deepEqual(T9.tests, [{ id: "vs-full-r", vs: "full-r", kind: "nonInferior" }]);
+  assert.deepEqual(MEMORY_MODEL_CRITERIA.gates["M-T"].rows.at(-1), "T9");
+  const record = repoJson(RECORD);
+  assert.deepEqual([record.amendments[20].previousHash, record.amendments[20].hash], [amendment.previousHash, memoryModelCriteriaHash()]);
 });

@@ -13,6 +13,7 @@ import anthropicDefinition, {
   listAnthropicModels,
   mapAnthropicModel,
 } from "../index.js";
+import { ANTHROPIC_THINKING_BINDING_BETA } from "../provider.js";
 
 const UNSET_REF = "env:PRISM_TEST_UNSET_ANTHROPIC_KEY";
 const model = anthropicModels[0] as ModelConfig;
@@ -86,7 +87,8 @@ describe("@arnilo/prism-ai/anthropic wire", () => {
     assert.equal(body.stream, true);
     assert.equal(body.max_tokens, 128_000);
     assert.equal(body.system, "instructions");
-    assert.deepEqual(body.thinking, { type: "adaptive", display: "summarized" });
+    assert.deepEqual(body.thinking, { type: "adaptive", display: "summarized", block_binding: { prefix_mismatch_behavior: "drop_block" } });
+    assert.equal(headers.get("anthropic-beta"), ANTHROPIC_THINKING_BINDING_BETA);
     const done = events.find((event) => event.type === "done") as any;
     assert.equal(done?.stopReason, "end_turn");
     assert.equal(
@@ -109,13 +111,27 @@ describe("@arnilo/prism-ai/anthropic wire", () => {
     assert.deepEqual(body.output_config, { effort: "high", format: { type: "json_schema", schema } });
   });
 
+  it("anthropic_thinking_drops_blocks_bound_to_another_system_prompt_and_keeps_caller_betas", async () => {
+    const { headers, body } = await capture({ ...request, options: { headers: { "Anthropic-Beta": "files-api-2025-04-14" } } });
+    assert.deepEqual(body.thinking.block_binding, { prefix_mismatch_behavior: "drop_block" });
+    assert.equal(headers.get("anthropic-beta"), `files-api-2025-04-14,${ANTHROPIC_THINKING_BINDING_BETA}`);
+    const again = await capture({ ...request, options: { headers: { "anthropic-beta": ANTHROPIC_THINKING_BINDING_BETA } } });
+    assert.equal(again.headers.get("anthropic-beta"), ANTHROPIC_THINKING_BINDING_BETA, "never sent twice");
+  });
+
   it("anthropic_legacy_model_gets_manual_thinking_with_a_budget", async () => {
     const off = await capture({ ...request, model: legacy });
     assert.equal(off.body.thinking, undefined, "4.5 models default to thinking off");
     const on = await capture({ ...request, model: legacy, options: { compat: { thinking: true } } });
-    assert.deepEqual(on.body.thinking, { type: "enabled", budget_tokens: ANTHROPIC_DEFAULT_THINKING_BUDGET });
+    assert.deepEqual(on.body.thinking, {
+      type: "enabled",
+      budget_tokens: ANTHROPIC_DEFAULT_THINKING_BUDGET,
+      block_binding: { prefix_mismatch_behavior: "drop_block" },
+    });
     const adaptive = await capture({ ...request, options: { compat: { thinking: false } } });
     assert.deepEqual(adaptive.body.thinking, { type: "disabled" });
+    assert.equal(adaptive.headers.get("anthropic-beta"), null, "thinking off: no block binding and no beta");
+    assert.equal(off.headers.get("anthropic-beta"), null);
   });
 
   it("anthropic_cache_breakpoints_use_cache_control_with_1h_ttl", async () => {

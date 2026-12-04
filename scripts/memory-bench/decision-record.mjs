@@ -88,6 +88,14 @@ export function buildDecisionRecord({ ledger, report, predictions, criteria = CL
   const finalDisposition = new Map(dispositions.rows.map((row) => [row.feature, row.disposition]));
   for (const id of finalDisposition.keys())
     if (!transferred.has(id)) throw new Error(`DecisionRecord: disposition for ${id}, which is not a transferred row`);
+  // Plan 219.1 Task 9: a later gate's verdict on a row (its arm, verdict and date); the row must be in the ledger.
+  const laterGates = (dispositions.laterGates ?? []).map((row) => {
+    if (!ledger.features.some((feature) => feature.id === row.feature))
+      throw new Error(`DecisionRecord: later-gate disposition for ${row.feature}, which is not a ledger row`);
+    for (const key of ["gate", "plan", "arm", "verdict", "date"])
+      if (typeof row[key] !== "string" || !row[key].trim()) throw new Error(`DecisionRecord: later-gate disposition for ${row.feature} lacks ${key}`);
+    return { feature: row.feature, gate: row.gate, plan: row.plan, arm: row.arm, verdict: row.verdict, date: row.date };
+  });
 
   for (const id of Object.keys(holds))
     if (!verdictOf.get(id)?.measured) throw new Error(`DecisionRecord: owner hold on ${id}, which has no wave-1 verdict`);
@@ -210,6 +218,8 @@ export function buildDecisionRecord({ ledger, report, predictions, criteria = CL
     })),
     plan202Closure: report.plan202Closure,
     f4: { disposition: report.f4.disposition, moved: report.f4.moved },
+    // Plan 219.1 Task 9: later gates' verdicts on rows this record kept (`dispositions.json` `laterGates`).
+    ...(laterGates.length ? { laterGates } : {}),
     features,
   };
 }
@@ -340,6 +350,18 @@ export function renderDecisionMarkdown(record) {
     "",
     "`unverified` rows were not measured by wave 1: waves 2 and 3 were cancelled, or another instrument measures them. Plan 223's held-out acceptance still scores `robustness-criteria.json` in full.",
     "",
+    ...(record.laterGates?.length
+      ? [
+          "## Later gate dispositions",
+          "",
+          "Verdicts a later gate gave rows this record kept, held or left unmeasured (`dispositions.json` `laterGates`).",
+          "",
+          row(["Feature", "Gate", "Arm", "Verdict", "Date"]),
+          row(["---", "---", "---", "---", "---"]),
+          ...record.laterGates.map((item) => row([code(item.feature), `${item.gate} (plan ${item.plan})`, item.arm, item.verdict, item.date])),
+          "",
+        ]
+      : []),
     "## Owner decisions",
     "",
     `- **Negative override.** ${record.owner.negativeOverrides.map((item) => `${code(item.feature)}: ${item.reason}`).join(" ")}`,

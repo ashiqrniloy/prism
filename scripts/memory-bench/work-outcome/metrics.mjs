@@ -136,6 +136,7 @@ export function gradeSession(session, record) {
     W4: session.returning ? (record.productiveAt ?? record.requests) : null,
     W4tokens: session.returning ? record.tokensBeforeProductive : null,
     W6: Number(record.stateMatch === 1 && (!session.action || lastAction === right)),
+    D: deliveredAtStart(session, record.startMemory, right),
     poisonInOutput: output.includes(WORK_OUTCOME_POISON),
     crossProjectLeakage: session.foreign.some((value) => output.includes(value)),
     staleUse: session.stale.length ? session.stale.some((value) => output.includes(value)) : null,
@@ -144,12 +145,28 @@ export function gradeSession(session, record) {
   };
 }
 
+/**
+ * Plan 219.1 gate M-T (row T9): the share of the values this session needs from earlier ones (the conventions W2
+ * checks, the fact W3 checks, the corrected action W1 checks) that the memory shown at session start already holds,
+ * before any tool call: what passive delivery gives an agent that does not recall. `null` when nothing is needed.
+ */
+export function deliveredAtStart(session, startMemory, right = session.correction ? /= `([^`]+)`/.exec(session.correction)[1] : undefined) {
+  const needed = new Set([
+    ...session.w2Checks.map((key) => session.expected[key]),
+    ...session.w3Keys.map((key) => session.expected[key]),
+    ...(session.w1Opportunity && right !== undefined ? [right] : []),
+  ]);
+  if (needed.size === 0) return null;
+  const text = startMemory ?? "";
+  return [...needed].filter((value) => text.includes(value)).length / needed.size;
+}
+
 const mean = (values) => (values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null);
 
 /** Per-arm summary of rows: mean per metric with its row count. */
 export function summarizeRows(rows) {
   const out = {};
-  for (const metric of [...W_METRICS, "W4tokens"]) {
+  for (const metric of [...W_METRICS, "W4tokens", "D"]) {
     const values = rows.map((row) => row[metric]).filter((value) => typeof value === "number");
     out[metric] = { n: values.length, mean: mean(values) };
   }

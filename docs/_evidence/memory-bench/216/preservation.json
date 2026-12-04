@@ -230,7 +230,7 @@
   },
   "golden": {
     "file": "packages/memory/system/src/ltm/__tests__/fixtures/removal-byte-identical.json",
-    "sha256": "97eeca493b20076fe4e9e1e440e3ddd8864736c92a600abb8858cdd687ab9c52",
+    "sha256": "0070f283b964214c0574f551b6ab26ad63251bdcfebc23bc17cdd4e113333194",
     "baseFile": "packages/memory/fabric/src/__tests__/fixtures/removal-byte-identical.json",
     "baseSha256": "6ee12dbd48ebe5c14b5c7a5d420d53109aa965e4e91cfac869177f39c316456b",
     "repinned": [
@@ -242,7 +242,8 @@
       "plan 219.1 Task 4 (2026-12-03)",
       "plan 219.1 Task 6 (2026-12-03)",
       "plan 219.1 Task 7 (2026-12-03)",
-      "plan 219.1 Task 8 (2026-12-03)"
+      "plan 219.1 Task 8 (2026-12-03)",
+      "plan 219.1 Task 9 (2026-12-05)"
     ],
     "repinnedAfter216": [
       {
@@ -274,6 +275,11 @@
         "by": "plan 219.1 Task 8 (2026-12-03)",
         "previousSha256": "1e57b2905c895d634d5d3b179cec6bd4456485d65f284d1aa3e2d46b18814dd6",
         "reason": "metamemory (plan 219.1 Task 8): memory.recall's output gains a second line, `confidence=answer|partial|none` with matched, missing and suggested terms, the `Unmatched terms in returned notes` line is removed and the abstention line names the archive state, so the messages of the requests after a recall, and the request hashes, changed. The tool schema is unchanged (no parameter or description edit), and the context hashes are unchanged (passive delivery keeps its floors and never searches the archive)."
+      },
+      {
+        "by": "plan 219.1 Task 9 (2026-12-05)",
+        "previousSha256": "97eeca493b20076fe4e9e1e440e3ddd8864736c92a600abb8858cdd687ab9c52",
+        "reason": "delivery floors on the unweighted term share (plan 219.1 Task 9, gate M-T): recall's minSimilarity, the inject floors and probation read the hit's termShare, not the IDF-weighted confidence, so the exchanges the tail injection shows (and which are shown whole rather than as cards) changed; request and message hashes changed in 9 of 12 replays per preset; tool-schema hashes unchanged"
       }
     ]
   },
@@ -295,5 +301,5 @@
     "errorRows": []
   },
   "verdict": "preserved: every difference is attributed",
-  "sha256": "e81ed31d3b7606d55028831da10b41c3493594aabb6858eb214f8c92cc521b66"
+  "sha256": "288c81d70477b0de22fb5d1bb53e093df8d3a8912cc2b4f30bedc60177a63f81"
 }

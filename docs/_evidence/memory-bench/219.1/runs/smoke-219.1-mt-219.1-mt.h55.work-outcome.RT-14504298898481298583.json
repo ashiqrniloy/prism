@@ -1,0 +1,45 @@
+{
+  "productHash": "4f71fd9ff3c7ef5b0785229781ed5c627196531b3b79a963caa63db8abf02f28",
+  "protocol": "1d98b7528f024246817cfa7f173453018c6e927cdda78142e312143059850bad",
+  "kind": "209-work-outcome-job",
+  "plan": 209,
+  "task": 6,
+  "jobId": "219.1-mt.h55.work-outcome.RT",
+  "attemptId": "219.1-mt.h55.work-outcome.RT@1",
+  "arm": "RT",
+  "models": {
+    "answer": "anthropic/claude-haiku-5-5",
+    "simulator": "anthropic/claude-haiku-5-5",
+    "worker": "anthropic/claude-haiku-5-5"
+  },
+  "worker": "anthropic/claude-haiku-5-5",
+  "partition": "dev",
+  "maxInputTokens": 160000000,
+  "usageSource": "wire-proxy",
+  "status": "failed",
+  "inputTokens": 0,
+  "cacheReadTokens": 0,
+  "outputTokens": 0,
+  "usageComplete": true,
+  "usageMissingExchanges": 0,
+  "byRoute": {
+    "answer": {
+      "inputTokens": 0,
+      "cacheReadTokens": 0,
+      "outputTokens": 0,
+      "exchanges": 0,
+      "usageMissingExchanges": 0
+    },
+    "simulator": {
+      "inputTokens": 0,
+      "cacheReadTokens": 0,
+      "outputTokens": 0,
+      "exchanges": 0,
+      "usageMissingExchanges": 0
+    }
+  },
+  "failure": {
+    "name": "Error",
+    "message": "MemoryBenchJudgePanel: judges must come from different model families"
+  }
+}

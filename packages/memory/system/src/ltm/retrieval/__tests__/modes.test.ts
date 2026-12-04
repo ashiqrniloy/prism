@@ -54,6 +54,12 @@ describe("recall modes (plan 219.1 Task 7)", () => {
     assert.equal(inferRecallMode(["where do I work now"]), "history");
     assert.equal(inferRecallMode(["which editor I used to prefer"]), "history");
     assert.equal(inferRecallMode(["retry budget"]), "lookup");
+    // Gate M-T: a clause word places an event and asks for no order; a modal "still" is no state question.
+    assert.equal(inferRecallMode(["How did Jolene feel after receiving positive feedback at the virtual conference?"]), "lookup");
+    assert.equal(inferRecallMode(["Would Caroline still want to pursue counseling if she hadn't received support?"]), "lookup");
+    assert.equal(inferRecallMode(["is the deploy still blocked?"]), "history");
+    assert.equal(inferRecallMode(["what is my editor now?"]), "history");
+    assert.equal(inferRecallMode(["now that we moved, which cluster"]), "lookup");
     // Whole words only: "firstly"-style substrings and "afternoon" are no cue.
     assert.equal(inferRecallMode(["the afternoon snowfall"]), "lookup");
     // Several queries: the first that implies a mode decides.

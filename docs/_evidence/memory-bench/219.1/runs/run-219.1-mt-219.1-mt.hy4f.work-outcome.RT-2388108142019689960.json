@@ -1,0 +1,56 @@
+{
+  "productHash": "4f71fd9ff3c7ef5b0785229781ed5c627196531b3b79a963caa63db8abf02f28",
+  "protocol": "f545c0fafbda3baf1539ac78d7e01a42114f38c2fa4c19cb9111fe037db047f0",
+  "kind": "209-work-outcome-job",
+  "plan": 209,
+  "task": 6,
+  "jobId": "219.1-mt.hy4f.work-outcome.RT",
+  "attemptId": "219.1-mt.hy4f.work-outcome.RT@1",
+  "arm": "RT",
+  "models": {
+    "answer": "opencode-go/hy4-flash",
+    "simulator": "opencode-go/hy4-flash",
+    "worker": "opencode-go/hy4-flash"
+  },
+  "worker": "opencode-go/hy4-flash",
+  "partition": "dev",
+  "maxInputTokens": 160000000,
+  "usageSource": "wire-proxy",
+  "status": "failed",
+  "inputTokens": 17574632,
+  "cacheReadTokens": 9650048,
+  "outputTokens": 5409393,
+  "usageComplete": false,
+  "usageMissingExchanges": 2,
+  "byRoute": {
+    "answer": {
+      "inputTokens": 17161460,
+      "cacheReadTokens": 9646976,
+      "outputTokens": 4819545,
+      "exchanges": 2249,
+      "usageMissingExchanges": 2
+    },
+    "simulator": {
+      "inputTokens": 413172,
+      "cacheReadTokens": 3072,
+      "outputTokens": 589848,
+      "exchanges": 737,
+      "usageMissingExchanges": 0
+    },
+    "judges": {
+      "inputTokens": 0,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0,
+      "outputTokens": 0,
+      "accountedInputTokens": 0,
+      "accountedOutputTokens": 0,
+      "usageMissingExchanges": 0,
+      "usageComplete": true,
+      "wireAttempts": 0
+    }
+  },
+  "failure": {
+    "name": "QuotaExhausted",
+    "message": "Provider usage limit reached"
+  }
+}

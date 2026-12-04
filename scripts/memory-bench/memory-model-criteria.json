@@ -86,6 +86,11 @@
       "date": "2026-12-03",
       "decision": "amendment 14 (plan 219.2 Task 15: the powered sample sizes and hy4-flash costs for R6, R2/W1, R1 and AMA-Bench at gates M-T to A, and the work-outcome dev-extension pin) and amendment 17 (plan 219.2 Task 21: multi-session-lifecycle-paraphrased in the fixture index, R1 read on it from the next live gate with the templated fixture beside it) are approved; their awaitingOwnerApproval flags and the four power blocks' proposed status are cleared",
       "reason": "Owner, 2026-12-03, asked by plan 219.1 Task 2 before its fixture-hash amendment chains after them (plan 219.1 Task 1 verdict)."
+    },
+    "deliveryRowT9": {
+      "date": "2026-12-05",
+      "decision": "gate M-T gains row T9: the share of the values a returning work-outcome session needs (earlier conventions, facts and the corrected action) that the memory shown at session start already holds, offline, RT against full-r, non-inferior",
+      "reason": "Owner, 2026-12-05, after the Haiku leg: RT lost W1 (CI -16.4 to -5.0) because the delivery floors read the IDF-weighted confidence, which sinks in small stores; no offline row measured passive delivery in a small store, so the miss needed a paid run to show. The row reads the offline work-outcome harness (the scripted agent), so it costs nothing and runs with the other offline rows."
     }
   },
   "pins": {
@@ -177,7 +182,7 @@
       "dispositionDecision": "workingMemoryRemoved"
     },
     "M-3": { "plan": 219, "component": "Rehearsal", "record": "docs/_evidence/memory-bench/219/gates/owner-gate-m3.json", "rows": ["R1", "R2", "R3", "R4", "R5", "R6"] },
-    "M-T": { "plan": "219.1", "component": "Retrieval", "record": "docs/_evidence/memory-bench/219.1/gates/owner-gate-mt.json", "rows": ["T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8"] },
+    "M-T": { "plan": "219.1", "component": "Retrieval", "record": "docs/_evidence/memory-bench/219.1/gates/owner-gate-mt.json", "rows": ["T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9"] },
     "M-4": { "plan": 220, "component": "Non-declarative", "record": "docs/_evidence/memory-bench/220/gates/owner-gate-m4.json", "rows": ["L1", "L2", "L3", "L4"] },
     "M-5": { "plan": 221, "component": "Sleep", "record": "docs/_evidence/memory-bench/221/gates/owner-gate-m5.json", "rows": ["Z1", "Z2", "Z3", "Z4"] },
     "K-1": { "plan": 222, "component": "Wiki", "criteria": "three-tier-criteria.json", "record": "docs/_evidence/memory-bench/222/gates/owner-gate-k1.json", "rows": ["O1", "O2", "O3", "O4", "O5", "O6", "O7", "O8"], "report": "acceptance-report.mjs --plan 208 --gate K-1" },
@@ -490,6 +495,13 @@
         { "id": "p95-100k", "metric": "p95Ratio100k", "vs": "P", "kind": "atMost", "value": 1.5 },
         { "id": "cue-share", "metric": "cueTokenShare", "kind": "atMost", "value": 0.15 }
       ]
+    },
+    "T9": {
+      "gate": "M-T", "component": "Retrieval",
+      "metric": "session-start delivery: the share of the values a returning work-outcome session needs from earlier sessions (W2's conventions, W3's fact, W1's corrected action) present in the memory shown before any tool call (offline, scripted agent, small per-persona stores)", "unit": "points", "direction": "higher",
+      "arms": { "candidate": "RT", "vs": ["full-r"] },
+      "scope": { "offline": ["work-outcome"] },
+      "tests": [{ "id": "vs-full-r", "vs": "full-r", "kind": "nonInferior" }]
     },
     "L1": {
       "gate": "M-4", "component": "Non-declarative",
@@ -920,6 +932,16 @@
       "task": 8,
       "changesThresholds": false,
       "reason": "retrievalSets.thresholds: plan 219.1 Task 8 fits the two metamemory thresholds once on the development abstention set (228 rows: 195 answerable, 33 unanswerable) under retrievalSets.thresholdFit and freezes them: answer 0.2779, partial 0.0006 (weighted F1 0.9242; answer F1 0.8812). They replace RECALL_NO_MATCH_CONFIDENCE (0.34) and ARCHIVE_SEARCH_COVERAGE (0.34) as ltm.retrieval.metamemory's defaults. Confidence separates the set weakly (AUROC 0.5618), so the x2 weight puts the abstention floor at the first non-zero confidence. Fitted values only: no row, test kind, partition, statistic, gate or fixture hash changes."
+    },
+    {
+      "previousHash": "f565b27d47da93af20a3394665b2f214e20c1e589362a686171129ea68b91686",
+      "date": "2026-12-05",
+      "plan": "219.1",
+      "task": 9,
+      "kind": "owner-decision",
+      "decision": "deliveryRowT9",
+      "changesThresholds": false,
+      "reason": "ownerDecisions.deliveryRowT9: gate M-T gains row T9 (session-start delivery, offline work-outcome, RT against full-r, nonInferior). It adds a row to gate M-T; no existing row, threshold, test kind, partition, statistic or fixture hash changes."
     }
   ]
 }

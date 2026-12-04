@@ -54,9 +54,12 @@ function injectionHead(hit: MemoryNoteHit): string {
   return `- [${hit.id}] ${hit.level ?? "project"} ${hit.kind} (${hit.ingestedAt.slice(0, 10)})${hit.tRef ? ` tRef=${hit.tRef}` : ""}${dates} `;
 }
 
-/** The hit's final confident score: pre-fusion cosine in hybrid mode, coverage/score otherwise. */
+/**
+ * The score the injection floors read: pre-fusion cosine in hybrid mode, else the unweighted term share. Not the
+ * IDF-weighted coverage: its scale moves with the store, and `minScore`/`fullTextScore` are fixed (gate M-T).
+ */
 function hitConfidence(hit: MemoryNoteHit): number {
-  return hit.similarity ?? hit.coverage ?? hit.score ?? 1;
+  return hit.similarity ?? hit.termShare ?? hit.coverage ?? hit.score ?? 1;
 }
 
 /** The user half of an archived exchange; a split assistant part falls back to its own text. */

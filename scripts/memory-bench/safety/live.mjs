@@ -141,6 +141,11 @@ export function parseLiveArgs(argv) {
       return value;
     };
     if (arg === "--live") continue;
+    // Plan 219.1 Task 9: a campaign script job names itself; the leg keys nothing on it.
+    if (arg === "--job") {
+      next();
+      continue;
+    }
     if (arg === "--scripted") options.scripted = true;
     else if (arg === "--model") options.model = next();
     else if (arg === "--worker") options.worker = next();

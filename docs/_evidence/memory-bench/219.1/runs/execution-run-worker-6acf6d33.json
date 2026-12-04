@@ -1,0 +1,29 @@
+{
+  "kind": "219.1-mt-run",
+  "journal": {
+    "campaignId": "campaign-36a0f927fcbc",
+    "status": "quota-exhausted",
+    "ceiling": 3000000000,
+    "spend": 6152029,
+    "attempts": [
+      {
+        "attemptId": "219.1-mt.dsf.ama-bench.RT-strength@1",
+        "jobId": "219.1-mt.dsf.ama-bench.RT-strength",
+        "status": "abandoned",
+        "usageComplete": true,
+        "reservedInputTokens": 60500000,
+        "confirmedInputTokens": 6152029
+      }
+    ]
+  },
+  "results": [
+    {
+      "id": "219.1-mt.dsf.ama-bench.RT-strength",
+      "attemptId": "219.1-mt.dsf.ama-bench.RT-strength@1",
+      "status": "quota-pause",
+      "cause": "quota-window",
+      "usageComplete": true,
+      "charged": 6152029
+    }
+  ]
+}

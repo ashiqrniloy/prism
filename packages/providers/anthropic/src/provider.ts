@@ -17,6 +17,10 @@ import { ANTHROPIC_DEFAULT_BASE_URL, ANTHROPIC_DEFAULT_THINKING_BUDGET } from ".
  * @see https://platform.claude.com/docs/en/build-with-claude/thinking
  */
 export function anthropicThinking(request: ProviderRequest): JsonObject | undefined {
+  return bindThinking(baseThinking(request));
+}
+
+function baseThinking(request: ProviderRequest): JsonObject | undefined {
   if (request.model.compat?.adaptiveThinking !== false) return anthropicAdaptiveThinking(request);
   const thinking = resolveThinkingObject(request);
   if (thinking?.type === "enabled" && typeof thinking.budget_tokens !== "number") {
@@ -25,10 +29,36 @@ export function anthropicThinking(request: ProviderRequest): JsonObject | undefi
   return thinking;
 }
 
+/** Beta that enables `thinking.block_binding`. */
+export const ANTHROPIC_THINKING_BINDING_BETA = "thinking-binding-controls-2026-08-01";
+
+const thinkingOn = (thinking: JsonObject | undefined): thinking is JsonObject => thinking !== undefined && thinking.type !== "disabled";
+
+/**
+ * The API binds a replayed thinking block's signature to the system prompt it was made under, and refuses the whole
+ * request when the prompt has changed since ("The `system` prompt differs from the one this block was created with").
+ * Prism changes the system prompt between turns (memory, context files, skills), so with thinking on the request asks
+ * the API to drop such a block instead (`block_binding.prefix_mismatch_behavior: "drop_block"`).
+ * @see https://platform.claude.com/docs/en/build-with-claude/extended-thinking
+ */
+function bindThinking(thinking: JsonObject | undefined): JsonObject | undefined {
+  return thinkingOn(thinking) ? { ...thinking, block_binding: { prefix_mismatch_behavior: "drop_block" } } : thinking;
+}
+
+/** The beta header `block_binding` needs, appended to any `anthropic-beta` the caller sent. */
+export function anthropicBetaHeaders(request: ProviderRequest): Record<string, string> {
+  if (!thinkingOn(baseThinking(request))) return {};
+  const sent = Object.entries(request.options?.headers ?? {}).find(([key]) => key.toLowerCase() === "anthropic-beta")?.[1];
+  const values = (typeof sent === "string" ? sent.split(",") : []).map((value) => value.trim()).filter(Boolean);
+  if (!values.includes(ANTHROPIC_THINKING_BINDING_BETA)) values.push(ANTHROPIC_THINKING_BINDING_BETA);
+  return { "anthropic-beta": values.join(",") };
+}
+
 export const ANTHROPIC_MESSAGES_ROUTE: RoutedProviderRoute<"anthropic-messages"> = {
   format: "anthropic-messages",
   path: "/messages",
   auth: "x-api-key",
+  headers: anthropicBetaHeaders,
   codec: { thinking: anthropicThinking, structuredOutput: true },
 };
 

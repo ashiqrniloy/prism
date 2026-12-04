@@ -1,0 +1,45 @@
+{
+  "kind": "219.1-mt-run",
+  "journal": {
+    "campaignId": "campaign-a2d35abb8286",
+    "status": "quota-exhausted",
+    "ceiling": 3000000000,
+    "spend": 22976922,
+    "attempts": [
+      {
+        "attemptId": "219.1-mt.hy4f.ama-bench.RT-assoc@1",
+        "jobId": "219.1-mt.hy4f.ama-bench.RT-assoc",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 60500000,
+        "confirmedInputTokens": 18237688
+      },
+      {
+        "attemptId": "219.1-mt.hy4f.ama-bench.RT-modes@1",
+        "jobId": "219.1-mt.hy4f.ama-bench.RT-modes",
+        "status": "abandoned",
+        "usageComplete": true,
+        "reservedInputTokens": 60500000,
+        "confirmedInputTokens": 4739234
+      }
+    ]
+  },
+  "results": [
+    {
+      "id": "219.1-mt.hy4f.ama-bench.RT-assoc",
+      "attemptId": "219.1-mt.hy4f.ama-bench.RT-assoc@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 18237688
+    },
+    {
+      "id": "219.1-mt.hy4f.ama-bench.RT-modes",
+      "attemptId": "219.1-mt.hy4f.ama-bench.RT-modes@1",
+      "status": "quota-pause",
+      "cause": "quota-window",
+      "usageComplete": true,
+      "charged": 4739234
+    }
+  ]
+}

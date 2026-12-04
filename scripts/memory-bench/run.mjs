@@ -128,7 +128,52 @@ export const PROVIDERS = {
     secret: "OLLAMA_API_KEY",
     url: "https://ollama.com",
   },
+  // Plan 219.1 gate M-T, the owner's Codex leg (2026-12-04): Claude Haiku 5.5 judges on a Console API key; it refuses a
+  // `temperature` other than 1 in its thinking modes, so the bench leaves temperature unset there.
+  anthropic: {
+    create: "createAnthropicProvider",
+    list: "listAnthropicModels",
+    secret: "ANTHROPIC_API_KEY",
+    url: "https://api.anthropic.com/v1",
+    noTemperature: true,
+  },
+  // The same leg's answer route: a ChatGPT plan through Sign in with ChatGPT. The grant is a keyring record, never an
+  // env key; the provider refreshes it in place (the leg's supervisor refreshes ahead, so parallel jobs rarely race).
+  // The Haiku leg's second judge (owner, 2026-12-04: "Go with ergo"): Amazon Ergo 1.0 on Bedrock's runtime endpoint. It
+  // lists no catalog over the wire, so the package's own model list is the catalog; it refuses a `temperature` other than 1.
+  bedrock: {
+    create: "createBedrockProvider",
+    catalog: "bedrockModels",
+    secret: "BEDROCK_API_KEY",
+    url: "https://bedrock-runtime.us-east-1.amazonaws.com",
+    noTemperature: true,
+    // The pinned product trees predate the package's Ergo row; the bench defines it there (the same limits and flags).
+    extra: (module) => [
+      module.defineBedrockModel({
+        model: "global.amazon.ergo-1.0",
+        displayName: "Amazon Ergo 1.0",
+        limits: { contextWindow: 1_000_000, maxOutputTokens: 131_072 },
+        capabilities: { reasoning: true },
+      }),
+    ],
+  },
+  "openai-codex": {
+    create: "createOpenAICodexProvider",
+    list: "listOpenAICodexModels",
+    keyring: "keyring:openai-codex",
+    url: "https://api.openai.com/v1",
+    noTemperature: true,
+  },
 };
+
+/** The keyring slot a keyring-backed route (`openai-codex`) reads and rotates its grant through. */
+async function keyringSlot() {
+  const keyring = await import("@arnilo/prism-extensions/keyring");
+  const resolver = keyring.createKeyringCredentialResolver({
+    store: keyring.createKeychainCredentialStore({ service: keyring.KEYRING_DEFAULT_SERVICE }),
+  });
+  return { resolve: (ref) => resolver.resolve(ref, {}), store: (ref, secret) => resolver.store(ref, secret) };
+}
 export function parseArgs(argv) {
   const options = {};
   const flags = new Set([
@@ -392,6 +437,85 @@ export function ollamaEffort(model) {
 export const catalogPaidRoutes = (models) =>
   models.filter((model) => !isFreeBenchmarkModel(model)).map((model) => `${model.provider}/${model.model}`);
 
+/**
+ * Command Code's Chat Completions wire names "no reasoning" `off` and refuses `none` with a 400 (gate M-T fallback,
+ * 2026-12-04). The memory workers' output-cap retry asks for `none`, so this route sends the gateway's word for it.
+ */
+export function commandCodeEffortFetch(fetch) {
+  return (input, init) => {
+    if (typeof init?.body !== "string" || !init.body.includes('"reasoning_effort":"none"')) return fetch(input, init);
+    const body = JSON.parse(init.body);
+    if (body.reasoning_effort === "none") body.reasoning_effort = "off";
+    return fetch(input, { ...init, body: JSON.stringify(body) });
+  };
+}
+
+/**
+ * Opt-in diagnostics (`PRISM_MEMORY_BENCH_ERROR_LOG=<file>`): each 4xx/5xx response's provider, status, path and first
+ * 1,000 characters of body, appended as one JSON line. Bodies are provider error messages; key-shaped strings are
+ * redacted before writing.
+ */
+export function errorLogFetch(fetch, provider, file) {
+  return async (input, init) => {
+    const response = await fetch(input, init);
+    if (response.status >= 400) {
+      const body = await response
+        .clone()
+        .text()
+        .catch(() => "");
+      const path = new URL(typeof input === "string" ? input : (input?.url ?? String(input))).pathname;
+      const redacted = body.slice(0, 1000).replace(/(sk-[A-Za-z0-9_-]{8,}|eyJ[A-Za-z0-9_.-]{20,}|[A-Za-z0-9+/=_-]{48,})/g, "[redacted]");
+      (await import("node:fs")).appendFileSync(
+        file,
+        `${JSON.stringify({ at: new Date().toISOString(), provider, status: response.status, path, body: redacted })}\n`,
+      );
+    }
+    return response;
+  };
+}
+
+/**
+ * Anthropic binds a thinking block's signature to the system prompt it was made under, and Prism's memory changes the
+ * system prompt between turns, so a replayed block is refused ("The `system` prompt differs from the one this block was
+ * created with", gate M-T Haiku leg, 2026-12-04). The provider's documented remedy: drop a mismatched block
+ * (`thinking.block_binding.prefix_mismatch_behavior: "drop_block"` under the `thinking-binding-controls-2026-08-01` beta).
+ * A product follow-up; the bench sends it at the transport so the pinned product stays as it is.
+ */
+/**
+ * Haiku 5.5, Ergo 1.0 and the Codex models accept only their default temperature, and the suites set `temperature: 0`
+ * in many places (judges, workers, simulators). On a `noTemperature` route the transport leaves the field out, so every
+ * caller gets the model's default; the reports' `generation.temperature` stays the requested value (gate M-T, 2026-12-04).
+ */
+export function defaultTemperatureFetch(fetch) {
+  return (input, init) => {
+    if (typeof init?.body !== "string" || !init.body.includes('"temperature"')) return fetch(input, init);
+    const body = JSON.parse(init.body);
+    if (!("temperature" in body)) return fetch(input, init);
+    delete body.temperature;
+    return fetch(input, { ...init, body: JSON.stringify(body) });
+  };
+}
+
+export const ANTHROPIC_THINKING_BINDING_BETA = "thinking-binding-controls-2026-08-01";
+export function anthropicThinkingBindingFetch(fetch) {
+  return (input, init) => {
+    if (typeof init?.body !== "string" || !init.body.includes('"thinking"')) return fetch(input, init);
+    const body = JSON.parse(init.body);
+    if (!body.thinking || typeof body.thinking !== "object") return fetch(input, init);
+    body.thinking = { ...body.thinking, block_binding: { prefix_mismatch_behavior: "drop_block" } };
+    const headers = new Headers(init.headers);
+    const beta = headers.get("anthropic-beta");
+    if (
+      !beta
+        ?.split(",")
+        .map((value) => value.trim())
+        .includes(ANTHROPIC_THINKING_BINDING_BETA)
+    )
+      headers.set("anthropic-beta", beta ? `${beta},${ANTHROPIC_THINKING_BINDING_BETA}` : ANTHROPIC_THINKING_BINDING_BETA);
+    return fetch(input, { ...init, headers, body: JSON.stringify(body) });
+  };
+}
+
 export async function liveProviders(refs, temp, fetchOptions) {
   const providers = [],
     proxies = [],
@@ -399,15 +523,16 @@ export async function liveProviders(refs, temp, fetchOptions) {
   try {
     for (const id of new Set(refs.map((ref) => ref.provider))) {
       const spec = PROVIDERS[id];
-      if (!spec)
-        throw new Error(
-          "MemoryBenchProvider: supported providers are hyper, opencode-go, openrouter, commandcode, kilo, litellm and ollama-cloud",
-        );
-      const key = process.env[spec.secret] ?? (id === "opencode-go" ? process.env.OPENCODE_API_KEY : undefined);
+      if (!spec) throw new Error(`MemoryBenchProvider: supported providers are ${Object.keys(PROVIDERS).join(", ")}`);
+      const key = spec.keyring
+        ? undefined
+        : (process.env[spec.secret] ?? (id === "opencode-go" ? process.env.OPENCODE_API_KEY : undefined));
       // Kilo serves its `:free` rows credentialless; the free-only check still runs on the catalog.
-      if (!key && id !== "kilo") throw new Error("MemoryBenchCredentials: provider credential unavailable");
+      if (!key && !spec.keyring && id !== "kilo") throw new Error("MemoryBenchCredentials: provider credential unavailable");
+      const auth = spec.keyring ? { credential: spec.keyring, credentialSource: await keyringSlot() } : { apiKey: () => key };
       const module = await import(`@arnilo/prism-ai/${id}`);
-      const catalog = await module[spec.list]({ apiKey: () => key, signal: AbortSignal.timeout(30_000) });
+      const listed = spec.catalog ? module[spec.catalog] : await module[spec.list]({ ...auth, signal: AbortSignal.timeout(30_000) });
+      const catalog = [...listed, ...(spec.extra?.(module) ?? []).filter((model) => !listed.some((row) => row.model === model.model))];
       const selected = [];
       for (const ref of refs.filter((ref) => ref.provider === id)) {
         const model = catalog.find((model) => model.model === ref.model);
@@ -415,7 +540,11 @@ export async function liveProviders(refs, temp, fetchOptions) {
         selected.push(model);
         models.set(`${id}/${ref.model}`, {
           ...ollamaEffort(model),
-          parameters: { ...model.parameters, maxTokens: fetchOptions?.maxOutputTokens ?? 4096, temperature: 0 },
+          parameters: {
+            ...model.parameters,
+            maxTokens: fetchOptions?.maxOutputTokens ?? 4096,
+            ...(spec.noTemperature ? {} : { temperature: 0 }),
+          },
         });
       }
       const paidRoutes = catalogPaidRoutes(selected);
@@ -425,19 +554,25 @@ export async function liveProviders(refs, temp, fetchOptions) {
         upstream: spec.url,
         listen: "127.0.0.1:0",
         usageLog,
-        secretEnv: [spec.secret, "OPENCODE_API_KEY"],
+        secretEnv: [spec.secret, "OPENCODE_API_KEY"].filter(Boolean),
       });
       proxies.push({ proxy, usageLog, provider: id });
       const base = benchmarkFetch({
         ...fetchOptions,
         patient: fetchOptions?.patient ?? (fetchOptions?.catalogPacing ? paidRoutes.length === 0 : fetchOptions?.freeOnly === true),
       });
+      const shaped = spec.noTemperature ? defaultTemperatureFetch(base) : base;
+      const effort =
+        id === "commandcode" ? commandCodeEffortFetch(shaped) : id === "anthropic" ? anthropicThinkingBindingFetch(shaped) : shaped;
+      const routed = process.env.PRISM_MEMORY_BENCH_ERROR_LOG
+        ? errorLogFetch(effort, id, process.env.PRISM_MEMORY_BENCH_ERROR_LOG)
+        : effort;
       providers.push(
         module[spec.create]({
-          apiKey: () => key,
+          ...auth,
           baseUrl: proxy.url,
           // `wrapFetch` (Session-Bench's live run, plan 218.3 Task 11): an outer layer, e.g. quota waits past the patient retries.
-          fetch: fetchOptions?.wrapFetch ? fetchOptions.wrapFetch(base) : base,
+          fetch: fetchOptions?.wrapFetch ? fetchOptions.wrapFetch(routed) : routed,
         }),
       );
     }
@@ -1375,7 +1510,7 @@ export async function runBench(input = {}) {
             retry: false,
             packages: [
               providerPackage(
-                `memory-bench-judge-providers-${ref.replace(/[^a-z0-9._-]+/gi, "-")}`,
+                `memory-bench-judge-providers-${ref.replace(/[^a-z0-9._-]+/gi, "-").toLowerCase()}`,
                 evaluationRoutes[judgeRefs.indexOf(ref)].providers,
               ),
             ],

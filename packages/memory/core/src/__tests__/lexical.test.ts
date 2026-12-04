@@ -1,19 +1,21 @@
 import { expect, test } from "bun:test";
-import { createSqliteMemoryStores } from "../sqlite/index.js";
 import {
   analyzeLexical,
   createMemoryVectorStore,
   lexicalCoverage,
   lexicalDice,
   lexicalFields,
-  type MemoryVectorRecord,
   MemoryValidationError,
+  type MemoryVectorRecord,
   mergeLexicalStats,
   queryLexical,
   scoreLexical,
   stemLexical,
+  type VectorLexicalQuery,
+  type VectorStore,
 } from "../index.js";
-import { lexicalCues, lexicalKeys } from "../lexical.js";
+import { analyzeLexicalTokens, lexicalCues, lexicalKeys } from "../lexical.js";
+import { createSqliteMemoryStores } from "../sqlite/index.js";
 
 test("lexical_terms_stem_and_drop_stopwords", () => {
   expect([...analyzeLexical("Running the deploys and the Classes, quickly")]).toEqual(["run", "deploy", "class", "quick"]);
@@ -171,5 +173,147 @@ test("query_terms_bound_never_raw_fts_syntax", async () => {
   } finally {
     sqlite.close();
     require("node:fs").rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// --- the lexical leg fetches fewer records, never different ones ---------------------------------------------------
+
+/** A store's own match and count calls: what the leg would score if it fetched every matching record. */
+function lexicalLegOf(store: VectorStore) {
+  const { lexicalQuery: matchAll, lexicalStats: statsOf } = store;
+  if (matchAll === undefined || statsOf === undefined) throw new Error("the store has no lexical leg");
+  return { matchAll, statsOf };
+}
+
+/** A seeded store whose vocabulary is Zipf-like: a few words are in most notes, most words are in few. */
+function seededNotes(seed: number, count: number): MemoryVectorRecord[] {
+  let state = seed;
+  const next = () => {
+    state = (state * 1664525 + 1013904223) >>> 0;
+    return state / 2 ** 32;
+  };
+  const scope = { tenantId: "t", resourceId: "r", threadId: "a" };
+  const word = () => `w${Math.floor(60 * next() ** 3)}`;
+  return Array.from({ length: count }, (_, index) => ({
+    ...scope,
+    id: `n${index}`,
+    text: Array.from({ length: 3 + Math.floor(next() * 12) }, word).join(" "),
+    embedding: [],
+    // Repeated sequences make the id tie-break carry the order.
+    sequence: Math.floor(index / 3),
+    createdAt: "2026-12-04T00:00:00Z",
+    ...(next() < 0.3 ? { metadata: { fabric: { v: 1, kind: "fact", keywords: [word(), word()] } } } : {}),
+  }));
+}
+
+test("lexical_leg_returns_the_top_of_every_matching_record_while_fetching_fewer", async () => {
+  const scope = { tenantId: "t", resourceId: "r", threadId: "a" };
+  const inner = createMemoryVectorStore();
+  const { matchAll, statsOf } = lexicalLegOf(inner);
+  await inner.upsert(seededNotes(7, 600));
+  let fetched = 0;
+  const store = {
+    ...inner,
+    lexicalQuery: async (query: VectorLexicalQuery) => {
+      const rows = await matchAll(query);
+      fetched += rows.length;
+      return rows;
+    },
+  };
+  let state = 99;
+  const next = () => {
+    state = (state * 1664525 + 1013904223) >>> 0;
+    return state / 2 ** 32;
+  };
+  let fetchedByLeg = 0;
+  let matching = 0;
+  for (let trial = 0; trial < 300; trial += 1) {
+    const terms = [...new Set(Array.from({ length: 1 + Math.floor(next() * 6) }, () => `w${Math.floor(60 * next() ** 2)}`))];
+    const topK = [1, 5, 32, 700][trial % 4] ?? 32;
+    const all = await matchAll({ ...scope, terms });
+    const expected = scoreLexical(all, terms, await statsOf(scope, terms)).slice(0, topK);
+    fetched = 0;
+    const hits = await queryLexical(store, { ...scope, terms, topK });
+    expect(hits).toEqual(expected);
+    fetchedByLeg += fetched;
+    matching += all.length;
+  }
+  // The property above is the contract; this only shows the fetch is narrower on a skewed vocabulary.
+  expect(fetchedByLeg).toBeLessThan(matching);
+});
+
+test("lexical_leg_fetches_only_the_rare_term_when_its_matches_settle_the_top", async () => {
+  const scope = { tenantId: "t", resourceId: "r", threadId: "a" };
+  const inner = createMemoryVectorStore();
+  const { matchAll } = lexicalLegOf(inner);
+  const note = (id: string, text: string, sequence: number): MemoryVectorRecord => ({
+    ...scope,
+    id,
+    text,
+    embedding: [],
+    sequence,
+    createdAt: "2026-12-04T00:00:00Z",
+  });
+  await inner.upsert([
+    ...Array.from({ length: 200 }, (_, index) => note(`common${index}`, "meeting notes about lunch", index)),
+    note("rare1", "kubernetes kubernetes rollout meeting", 300),
+    note("rare2", "kubernetes upgrade meeting", 301),
+  ]);
+  const asked: string[][] = [];
+  const store = {
+    ...inner,
+    lexicalQuery: (query: VectorLexicalQuery) => {
+      asked.push([...query.terms]);
+      return matchAll(query);
+    },
+  };
+  const [rare, common] = [...analyzeLexical("kubernetes meeting")] as [string, string];
+  const hits = await queryLexical(store, { ...scope, terms: [rare, common], topK: 2 });
+  expect(hits.map((hit) => hit.id)).toEqual(["rare1", "rare2"]);
+  expect(asked).toEqual([[rare]]);
+  // Asking for more than the rare term can supply needs every matching record.
+  asked.length = 0;
+  expect((await queryLexical(store, { ...scope, terms: [rare, common], topK: 5 })).map((hit) => hit.id)).toEqual([
+    "rare1",
+    "rare2",
+    "common0",
+    "common1",
+    "common2",
+  ]);
+  expect(asked.flat().sort()).toEqual([rare, common].sort());
+});
+
+test("lexical_leg_with_a_denial_report_fetches_every_matching_record_once", async () => {
+  const scope = { tenantId: "t", resourceId: "r", threadId: "a" };
+  const inner = createMemoryVectorStore();
+  const { matchAll, statsOf } = lexicalLegOf(inner);
+  await inner.upsert(seededNotes(3, 200));
+  const asked: string[][] = [];
+  const store = {
+    ...inner,
+    lexicalQuery: (query: VectorLexicalQuery) => {
+      asked.push([...query.terms]);
+      return matchAll(query);
+    },
+  };
+  const reports: unknown[] = [];
+  const terms = ["w0", "w7", "w31", "w55"];
+  const hits = await queryLexical(store, { ...scope, terms, topK: 3, onDeniedSources: (denials) => reports.push(denials) });
+  expect(asked).toEqual([terms]);
+  expect(hits).toEqual(scoreLexical(await matchAll({ ...scope, terms }), terms, await statsOf(scope, terms)).slice(0, 3));
+});
+
+test("ascii_text_skips_word_segmentation_with_identical_tokens", () => {
+  // Gate M-T: the ASCII fast path must yield what the segmenter path yields. Compare with the same text plus one
+  // non-ASCII character far from the words (that forces the segmenter), then drop that character's own token.
+  const samples = [
+    "Don't re-run npm_test 3.14x on abc123/def-ghi; the user's QUESTION: what are `tone`, `meeting`?",
+    'export default {"field":"value"}; saved with write_file at `src/<signoff>/record.ts`. Then send the update.',
+    "Running installs passed, e-mail x@y.io, v2.0.1-rc, CamelCaseWord and snake_case_word, 1st 2nd 10x",
+  ];
+  for (const text of samples) {
+    const fast = analyzeLexicalTokens(text);
+    const segmented = analyzeLexicalTokens(`${text} été`).slice(0, -1);
+    expect(fast).toEqual(segmented);
   }
 });

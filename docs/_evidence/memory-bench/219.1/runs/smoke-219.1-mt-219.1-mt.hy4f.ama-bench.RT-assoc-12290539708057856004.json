@@ -1,0 +1,586 @@
+{
+  "kind": "219-ama-bench-job",
+  "plan": 219,
+  "task": 7,
+  "jobId": "219.1-mt.hy4f.ama-bench.RT-assoc",
+  "attemptId": "219.1-mt.hy4f.ama-bench.RT-assoc@1",
+  "arm": "RT-assoc",
+  "models": {
+    "answer": "opencode-go/hy4-flash",
+    "worker": "opencode-go/hy4-flash"
+  },
+  "partition": "dev",
+  "maxInputTokens": 60000000,
+  "usageSource": "wire-proxy",
+  "ingest": "shared",
+  "protocol": "929b25349e4f96e2d10d76d119b2af8bac4c4213cdbb1f341c056bc4c08e1a71",
+  "productHash": "4f71fd9ff3c7ef5b0785229781ed5c627196531b3b79a963caa63db8abf02f28",
+  "status": "completed",
+  "inputTokens": 1775606,
+  "cacheReadTokens": 883171,
+  "outputTokens": 70144,
+  "usageComplete": true,
+  "usageMissingExchanges": 0,
+  "byRoute": {
+    "answer": {
+      "inputTokens": 1751913,
+      "cacheReadTokens": 882176,
+      "outputTokens": 59630,
+      "exchanges": 139,
+      "usageMissingExchanges": 0
+    },
+    "judges": {
+      "inputTokens": 23693,
+      "cacheReadTokens": 995,
+      "outputTokens": 10514,
+      "exchanges": 24,
+      "usageMissingExchanges": 0
+    }
+  },
+  "episodes": [
+    {
+      "episode_id": "97",
+      "domain": "TEXT2SQL",
+      "ingest": {
+        "steps": 27,
+        "chunks": 2,
+        "calls": 0,
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "shared": true
+      },
+      "rehearsal": {
+        "passes": 1,
+        "writes": 0,
+        "writtenByKind": {},
+        "judged": 8,
+        "retained": 8,
+        "released": 0,
+        "durableSkipped": 0,
+        "durableSkippedByReason": {},
+        "durableUndecided": 0,
+        "rejected": 1,
+        "rejectedByReason": {
+          "ungrounded": 1
+        },
+        "invalidByCause": {},
+        "modelCalls": 1
+      },
+      "store": {
+        "sqliteSha256": null
+      },
+      "questions": [
+        {
+          "question_uuid": "ee0bf1d3-c797-49f8-adac-34e37abd524b",
+          "type": "A",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "opencode-go/muse-spark-1.3-contributor",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "opencode-go/deepseek-v4.1-flash",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 65290,
+          "recall": {
+            "toolResults": 16,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 23,
+            "goldTermsRecalled": 5,
+            "goldTermsAnswered": 0
+          },
+          "diagnosis": "retrieval",
+          "runLimit": true,
+          "toolNames": [
+            "memory.recall",
+            "memory.view",
+            "memory.view",
+            "memory.recall",
+            "memory.recall",
+            "memory.read",
+            "memory.recall",
+            "memory.view",
+            "memory.read",
+            "memory.recall",
+            "memory.recall",
+            "memory.read",
+            "memory.recall",
+            "memory.view",
+            "memory.recall",
+            "memory.recall"
+          ]
+        },
+        {
+          "question_uuid": "0b3e54ff-aca5-45f3-b394-b531ed40f290",
+          "type": "A",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "opencode-go/muse-spark-1.3-contributor",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "opencode-go/deepseek-v4.1-flash",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 56494,
+          "recall": {
+            "toolResults": 19,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 85,
+            "goldTermsRecalled": 5,
+            "goldTermsAnswered": 0
+          },
+          "diagnosis": "retrieval",
+          "runLimit": true,
+          "toolNames": [
+            "memory.recall",
+            "memory.view",
+            "memory.recall",
+            "memory.recall",
+            "memory.recall",
+            "memory.recall",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view"
+          ]
+        },
+        {
+          "question_uuid": "2e8d5a51-f402-46b8-b736-1c9a815a2b7e",
+          "type": "A",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "opencode-go/muse-spark-1.3-contributor",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "opencode-go/deepseek-v4.1-flash",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 36455,
+          "recall": {
+            "toolResults": 12,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 123,
+            "goldTermsRecalled": 17,
+            "goldTermsAnswered": 25
+          },
+          "diagnosis": "retrieval"
+        },
+        {
+          "question_uuid": "adef77bf-708a-450f-bd51-fb55ff3d036d",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "opencode-go/muse-spark-1.3-contributor",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "opencode-go/deepseek-v4.1-flash",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 15424,
+          "recall": {
+            "toolResults": 4,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 93,
+            "goldTermsRecalled": 12,
+            "goldTermsAnswered": 31
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "ecbd4b94-442b-4af6-8d23-a18279ac5059",
+          "type": "A",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "opencode-go/muse-spark-1.3-contributor",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "opencode-go/deepseek-v4.1-flash",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 187008,
+          "recall": {
+            "toolResults": 22,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 47,
+            "goldTermsRecalled": 17,
+            "goldTermsAnswered": 0
+          },
+          "diagnosis": "retrieval",
+          "runLimit": true,
+          "toolNames": [
+            "memory.recall",
+            "memory.view",
+            "memory.recall",
+            "memory.recall",
+            "memory.recall",
+            "memory.read",
+            "memory.recall",
+            "memory.recall",
+            "memory.read",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.read",
+            "memory.read",
+            "memory.recall"
+          ]
+        },
+        {
+          "question_uuid": "15c3a6ed-4629-44f0-926f-985833d84391",
+          "type": "B",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "opencode-go/muse-spark-1.3-contributor",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "opencode-go/deepseek-v4.1-flash",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 13281,
+          "recall": {
+            "toolResults": 6,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 128,
+            "goldTermsRecalled": 9,
+            "goldTermsAnswered": 43
+          },
+          "diagnosis": "retrieval"
+        },
+        {
+          "question_uuid": "760c7b41-a6c3-4abd-95a0-e4c5b36580ca",
+          "type": "B",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "opencode-go/muse-spark-1.3-contributor",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "opencode-go/deepseek-v4.1-flash",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 19659,
+          "recall": {
+            "toolResults": 5,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 163,
+            "goldTermsRecalled": 8,
+            "goldTermsAnswered": 25
+          },
+          "diagnosis": "retrieval"
+        },
+        {
+          "question_uuid": "7154a7e2-d0a5-4ab1-9dd6-722f46cb315e",
+          "type": "B",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "opencode-go/muse-spark-1.3-contributor",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "opencode-go/deepseek-v4.1-flash",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 21248,
+          "recall": {
+            "toolResults": 8,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 127,
+            "goldTermsRecalled": 11,
+            "goldTermsAnswered": 29
+          },
+          "diagnosis": "retrieval"
+        },
+        {
+          "question_uuid": "bf9595c7-29b2-46e2-9884-d5c7204c6441",
+          "type": "C",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "opencode-go/muse-spark-1.3-contributor",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "opencode-go/deepseek-v4.1-flash",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 308317,
+          "recall": {
+            "toolResults": 20,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 65,
+            "goldTermsRecalled": 29,
+            "goldTermsAnswered": 0
+          },
+          "diagnosis": "retrieval",
+          "runLimit": true,
+          "toolNames": [
+            "memory.recall",
+            "memory.view",
+            "memory.recall",
+            "memory.recall",
+            "memory.recall",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.read",
+            "memory.read",
+            "memory.read",
+            "memory.recall",
+            "memory.recall"
+          ]
+        },
+        {
+          "question_uuid": "f288487e-90cd-4dc4-b7a2-d4bf237b40ea",
+          "type": "C",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "opencode-go/muse-spark-1.3-contributor",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "opencode-go/deepseek-v4.1-flash",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 53586,
+          "recall": {
+            "toolResults": 16,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 88,
+            "goldTermsRecalled": 6,
+            "goldTermsAnswered": 0
+          },
+          "diagnosis": "retrieval",
+          "runLimit": true,
+          "toolNames": [
+            "memory.recall",
+            "memory.view",
+            "memory.recall",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.recall",
+            "memory.view",
+            "memory.view"
+          ]
+        },
+        {
+          "question_uuid": "db6f3c5a-d7e1-4acc-b2e0-9fbc319ebedd",
+          "type": "D",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "opencode-go/muse-spark-1.3-contributor",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "opencode-go/deepseek-v4.1-flash",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 305222,
+          "recall": {
+            "toolResults": 15,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 49,
+            "goldTermsRecalled": 23,
+            "goldTermsAnswered": 0
+          },
+          "diagnosis": "retrieval",
+          "runLimit": true,
+          "toolNames": [
+            "memory.recall",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.view",
+            "memory.read",
+            "memory.read",
+            "memory.recall"
+          ]
+        },
+        {
+          "question_uuid": "5dfdc827-85f9-4d8e-9b96-330681cb4477",
+          "type": "D",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "opencode-go/muse-spark-1.3-contributor",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "opencode-go/deepseek-v4.1-flash",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 19161,
+          "recall": {
+            "toolResults": 10,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 92,
+            "goldTermsRecalled": 4,
+            "goldTermsAnswered": 10
+          },
+          "diagnosis": "retrieval"
+        }
+      ]
+    }
+  ],
+  "summary": {
+    "accuracy": 0.083333,
+    "byType": {
+      "A": {
+        "n": 5,
+        "accuracy": 0.2
+      },
+      "B": {
+        "n": 3,
+        "accuracy": 0
+      },
+      "C": {
+        "n": 2,
+        "accuracy": 0
+      },
+      "D": {
+        "n": 2,
+        "accuracy": 0
+      }
+    },
+    "byDomain": {
+      "TEXT2SQL": {
+        "n": 12,
+        "accuracy": 0.083333
+      }
+    },
+    "judgeAgreement": 1,
+    "judgeDisagreements": 0,
+    "diagnoses": {
+      "retrieval": 11,
+      "answer": 0,
+      "judge-split": 0
+    },
+    "questions": 12,
+    "episodes": 1
+  }
+}

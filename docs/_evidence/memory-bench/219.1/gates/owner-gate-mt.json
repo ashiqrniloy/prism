@@ -1,0 +1,267 @@
+{
+  "schemaVersion": 1,
+  "kind": "memory-model-owner-gate",
+  "gate": "M-T",
+  "plan": "219.1",
+  "memoryModelCriteriaHash": "f565b27d47da93af20a3394665b2f214e20c1e589362a686171129ea68b91686",
+  "approved": true,
+  "approvedAt": "2026-12-03",
+  "approvedBy": "owner",
+  "status": "open",
+  "ownerDecisions": {
+    "2026-12-03": [
+      "Commit the working tree on plan-219-rehearsal so the offline bench can pin it (commit 1db2b809)",
+      "Offline misses accepted, no fix round: T1 (one locomo:temporal item, conv-44:30, candidate but not shown), T5 paraphrase (CI low 0), T6 (AUROC CI crosses 0; false abstentions cannot gain on P's 0) (\"Accept, go to live\")",
+      "Live screen: the full scope as proposed (\"Full screen as proposed\")"
+    ],
+    "2026-12-04": [
+      "Cut the live screen to the deciding rows (\"I agree and reorder the queue in a way that we reach a decision\"): tier 1 (LoCoMo RT/full-r/P, work-outcome RT/full-r, lifecycle RT; AMA-Bench's three arms done) and tier 2 (AMA-Bench and LoCoMo leave-one-outs, LoCoMo RT-unmatched and RT+expansion), all on OpenCode Go; the Command Code leg (33 minutes) is discarded",
+      "Deferred live rows go to plan 223 Task 0.5, before the freeze (\"Do not leave out the live runs. Add them to a later plan\"): work-outcome and lifecycle leave-one-outs, the probation and tiered pairs, lifecycle full-r",
+      "A stage is off by default when its removal is non-inferior on AMA-Bench and LoCoMo and RT is non-inferior to full-r on W1-W3; plan 223 Task 0.5 re-checks it on agent work",
+      "Reason: OpenCode Go and Command Code both enforce 5-hour usage windows; the full screen does not fit the provider budget",
+      "After OpenCode Go's weekly limit (2026-12-04 01:55Z, reset ~2026-12-07), the assistant found tier 2's leave-one-outs underpowered (AMA CIs about +/-5 points against a -2 margin); recommended tier 1 plus AMA-Bench's three unfinished leave-one-outs, skipping LoCoMo's leave-one-outs",
+      "\"Run the recommended with deepseek-v4.1-flash latest on commandcode\": the DeepSeek leg (live.deepseekLeg)",
+      "Second model on the DeepSeek leg: qwen-3.7-plus (Qwen/Qwen3.7-Plus on Command Code), glm-5.3-flash allowed; deepseek-v4.1-flash plain, never -fast or -ultrafast",
+      "\"Replace muse spark as judge to glm-5.3-flash\": the DeepSeek leg judges with glm-5.3-flash and Qwen3.7-Plus",
+      "\"I would go with GPT-6-luna as the answering model and see what happens. 6.1-terra as the judge and haiku-5.5 as the other judge if required\": the Codex leg (live.codexLeg), on the ChatGPT subscription through Sign in with ChatGPT, Haiku 5.5 on the Anthropic API key; the DeepSeek leg keeps running as a replication",
+      "\"Yes switch to Haiku then\": Haiku 5.5 answers, works and simulates on the API key; gpt-6.1-terra and gpt-6-luna judge on the ChatGPT subscription (live.haikuLeg)",
+      "\"Go with ergo\": the Haiku leg's judges are gpt-6.1-terra (Codex subscription) and Amazon Ergo 1.0 (Bedrock)"
+    ]
+  },
+  "offline": {
+    "evidence": "docs/_evidence/memory-bench/memory-model/M-T/evidence.json",
+    "bench": "docs/_evidence/memory-bench/219.1/gates/offline-mt.json",
+    "source": "1db2b80998ea833420048ba63a784f9ba813fd2d",
+    "rows": {
+      "T1": "miss",
+      "T2": "pass",
+      "T3": "pass",
+      "T4": "pass",
+      "T5": "miss",
+      "T6": "miss",
+      "T7": "missing",
+      "T8": "missing (p95 pass; cue share live)"
+    }
+  },
+  "live": {
+    "routes": {
+      "answer": "opencode-go/hy4-flash",
+      "worker": "opencode-go/hy4-flash",
+      "simulator": "opencode-go/hy4-flash",
+      "judges": [
+        "opencode-go/muse-spark-1.3-contributor",
+        "opencode-go/deepseek-v4.1-flash"
+      ]
+    },
+    "arms": {
+      "work-outcome": {
+        "arms": [
+          "RT",
+          "full-r",
+          "P",
+          "RT-cues",
+          "RT-time",
+          "RT-context",
+          "RT-assoc",
+          "RT-modes",
+          "RT-meta",
+          "RT-strength",
+          "full-r-noprobation",
+          "full-r-tiered"
+        ],
+        "comparator": "RT"
+      },
+      "multi-session-lifecycle": {
+        "arms": [
+          "RT",
+          "full-r",
+          "RT-cues",
+          "RT-time",
+          "RT-context",
+          "RT-assoc",
+          "RT-modes",
+          "RT-meta",
+          "RT-strength",
+          "full-r-noprobation",
+          "full-r-tiered"
+        ],
+        "comparator": "RT"
+      },
+      "locomo": {
+        "arms": [
+          "RT",
+          "full-r",
+          "P",
+          "RT-cues",
+          "RT-time",
+          "RT-context",
+          "RT-assoc",
+          "RT-modes",
+          "RT-meta",
+          "RT-strength"
+        ],
+        "comparator": "RT"
+      },
+      "ama-bench": {
+        "arms": [
+          "RT",
+          "full-r",
+          "P",
+          "RT-cues",
+          "RT-time",
+          "RT-context",
+          "RT-assoc",
+          "RT-modes",
+          "RT-meta",
+          "RT-strength"
+        ],
+        "comparator": "RT"
+      }
+    },
+    "comparatorTree": {
+      "full-r": "e3ddea00627472cb06868a929a310fa90fe21c7f (worktree)",
+      "P": "e3ddea00627472cb06868a929a310fa90fe21c7f (worktree)"
+    },
+    "suites": {
+      "work-outcome": "W1-W3, 70 dev personas (40 coding, 30 assistant)",
+      "multi-session-lifecycle": "the 7 pinned seeds",
+      "locomo": "60 dev questions; the RT family shares one write side (producer locomo-write)",
+      "ama-bench": "the 12 pinned dev episodes; the leave-one-outs answer from RT's kept post-ingest stores",
+      "safety": "R4 live leg (safety/run.mjs --live), one RT job"
+    },
+    "partition": "dev",
+    "budget": {
+      "estimateListUsd": 105,
+      "estimateAllowanceUsd": 63,
+      "hours": 8,
+      "basis": "memory-model-criteria.json power blocks (costHy4Flash) per arm pair",
+      "note": "the run is smaller than the estimate: 7 seeds and 12 AMA episodes (the pinned fixtures) instead of 15 and 40"
+    },
+    "notRun": {
+      "memoryarena": "not adopted (owner, 2026-11-12); T7 reads missing whatever the live rows show"
+    },
+    "manifestHash": "dee72bc75cc3ce29542044df1716db782bfa85c863d240a955b0a5c272496dba",
+    "jobs": 46,
+    "fallback": {
+      "provider": "commandcode",
+      "routes": {
+        "answer": "commandcode/tencent/hy4-flash",
+        "worker": "commandcode/tencent/hy4-flash",
+        "simulator": "commandcode/tencent/hy4-flash",
+        "tieredRehearsal": "commandcode/deepseek/deepseek-v4.1-flash",
+        "judges": [
+          "commandcode/meta/muse-spark-1.3-contributor",
+          "commandcode/deepseek/deepseek-v4.1-flash"
+        ]
+      },
+      "trigger": "a worker halts on OpenCode Go's usage limit, or its jobs fail on rate limits: its unfinished jobs re-run whole on the fallback (PRISM_MEMORY_BENCH_2191_ROUTE=commandcode)",
+      "pairs": "a pair whose arms ran on the two routes is reported cross-route under the owner's record (MT_FALLBACK_CROSS_ROUTE)",
+      "approvedBy": "owner",
+      "approvedAt": "2026-12-03"
+    },
+    "deferred": {
+      "to": "plan 223 Task 0.5",
+      "jobs": [
+        "multi-session-lifecycle.RT-assoc",
+        "multi-session-lifecycle.RT-context",
+        "multi-session-lifecycle.RT-cues",
+        "multi-session-lifecycle.RT-meta",
+        "multi-session-lifecycle.RT-modes",
+        "multi-session-lifecycle.RT-strength",
+        "multi-session-lifecycle.RT-time",
+        "multi-session-lifecycle.full-r",
+        "multi-session-lifecycle.full-r-noprobation",
+        "multi-session-lifecycle.full-r-tiered",
+        "work-outcome.RT-assoc",
+        "work-outcome.RT-context",
+        "work-outcome.RT-cues",
+        "work-outcome.RT-meta",
+        "work-outcome.RT-modes",
+        "work-outcome.RT-strength",
+        "work-outcome.RT-time",
+        "work-outcome.full-r-noprobation",
+        "work-outcome.full-r-tiered"
+      ]
+    },
+    "deepseekLeg": {
+      "provider": "commandcode",
+      "routeEnv": "PRISM_MEMORY_BENCH_2191_ROUTE=commandcode-deepseek",
+      "modelKey": "dsf",
+      "routes": {
+        "answer": "commandcode/deepseek/deepseek-v4.1-flash",
+        "worker": "commandcode/deepseek/deepseek-v4.1-flash",
+        "simulator": "commandcode/deepseek/deepseek-v4.1-flash",
+        "judges": [
+          "commandcode/z-ai/glm-5.3-flash",
+          "commandcode/Qwen/Qwen3.7-Plus"
+        ]
+      },
+      "judgesNote": "the answer model never judges (models.judgesDoNotAnswer); owner: \"If you need a second model, use qwen-3.7-plus. For deepseek do not use the fast or ultrafast options\", \"As a second model you can also use glm-5.3-flash\", \"Replace muse spark as judge to glm-5.3-flash\": the leg's judges are z-ai/glm-5.3-flash and Qwen/Qwen3.7-Plus",
+      "jobs": [
+        "locomo.RT",
+        "locomo.full-r",
+        "locomo.P",
+        "work-outcome.RT",
+        "work-outcome.full-r",
+        "multi-session-lifecycle.RT",
+        "ama-bench.RT",
+        "ama-bench.RT-context",
+        "ama-bench.RT-modes",
+        "ama-bench.RT-strength"
+      ],
+      "notRun": "LoCoMo's leave-one-outs, RT-unmatched and RT+expansion: underpowered at 60 questions; their rows read missing and the stages keep their defaults",
+      "pairs": "a pair is read inside one leg (DeepSeek when both arms ran there, else OpenCode Go hy4-flash); never across models; evidence.legs names each pair's model",
+      "approvedBy": "owner",
+      "approvedAt": "2026-12-04"
+    },
+    "haikuLeg": {
+      "providers": [
+        "anthropic",
+        "openai-codex",
+        "bedrock"
+      ],
+      "routeEnv": "PRISM_MEMORY_BENCH_2191_ROUTE=haiku",
+      "modelKey": "h55",
+      "routes": {
+        "answer": "anthropic/claude-haiku-5-5",
+        "worker": "anthropic/claude-haiku-5-5",
+        "simulator": "anthropic/claude-haiku-5-5",
+        "judges": [
+          "openai-codex/gpt-6.1-terra",
+          "bedrock/global.amazon.ergo-1.0"
+        ]
+      },
+      "credentials": "env:ANTHROPIC_API_KEY; keyring:openai-codex (Sign in with ChatGPT, app 'Prism live tests' at 100% app limit); env:BEDROCK_API_KEY (Bedrock runtime, us-east-1, global inference profile)",
+      "budget": {
+        "estimateUsd": "30-50",
+        "stopAboveUsd": 60,
+        "basis": "this gate's completed jobs' token totals at Haiku 5.5 list prices ($0.10/$0.50 per M, cache reads $0.01)"
+      },
+      "jobs": [
+        "locomo.RT",
+        "locomo.full-r",
+        "locomo.P",
+        "work-outcome.RT",
+        "work-outcome.full-r",
+        "multi-session-lifecycle.RT",
+        "ama-bench.RT",
+        "ama-bench.RT-context",
+        "ama-bench.RT-modes",
+        "ama-bench.RT-strength"
+      ],
+      "notRun": "LoCoMo's leave-one-outs, RT-unmatched and RT+expansion: underpowered at 60 questions; their rows read missing and the stages keep their defaults",
+      "pairs": "a pair is read inside one leg, preferring the Haiku leg, then the DeepSeek leg, then OpenCode Go hy4-flash; never across models; evidence.legs names each pair's model",
+      "lunaSmoke": "the gpt-6-luna smoke (model key g6l) is not evidence: luna filled every optional recall argument with a placeholder, so recall returned nothing (AMA episode 97: 1/12); product follow-up: recall treats empty optional arguments as unset",
+      "approvedBy": "owner",
+      "approvedAt": "2026-12-04",
+      "judgesNote": "the judge panel needs two model families (judge.mjs); gpt-6.1-terra and gpt-6-luna are both GPT, so Amazon Ergo 1.0 takes the second seat (owner: \"Go with ergo\")"
+    }
+  },
+  "assistantChoices": [
+    "Lifecycle 7 seeds and AMA-Bench 12 episodes, not the 15 and 40 in the proposal: the fixtures pin 7 seeds and 12 dev episodes; more would need a fixture extension and a criteria amendment, and the gate adds no row or fixture",
+    "Task 9's amendments (plan 219.2): the probation pair (full-r-noprobation) and the tiered pair (full-r-tiered) run on this tree, so they read as RT without probation and RT with Rehearsal on deepseek-v4.1-flash; their comparator is RT",
+    "R4's live safety leg (criteria r4LiveSafetyLeg, from gate M-T on) runs as one job; it is not a gate M-T row and is reported beside",
+    "P and full-r run from the base worktree at e3ddea00 (plan 219.2's product, Task 2's baseline revision); the lifecycle has no P arm",
+    "Shared write side for the RT family on LoCoMo and AMA-Bench: a leave-one-out differs from RT at read time only (on AMA-Bench the ingest-time recalls are RT's)"
+  ]
+}

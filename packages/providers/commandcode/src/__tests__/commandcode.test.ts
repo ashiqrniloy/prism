@@ -145,6 +145,18 @@ describe("Command Code routes", () => {
     assert.equal(JSON.stringify(body).includes("cache_control"), false);
   });
 
+  it("commandcode_chat_sends_off_for_a_none_thinking_level", async () => {
+    // Measured 2026-12-04 (tencent/hy4-flash): the chat wire refuses `reasoning_effort: "none"` with a 400 and
+    // names its accepted values, `off|low|medium|high|xhigh|max`. A host `none` level means off.
+    const model = { ...chatModel, model: "tencent/hy4-flash", compat: { ...chatModel.compat, route: "openai" } };
+    const none = applyThinkingLevelForModel(undefined, "none", model);
+    assert.equal((await capture(request(model, { options: { sessionId: "s", compat: none.compat } }))).body.reasoning_effort, "off");
+    const low = applyThinkingLevelForModel(undefined, "low", model);
+    assert.equal((await capture(request(model, { options: { sessionId: "s", compat: low.compat } }))).body.reasoning_effort, "low");
+    const unset = await capture(request(model));
+    assert.equal(unset.body.reasoning_effort, undefined);
+  });
+
   it("commandcode_messages_thinking_is_adaptive_and_carries_effort", async () => {
     const { body } = await capture(request(messagesModel, { options: { sessionId: "s", compat: { reasoning_effort: "low" } } }));
     assert.deepEqual(body.thinking, { type: "adaptive", display: "summarized" });

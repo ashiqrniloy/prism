@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { relative } from "node:path";
 import type { JsonObject, SessionContext, ToolDefinition, ToolExecutionContext, ToolResult } from "@arnilo/prism";
 import type { Memory, MemoryVectorRecord } from "@arnilo/prism-memory-system/core";
-import { lexicalMatches, analyzeLexical, MemoryValidationError, scanScopedMemoryContent } from "@arnilo/prism-memory-system/core";
+import { analyzeLexical, lexicalMatches, MemoryValidationError, scanScopedMemoryContent } from "@arnilo/prism-memory-system/core";
 import { noteRelPath } from "@arnilo/prism-memory-system/core/fabric";
 import {
   MAX_RECALL_IDS,
@@ -13,20 +13,12 @@ import {
   type SessionIdRecall,
   type SessionRecall,
   sessionPageMode,
+  withoutEmptyRecallArgs,
 } from "../recall-surface.js";
 import type { FabricCitationTracker } from "./context.js";
 import type { FabricDecisions } from "./decisions.js";
 import { type FabricDirectoryHandle, pageFabricDirectory, renderFabricDirectory } from "./directory.js";
 import { queryExcerpt } from "./excerpt.js";
-import {
-  type AppliedTimeCue,
-  type ContextCueConfig,
-  contextCueTerms,
-  DEFAULT_CONTEXT_CUE_CONFIG,
-  DEFAULT_TIME_CUE_CONFIG,
-  parseTimeCue,
-  type TimeCueConfig,
-} from "./retrieval/cues.js";
 import { createFabricFileJail, type FabricFileJail } from "./files.js";
 import { EvidenceNotFoundError, LessonRequiresEvidenceError } from "./lessons.js";
 import { DEFAULT_RECALL_WINDOW, noteTime, parseRecallKinds, preferSemanticNotes } from "./recall.js";
@@ -39,6 +31,15 @@ import {
   routesAgree,
   suggestCueTerms,
 } from "./retrieval/confidence.js";
+import {
+  type AppliedTimeCue,
+  type ContextCueConfig,
+  contextCueTerms,
+  DEFAULT_CONTEXT_CUE_CONFIG,
+  DEFAULT_TIME_CUE_CONFIG,
+  parseTimeCue,
+  type TimeCueConfig,
+} from "./retrieval/cues.js";
 import {
   applyRecallMode,
   DEFAULT_RECALL_MODES_CONFIG,
@@ -967,7 +968,8 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
               : {}),
           },
         } as JsonObject,
-        async execute(args, context) {
+        async execute(rawArgs, context) {
+          const args = withoutEmptyRecallArgs(rawArgs);
           const sessionTier = deps.session === undefined ? undefined : await sessionRecallMode(args, context);
           if (sessionTier !== undefined) return sessionTier;
           if (!indexedNotesAvailable()) return indexedNotesUnavailable(recallName, context);
@@ -1134,6 +1136,20 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
             const confidenceReserve = Math.ceil(
               (confidenceLine(outcome, { matched: [...queryTerms], missing: [] }, suggested).length + " missing=[]".length + 1) / 4,
             );
+            // The query terms each hit holds, analyzed once per hit: the render and the matched/missing line both read it
+            // (a note can be long; analyzing it twice was most of a recall's time on Compact-Bench, gate M-T).
+            const matchedCache = new Map<string, readonly string[]>();
+            const matchedOf = (hit: MemoryNoteHit): readonly string[] => {
+              let matched = matchedCache.get(hit.id);
+              if (matched === undefined) {
+                matched = lexicalMatches(
+                  queryTerms,
+                  analyzeLexical([hit.content, ...(hit.keywords ?? []), ...(hit.tags ?? []), hit.context ?? "", hit.path ?? ""].join("\n")),
+                );
+                matchedCache.set(hit.id, matched);
+              }
+              return matched;
+            };
             // Render before selecting: the budget counts what the model reads, header, path, snippet and summary included.
             const rendered = new Map(
               pageRanked.map((hit) => {
@@ -1151,10 +1167,7 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
                     hit.id,
                     `${hit.id} ${recallDate(hit)}${lifecycle} ${queryExcerpt(hit.content, queryTerms, GATHER_EXCERPT_CHARS).replace(/\s+/gu, " ")}`,
                   ] as const;
-                const matched = lexicalMatches(
-                  queryTerms,
-                  analyzeLexical([hit.content, ...(hit.keywords ?? []), ...(hit.tags ?? []), hit.context ?? "", hit.path ?? ""].join("\n")),
-                );
+                const matched = matchedOf(hit);
                 const flagged = hit.flags?.length ? ` [flagged: ${hit.flags.join(", ")}]` : "";
                 // History labels come only from lineage (supersedes, corrects, keys, contradicts links), never similarity.
                 const superseded = hit.supersededBy ? ` superseded by ${hit.supersededBy.id} on ${hit.supersededBy.at.slice(0, 10)}` : "";
@@ -1230,14 +1243,7 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
                 hits.map((hit) => hit.id),
               );
             }
-            const matchedTerms = new Set(
-              hits.flatMap((hit) =>
-                lexicalMatches(
-                  queryTerms,
-                  analyzeLexical([hit.content, ...(hit.keywords ?? []), ...(hit.tags ?? []), hit.context ?? "", hit.path ?? ""].join("\n")),
-                ),
-              ),
-            );
+            const matchedTerms = new Set(hits.flatMap(matchedOf));
             const unmatchedTerms = [...queryTerms].filter((term) => !matchedTerms.has(term));
             // Matched and missing terms once for the result, in every mode (gather lines carry none of their own).
             const termLists =

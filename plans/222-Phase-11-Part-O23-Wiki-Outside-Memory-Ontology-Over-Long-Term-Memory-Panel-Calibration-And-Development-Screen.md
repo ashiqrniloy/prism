@@ -4,6 +4,8 @@
 
 > **Amended 2026-11-12 (owner, benchmark decision; [plan 218.1](218.1-Phase-11-Part-O19.1-Memory-Benchmarks-External-Outcome-Suites-Replace-BEAM-And-LongMemEval.md)):** `beam-1m` and `longmemeval-m` leave every memory-model gate. They are QA over imported chat logs, not this product's work, and at about 1M tokens a question they cannot reach a deciding sample. Plan 218.1 runs a lean external screen on Compact-Bench for the session tiers. MemoryArena (declarative LTM across sessions) and STATE-Bench's Agent Learning Track (procedural learning and Sleep) are the chosen replacements below, but their adoption is **deferred** (owner, 2026-11-12: cost and time); their rows read `missing` until an adoption task runs before this plan's gate. Plan 218.1 Task 1 re-scopes the criteria rows to match. `locomo` and `memoryagentbench-cr` stay until the owner decides on them.
 
+> **Amended 2026-12-04 (owner request, storage and retrieval evaluation; [plan 219.3](219.3-Phase-11-Part-O20.3-Memory-System-Optional-Dense-Leg-Derived-Vector-Index-One-Relevance-Route-Agreement-And-Store-Speed.md)):** reviewed against plan 219.3's optional dense leg. The wiki needs no dense work of its own: it reads long-term memory through the read-only port, so it sees whatever `memory.recall` returns, and its own subject binding and claim lint stay lexical and deterministic. Two checks are added: Task 1 proves a merge that Sleep proposed by meaning reaches claims like any other merge, and Task 3 states which dense setting gate K-1's arms run with.
+
 ## Objectives
 
 - Finish the wiki as a knowledge package outside memory (owner, 2026-11-08: "It should be part of the wiki and not memory"). Plan 216 Task 3 moved the ontology out of the fabric. This plan settles the wiki on the *final* long-term memory:
@@ -29,6 +31,9 @@ This implements the wiki half of roadmap Phase 11 "Memory model" ("the ontology 
 ## Tasks
 
 - [ ] Task 1: The wiki on the final long-term memory
+  - Amended 2026-12-04 (plan 219.3); these criteria add to the ones below:
+    - A merge that plan 221 Task 4.1 proposed by meaning and the judge accepted (`same-claim`) carries the same `mergedFrom` lineage as a lexical merge, so the citation is repointed by the same deterministic action. Test added: `meaning_proposed_merge_repoints_citation_like_any_merge` (skipped with a named reason if gate M-D dropped the dense leg).
+    - The port gains no member for the dense index, and the wiki package never resolves an embedder. Test added: `wiki_loads_no_embedder_with_dense_configured_in_memory`.
   - Acceptance Criteria:
     - Functional: **Signals the wiki reads through `memory.ltm`:**
       - use events and co-read events (the co-read trigger);
@@ -164,6 +169,8 @@ This implements the wiki half of roadmap Phase 11 "Memory model" ("the ontology 
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
 - [ ] Task 3: Gate K-1 — the wiki's development screen (paid), the ontology rows' disposition, and plan end
+  - Amended 2026-12-04 (plan 219.3); this criterion adds to the ones below:
+    - Both arms (`ltm+wiki` and `ltm`) run with every `ltm.retrieval.dense.*` switch off, so O1–O8 measure the wiki alone. The gate record states it. No dense arm is added here; plan 223 Task 1 reads the wiki and the dense leg together.
   - Acceptance Criteria:
     - Functional: **Gate record.** `docs/_evidence/memory-bench/222/gates/owner-gate-k1.json` gives the budget (including Task 2's share), the models (C-1's paid roles unless the owner names others; never `openrouter/free`), the arms, partitions and caps. The run starts on the owner's word.
     - Functional: **Arms**, moved from plan 210 wave 3 and re-expressed for the wiki outside memory, on development partitions (`memoryagentbench-cr`, MemoryArena, `locomo`; amended 2026-11-12 by plan 218.1, MemoryArena replacing `beam-1m`) and the work-outcome families for O8:

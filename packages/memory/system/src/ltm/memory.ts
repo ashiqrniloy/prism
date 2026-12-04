@@ -2,8 +2,8 @@ import { type ContextDraft, type HookContext, type HookRegistrar, type JsonObjec
 import type {
   AssociationNeighbours,
   CreateMemoryOptions,
-  LexicalStats,
   ExportMemoryOptions,
+  LexicalStats,
   Memory,
   MemoryConsent,
   MemoryConsentInput,
@@ -280,10 +280,11 @@ export function createMemory(options: CreateMemoryOptions): Memory {
     }
     const hitKey = (hit: MemoryVectorHit) => `${hit.threadId}\0${hit.id}`;
     if (lexicalOnly) {
-      // Lexical-only: `scoreLexical` ranked the hits (score = BM25F relevance); the floor reads its confidence.
+      // Lexical-only: `scoreLexical` ranked the hits (score = BM25F relevance). The floor reads the unweighted term
+      // share: an IDF-weighted floor sinks in a small store, where every note shares the task's words (gate M-T).
       if (recallOptions.shareFromParentThreadId)
         candidates.sort((a, b) => b.score - a.score || a.sequence - b.sequence || a.id.localeCompare(b.id));
-      if (floor !== undefined) candidates = candidates.filter((hit) => (hit.coverage ?? 0) >= floor);
+      if (floor !== undefined) candidates = candidates.filter((hit) => (hit.termShare ?? hit.coverage ?? 0) >= floor);
     } else {
       const lexical = await lexicalLeg(threadScope);
       const vectorScores = new Map(candidates.map((hit) => [hitKey(hit), hit.score]));

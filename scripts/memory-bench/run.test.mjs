@@ -2811,11 +2811,11 @@ test("multi_session_diagnostic_reports_reachability_without_text", async () => {
     );
     assert.ok(row.rounds.every((round) => round.reachable && Number.isInteger(round.rank) && round.rank >= 1));
     assert.deepEqual(row.allNeededAt, { 10: true, 20: true, uncapped: true });
-    // Plan 219.1 Task 3: delivery reads IDF-weighted confidence. In this five-note store the question's absent "keep"
-    // (df 0) outweighs the rest, so the s2 round (only "coffee" and "user" matched, 0.15) is under the 0.2 inject floor:
-    // reachable, ranked, and not delivered.
-    assert.equal(row.allNeededVisible, false);
-    assert.equal(report.summary.passiveVisible, 0);
+    // Plan 219.1 Task 9: the inject floor reads the unweighted term share, so both needed rounds are delivered. (Under
+    // Task 3's IDF-weighted floor the question's absent "keep" sank the s2 round to 0.15: reachable but not shown,
+    // the small-store loss gate M-T's row T9 now measures.)
+    assert.equal(row.allNeededVisible, true);
+    assert.equal(report.summary.passiveVisible, 1);
     assert.equal(report.summary.partialEvidence, 0);
     // Text-free: ids, ranks, counts and booleans only.
     const text = JSON.stringify(report);
@@ -3154,7 +3154,7 @@ test("provider_list_includes_the_litellm_pool", async () => {
   // The refusal text names every supported provider, so a typo does not read as "unknown host".
   await assert.rejects(
     liveProviders([{ provider: "nope", model: "x" }], "/tmp"),
-    /hyper, opencode-go, openrouter, commandcode, kilo, litellm and ollama-cloud/,
+    /hyper, opencode-go, openrouter, commandcode, kilo, litellm, ollama-cloud, anthropic, bedrock, openai-codex/,
   );
 });
 
@@ -3485,4 +3485,50 @@ test("external_baseline_arms_run_offline_on_the_qa_runner", async () => {
     () => runBench({ offline: true, config: "mem0", maxQuestions: 1, writeSnapshot: "/tmp/never" }),
     /no write-side snapshot; they ingest per question/,
   );
+});
+
+test("a route that refuses temperature 0 gets requests without the field; other fields stay", async () => {
+  const { defaultTemperatureFetch } = await import("./run.mjs");
+  const seen = [];
+  const fetch = defaultTemperatureFetch(async (_input, init) => {
+    seen.push(JSON.parse(init.body));
+    return new Response("{}");
+  });
+  await fetch("https://x/messages", { method: "POST", body: JSON.stringify({ model: "m", temperature: 0, max_tokens: 9 }) });
+  await fetch("https://x/messages", { method: "POST", body: JSON.stringify({ model: "m" }) });
+  assert.deepEqual(seen, [{ model: "m", max_tokens: 9 }, { model: "m" }]);
+});
+
+test("Anthropic's route asks to drop a thinking block bound to another system prompt, and leaves bodies without thinking alone", async () => {
+  const { anthropicThinkingBindingFetch, ANTHROPIC_THINKING_BINDING_BETA } = await import("./run.mjs");
+  const seen = [];
+  const fetch = anthropicThinkingBindingFetch(async (_input, init) => {
+    seen.push({ body: JSON.parse(init.body), beta: new Headers(init.headers).get("anthropic-beta") });
+    return new Response("{}");
+  });
+  await fetch("https://x/messages", {
+    method: "POST",
+    headers: { "anthropic-beta": "other" },
+    body: JSON.stringify({ thinking: { type: "adaptive" }, messages: [] }),
+  });
+  await fetch("https://x/messages", { method: "POST", headers: {}, body: JSON.stringify({ messages: [] }) });
+  assert.deepEqual(seen[0].body.thinking, { type: "adaptive", block_binding: { prefix_mismatch_behavior: "drop_block" } });
+  assert.equal(seen[0].beta, `other,${ANTHROPIC_THINKING_BINDING_BETA}`);
+  assert.equal(seen[1].body.thinking, undefined);
+  assert.equal(seen[1].beta, null);
+});
+
+test("Command Code's route sends reasoning_effort off for none, and leaves every other body alone", async () => {
+  const { commandCodeEffortFetch } = await import("./run.mjs");
+  const sent = [];
+  const fetch = commandCodeEffortFetch(async (_url, init) => {
+    sent.push(init.body);
+    return new Response("{}");
+  });
+  await fetch("u", { method: "POST", body: JSON.stringify({ model: "m", reasoning_effort: "none" }) });
+  await fetch("u", { method: "POST", body: JSON.stringify({ model: "m", reasoning_effort: "low" }) });
+  await fetch("u", { method: "GET" });
+  assert.equal(JSON.parse(sent[0]).reasoning_effort, "off");
+  assert.equal(JSON.parse(sent[1]).reasoning_effort, "low");
+  assert.equal(sent[2], undefined);
 });

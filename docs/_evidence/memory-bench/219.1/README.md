@@ -73,3 +73,33 @@ The sets are hashed into `memory-model-criteria.json` by amendment 19. `retrieva
 | abstention | `…/abstention/set.json` | 228 ids: LoCoMo dev (12 adversarial unanswerable, 48 answerable) and the lifecycle keys (21 `owner` unanswerable, 147 answerable) |
 
 Amendment 18 records the owner's approval (2026-12-03) of amendments 14 and 17 from plan 219.2. It comes before amendment 19 in the chain.
+
+## Gate M-T: offline rows (Task 9)
+
+Run 2026-12-03 on commit `1db2b809` (Tasks 2–8 committed), 734 seconds, no model call, Postgres under podman (`pgvector/pgvector:pg16`), host load about 17.
+
+```sh
+PRISM_MEMORY_BENCH_SOURCE=1db2b80998ea833420048ba63a784f9ba813fd2d PRISM_TEST_POSTGRES_URL=postgres://… \
+  timeout 3000 bun scripts/memory-bench/retrieval-gate.mjs --offline
+```
+
+`retrieval-gate.mjs` runs the retrieval bench for `RT` and its eight leave-one-outs (`RT_ARMS` in `retrieval-bench.mjs`), runs the T3 ranking property suite, and pairs `RT` item by item with `baseline.json`. The bench reading is `gates/offline-mt.json`; the gate evidence is `docs/_evidence/memory-bench/memory-model/M-T/evidence.json`. Offline, `vs-p` and `vs-full-r` read one baseline number (Task 2), so the two T1/T2 tests are one comparison.
+
+| Row | Test | Reading | Status |
+| --- | --- | --- | --- |
+| T1 | all-required coverage, pooled gain, no ability below −2 | +2.38 points (CI 0 to 5.06, 210 items, 23 clusters); `locomo:temporal` −8.33 (one of 12 items), `locomo:single-hop` +16.67, `lifecycle:fact` +9.52 | miss |
+| T2 | candidate recall@32, non-inferior | −0.48 points (CI −1.71 to 0) | pass |
+| T3 | ranking violations (I13) | 0: 5,000 synthetic trials, 0 band violations and 0 of 180 single- vs multi-scope disagreements on the parity set | pass |
+| T4 | ordered top 32 across SQLite, markdown, in-memory, Postgres | 60 of 60 identical on every adapter (baseline: in-memory 0, Postgres 0) | pass |
+| T5 | paraphrase hit@5 gain vs P | 0.083 → 0.125, +4.17 points (CI 0 to 9.26) | miss |
+| T5 | non-English hit@5 ≥ 0.8 | 1.0 (baseline 0.35; zh and ja 0 → 1) | pass |
+| T6 | AUROC gain vs P | 0.5586 → 0.5618, +0.32 points (CI −0.28 to 1.79) | miss |
+| T6 | false abstentions gain vs P | 0 → 0 (cannot gain: P has none) | miss |
+| T8 | p95 ratio vs P at 10k / 100k | 0.60 / 0.80 (20.9 ms / 224 ms) | pass; the cue-share test is live, so the row reads missing |
+| T7 | QA per ability | live, and `awaitingSuite` (MemoryArena not adopted) | missing |
+
+Beside the decisive rows, not paired (the baseline kept no Compact-Bench rows): Compact-Bench retention all-required 0.756 → 0.852, shown coverage 0.818 → 0.896, candidate-not-shown misses 85 → 11. Its p95 rose from 18 to 81 ms on the small per-session stores.
+
+**The T1 miss.** `conv-44:30` (temporal) is still a candidate but is no longer shown, and that is the only `locomo:temporal` change. With 12 items per ability, one lost item is −8.33 points, below the −2 floor. Task 3 predicted this kind of shift: BM25 length normalisation moves the long exchange notes. Four items gained: `conv-47:98`, `conv-50:91` (single-hop), `conv-43:4` (hit@5) and four lifecycle `region` facts.
+
+**Leave-one-outs offline.** None of the eight changes a decisive row offline: every paired estimate is 0, and `RT-assoc` changes one item's candidates. The offline stores carry no Rehearsal cues (exchange ingest), no episode scope and no touched paths, and the bench queries take the inferred mode. The offline bench therefore cannot tell the stages apart, and their verdicts need the live screen.

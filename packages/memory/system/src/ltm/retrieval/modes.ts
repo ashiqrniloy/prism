@@ -116,8 +116,12 @@ export function resolveRecallModesConfig(value: unknown): RecallModesConfig {
  */
 const MODE_CUES: readonly (readonly [Exclude<RecallMode, "lookup">, RegExp])[] = [
   ["gather", /\b(?:how\s+many|list|all\s+the\s+times|every)\b/iu],
-  ["chronology", /\b(?:in\s+what\s+order|first|before|after)\b/iu],
-  ["history", /\b(?:changed|still|now|used\s+to)\b/iu],
+  // "first", "before" and "after" ask for an order only in a what/which question ("what did I do first", "what
+  // happened before the release"); in a clause they only place the event ("how did she feel after the talk").
+  ["chronology", /\bin\s+what\s+order\b|\b(?:what|which)\b(?:\s+[\p{L}\p{N}'-]+){0,4}?\s+(?:first|before|after)\b/iu],
+  // "still" asks whether a state holds only in a present-tense yes/no question ("do I still use vim"), not after a
+  // modal ("would she still want…"); "now" only closes a question ("where do I work now").
+  ["history", /\b(?:changed|used\s+to)\b|^\s*(?:do|does|is|are|am|have|has)\b[^?]*\bstill\b|\bnow\s*\??\s*$/iu],
 ];
 
 /** The mode a query implies; `lookup` when no cue matches. Several queries: the first that implies one decides. */

@@ -364,7 +364,7 @@ const gateM2Dropped = () => new GateM2Dropped();
 
 /** Per-mode evidence, journal, manifest and gate rules. 188.8 reuses 188.7's journal machinery. */
 /** The owner-gated development screens: free routes plus named paid models, re-run from checkpoint on transient faults. */
-const SCREEN_MODES = new Set(["screen208", "screen209", "campaign210", "gateM1", "gateM2", "gateM3"]);
+const SCREEN_MODES = new Set(["screen208", "screen209", "campaign210", "gateM1", "gateM2", "gateM3", "gateMT"]);
 
 function runSpec(mode) {
   // Plan 218 Task 6: gate M-2 (WM against STM-only and the pinned pre-redesign observer) was dropped with working memory
@@ -397,6 +397,38 @@ function runSpec(mode) {
         await mkdir(M3_RUNS, { recursive: true });
         await writeFile(
           built.executionManifestPath ?? M3_EXECUTION_MANIFEST,
+          `${JSON.stringify({ generatedAt: new Date().toISOString(), ...built, results: [] }, null, 2)}\n`,
+        );
+      },
+    };
+  }
+  // Plan 219.1 Task 9: gate M-T (retrieval), OpenCode Go's paid hy4-flash route on the owner's word (2026-12-03).
+  if (mode === "gateMT") {
+    let built;
+    const mt = () => import("./retrieval-gate.mjs");
+    const smoke = process.env.PRISM_MEMORY_BENCH_2191_SMOKE === "1";
+    return {
+      evidence: "docs/_evidence/memory-bench/219.1/runs",
+      logs: ".cache/memory-bench/219.1/logs",
+      outputPrefix: smoke ? "smoke-219.1-mt" : "run-219.1-mt",
+      summaryPath: "docs/_evidence/memory-bench/219.1/runs/execution-run.json",
+      journalPath: ".cache/memory-bench/219.1/journal.json",
+      summaryKind: "219.1-mt-run",
+      timeout: "172800s",
+      maxAttempts: 3,
+      freeRouteRetries: true,
+      haltOnQuotaWindow: true,
+      haltOnRouteUnavailable: true,
+      build: async () => {
+        built = await (await mt()).buildExecutableMTManifest();
+        return built;
+      },
+      preflight: async (manifest) => (await mt()).preflightMT(manifest),
+      write: async () => {
+        const { MT_EXECUTION_MANIFEST, MT_RUNS } = await mt();
+        await mkdir(MT_RUNS, { recursive: true });
+        await writeFile(
+          built.executionManifestPath ?? MT_EXECUTION_MANIFEST,
           `${JSON.stringify({ generatedAt: new Date().toISOString(), ...built, results: [] }, null, 2)}\n`,
         );
       },
@@ -1172,7 +1204,7 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
     const productHashFor = (cwd) => {
       const root = resolve(cwd ?? ".");
       if (!productHashes.has(root))
-        productHashes.set(root, !cwd && mode === "gateM3" ? manifest.productHash : memoryProductHash(root, null));
+        productHashes.set(root, !cwd && (mode === "gateM3" || mode === "gateMT") ? manifest.productHash : memoryProductHash(root, null));
       return productHashes.get(root);
     };
     const jobArgv = (job, attempt, maxInput) => {
@@ -1296,6 +1328,8 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
       if (job.worker) argv.push("--worker", job.worker);
       if (job.questionIds) argv.push("--question-ids", job.questionIds.join(","));
       if (job.writeSnapshot) argv.push("--write-snapshot", resolve(job.writeSnapshot));
+      // Plan 219.1 Task 9: a read-time arm answers from another full-r job's per-conversation stores (shared ingest).
+      if (job.seedSnapshot) argv.push("--seed-snapshot", resolve(job.seedSnapshot));
       if (job.seed) argv.push("--seed", String(job.seed));
       for (const spec of job.ablate ?? []) argv.push("--ablate", spec);
       argv.push(...ontologyJobArgs(job));
@@ -1418,7 +1452,7 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
       const attemptNumber = journal.attempts.filter((item) => item.jobId === job.id).length;
       let output = resolve(spec.evidence, `${stem}${attemptNumber > 0 ? `-${attemptNumber + 1}` : ""}.json`);
       // A new journal restarts attempt numbering. Preserve the earlier report and its billing evidence.
-      if (mode === "gateM3" || existsSync(output))
+      if (mode === "gateM3" || mode === "gateMT" || existsSync(output))
         output = resolve(spec.evidence, `${stem}-${BigInt(`0x${randomBytes(8).toString("hex")}`)}.json`);
       const variants = historicalVariants(job.ablate ?? []);
       await variantProvenance(variants);
@@ -1660,17 +1694,19 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
 if (import.meta.main) {
   const planArg = process.argv.includes("--plan") ? process.argv[process.argv.indexOf("--plan") + 1] : undefined;
   const gateArg = process.argv.includes("--gate") ? process.argv[process.argv.indexOf("--gate") + 1] : undefined;
-  if (planArg === "memory-model" && !["M-1", "M-2", "M-3"].includes(gateArg)) {
-    console.error(`MemoryBenchArguments: --plan memory-model supports --gate M-1, M-2 or M-3 (got ${gateArg ?? "none"})`);
+  if (planArg === "memory-model" && !["M-1", "M-2", "M-3", "M-T"].includes(gateArg)) {
+    console.error(`MemoryBenchArguments: --plan memory-model supports --gate M-1, M-2, M-3 or M-T (got ${gateArg ?? "none"})`);
     process.exit(1);
   }
   const mode =
     planArg === "memory-model"
-      ? gateArg === "M-3"
-        ? "gateM3"
-        : gateArg === "M-2"
-          ? "gateM2"
-          : "gateM1"
+      ? gateArg === "M-T"
+        ? "gateMT"
+        : gateArg === "M-3"
+          ? "gateM3"
+          : gateArg === "M-2"
+            ? "gateM2"
+            : "gateM1"
       : planArg === "210"
         ? "campaign210"
         : planArg === "208"
@@ -1777,6 +1813,20 @@ if (import.meta.main) {
     if (process.argv.includes("--manifest")) {
       const manifest = await writeM3Manifest();
       console.log(`manifest ${manifest.manifestHash}; ${manifest.jobs.length} jobs; ${M3_MANIFEST}`);
+      process.exit(0);
+    }
+  }
+  if (mode === "gateMT") {
+    // Plan 219.1 Task 9: gate M-T reads the development partition only.
+    const partition = process.argv.includes("--partition") ? process.argv[process.argv.indexOf("--partition") + 1] : undefined;
+    if (partition !== "dev") {
+      console.error(`MTPartition: gate M-T reads the dev partition only, not ${partition ?? "(none)"}`);
+      process.exit(1);
+    }
+    if (process.argv.includes("--manifest")) {
+      const { writeMTManifest, MT_MANIFEST } = await import("./retrieval-gate.mjs");
+      const manifest = await writeMTManifest();
+      console.log(`manifest ${manifest.manifestHash}; ${manifest.jobs.length} jobs; ${MT_MANIFEST}`);
       process.exit(0);
     }
   }

@@ -1,0 +1,13 @@
+{
+  "kind": "219-m3-preflight",
+  "checkedAt": "2026-12-03T23:26:23.574Z",
+  "refs": [
+    "opencode-go/hy4-flash"
+  ],
+  "probed": [
+    "opencode-go/hy4-flash"
+  ],
+  "paidRoutes": [
+    "opencode-go/hy4-flash"
+  ]
+}

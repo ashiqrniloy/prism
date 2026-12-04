@@ -1,0 +1,78 @@
+{
+  "kind": "219.1-mt-run",
+  "journal": {
+    "campaignId": "campaign-08b5736df8ce",
+    "status": "finished",
+    "ceiling": 3000000000,
+    "spend": 1772438,
+    "attempts": [
+      {
+        "attemptId": "219.1-mt.h55.work-outcome.RT@1",
+        "jobId": "219.1-mt.h55.work-outcome.RT",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 160500000,
+        "confirmedInputTokens": 6768
+      },
+      {
+        "attemptId": "219.1-mt.h55.multi-session-lifecycle.RT@1",
+        "jobId": "219.1-mt.h55.multi-session-lifecycle.RT",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 120500000,
+        "confirmedInputTokens": 1337858
+      },
+      {
+        "attemptId": "219.1-mt.h55.locomo.P@1",
+        "jobId": "219.1-mt.h55.locomo.P",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 60500000,
+        "confirmedInputTokens": 25408
+      },
+      {
+        "attemptId": "219.1-mt.h55.ama-bench.RT@1",
+        "jobId": "219.1-mt.h55.ama-bench.RT",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 60500000,
+        "confirmedInputTokens": 402404
+      }
+    ]
+  },
+  "results": [
+    {
+      "id": "219.1-mt.h55.work-outcome.RT",
+      "attemptId": "219.1-mt.h55.work-outcome.RT@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 6768
+    },
+    {
+      "id": "219.1-mt.h55.multi-session-lifecycle.RT",
+      "attemptId": "219.1-mt.h55.multi-session-lifecycle.RT@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 1337858
+    },
+    {
+      "id": "219.1-mt.h55.locomo.P",
+      "attemptId": "219.1-mt.h55.locomo.P@1",
+      "answersDir": ".cache/memory-bench/219.1/h55/locomo/P/answers",
+      "status": "partial",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 25408
+    },
+    {
+      "id": "219.1-mt.h55.ama-bench.RT",
+      "attemptId": "219.1-mt.h55.ama-bench.RT@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 402404
+    }
+  ]
+}

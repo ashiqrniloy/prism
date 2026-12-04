@@ -115,6 +115,7 @@ export class FileIndex {
   readonly #entries = new Map<string, IndexedFile>();
   readonly #byId = new Map<string, Set<string>>();
   readonly #dirty = new Set<string>();
+  readonly #changed = new Set<string>();
   #journalOps = 0;
 
   private constructor(snapshotPath: string, journalPath: string) {
@@ -181,9 +182,22 @@ export class FileIndex {
     this.#dirty.add(path);
   }
 
+  /**
+   * The paths set or removed since the last call, a loaded map's included. For a reader that mirrors the map
+   * (`index.md`): unlike the journal's dirty set, a flush does not empty it.
+   */
+  takeChanged(): string[] {
+    const paths = [...this.#changed];
+    this.#changed.clear();
+    return paths;
+  }
+
   /** Drops every entry; the next flush rewrites the snapshot. */
   clear(): void {
-    for (const path of this.#entries.keys()) this.#dirty.add(path);
+    for (const path of this.#entries.keys()) {
+      this.#dirty.add(path);
+      this.#changed.add(path);
+    }
     this.#entries.clear();
     this.#byId.clear();
     this.#journalOps = Number.POSITIVE_INFINITY;
@@ -216,6 +230,7 @@ export class FileIndex {
     const previous = this.#entries.get(path);
     if (previous !== undefined && previous.id !== entry.id) this.#unlinkId(previous.id, path);
     this.#entries.set(path, entry);
+    this.#changed.add(path);
     let paths = this.#byId.get(entry.id);
     if (paths === undefined) {
       paths = new Set();
@@ -228,6 +243,7 @@ export class FileIndex {
     const previous = this.#entries.get(path);
     if (previous === undefined) return;
     this.#entries.delete(path);
+    this.#changed.add(path);
     this.#unlinkId(previous.id, path);
   }
 

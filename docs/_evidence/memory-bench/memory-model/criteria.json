@@ -4,7 +4,7 @@
   "task": 2,
   "file": "scripts/memory-bench/memory-model-criteria.json",
   "frozen": "2026-11-08",
-  "memoryModelCriteriaHash": "f565b27d47da93af20a3394665b2f214e20c1e589362a686171129ea68b91686",
+  "memoryModelCriteriaHash": "a72ff0b74ad60b13dd38c06528b65dde7fe5b9d479dea57a0f0c09a9571a6f2a",
   "pins": {
     "robustness-criteria.json": "dd1add49cd1d4f023c8ecf027145ac69d10d764137db87cb015166bd80e80ea7",
     "three-tier-criteria.json": "3d5a5c10fddda0931d00003aad8f2fccf5bdef2a829fa0b09bfac004b2bd263f",
@@ -183,6 +183,14 @@
       "task": 8,
       "date": "2026-12-03",
       "reason": "retrievalSets.thresholds: the fitted metamemory thresholds (answer 0.2779, partial 0.0006); no row or threshold changes"
+    },
+    {
+      "previousHash": "f565b27d47da93af20a3394665b2f214e20c1e589362a686171129ea68b91686",
+      "hash": "a72ff0b74ad60b13dd38c06528b65dde7fe5b9d479dea57a0f0c09a9571a6f2a",
+      "plan": "219.1",
+      "task": 9,
+      "date": "2026-12-05",
+      "reason": "owner decision deliveryRowT9: gate M-T gains row T9 (session-start delivery, offline work-outcome, RT against full-r, nonInferior); no other row changes"
     }
   ],
   "rule": "An amendment adds an `amendments` entry with `previousHash` to the criteria file, then replaces memoryModelCriteriaHash here and appends {previousHash, hash, plan, task, date} to `amendments`. Amendments add hashes or fitted values and change no row, except by a recorded owner decision (`kind` owner-decision, `decision`), as amendment 6 does."

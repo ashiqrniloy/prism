@@ -269,6 +269,7 @@ export function createFabricRecall(deps: {
       scope: { tenantId: hit.tenantId, resourceId: hit.resourceId, threadId: hit.threadId },
       score: hit.score,
       ...(hit.coverage === undefined ? {} : { coverage: hit.coverage }),
+      ...(hit.termShare === undefined ? {} : { termShare: hit.termShare }),
       ...(hit.retrieval === undefined ? {} : { retrieval: hit.retrieval }),
       ...(hit.similarity === undefined ? {} : { similarity: hit.similarity }),
       ...(hit.recency === undefined ? {} : { recency: hit.recency }),

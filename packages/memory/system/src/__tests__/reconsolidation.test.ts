@@ -675,7 +675,7 @@ describe("the probation channel (plan 219 Task 5)", () => {
       { ...base, reconsolidate: true },
       { ...base, level: "agent" as const },
       { ...base, status: "verified" as const },
-      { ...base, coverage: 0.1, similarity: 0.1, score: 0.1 },
+      { ...base, coverage: 0.1, termShare: 0.1, similarity: 0.1, score: 0.1 },
     ])
       expect(probationEligible(hit as MemoryNoteHit)).toBe(false);
     const h = harness(s.fabric, s.project, "Walk me through the parser release checklist");

@@ -1,0 +1,298 @@
+{
+  "generatedAt": "2026-12-03T22:22:05.605Z",
+  "kind": "219.1-mt-gate-manifest",
+  "schemaVersion": 1,
+  "plan": "219.1",
+  "task": 9,
+  "gateId": "M-T",
+  "partition": "dev",
+  "status": "approved",
+  "executable": true,
+  "criteriaHash": "dd1add49cd1d4f023c8ecf027145ac69d10d764137db87cb015166bd80e80ea7",
+  "memoryModelCriteriaHash": "f565b27d47da93af20a3394665b2f214e20c1e589362a686171129ea68b91686",
+  "rows": [
+    "T1",
+    "T2",
+    "T3",
+    "T4",
+    "T5",
+    "T6",
+    "T7",
+    "T8"
+  ],
+  "fixtures": {
+    "multi-session-lifecycle": "9600c271a97e92ae6891e685623564e528818998e3fc70d85a09d4e6e7222144",
+    "ama-bench": "ccb829261d959af3e5316846d92410bbbd97b09c583538ff2a3a2692c307cb8a"
+  },
+  "productHash": "4f71fd9ff3c7ef5b0785229781ed5c627196531b3b79a963caa63db8abf02f28",
+  "productPaths": [
+    "packages/memory/system/src",
+    "packages/memory/core/src",
+    "src"
+  ],
+  "harnessHash": "70a418f0d038c6e599774ee691fc5965c6141d00ca2428bc6300e818d733728c",
+  "harnessPaths": [
+    "scripts/memory-bench/rehearsal-gate.mjs",
+    "scripts/memory-bench/work-outcome/run.mjs",
+    "scripts/memory-bench/work-outcome/live.mjs",
+    "scripts/memory-bench/work-outcome/argv.mjs",
+    "scripts/memory-bench/work-outcome/memory-arms.mjs",
+    "scripts/memory-bench/multi-session.mjs",
+    "scripts/memory-bench/multi-session-live.mjs",
+    "scripts/memory-bench/ama-bench/run.mjs",
+    "scripts/memory-bench/ama-bench/draw.mjs",
+    "scripts/memory-bench/replay.mjs",
+    "scripts/memory-bench/run.mjs",
+    "scripts/memory-bench/acceptance.mjs",
+    "scripts/memory-bench/campaign.mjs",
+    "scripts/memory-bench/journal.mjs",
+    "scripts/memory-bench/judge.mjs",
+    "scripts/memory-bench/quota.mjs",
+    "scripts/memory-bench/usage.mjs",
+    "scripts/memory-bench/ontology-audit.mjs",
+    "scripts/memory-bench/audit/zero-score.mjs",
+    "scripts/memory-bench/datasets.mjs",
+    "scripts/memory-bench/retrieval-gate.mjs",
+    "scripts/memory-bench/safety/live.mjs"
+  ],
+  "baseTree": {
+    "revision": "e3ddea00627472cb06868a929a310fa90fe21c7f",
+    "worktree": ".cache/memory-bench/219.1/base-tree",
+    "arms": [
+      "P",
+      "full-r"
+    ]
+  },
+  "rtTree": {
+    "revision": "1db2b80998ea833420048ba63a784f9ba813fd2d",
+    "worktree": ".cache/memory-bench/219.1/rt-tree",
+    "harness": "this checkout's gate harness, byte-identical"
+  },
+  "productRevision": {
+    "RT": "retrieval-4f71fd9ff3c7ef5b0785229781ed5c62",
+    "full-r": "e3ddea00627472cb06868a929a310fa90fe21c7f",
+    "P": "e3ddea00627472cb06868a929a310fa90fe21c7f",
+    "RT-cues": "retrieval-4f71fd9ff3c7ef5b0785229781ed5c62",
+    "RT-time": "retrieval-4f71fd9ff3c7ef5b0785229781ed5c62",
+    "RT-context": "retrieval-4f71fd9ff3c7ef5b0785229781ed5c62",
+    "RT-assoc": "retrieval-4f71fd9ff3c7ef5b0785229781ed5c62",
+    "RT-modes": "retrieval-4f71fd9ff3c7ef5b0785229781ed5c62",
+    "RT-meta": "retrieval-4f71fd9ff3c7ef5b0785229781ed5c62",
+    "RT-strength": "retrieval-4f71fd9ff3c7ef5b0785229781ed5c62",
+    "full-r-noprobation": "retrieval-4f71fd9ff3c7ef5b0785229781ed5c62",
+    "full-r-tiered": "retrieval-4f71fd9ff3c7ef5b0785229781ed5c62",
+    "RT-unmatched": "retrieval-4f71fd9ff3c7ef5b0785229781ed5c62",
+    "RT+expansion": "retrieval-4f71fd9ff3c7ef5b0785229781ed5c62"
+  },
+  "provider": "commandcode",
+  "model": "219.1-mt-panel",
+  "ceiling": 3000000000,
+  "journalPath": ".cache/memory-bench/219.1/journal-worker-4518912a.json",
+  "summaryPath": "docs/_evidence/memory-bench/219.1/runs/execution-run-worker-4518912a.json",
+  "models": {
+    "answer": "commandcode/tencent/hy4-flash",
+    "worker": "commandcode/tencent/hy4-flash",
+    "simulator": "commandcode/tencent/hy4-flash",
+    "tieredRehearsal": "commandcode/deepseek/deepseek-v4.1-flash",
+    "judges": [
+      "commandcode/meta/muse-spark-1.3-contributor",
+      "commandcode/deepseek/deepseek-v4.1-flash"
+    ],
+    "judgesDoNotAnswer": true
+  },
+  "billing": {
+    "mode": "paid-allowance",
+    "provider": "opencode-go",
+    "plan": "OpenCode Go subscription",
+    "cap": "the owner's estimate (about $105 list, 2026-12-03); the usage limit halts the campaign"
+  },
+  "caps": {
+    "maxInputTokens": {
+      "work-outcome": 160000000,
+      "multi-session-lifecycle": 120000000,
+      "locomo": 60000000,
+      "ama-bench": 60000000,
+      "safety": 10000000
+    },
+    "wallTimeCapHours": {
+      "work-outcome": 30,
+      "multi-session-lifecycle": 48,
+      "locomo": 24,
+      "ama-bench": 36,
+      "safety": 6
+    },
+    "concurrency": 2,
+    "workConcurrency": 4,
+    "judgeCalls": 600,
+    "journalCeiling": 3000000000
+  },
+  "cohort": {
+    "work-outcome": {
+      "partition": "dev",
+      "families": [
+        "coding",
+        "assistant"
+      ],
+      "personas": 70
+    },
+    "multi-session-lifecycle": {
+      "partition": "dev",
+      "seeds": 7,
+      "fixtureHash": "9600c271a97e92ae6891e685623564e528818998e3fc70d85a09d4e6e7222144"
+    },
+    "locomo": {
+      "partition": "dev",
+      "questions": 60,
+      "idsHash": "f8462784b7acf89a4b82a40d68369c2abf35f3e69d69e39b4b2b118b4c714dbf"
+    },
+    "ama-bench": {
+      "partition": "dev",
+      "episodes": 12,
+      "fixtureHash": "ccb829261d959af3e5316846d92410bbbd97b09c583538ff2a3a2692c307cb8a"
+    }
+  },
+  "arms": {
+    "work-outcome": {
+      "arms": [
+        "RT",
+        "full-r",
+        "P",
+        "RT-cues",
+        "RT-time",
+        "RT-context",
+        "RT-assoc",
+        "RT-modes",
+        "RT-meta",
+        "RT-strength",
+        "full-r-noprobation",
+        "full-r-tiered"
+      ],
+      "comparator": "RT"
+    },
+    "multi-session-lifecycle": {
+      "arms": [
+        "RT",
+        "full-r",
+        "RT-cues",
+        "RT-time",
+        "RT-context",
+        "RT-assoc",
+        "RT-modes",
+        "RT-meta",
+        "RT-strength",
+        "full-r-noprobation",
+        "full-r-tiered"
+      ],
+      "comparator": "RT"
+    },
+    "locomo": {
+      "arms": [
+        "RT",
+        "full-r",
+        "P",
+        "RT-cues",
+        "RT-time",
+        "RT-context",
+        "RT-assoc",
+        "RT-modes",
+        "RT-meta",
+        "RT-strength",
+        "RT-unmatched",
+        "RT+expansion"
+      ],
+      "comparator": "RT"
+    },
+    "ama-bench": {
+      "arms": [
+        "RT",
+        "full-r",
+        "P",
+        "RT-cues",
+        "RT-time",
+        "RT-context",
+        "RT-assoc",
+        "RT-modes",
+        "RT-meta",
+        "RT-strength"
+      ],
+      "comparator": "RT"
+    }
+  },
+  "pairing": "inside a suite every arm runs the same items with the same answer model, simulator, judges and flags; the RT family shares one write side on LoCoMo (RT's per-conversation stores) and on AMA-Bench (RT's kept post-ingest stores), so a leave-one-out differs from RT at read time only; an item one arm did not finish is reported unpaired, never imputed",
+  "results": [],
+  "jobs": [
+    {
+      "id": "219.1-mt.hy4f.multi-session-lifecycle.RT-cues",
+      "family": "219.1-mt.hy4f.multi-session-lifecycle",
+      "role": "RT-cues",
+      "arm": "RT-cues",
+      "model_key": "hy4f",
+      "suite": "multi-session-lifecycle",
+      "subset": "dev",
+      "gate": "M-T",
+      "provider": "commandcode",
+      "model": "tencent/hy4-flash",
+      "maxInputTokens": 120000000,
+      "wallTimeCapHours": 48,
+      "sitting": 2,
+      "cwd": ".cache/memory-bench/219.1/rt-tree",
+      "tree": "rt",
+      "kind": "m3-script",
+      "script": "scripts/memory-bench/multi-session-live.mjs",
+      "args": [
+        "--arm",
+        "RT-cues",
+        "--model",
+        "commandcode/tencent/hy4-flash",
+        "--worker",
+        "commandcode/tencent/hy4-flash",
+        "--partition",
+        "dev"
+      ],
+      "worker": "commandcode/tencent/hy4-flash",
+      "route": "commandcode"
+    },
+    {
+      "id": "219.1-mt.hy4f.multi-session-lifecycle.RT-time",
+      "family": "219.1-mt.hy4f.multi-session-lifecycle",
+      "role": "RT-time",
+      "arm": "RT-time",
+      "model_key": "hy4f",
+      "suite": "multi-session-lifecycle",
+      "subset": "dev",
+      "gate": "M-T",
+      "provider": "commandcode",
+      "model": "tencent/hy4-flash",
+      "maxInputTokens": 120000000,
+      "wallTimeCapHours": 48,
+      "sitting": 2,
+      "cwd": ".cache/memory-bench/219.1/rt-tree",
+      "tree": "rt",
+      "kind": "m3-script",
+      "script": "scripts/memory-bench/multi-session-live.mjs",
+      "args": [
+        "--arm",
+        "RT-time",
+        "--model",
+        "commandcode/tencent/hy4-flash",
+        "--worker",
+        "commandcode/tencent/hy4-flash",
+        "--partition",
+        "dev"
+      ],
+      "worker": "commandcode/tencent/hy4-flash",
+      "route": "commandcode"
+    }
+  ],
+  "manifestHash": "e3be093a8c9fb4e06e49408049555a0b1ae46e517d110ed0ef1bd0e6550596ad",
+  "route": "commandcode",
+  "resumeProtocolHash": "379067bfc20bf2c96dcc6d7ef1bf61a91707f8b4b7dfe4ff58b4bb8d51a85a6c",
+  "worker": "4518912a",
+  "executionManifestPath": "docs/_evidence/memory-bench/219.1/runs/execution-manifest-worker-4518912a.json",
+  "outputPrefix": "run-219.1-mt",
+  "gate": {
+    "path": "docs/_evidence/memory-bench/219.1/gates/owner-gate-mt.json",
+    "manifestHash": "e3be093a8c9fb4e06e49408049555a0b1ae46e517d110ed0ef1bd0e6550596ad",
+    "approvedAt": "2026-12-03"
+  }
+}

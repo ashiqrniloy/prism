@@ -51,12 +51,13 @@ function startedAtOf(record: MemoryVectorRecord): { readonly startedAt?: string 
 
 import { createWriteLock, type WriteLockOptions } from "./lock.js";
 import {
+  IndexCatalog,
   type IndexEntry,
+  LogDocument,
   type LogEntry,
   type NoteClassifier,
   parseLogFile,
   parseNoteFile,
-  renderIndexFile,
   renderIndexLine,
   renderLogFile,
   renderNoteFile,
@@ -372,15 +373,30 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
     return line;
   }
 
-  /** Residual O(n): the sort, join and write of `index.md`; the per-entry `encodeURI` work is cached. */
+  /**
+   * Changes the catalog places one by one; a larger batch (an open, a rebuild, a bulk write) is cheaper to sort whole.
+   * One placement moves O(n) array slots but compares O(log n) titles, and a compare costs far more than a move.
+   */
+  const INDEX_PLACE_ONE_BY_ONE = 1024;
+  const catalog = new IndexCatalog(cachedIndexLine);
+
+  /**
+   * `index.md` is written whole, so a write still costs its bytes. Its order is kept between writes: only the entries
+   * the file map changed since the last write are placed, and only their sections are joined again.
+   */
   async function regenerateIndex(): Promise<void> {
     const abs = join(root, INDEX_FILE);
     await assertInsideRoot(root, abs);
-    await atomicWriteFile(abs, renderIndexFile([...fileMap.values()], cachedIndexLine));
+    const changed = fileMap.takeChanged();
+    if (changed.length > INDEX_PLACE_ONE_BY_ONE) catalog.reset(fileMap.entries());
+    else for (const path of changed) catalog.set(path, fileMap.get(path));
+    await atomicWriteFile(abs, catalog.render());
   }
 
   /** The entries `log.md` held after this store's last write, keyed by the file's mtime and size then. */
   let logCache: { readonly entries: readonly LogEntry[]; readonly mtimeMs: number; readonly size: number } | undefined;
+  /** Each `log-<year>.md` as this store last wrote it, keyed the same way: a spill adds to it and parses nothing. */
+  const yearLogs = new Map<string, { readonly document: LogDocument; readonly mtimeMs: number; readonly size: number }>();
 
   async function appendLog(newEntries: readonly LogEntry[]): Promise<void> {
     if (newEntries.length === 0) return;
@@ -403,10 +419,21 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
       const year = entry.date.slice(0, 4);
       byYear.set(year, [...(byYear.get(year) ?? []), entry]);
     }
+    // Once `log.md` is full every write spills into a year file, so that file is never parsed or rendered whole here.
     for (const [year, list] of byYear) {
       const path = join(root, `log-${year}.md`);
-      const prior = parseLogFile(await readFile(path, "utf8").catch(() => ""));
-      await atomicWriteFile(path, renderLogFile([...prior, ...list]));
+      const held = yearLogs.get(path);
+      const onDisk = await stat(path).catch(() => undefined);
+      const document =
+        held !== undefined && onDisk !== undefined && onDisk.mtimeMs === held.mtimeMs && onDisk.size === held.size
+          ? held.document
+          : new LogDocument(parseLogFile(await readFile(path, "utf8").catch(() => "")));
+      // Dropped until the write lands: a failed write must not leave a document that is ahead of its file.
+      yearLogs.delete(path);
+      document.add(list);
+      await atomicWriteFile(path, document.render());
+      const spilled = await stat(path);
+      yearLogs.set(path, { document, mtimeMs: spilled.mtimeMs, size: spilled.size });
     }
   }
 

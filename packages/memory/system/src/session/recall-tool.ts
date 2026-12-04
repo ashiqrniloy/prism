@@ -21,6 +21,7 @@ import {
   SESSION_RECALL_PARAMETERS,
   type SessionIdRecall,
   type SessionRecall,
+  withoutEmptyRecallArgs,
 } from "../recall-surface.js";
 
 import { isMemoryId } from "./ids.js";
@@ -145,7 +146,8 @@ export function createSessionRecallTool(recall: SessionRecall): ToolDefinition {
         },
       },
     } as JsonObject,
-    async execute(args, context): Promise<ToolResult> {
+    async execute(rawArgs, context): Promise<ToolResult> {
+      const args = withoutEmptyRecallArgs(rawArgs);
       const answer = (value: { readonly text: string } & Record<string, unknown>): ToolResult => ({
         toolCallId: context.toolCallId,
         name,

@@ -70,6 +70,27 @@ export function renderSessionQuerySection(result: RecallQueryResult): string[] {
   return ["This session (short-term records, not ranked with long-term notes; call memory.recall with ids for one):", ...lines];
 }
 
+/** Numeric arguments where 0 is not a value (each must be at least 1), so a 0 means the model left it unset. */
+const RECALL_POSITIVE_ARGS = new Set(["topK", "budget", "limit"]);
+
+/**
+ * `memory.recall`'s arguments without the placeholders some models put in every optional field: `null`, an empty or
+ * blank string, an empty array, or 0 for a count that must be positive. They mean "unset", never a filter: a model that
+ * sent `asOf: ""`, `cursor: ""` and `limit: 0` beside its query got an error or an empty answer (gate M-T, gpt-6-luna,
+ * 2026-12-04). Real values pass unchanged, so two real modes in one call still fail closed.
+ */
+export function withoutEmptyRecallArgs(args: JsonObject): JsonObject {
+  const kept: Record<string, JsonValue> = {};
+  for (const [key, value] of Object.entries(args)) {
+    if (value === null || value === undefined) continue;
+    if (typeof value === "string" && value.trim().length === 0) continue;
+    if (Array.isArray(value) && value.length === 0) continue;
+    if (value === 0 && RECALL_POSITIVE_ARGS.has(key)) continue;
+    kept[key] = value;
+  }
+  return kept;
+}
+
 /** Whether `args[key]` is a non-empty string. */
 export const hasText = (args: JsonObject, key: string): boolean => typeof args[key] === "string" && (args[key] as string).trim().length > 0;
 

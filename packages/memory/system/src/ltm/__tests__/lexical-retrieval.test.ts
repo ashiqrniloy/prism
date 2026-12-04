@@ -69,7 +69,7 @@ describe("fabric lexical retrieval", () => {
     assert.equal(hybridUnrelated.id, hybridAnchor.id, "cosine 1 clears the hybrid threshold, so the path is refreshed in place");
   });
 
-  it("inject_floor_uses_coverage_in_lexical_mode", async () => {
+  it("inject_floor_reads_term_share_in_lexical_mode", async () => {
     const memory = lexicalMemory();
     const fabric = createLongTermMemory({ memory, consolidate: false });
     await fabric.remember({ kind: "fact", content: "canary rollout protects deploys" });
@@ -88,20 +88,59 @@ describe("fabric lexical retrieval", () => {
       reject() {},
     } as unknown as HookContext;
     const draft: ContextDraft = { messages: [user.message] };
-    // Confidence is IDF-weighted coverage (plan 219.1 Task 3): one note holds "canary" (df 1 of 1), none holds
-    // "billing" (df 0), so the unmatched rare term weighs more than the matched common one.
+    // The floors read the unweighted term share (gate M-T): the note holds one of the query's two terms, 0.5. Its
+    // IDF-weighted confidence is far lower, because "billing" is in no note (df 0), but a store-dependent number is
+    // what the floors must not read.
     const confidence = Math.log(4 / 3) / (Math.log(4 / 3) + Math.log(4));
-    const high = await createFabricContext(memory, fabric.recall, { minSimilarity: 0.5 }).build(draft, context);
-    assert.equal(JSON.stringify(high).includes("fabric-semantic"), false, "confidence 0.17 is below the 0.5 floor");
-    // The delivery gate (`minScore`, default 0.2) reads the same confidence, so it is lowered with the floor.
-    const low = await createFabricContext(memory, fabric.recall, { minSimilarity: 0.1, minScore: 0.1 }).build(draft, context);
-    assert.equal(JSON.stringify(low).includes("fabric-semantic"), true, "confidence 0.17 clears the 0.1 floor");
-    const blocks = low.messages.flatMap((message) => message.metadata?.contextBlocks ?? []) as Array<{
+    const high = await createFabricContext(memory, fabric.recall, { minSimilarity: 0.6 }).build(draft, context);
+    assert.equal(JSON.stringify(high).includes("fabric-semantic"), false, "share 0.5 is below the 0.6 floor");
+    const at = await createFabricContext(memory, fabric.recall, { minSimilarity: 0.5 }).build(draft, context);
+    assert.equal(JSON.stringify(at).includes("fabric-semantic"), true, "share 0.5 clears the 0.5 floor");
+    // The citation record keeps the IDF-weighted confidence (metamemory's reading), not the floor's share.
+    const blocks = at.messages.flatMap((message) => message.metadata?.contextBlocks ?? []) as Array<{
       coverageById?: Record<string, number>;
     }>;
     const shown = blocks.flatMap((block) => Object.values(block.coverageById ?? {}));
     assert.equal(shown.length, 1);
     assert.ok(Math.abs(shown[0]! - confidence) < 1e-9, String(shown[0]));
+  });
+
+  it("small_store_injects_the_exchange_that_holds_the_value_in_full", async () => {
+    // Gate M-T: in a small store every note shares the task's words, so their IDF is near zero and an IDF-weighted
+    // floor dropped the exchange that held the answer while the previous session's templated opening won.
+    const memory = lexicalMemory();
+    const fabric = createLongTermMemory({ memory, consolidate: false });
+    const opening = (session: number) =>
+      `Assistant task. Context home, session ${session}. Write the draft record with fields: tone, signoff, meeting. Then send the update.`;
+    await fabric.remember({ kind: "fact", content: opening(1) });
+    const answer = await fabric.remember({
+      kind: "fact",
+      content: "No, the update recipient is team-ef05, not all-staff: send the draft record update to team-ef05 with the meeting field.",
+    });
+    await fabric.remember({ kind: "fact", content: opening(3) });
+    const hits = (await fabric.recall(opening(4), { minSimilarity: 0, topK: 8 })).hits;
+    const hit = hits.find((candidate) => candidate.id === answer.id);
+    assert.ok(hit, "the answer note is a candidate");
+    assert.ok((hit.coverage ?? 1) < 0.2, `IDF-weighted confidence ${hit.coverage} would fail the 0.2 injection floor`);
+    assert.ok((hit.termShare ?? 0) >= 0.35, `term share ${hit.termShare} clears the full-text floor`);
+    const user = {
+      id: "u4",
+      sessionId: "s4",
+      timestamp: "2026-10-17T12:00:00Z",
+      kind: "message" as const,
+      message: { role: "user" as const, content: [{ type: "text" as const, text: opening(4) }] },
+    };
+    const context = {
+      runId: "",
+      sessionId: "s4",
+      session: { id: "s4", entries: async () => [user] },
+      emit() {},
+      reject() {},
+    } as unknown as HookContext;
+    const built = JSON.stringify(
+      (await createFabricContext(memory, fabric.recall, {}).build({ messages: [user.message] }, context)).messages,
+    );
+    assert.ok(built.includes("recipient is team-ef05, not all-staff: send the draft record update"), "shown in full, not as a card");
   });
 
   it("multisession_query_retrieves_complementary_evidence", async () => {

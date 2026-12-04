@@ -1,0 +1,30 @@
+{
+  "kind": "219.1-mt-run",
+  "journal": {
+    "campaignId": "campaign-969b29c37391",
+    "status": "quota-exhausted",
+    "ceiling": 3000000000,
+    "spend": 3364938,
+    "attempts": [
+      {
+        "attemptId": "219.1-mt.hy4f.locomo.RT-cues@1",
+        "jobId": "219.1-mt.hy4f.locomo.RT-cues",
+        "status": "abandoned",
+        "usageComplete": true,
+        "reservedInputTokens": 60500000,
+        "confirmedInputTokens": 3364938
+      }
+    ]
+  },
+  "results": [
+    {
+      "id": "219.1-mt.hy4f.locomo.RT-cues",
+      "attemptId": "219.1-mt.hy4f.locomo.RT-cues@1",
+      "answersDir": ".cache/memory-bench/219.1/locomo/RT-cues/answers",
+      "status": "quota-pause",
+      "cause": "quota-window",
+      "usageComplete": true,
+      "charged": 3364938
+    }
+  ]
+}

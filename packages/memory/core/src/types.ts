@@ -84,6 +84,12 @@ export interface MemoryVectorHit extends MemoryVectorRecord {
    * (`scoreLexical`); set on every lexical hit, and the lexical `score` is BM25F relevance from the same terms.
    */
   readonly coverage?: number;
+  /**
+   * Unweighted lexical share in [0,1]: the share of the query's analyzed terms (or synonym groups) this record
+   * contains, each counted once. Unlike `coverage` it does not depend on the store's term statistics, so a fixed floor
+   * keeps its meaning in a store of 8 notes and one of 80,000: recall floors (`RecallOptions.minSimilarity`) read it.
+   */
+  readonly termShare?: number;
   /** Composite-score components, present only when `RecallOptions.scoring` is enabled. */
   readonly similarity?: number;
   readonly recency?: number;
@@ -423,7 +429,7 @@ export interface RecallScoringOptions {
 }
 
 export interface RecallOptions {
-  /** [0,1] floor on the active mode's similarity: vector cosine, or lexical confidence (IDF-weighted coverage). */
+  /** [0,1] floor on the active mode's similarity: vector cosine, or the lexical term share (`MemoryVectorHit.termShare`). */
   readonly minSimilarity?: number;
   readonly topK?: number;
   readonly messageRange?: number;

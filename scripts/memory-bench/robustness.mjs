@@ -310,7 +310,7 @@ export const MEMORY_MODEL_ROW_IDS = Object.freeze(
     ["S", 4],
     ["M", 7],
     ["R", 6],
-    ["T", 8],
+    ["T", 9],
     ["L", 4],
     ["Z", 4],
   ].flatMap(([prefix, count]) => Array.from({ length: count }, (_, index) => `${prefix}${index + 1}`)),

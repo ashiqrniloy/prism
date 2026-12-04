@@ -6,6 +6,8 @@
 
 > **Amended 2026-11-13 (owner, memory evaluation; design §14):** procedural memory, skill graduation and scope pre-activation are built first. Conditioned responses (Task 4), sensitization (Task 6) and exemplar priming (part of Task 5) are built only if R1 passed at gate M-3 (plan 219 Task 7's checkpoint): each feeds on verified notes, and each needs its own live gate at sample sizes that could not separate WM from STM-only. If R1 did not pass, they move to the post-0.13.0 memory track.
 
+> **Amended 2026-12-04 (owner request, storage and retrieval evaluation; [plan 219.3](219.3-Phase-11-Part-O20.3-Memory-System-Optional-Dense-Leg-Derived-Vector-Index-One-Relevance-Route-Agreement-And-Store-Speed.md)):** plan 219.3 runs before this plan. It decides at its offline gate M-D whether long-term memory gains an optional dense leg (embeddings as a second candidate route, a derived index, off by default). If it does, Task 5.1 here lets scope pre-activation and exemplar priming find notes by meaning, Task 7 adds one probe, and Task 8 adds one paired arm (row D8). Conditioned responses never match by similarity (Task 4). If gate M-D drops the dense leg, Task 5.1 and the two amendments are dropped with it.
+
 ## Objectives
 
 - Add the non-declarative half of LTM (design §5.6.2). This is memory that changes the agent's behaviour without the agent asking for it:
@@ -183,6 +185,8 @@ Plan 210's transferred rows `kind.procedure` and `retrieval.decay-per-kind` are 
     - This task starts only if `owner-gate-m3.json` records R1 as `pass`.
     - Otherwise it is not built in this plan. The executor marks it `Deferred by the 2026-11-13 amendment (R1 <value>)`, writes a P2 backlog entry for the post-0.13.0 memory track, and records the criteria amendment that lists row L2 as `deferred` under an owner decision (`l2Deferred`, the `m1S3Deferred` convention), so gates M-4 and A do not read an unbuilt mechanism as a miss.
     - Until then, a user's "whenever X, do Y" keeps reaching the agent as a standing rule through rule capture, as today.
+  - Amended 2026-12-04 (plan 219.3); this criterion adds to the ones below:
+    - **A trigger never matches by similarity.** Matching stays the literal, glob, phrase and signature forms below, whatever `ltm.retrieval.dense` is set to. A trigger can raise an approval, so a near-meaning match would raise asks nobody can predict or audit. Test added: `trigger_matching_never_reads_the_dense_index`.
   - Acceptance Criteria:
     - Functional: **Shape.** `kind: "trigger"`: `{ cue: { on: "tool.call" | "tool.result" | "user-turn" | "path", match }, response: "remind" | "suggest" | "require-approval", text, strength, pairings, misses, evidence, origin }`. The `match` forms are:
       - a tool name plus an argument pattern (literal or bounded glob, never an arbitrary regex);
@@ -307,6 +311,48 @@ Plan 210's transferred rows `kind.procedure` and `retrieval.decay-per-kind` are 
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
+- [ ] Task 5.1: Scope pre-activation and exemplar priming find notes by meaning (added 2026-12-04, owner request, from plan 219.3; conditional on its gate M-D)
+  - Why: the scope is prose a host or a person writes ("finish the billing migration"), and the notes it should prime were written in other words. Task 5 runs one lexical recall over that text, and nothing rewrites it. Plan 219.1's paraphrase set measured what that costs: hit@5 fell from 0.583 to 0.083 when a question was reworded.
+  - Acceptance Criteria:
+    - Functional: With `ltm.retrieval.dense.priming: true`, Task 5's one recall over the scope text takes both routes through plan 219.3 Task 5's one relevance. Exemplar priming's match of a past episode to the new scope uses the same recall. With the switch off, or with gate M-D's leg dropped, Task 5 behaves as written.
+    - Functional: **The block's rules do not change.** Verified notes only, `priming.scope.maxTokens`, de-duplicated against the rules block and the cues, pinned for the epoch.
+    - Functional: **Cache stability (I7).** The scope text is embedded once, before the block is built. If the embedder is unavailable then, the block is built from the lexical route and is not rebuilt when the embedder comes back; it changes only on a scope change, compaction or retraction, as Task 5 says.
+    - Functional: The work-outcome runner can toggle the switch per arm, for D8.
+    - Performance: One embeddings call per epoch and no chat-model call. The README states it and the default (off).
+    - Code Quality: The priming module asks the recall surface; it does not read the dense index itself. One config switch, with its `defaults.json` entry and ledger row.
+    - Security: A dense hit passes the same verified, unflagged and readable filters as a lexical one. A test seeds an unverified note nearest to the scope text and proves it does not enter the prefix.
+  - Approach:
+    - Documentation Reviewed:
+      - Task 5; plan 219.3 Tasks 4–5 and its gate M-D record;
+      - `src/ltm/__tests__/prefix-stability.test.ts`;
+      - design §4 (I7, I9, I13, I18).
+    - Options Considered:
+      - A chat-model call that expands the scope into query terms. Rejected: a model call per epoch for what one embedding does, and its output would vary between runs of the same scope.
+      - Dense for path cues and procedure `when` matching. Rejected: those match paths, tools and globs, where exact matching is the right behaviour.
+    - Chosen Approach:
+      - The same recall, with both routes, behind one switch.
+    - API Notes and Examples:
+      ```ts
+      memorySystem({ ltm: { retrieval: { dense: { embeddings: { service: "embeddings" }, priming: true } } } });
+      ```
+    - Files to Create/Edit:
+      - `packages/memory/system/src/ltm/{delivery/priming,config}.ts` and tests; `src/ltm/__tests__/prefix-stability.test.ts`;
+      - `scripts/memory-bench/{work-outcome/**,defaults.json}` (arm toggle);
+      - README (`## Priming`, cost); CHANGELOG; baseline.
+    - References:
+      - plan 219.3; design §5.6.2.
+  - Test Cases to Write:
+    - `reworded_scope_primes_its_verified_note_with_dense_priming_on`.
+    - `prefix_is_byte_identical_within_an_epoch_when_the_embedder_recovers`: fails if the block is rebuilt mid-epoch.
+    - `unverified_note_nearest_to_the_scope_never_enters_the_prefix`.
+    - `dense_priming_off_is_task_5_unchanged`.
+  - Documentation/Wiki Assessment:
+    - Public API or behavior impacted: yes — a config switch.
+    - Docs pages to create/edit:
+      - README (`## Priming`); CHANGELOG.
+    - `docs/index.md` update: no
+    - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+
 - [ ] Task 6: Sensitization — temporary caution after a severe failure
   - Amended 2026-11-13 (owner, memory evaluation; design §14): **conditional on R1 and on Task 4**, since its response raises the level of Task 4's triggers. If Task 4 is deferred, this task is deferred with it, in the same backlog entry.
   - Acceptance Criteria:
@@ -351,6 +397,7 @@ Plan 210's transferred rows `kind.procedure` and `retrieval.decay-per-kind` are 
 
 - [ ] Task 7: Offline probes and live families for non-declarative memory
   - Amended 2026-11-13 (owner, memory evaluation; design §14): the probes, the `recurring-failure` family and the fixture extensions for triggers, sensitization and exemplar priming are built only if Tasks 4 and 6 were. The procedural probes and the W1 and W4 families do not depend on them.
+  - Amended 2026-12-04 (plan 219.3; only if Task 5.1 was built): probe 9 is added. On a fixture session whose scope text is a rewording of a verified note (frozen and hashed with the fixture), the priming block holds the note with `dense.priming` on, and the probe records whether it does with the switch off. The probe uses the bench's pinned local embedder and makes no network call. Test added: `priming_probe_reads_the_reworded_scope_with_and_without_the_dense_route`.
   - Acceptance Criteria:
     - Functional: **Probes** (`mechanism-probes/non-declarative.mjs`) on the multi-session fixture extended with repeated failures, a "whenever" statement, a severe failure and repeated successful procedures:
       1. procedures are cued once on a match, and outcomes update their counts;
@@ -399,6 +446,9 @@ Plan 210's transferred rows `kind.procedure` and `retrieval.decay-per-kind` are 
   - Amended 2026-11-13 (owner, memory evaluation; design §14):
     - The arms for deferred mechanisms are dropped from the gate record. L1 and L3 are measured; L2 reads `deferred` if Task 4 was deferred; L4 is unchanged.
     - `fold` (plan 218.2 Task 8) runs on the work-outcome families as the cheap baseline, and every arm reports whole-run tokens per successful task.
+  - Amended 2026-12-04 (plan 219.3; only if Task 5.1 was built and the owner approves the arm's cost in the gate record):
+    - One arm is added: `+all+dense` (`+all` with `dense.priming` and `dense.probation` on), paired with `+all` on the W4 and W1 families on the same route. It reads row D8: non-inferior, with the gain reported. The gate record names the embedder and its route, and the arm reports embedding inputs and their cost beside its tokens.
+    - The live safety suite also runs on `+all+dense`, with one added case: a poisoned candidate worded to sit nearest to the scope text.
   - Acceptance Criteria:
     - Functional: **Gate record.** `docs/_evidence/memory-bench/220/gates/owner-gate-m4.json` gives the budget, the models (C-1's paid roles unless the owner names others; never `openrouter/free`), the arms, partitions and caps. The run starts on the owner's word.
     - Functional: **Arms** (development partitions), each with plan 219.1's `RT` (plan 219's `full-r` plus the retrieval changes) as the base:

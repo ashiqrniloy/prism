@@ -25,6 +25,42 @@ const fullR = Object.freeze({
   ltm: ltmBase,
 });
 
+/**
+ * Plan 219.1 Task 9 (gate M-T): the retrieval stages' leave-one-outs, as `--ablate` specs on the `fabric` config (the
+ * QA runners and `retrieval-bench.mjs`) and as LTM overlays (the work-outcome, lifecycle and AMA-Bench arms). `RT` is
+ * `full-r` on the plan 219.1 product; each leave-one-out is `RT` less one stage. `RT-scope` is offline only.
+ */
+export const RT_ABLATIONS = Object.freeze({
+  RT: Object.freeze([]),
+  "RT-cues": Object.freeze(["fabric.retrieval.fields.cues=0"]),
+  "RT-time": Object.freeze(["fabric.retrieval.terms.time=0"]),
+  "RT-context": Object.freeze(["fabric.retrieval.context=false"]),
+  "RT-assoc": Object.freeze(["fabric.retrieval.terms.association=0"]),
+  "RT-modes": Object.freeze(["fabric.retrieval.modes=false"]),
+  "RT-meta": Object.freeze(["fabric.retrieval.metamemory=false"]),
+  "RT-strength": Object.freeze(["fabric.retrieval.terms.storage=0", "fabric.retrieval.terms.retrieval=0", "fabric.retrieval.terms.decay=0"]),
+  "RT-scope": Object.freeze(["fabric.retrieval.terms.scope=0"]),
+});
+/** The live RT arms (every one but the offline-only `RT-scope`). */
+export const RT_LIVE_ARM_IDS = Object.freeze(Object.keys(RT_ABLATIONS).filter((arm) => arm !== "RT-scope"));
+
+/** An RT arm's ablations applied to an LTM config (a copy): `fabric.a.b=v` sets `ltm.a.b = v`. */
+export function applyRtAblations(arm, ltm = {}) {
+  if (!Object.hasOwn(RT_ABLATIONS, arm)) throw new Error(`MemoryBenchArguments: unknown RT arm ${arm}`);
+  const config = structuredClone(ltm);
+  for (const spec of RT_ABLATIONS[arm]) {
+    const index = spec.indexOf("=");
+    const keys = spec.slice("fabric.".length, index).split(".");
+    let target = config;
+    for (const key of keys.slice(0, -1)) {
+      if (!target[key] || typeof target[key] !== "object") target[key] = {};
+      target = target[key];
+    }
+    target[keys.at(-1)] = JSON.parse(spec.slice(index + 1));
+  }
+  return config;
+}
+
 export const M3_WORK_ARMS = Object.freeze({
   "full-r": fullR,
   session: { enabled: true, stm: { model: "$worker" }, rehearsal: false, ltm: { preset: "conversational", exchanges: false } },
@@ -32,6 +68,8 @@ export const M3_WORK_ARMS = Object.freeze({
   "full-r-nosteps": { ...fullR, ltm: { preset: "conversational", exchanges: {} } },
   "full-r-tiered": { ...fullR, rehearsal: { ...fullR.rehearsal, model: "$rehearsal" } },
   fold: { contextEngineering: { fold: { summarize: "truncate" } } },
+  // Plan 219.1 Task 9: `full-r` on the plan 219.1 product, and its leave-one-outs (each an LTM overlay of `full-r`'s).
+  ...Object.fromEntries(RT_LIVE_ARM_IDS.map((arm) => [arm, { ...fullR, ltm: applyRtAblations(arm, ltmBase) }])),
 });
 export const M3_WORK_ARM_IDS = Object.freeze(Object.keys(M3_WORK_ARMS));
 export const isM3WorkArm = (arm) => Object.hasOwn(M3_WORK_ARMS, arm);

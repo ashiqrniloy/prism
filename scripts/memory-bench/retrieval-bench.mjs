@@ -48,6 +48,7 @@ import { createPersona } from "./lifecycle/persona.mjs";
 import { expandSeed, loadScenario } from "./multi-session.mjs";
 import { armOverlay, directoryHash } from "./multi-session-live.mjs";
 import { M3_LOCOMO_CONFIGS } from "./rehearsal-gate.mjs";
+import { applyRtAblations, RT_ABLATIONS } from "./work-outcome/memory-arms.mjs";
 import {
   causalSessions,
   EXCHANGE_MAX_CHARS,
@@ -106,26 +107,8 @@ export function armFabricConfig(arm, source) {
   return rest;
 }
 
-/**
- * Plan 219.1 Task 9 (gate M-T): `RT` is `full-r` on the plan 219.1 product, and each leave-one-out is `RT` with one
- * stage's `--ablate` settings (the same specs the live campaign passes, `ablations.mjs` `memoryConfigs`). `RT-scope`
- * is offline only: the scope term is a constant shift with one scope, so only the three-scope parity set reads it.
- */
-export const RT_ARMS = Object.freeze({
-  RT: Object.freeze([]),
-  "RT-cues": Object.freeze(["fabric.retrieval.fields.cues=0"]),
-  "RT-time": Object.freeze(["fabric.retrieval.terms.time=0"]),
-  "RT-context": Object.freeze(["fabric.retrieval.context=false"]),
-  "RT-assoc": Object.freeze(["fabric.retrieval.terms.association=0"]),
-  "RT-modes": Object.freeze(["fabric.retrieval.modes=false"]),
-  "RT-meta": Object.freeze(["fabric.retrieval.metamemory=false"]),
-  "RT-strength": Object.freeze([
-    "fabric.retrieval.terms.storage=0",
-    "fabric.retrieval.terms.retrieval=0",
-    "fabric.retrieval.terms.decay=0",
-  ]),
-  "RT-scope": Object.freeze(["fabric.retrieval.terms.scope=0"]),
-});
+/** Plan 219.1 Task 9 (gate M-T): `RT` and its leave-one-outs (`work-outcome/memory-arms.mjs` `RT_ABLATIONS`). */
+export const RT_ARMS = RT_ABLATIONS;
 
 /** An `RT` arm's config: `full-r`'s, with the arm's ablations applied (on the lifecycle, to the package defaults). */
 function rtArmConfig(arm, source) {
@@ -135,18 +118,7 @@ function rtArmConfig(arm, source) {
     const { scopes: _scopes, ...rest } = fabric;
     return rest;
   }
-  const config = structuredClone(armOverlay("full-r").ltm ?? {});
-  for (const spec of ablate) {
-    const index = spec.indexOf("=");
-    const keys = spec.slice("fabric.".length, index).split(".");
-    const value = JSON.parse(spec.slice(index + 1));
-    let target = config;
-    for (const key of keys.slice(0, -1)) {
-      if (!target[key] || typeof target[key] !== "object") target[key] = {};
-      target = target[key];
-    }
-    target[keys.at(-1)] = value;
-  }
+  const config = applyRtAblations(arm, armOverlay("full-r").ltm ?? {});
   resolveMemoryFabricConfig(config);
   return config;
 }

@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { providerDone, providerToolCall, toolCallContent } from "@arnilo/prism";
 import {
   AMA_JUDGE_PROMPT,
@@ -17,6 +17,7 @@ import {
   extractAnswer,
   judgeScore,
   offlineRoutes,
+  openJudges,
   parseAmaArgs,
   parseJudgeVerdict,
   partitionEpisodeIds,
@@ -110,6 +111,30 @@ describe("AMA-Bench job runner (plan 219 Task 7)", () => {
       expect(completed.toolNames).toBeUndefined();
       expect(JSON.stringify(report)).not.toContain("private search argument");
       expect(assertAmaReportHasNoText(report, [episode])).toBe(true);
+    });
+  });
+
+  test("a kept ingest restores into another job's store, from a relative store root", async () => {
+    await withTemp(async (dir) => {
+      const [episode] = miniDataset();
+      const offline = offlineRoutes();
+      // A relative root (as the CLI passes) used to nest the SQLite file at a path naming the job, so the consumer
+      // opened an empty store and the hash check compared null with null (plan 219.1 Task 9 smoke).
+      const run = (arm, storeRoot, options) =>
+        runAmaJob({ episodes: [episode], config: amaArmConfig(arm, { worker: offline.worker }), ...offline, storeRoot, ...options });
+      const kept = join(dir, "kept");
+      const producer = await run("RT", relative(process.cwd(), join(dir, "producer")), { shareIngest: kept });
+      expect(producer.faults).toEqual([]);
+      const hash = producer.episodes[0].store.sqliteSha256;
+      expect(hash).toMatch(/^[0-9a-f]{64}$/);
+      const consumer = await run("RT-assoc", relative(process.cwd(), join(dir, "consumer")), { ingestFrom: kept });
+      expect(consumer.faults).toEqual([]);
+      expect(consumer.episodes[0].store.sqliteSha256).toBe(hash);
+      expect(consumer.episodes[0].ingest).toMatchObject({ shared: true, calls: 0, inputTokens: 0 });
+      // A kept ingest with no store is refused, never answered from an empty memory.
+      await rm(join(kept, String(episode.episode_id), "memory", "notes.sqlite"));
+      const empty = await run("RT-assoc", join(dir, "empty"), { ingestFrom: kept });
+      expect(empty.faults.map((fault) => fault.message)).toEqual([expect.stringMatching(/kept no store/)]);
     });
   });
 
@@ -441,4 +466,11 @@ describe("AMA-Bench job runner (plan 219 Task 7)", () => {
     for (const chunk of chunks) expect(Math.ceil(chunk.length / 4)).toBeLessThanOrEqual(3_000);
     expect(chunks.filter((chunk) => chunk.includes("Task: T"))).toHaveLength(1);
   });
+});
+
+test("a judge id with capitals (Command Code's Qwen/Qwen3.7-Plus) still opens: package names are lower case", async () => {
+  const { judges } = offlineRoutes();
+  const opened = await openJudges([{ ...judges[0], id: "commandcode/Qwen/Qwen3.7-Plus" }]);
+  expect(opened.map((judge) => judge.id)).toEqual(["commandcode/Qwen/Qwen3.7-Plus"]);
+  await Promise.all(opened.map((judge) => judge.agent.dispose?.()));
 });

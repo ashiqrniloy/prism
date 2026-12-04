@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- **Delivery floors read the unweighted term share; probation floor 0.34 (plan 219.1 Task 9, gate M-T; experimental).** Plan 219.1 made a hit's `coverage` the IDF-weighted share of query terms, but the floors that decide what reaches the agent unasked were still set for the unweighted share. In a small store, where every note shares the task's words, the exchange holding a value or a correction fell below the floor or was cut down to a card. `MemoryNoteHit` gains `termShare` (the unweighted share). Recall's `minSimilarity`, `inject.minScore` and `inject.fullTextScore` (lexical stores), and probation's eligibility (`PROBATION_SHARE_FLOOR`, 0.34, no longer `retrieval.metamemory.answer`) now read it. Ranking and the confidence reading still use the IDF-weighted numbers.
+- **Mode inference ignores clause words (plan 219.1 Task 9).** `first`, `before` and `after` choose `chronology` only in a what/which question; `still` chooses `history` only in a present-tense yes/no question; `now` only when it ends the query. "How did Jolene feel after the talk?" is a lookup again.
+- **Faster `memory.recall` rendering (plan 219.1 Task 9).** Each shown hit is analyzed once for the hit text and the matched/missing line together.
+
+- **Recall reads empty optional arguments as unset.** `memory.recall` (both the long-term tool and the session-only one) ignores `null`, empty or blank strings, empty arrays, and 0 for `topK`, `budget` and `limit`. Some models put a placeholder in every optional field (`asOf: ""`, `cursor: ""`, `limit: 0`). Those calls used to fail validation or come back empty (gate M-T, gpt-6-luna). Real values pass unchanged, so a call that names two real modes still fails.
+
 - **Recall loop guard (plan 219.2 Task 12).** During a run, equivalent long-term query calls return the earlier match count without querying the store again. After three distinct searches return empty, the tool suggests answering from the available evidence.
 
 - **Trajectory memory (plan 219.2 Task 11).** STM records consequential outcomes and state changes from replayed actions and observations. Rehearsal can write grounded historical notes from those records in its regular pass. `RehearsalReport.invalidByCause` adds count-only diagnostics for invalid writes.

@@ -14,9 +14,9 @@ import { isMemoryId } from "../session/types.js";
 import type { MemoryNoteCoReadEvent, MemoryNoteUseEvent } from "./lifecycle/events.js";
 import { readCoReadEvents, readUseEvents } from "./lifecycle/events.js";
 import type { MemoryNoteStatus } from "./lifecycle/status.js";
+import { isMemoryNoteStatus } from "./lifecycle/status.js";
 import type { ConfidenceReading } from "./retrieval/confidence.js";
 import type { AppliedTimeCue, QueryTimeCue } from "./retrieval/cues.js";
-import { isMemoryNoteStatus } from "./lifecycle/status.js";
 
 /**
  * Note kinds a fabric record may carry. `episode` is the stored, immutable episode kind (plan 219 Task 1): one task
@@ -501,8 +501,13 @@ export interface MemoryNote {
 export interface MemoryNoteHit extends MemoryNote {
   readonly retrieval?: "vector" | "lexical" | "hybrid";
   readonly score: number;
-  /** Share of the query's analyzed terms this note contains, in [0,1]; set in lexical mode. */
+  /** IDF-weighted share of the query's analyzed terms this note contains, in [0,1]; set in lexical mode. */
   readonly coverage?: number;
+  /**
+   * Unweighted share of the query's analyzed terms this note contains, in [0,1]; set in lexical mode. Delivery
+   * floors read it (recall's `minSimilarity`, injection, probation): it does not move with the store's size.
+   */
+  readonly termShare?: number;
   /** Pre-fusion vector cosine, absent for lexical-only hits and expanded links. */
   readonly similarity?: number;
   readonly recency?: number;

@@ -109,6 +109,12 @@ does the match, the stats and the scoring in one call; several scopes' stats mer
 IDF is taken over the union of the scopes and their scores share one scale. In a very small store an absent
 query term has the largest IDF, so confidence there is low.
 
+`queryLexical` returns the top `topK` of every record holding any term, but it does not always fetch them all. It
+asks the store for the highest-IDF terms first. A record holding only the terms left out scores below their summed
+share of Σ idf, so when the `topK`-th score already beats that share the result is settled; otherwise one more
+`lexicalQuery` call adds the terms that score still allows. A store therefore sees one or two `lexicalQuery` calls
+per query, each with a subset of the terms. A query with `onDeniedSources` is fetched whole, in one call.
+
 | Store | Match | Statistics |
 | --- | --- | --- |
 | In-memory | scans the scope's analyzed fields (cached per record) | computed directly |

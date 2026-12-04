@@ -46,6 +46,7 @@ import {
   mem0Settings,
   withLoopbackOnlyNetwork,
 } from "./work-outcome/baseline-arms.mjs";
+import { applyRtAblations, RT_LIVE_ARM_IDS } from "./work-outcome/memory-arms.mjs";
 
 export const KIND = "219-multi-session-live-job";
 /**
@@ -54,7 +55,7 @@ export const KIND = "219-multi-session-live-job";
  * store, so only the outcome probe (`factRecall`: the fact stated at session 1 reached the model at the session that
  * needs it) and the cost apply; the store metrics (R1's verified share, writes, supersessions) are `null` for them.
  */
-export const ARMS = Object.freeze(["full-r", "full-r-tiered", "full-r-noprobation", ...BASELINE_ARM_IDS]);
+export const ARMS = Object.freeze(["full-r", "full-r-tiered", "full-r-noprobation", ...RT_LIVE_ARM_IDS, ...BASELINE_ARM_IDS]);
 export const MODEL = "opencode-go/hy4-flash-free";
 export const SAMPLING = Object.freeze({ temperature: 0, thinkingLevel: "low" });
 /** The main agent's output reserve, as session-bench-long's (owner, 2026-11-24). */
@@ -154,6 +155,8 @@ export function validateOptions(options) {
 /** The memory-system config overlay an arm adds to the shared config. */
 export function armOverlay(arm) {
   if (arm === "full-r-noprobation") return { ltm: { delivery: { probation: false } } };
+  // Plan 219.1 Task 9 (gate M-T): `RT` is `full-r` on the plan 219.1 product; a leave-one-out drops one retrieval stage.
+  if (RT_LIVE_ARM_IDS.includes(arm) && arm !== "RT") return { ltm: applyRtAblations(arm) };
   return {};
 }
 
@@ -432,6 +435,14 @@ export function requestShownIds(request) {
   return ids;
 }
 
+/** Characters of a note's cue JSON (`entities`, `participants`, `questions`, `when`): T8's cue-token numerator. */
+export function cueChars(cues) {
+  if (cues === null || typeof cues !== "object" || Array.isArray(cues) || !Object.keys(cues).length) return 0;
+  return JSON.stringify(cues).length;
+}
+/** T8's token estimate for cue characters: four characters a token (memory core's `estimateTokens` rule). */
+export const cueTokensOf = (chars) => Math.ceil(chars / 4);
+
 /** Every note visible to `project` (its project, agent and user scopes), as plain data: `rehearsal.mjs`'s reader. */
 async function readNotes(createSqliteMemoryStores, path, tenantId, project) {
   const stores = await createSqliteMemoryStores({ path });
@@ -455,6 +466,8 @@ async function readNotes(createSqliteMemoryStores, path, tenantId, project) {
             session: fabric.session,
             supersedes: fabric.supersedes,
             validTo: fabric.validTo,
+            // Plan 219.1 Task 9 (T8): the characters of the cue fields the writer named, counted, never returned as text.
+            cueChars: cueChars(fabric.cues),
           });
         }
         cursor = page.nextCursor;
@@ -800,6 +813,7 @@ export function seedMetrics(seedFixture, run) {
       durableSkipped: sum(reports.map((report) => report.durableSkipped ?? 0)),
       durableSkippedByReason,
       durableUndecided: sum(reports.map((report) => report.durableUndecided ?? 0)),
+      cueTokens: sum(rehearsal.map((note) => cueTokensOf(note.cueChars ?? 0))),
     },
     writesPerSession: { mean: perSessionMean, bySession },
     rejections: {
@@ -935,6 +949,9 @@ export function summarize(seeds, usage) {
       durableSkipped: sum(seeds.map((seed) => seed.rehearsal.durableSkipped ?? 0)),
       durableSkippedByReason,
       durableUndecided: sum(seeds.map((seed) => seed.rehearsal.durableUndecided ?? 0)),
+      // Plan 219.1 Task 9 (T8): Rehearsal cue tokens per episode as a share of Rehearsal output tokens.
+      cueTokens: sum(seeds.map((seed) => seed.rehearsal.cueTokens ?? 0)),
+      cueTokenShare: route?.outputTokens ? ratio(sum(seeds.map((seed) => seed.rehearsal.cueTokens ?? 0)), route.outputTokens) : null,
       exchanges: route?.exchanges ?? null,
       inputTokens: route?.inputTokens ?? null,
       outputTokens: route?.outputTokens ?? null,

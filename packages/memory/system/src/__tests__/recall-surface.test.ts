@@ -174,6 +174,47 @@ describe("one recall surface (plan 219 Task 4)", () => {
     assert.doesNotMatch(text(plain), /This session/);
   });
 
+  it("memory_recall_treats_empty_optional_arguments_as_unset", async () => {
+    // gpt-6-luna's shape (gate M-T, 2026-12-04): every optional field filled with an empty placeholder.
+    const placeholders = {
+      asOf: "",
+      from: "",
+      to: "",
+      cursor: "",
+      entry: "",
+      offset: 0,
+      limit: 0,
+      topK: 0,
+      budget: 0,
+      page: 0,
+      ids: [],
+      kinds: [],
+      queries: [],
+      mode: null,
+    };
+    const { note, tools } = await ltmWithSession();
+    const recall = find(tools, "memory.recall");
+    const session = fakeSession(branch);
+    const plain = await recall.execute({ query: "deploy pipeline" } as JsonObject, contextFor(session));
+    const filled = await recall.execute({ query: "deploy pipeline", ...placeholders } as JsonObject, {
+      ...contextFor(session),
+      runId: "r2",
+    });
+    assert.deepEqual(
+      (filled.value as { hits: readonly { id: string }[] }).hits.map((hit) => hit.id),
+      [note.id],
+    );
+    assert.equal(text(filled), text(plain));
+    // Real values still count: two real modes in one call fail closed.
+    await assert.rejects(async () => {
+      await recall.execute({ query: "deploy pipeline", ids: [note.id] } as JsonObject, contextFor(session));
+    }, /exactly one of query/);
+    // The session-only tool reads the same way.
+    const tool = createSessionRecallTool(createSessionRecall({ enabled: () => true }));
+    const stm = await tool.execute({ query: "cache key", ...placeholders } as JsonObject, contextFor(session));
+    assert.equal((stm.value as { found: boolean }).found, true);
+  });
+
   it("tier_session_query_finds_a_released_record_under_ltm_false", async () => {
     const tool = createSessionRecallTool(createSessionRecall({ enabled: () => true }));
     const session = fakeSession(branch);

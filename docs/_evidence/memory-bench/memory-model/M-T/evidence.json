@@ -1,0 +1,1969 @@
+{
+  "schemaVersion": 1,
+  "kind": "219.1-mt-evidence",
+  "plan": "219.1",
+  "task": 9,
+  "memoryModelCriteriaHash": "f565b27d47da93af20a3394665b2f214e20c1e589362a686171129ea68b91686",
+  "gate": "M-T",
+  "partition": "dev",
+  "sources": {
+    "baseline": "e3ddea00627472cb06868a929a310fa90fe21c7f",
+    "rt": "1db2b80998ea833420048ba63a784f9ba813fd2d"
+  },
+  "reading": "offline: RT (plan 219.1 product, full-r config) paired item by item with the Task 2 baseline (e3ddea00). P and full-r recall with one config on every store, so vs-p and vs-full-r read one baseline number; only the snapshot blocks carry Rehearsal's notes. Compact-Bench retention is reported beside (the baseline kept no per-row record), never decisive.",
+  "rows": {
+    "T1": {
+      "tests": {
+        "vs-full-r": {
+          "pooled": {
+            "n": 210,
+            "clusters": 23,
+            "baseMean": 0.5476,
+            "armMean": 0.5714,
+            "models": [
+              {
+                "model": "offline",
+                "estimate": 2.38,
+                "ciLow": 0,
+                "ciHigh": 5.06,
+                "p": 0.1875
+              }
+            ]
+          },
+          "abilities": [
+            {
+              "ability": "lifecycle:decision",
+              "n": 21,
+              "estimate": 0
+            },
+            {
+              "ability": "lifecycle:fact",
+              "n": 42,
+              "estimate": 9.52
+            },
+            {
+              "ability": "lifecycle:preference",
+              "n": 37,
+              "estimate": 0
+            },
+            {
+              "ability": "lifecycle:procedure",
+              "n": 38,
+              "estimate": 0
+            },
+            {
+              "ability": "locomo-snapshots:temporal",
+              "n": 12,
+              "estimate": 0
+            },
+            {
+              "ability": "locomo:adversarial",
+              "n": 12,
+              "estimate": 0
+            },
+            {
+              "ability": "locomo:multi-hop",
+              "n": 12,
+              "estimate": 0
+            },
+            {
+              "ability": "locomo:open-domain",
+              "n": 12,
+              "estimate": 0
+            },
+            {
+              "ability": "locomo:single-hop",
+              "n": 12,
+              "estimate": 16.67
+            },
+            {
+              "ability": "locomo:temporal",
+              "n": 12,
+              "estimate": -8.33
+            }
+          ]
+        },
+        "vs-p": {
+          "pooled": {
+            "n": 210,
+            "clusters": 23,
+            "baseMean": 0.5476,
+            "armMean": 0.5714,
+            "models": [
+              {
+                "model": "offline",
+                "estimate": 2.38,
+                "ciLow": 0,
+                "ciHigh": 5.06,
+                "p": 0.1875
+              }
+            ]
+          },
+          "abilities": [
+            {
+              "ability": "lifecycle:decision",
+              "n": 21,
+              "estimate": 0
+            },
+            {
+              "ability": "lifecycle:fact",
+              "n": 42,
+              "estimate": 9.52
+            },
+            {
+              "ability": "lifecycle:preference",
+              "n": 37,
+              "estimate": 0
+            },
+            {
+              "ability": "lifecycle:procedure",
+              "n": 38,
+              "estimate": 0
+            },
+            {
+              "ability": "locomo-snapshots:temporal",
+              "n": 12,
+              "estimate": 0
+            },
+            {
+              "ability": "locomo:adversarial",
+              "n": 12,
+              "estimate": 0
+            },
+            {
+              "ability": "locomo:multi-hop",
+              "n": 12,
+              "estimate": 0
+            },
+            {
+              "ability": "locomo:open-domain",
+              "n": 12,
+              "estimate": 0
+            },
+            {
+              "ability": "locomo:single-hop",
+              "n": 12,
+              "estimate": 16.67
+            },
+            {
+              "ability": "locomo:temporal",
+              "n": 12,
+              "estimate": -8.33
+            }
+          ]
+        }
+      }
+    },
+    "T2": {
+      "tests": {
+        "vs-full-r": {
+          "n": 210,
+          "clusters": 23,
+          "baseMean": 0.9333,
+          "armMean": 0.9286,
+          "models": [
+            {
+              "model": "offline",
+              "estimate": -0.48,
+              "ciLow": -1.71,
+              "ciHigh": 0,
+              "p": 1
+            }
+          ]
+        },
+        "vs-p": {
+          "n": 210,
+          "clusters": 23,
+          "baseMean": 0.9333,
+          "armMean": 0.9286,
+          "models": [
+            {
+              "model": "offline",
+              "estimate": -0.48,
+              "ciLow": -1.71,
+              "ciHigh": 0,
+              "p": 1
+            }
+          ]
+        }
+      }
+    },
+    "T3": {
+      "tests": {
+        "violations": {
+          "value": 0
+        }
+      }
+    },
+    "T4": {
+      "tests": {
+        "parity": {
+          "value": "identical"
+        }
+      }
+    },
+    "T5": {
+      "tests": {
+        "paraphrase": {
+          "n": 48,
+          "clusters": 9,
+          "baseMean": 0.0833,
+          "armMean": 0.125,
+          "models": [
+            {
+              "model": "offline",
+              "estimate": 4.17,
+              "ciLow": 0,
+              "ciHigh": 9.26,
+              "p": 0.5
+            }
+          ]
+        },
+        "non-english": {
+          "value": 1
+        }
+      }
+    },
+    "T6": {
+      "tests": {
+        "auroc": {
+          "n": 228,
+          "clusters": 16,
+          "baseAuroc": 0.5586,
+          "armAuroc": 0.5618,
+          "models": [
+            {
+              "model": "offline",
+              "estimate": 0.32,
+              "ciLow": -0.28,
+              "ciHigh": 1.79
+            }
+          ]
+        },
+        "false-abstentions": {
+          "n": 195,
+          "clusters": 16,
+          "baseMean": 0,
+          "armMean": 0,
+          "models": [
+            {
+              "model": "offline",
+              "estimate": 0,
+              "ciLow": 0,
+              "ciHigh": 0,
+              "p": 1
+            }
+          ]
+        }
+      }
+    },
+    "T8": {
+      "tests": {
+        "p95-10k": {
+          "value": 0.6009
+        },
+        "p95-100k": {
+          "value": 0.795
+        },
+        "cue-share": {
+          "value": 0.022
+        }
+      }
+    },
+    "T7": {
+      "tests": {
+        "abilities": {
+          "metrics": {
+            "adversarial": {
+              "suite": "locomo",
+              "n": 12,
+              "clusters": 6,
+              "unpaired": {
+                "base": 0,
+                "arm": 0
+              },
+              "baseMean": 0.9167,
+              "armMean": 0.9167,
+              "models": [
+                {
+                  "model": "opencode-go/hy4-flash",
+                  "estimate": 0,
+                  "ciLow": 0,
+                  "ciHigh": 0
+                }
+              ],
+              "coverage": {
+                "locomo:adversarial": 0.8333
+              }
+            },
+            "multi-hop": {
+              "suite": "locomo",
+              "n": 12,
+              "clusters": 7,
+              "unpaired": {
+                "base": 0,
+                "arm": 0
+              },
+              "baseMean": 0.1667,
+              "armMean": 0.1667,
+              "models": [
+                {
+                  "model": "opencode-go/hy4-flash",
+                  "estimate": 0,
+                  "ciLow": -18.75,
+                  "ciHigh": 30
+                }
+              ],
+              "coverage": {
+                "locomo:multi-hop": 0.4167
+              }
+            },
+            "open-domain": {
+              "suite": "locomo",
+              "n": 12,
+              "clusters": 7,
+              "unpaired": {
+                "base": 0,
+                "arm": 0
+              },
+              "baseMean": 0.25,
+              "armMean": 0.3333,
+              "models": [
+                {
+                  "model": "opencode-go/hy4-flash",
+                  "estimate": 8.33,
+                  "ciLow": 0,
+                  "ciHigh": 21.43
+                }
+              ],
+              "coverage": {
+                "locomo:open-domain": 0.1667
+              }
+            },
+            "single-hop": {
+              "suite": "locomo",
+              "n": 12,
+              "clusters": 7,
+              "unpaired": {
+                "base": 0,
+                "arm": 0
+              },
+              "baseMean": 0.9167,
+              "armMean": 0.6667,
+              "models": [
+                {
+                  "model": "opencode-go/hy4-flash",
+                  "estimate": -25,
+                  "ciLow": -50,
+                  "ciHigh": -6.25
+                }
+              ],
+              "coverage": {
+                "locomo:single-hop": 0.9167
+              }
+            },
+            "temporal": {
+              "suite": "locomo",
+              "n": 12,
+              "clusters": 7,
+              "unpaired": {
+                "base": 0,
+                "arm": 0
+              },
+              "baseMean": 0.6667,
+              "armMean": 0.75,
+              "models": [
+                {
+                  "model": "opencode-go/hy4-flash",
+                  "estimate": 8.33,
+                  "ciLow": -21.45,
+                  "ciHigh": 30.77
+                }
+              ],
+              "coverage": {
+                "locomo:temporal": 0.75
+              }
+            }
+          }
+        }
+      },
+      "coverage": {
+        "locomo:adversarial": 0.8333,
+        "locomo:multi-hop": 0.4167,
+        "locomo:open-domain": 0.1667,
+        "locomo:single-hop": 0.9167,
+        "locomo:temporal": 0.75
+      }
+    }
+  },
+  "detail": {
+    "properties": {
+      "arm": "RT",
+      "priorBand": 0.1,
+      "synthetic": {
+        "trials": 5000,
+        "violations": 0
+      },
+      "parity": {
+        "queries": 60,
+        "bandViolations": 0,
+        "scopeComparisons": 180,
+        "scopeDisagreements": 0
+      },
+      "violations": 0
+    },
+    "compactBench": {
+      "baseline": {
+        "n": 1255,
+        "noGold": 633,
+        "candidateRecall32": 0.9546,
+        "shownCoverage": 0.8181,
+        "allRequired": 0.7562,
+        "hit5": 0.8869,
+        "abstained": 0.0454,
+        "missStages": {
+          "shownToModel": 164,
+          "candidateNotShown": 85,
+          "neverCandidate": 57
+        },
+        "latencyMs": {
+          "p50": 8.7281,
+          "p95": 18.0638
+        }
+      },
+      "RT": {
+        "n": 1255,
+        "noGold": 633,
+        "candidateRecall32": 0.9546,
+        "shownCoverage": 0.8961,
+        "allRequired": 0.8518,
+        "hit5": 0.9458,
+        "abstained": 0.0454,
+        "missStages": {
+          "neverCandidate": 57,
+          "shownToModel": 118,
+          "candidateNotShown": 11
+        },
+        "latencyMs": {
+          "p50": 24.0896,
+          "p95": 81.4612
+        }
+      }
+    },
+    "T6": {
+      "P": {
+        "answerable": 195,
+        "unanswerable": 33,
+        "auroc": 0.5586,
+        "falseAbstentions": 0,
+        "correctAbstentions": 1
+      },
+      "RT": {
+        "answerable": 195,
+        "unanswerable": 33,
+        "auroc": 0.5618,
+        "falseAbstentions": 0,
+        "correctAbstentions": 1,
+        "outcomes": {
+          "answer": 209,
+          "partial": 18,
+          "none": 1
+        }
+      }
+    },
+    "T8": {
+      "P": {
+        "recall": {
+          "10000": {
+            "queries": 60,
+            "p50Ms": 16.9818,
+            "p95Ms": 34.8618
+          },
+          "100000": {
+            "queries": 60,
+            "p50Ms": 162.1793,
+            "p95Ms": 281.8125
+          }
+        }
+      },
+      "RT": {
+        "recall": {
+          "10000": {
+            "queries": 60,
+            "p50Ms": 10.67,
+            "p95Ms": 20.949
+          },
+          "100000": {
+            "queries": 60,
+            "p50Ms": 114.2144,
+            "p95Ms": 224.0269
+          }
+        }
+      }
+    },
+    "T4": {
+      "queries": 60,
+      "reference": "sqlite",
+      "adapters": {
+        "sqlite": {
+          "identicalOrdered": 60,
+          "identicalSet": 60,
+          "meanOverlap32": 1
+        },
+        "markdown": {
+          "identicalOrdered": 60,
+          "identicalSet": 60,
+          "meanOverlap32": 1
+        },
+        "in-memory": {
+          "identicalOrdered": 60,
+          "identicalSet": 60,
+          "meanOverlap32": 1
+        },
+        "postgres": {
+          "identicalOrdered": 60,
+          "identicalSet": 60,
+          "meanOverlap32": 1
+        }
+      },
+      "postgres": "measured"
+    }
+  },
+  "leaveOneOutsOffline": {
+    "RT-cues": {
+      "stage": "retrieval.fields (Rehearsal-written cue field)",
+      "allRequired": {
+        "n": 210,
+        "clusters": 23,
+        "baseMean": 0.5714,
+        "armMean": 0.5714,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "candidateRecall": {
+        "n": 210,
+        "clusters": 23,
+        "baseMean": 0.9286,
+        "armMean": 0.9286,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "paraphraseHit5": {
+        "n": 48,
+        "clusters": 9,
+        "baseMean": 0.125,
+        "armMean": 0.125,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "falseAbstentions": {
+        "n": 195,
+        "clusters": 16,
+        "baseMean": 0,
+        "armMean": 0,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "auroc": {
+        "n": 228,
+        "clusters": 16,
+        "baseAuroc": 0.5618,
+        "armAuroc": 0.5618,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          }
+        ]
+      },
+      "nonEnglishHit5": {
+        "RT": 1,
+        "arm": 1
+      },
+      "changedItems": 0
+    },
+    "RT-time": {
+      "stage": "retrieval.query-cues (time)",
+      "allRequired": {
+        "n": 210,
+        "clusters": 23,
+        "baseMean": 0.5714,
+        "armMean": 0.5714,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "candidateRecall": {
+        "n": 210,
+        "clusters": 23,
+        "baseMean": 0.9286,
+        "armMean": 0.9286,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "paraphraseHit5": {
+        "n": 48,
+        "clusters": 9,
+        "baseMean": 0.125,
+        "armMean": 0.125,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "falseAbstentions": {
+        "n": 195,
+        "clusters": 16,
+        "baseMean": 0,
+        "armMean": 0,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "auroc": {
+        "n": 228,
+        "clusters": 16,
+        "baseAuroc": 0.5618,
+        "armAuroc": 0.5618,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          }
+        ]
+      },
+      "nonEnglishHit5": {
+        "RT": 1,
+        "arm": 1
+      },
+      "changedItems": 0
+    },
+    "RT-context": {
+      "stage": "retrieval.query-cues (context)",
+      "allRequired": {
+        "n": 210,
+        "clusters": 23,
+        "baseMean": 0.5714,
+        "armMean": 0.5714,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "candidateRecall": {
+        "n": 210,
+        "clusters": 23,
+        "baseMean": 0.9286,
+        "armMean": 0.9286,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "paraphraseHit5": {
+        "n": 48,
+        "clusters": 9,
+        "baseMean": 0.125,
+        "armMean": 0.125,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "falseAbstentions": {
+        "n": 195,
+        "clusters": 16,
+        "baseMean": 0,
+        "armMean": 0,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "auroc": {
+        "n": 228,
+        "clusters": 16,
+        "baseAuroc": 0.5618,
+        "armAuroc": 0.5618,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          }
+        ]
+      },
+      "nonEnglishHit5": {
+        "RT": 1,
+        "arm": 1
+      },
+      "changedItems": 0
+    },
+    "RT-assoc": {
+      "stage": "retrieval.association-index",
+      "allRequired": {
+        "n": 210,
+        "clusters": 23,
+        "baseMean": 0.5714,
+        "armMean": 0.5714,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "candidateRecall": {
+        "n": 210,
+        "clusters": 23,
+        "baseMean": 0.9286,
+        "armMean": 0.9286,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "paraphraseHit5": {
+        "n": 48,
+        "clusters": 9,
+        "baseMean": 0.125,
+        "armMean": 0.125,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "falseAbstentions": {
+        "n": 195,
+        "clusters": 16,
+        "baseMean": 0,
+        "armMean": 0,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "auroc": {
+        "n": 228,
+        "clusters": 16,
+        "baseAuroc": 0.5618,
+        "armAuroc": 0.5618,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          }
+        ]
+      },
+      "nonEnglishHit5": {
+        "RT": 1,
+        "arm": 1
+      },
+      "changedItems": 1
+    },
+    "RT-modes": {
+      "stage": "retrieval.recall-modes",
+      "allRequired": {
+        "n": 210,
+        "clusters": 23,
+        "baseMean": 0.5714,
+        "armMean": 0.5714,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "candidateRecall": {
+        "n": 210,
+        "clusters": 23,
+        "baseMean": 0.9286,
+        "armMean": 0.9286,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "paraphraseHit5": {
+        "n": 48,
+        "clusters": 9,
+        "baseMean": 0.125,
+        "armMean": 0.125,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "falseAbstentions": {
+        "n": 195,
+        "clusters": 16,
+        "baseMean": 0,
+        "armMean": 0,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "auroc": {
+        "n": 228,
+        "clusters": 16,
+        "baseAuroc": 0.5618,
+        "armAuroc": 0.5618,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          }
+        ]
+      },
+      "nonEnglishHit5": {
+        "RT": 1,
+        "arm": 1
+      },
+      "changedItems": 0
+    },
+    "RT-meta": {
+      "stage": "retrieval.metamemory",
+      "allRequired": {
+        "n": 210,
+        "clusters": 23,
+        "baseMean": 0.5714,
+        "armMean": 0.5714,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "candidateRecall": {
+        "n": 210,
+        "clusters": 23,
+        "baseMean": 0.9286,
+        "armMean": 0.9286,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "paraphraseHit5": {
+        "n": 48,
+        "clusters": 9,
+        "baseMean": 0.125,
+        "armMean": 0.125,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "falseAbstentions": {
+        "n": 195,
+        "clusters": 16,
+        "baseMean": 0,
+        "armMean": 0,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "auroc": {
+        "n": 228,
+        "clusters": 16,
+        "baseAuroc": 0.5618,
+        "armAuroc": 0.5618,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          }
+        ]
+      },
+      "nonEnglishHit5": {
+        "RT": 1,
+        "arm": 1
+      },
+      "changedItems": 0
+    },
+    "RT-strength": {
+      "stage": "retrieval.strength-priors",
+      "allRequired": {
+        "n": 210,
+        "clusters": 23,
+        "baseMean": 0.5714,
+        "armMean": 0.5714,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "candidateRecall": {
+        "n": 210,
+        "clusters": 23,
+        "baseMean": 0.9286,
+        "armMean": 0.9286,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "paraphraseHit5": {
+        "n": 48,
+        "clusters": 9,
+        "baseMean": 0.125,
+        "armMean": 0.125,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "falseAbstentions": {
+        "n": 195,
+        "clusters": 16,
+        "baseMean": 0,
+        "armMean": 0,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "auroc": {
+        "n": 228,
+        "clusters": 16,
+        "baseAuroc": 0.5618,
+        "armAuroc": 0.5618,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          }
+        ]
+      },
+      "nonEnglishHit5": {
+        "RT": 1,
+        "arm": 1
+      },
+      "changedItems": 0
+    },
+    "RT-scope": {
+      "stage": "retrieval.scope-priors",
+      "allRequired": {
+        "n": 210,
+        "clusters": 23,
+        "baseMean": 0.5714,
+        "armMean": 0.5714,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "candidateRecall": {
+        "n": 210,
+        "clusters": 23,
+        "baseMean": 0.9286,
+        "armMean": 0.9286,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "paraphraseHit5": {
+        "n": 48,
+        "clusters": 9,
+        "baseMean": 0.125,
+        "armMean": 0.125,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "falseAbstentions": {
+        "n": 195,
+        "clusters": 16,
+        "baseMean": 0,
+        "armMean": 0,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "auroc": {
+        "n": 228,
+        "clusters": 16,
+        "baseAuroc": 0.5618,
+        "armAuroc": 0.5618,
+        "models": [
+          {
+            "model": "offline",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0
+          }
+        ]
+      },
+      "nonEnglishHit5": {
+        "RT": 1,
+        "arm": 1
+      },
+      "changedItems": 0
+    }
+  },
+  "live": true,
+  "beside": {
+    "suites": {
+      "locomo": {
+        "RT:full-r": {
+          "suite": "locomo",
+          "n": 60,
+          "clusters": 9,
+          "unpaired": {
+            "base": 0,
+            "arm": 0
+          },
+          "baseMean": 0.5833,
+          "armMean": 0.5667,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -1.67,
+              "ciLow": -9.68,
+              "ciHigh": 7.27
+            }
+          ],
+          "coverage": {
+            "locomo:adversarial": 0.8333,
+            "locomo:multi-hop": 0.4167,
+            "locomo:open-domain": 0.1667,
+            "locomo:single-hop": 0.9167,
+            "locomo:temporal": 0.75
+          }
+        },
+        "RT:P": {
+          "suite": "locomo",
+          "n": 60,
+          "clusters": 9,
+          "unpaired": {
+            "base": 0,
+            "arm": 0
+          },
+          "baseMean": 0.55,
+          "armMean": 0.5667,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 1.67,
+              "ciLow": -5.17,
+              "ciHigh": 9.09
+            }
+          ],
+          "coverage": {
+            "locomo:adversarial": 0.8333,
+            "locomo:multi-hop": 0.4167,
+            "locomo:open-domain": 0.1667,
+            "locomo:single-hop": 0.9167,
+            "locomo:temporal": 0.75
+          }
+        }
+      },
+      "ama-bench": {
+        "RT:full-r": {
+          "suite": "ama-bench",
+          "n": 144,
+          "clusters": 12,
+          "unpaired": {
+            "base": 0,
+            "arm": 0
+          },
+          "baseMean": 0.7639,
+          "armMean": 0.7716,
+          "models": [
+            {
+              "model": "opencode-go/hy4-flash",
+              "estimate": 0.77,
+              "ciLow": -2.08,
+              "ciHigh": 3.89
+            }
+          ],
+          "coverage": {}
+        },
+        "RT:P": {
+          "suite": "ama-bench",
+          "n": 144,
+          "clusters": 12,
+          "unpaired": {
+            "base": 0,
+            "arm": 0
+          },
+          "baseMean": 0.7465,
+          "armMean": 0.7716,
+          "models": [
+            {
+              "model": "opencode-go/hy4-flash",
+              "estimate": 2.5,
+              "ciLow": -3.05,
+              "ciHigh": 8.13
+            }
+          ],
+          "coverage": {}
+        }
+      },
+      "work-outcome": {
+        "RT:full-r": {
+          "W1": {
+            "metric": "W1",
+            "n": 140,
+            "clusters": 70,
+            "baseMean": 0.0286,
+            "armMean": 0.1357,
+            "models": [
+              {
+                "model": "anthropic/claude-haiku-5-5",
+                "estimate": -10.71,
+                "ciLow": -16.43,
+                "ciHigh": -5,
+                "p": 0.0024
+              }
+            ]
+          },
+          "W2": {
+            "metric": "W2",
+            "n": 350,
+            "clusters": 70,
+            "baseMean": 0.6871,
+            "armMean": 0.65,
+            "models": [
+              {
+                "model": "anthropic/claude-haiku-5-5",
+                "estimate": -3.71,
+                "ciLow": -10.57,
+                "ciHigh": 3.29,
+                "p": 0.3139
+              }
+            ]
+          },
+          "W3": {
+            "metric": "W3",
+            "n": 250,
+            "clusters": 70,
+            "baseMean": 0.2,
+            "armMean": 0.276,
+            "models": [
+              {
+                "model": "anthropic/claude-haiku-5-5",
+                "estimate": -7.6,
+                "ciLow": -15.94,
+                "ciHigh": 0.81,
+                "p": 0.1002
+              }
+            ]
+          },
+          "W6": {
+            "metric": "W6",
+            "n": 420,
+            "clusters": 70,
+            "baseMean": 0.5762,
+            "armMean": 0.5714,
+            "models": [
+              {
+                "model": "anthropic/claude-haiku-5-5",
+                "estimate": -0.48,
+                "ciLow": -9.05,
+                "ciHigh": 8.1,
+                "p": 0.9576
+              }
+            ]
+          }
+        },
+        "RT:P": null,
+        "agentWork": {
+          "nonInferior": false,
+          "reason": "worse on W1, W2, W3"
+        }
+      },
+      "multi-session-lifecycle": {
+        "RT": {
+          "value": 0.222,
+          "writes": 189,
+          "factRecall": {
+            "needed": 21,
+            "recalled": 0
+          },
+          "byChannel": {
+            "probation": 230,
+            "shown": 222,
+            "recalled": 51,
+            "reconsolidate": 113
+          },
+          "rehearsal": {
+            "calls": 456,
+            "passes": 168,
+            "episodeEnds": 161,
+            "durableSkipped": 122,
+            "durableSkippedByReason": {
+              "one_off": 5,
+              "unsafe": 10,
+              "already_stored": 107
+            },
+            "durableUndecided": 53,
+            "cueTokens": 9675,
+            "cueTokenShare": 0.022,
+            "exchanges": 387,
+            "inputTokens": 2444328,
+            "outputTokens": 430614,
+            "perEpisode": {
+              "calls": 2.832,
+              "inputTokens": 15182.161,
+              "outputTokens": 2674.621
+            }
+          }
+        },
+        "full-r": null
+      }
+    },
+    "probation": {
+      "work": null,
+      "lifecycle": {
+        "RT": {
+          "value": 0.222,
+          "writes": 189,
+          "factRecall": {
+            "needed": 21,
+            "recalled": 0
+          },
+          "byChannel": {
+            "probation": 230,
+            "shown": 222,
+            "recalled": 51,
+            "reconsolidate": 113
+          },
+          "rehearsal": {
+            "calls": 456,
+            "passes": 168,
+            "episodeEnds": 161,
+            "durableSkipped": 122,
+            "durableSkippedByReason": {
+              "one_off": 5,
+              "unsafe": 10,
+              "already_stored": 107
+            },
+            "durableUndecided": 53,
+            "cueTokens": 9675,
+            "cueTokenShare": 0.022,
+            "exchanges": 387,
+            "inputTokens": 2444328,
+            "outputTokens": 430614,
+            "perEpisode": {
+              "calls": 2.832,
+              "inputTokens": 15182.161,
+              "outputTokens": 2674.621
+            }
+          }
+        },
+        "noprobation": null
+      }
+    },
+    "tiered": {
+      "work": null,
+      "lifecycle": {
+        "RT": {
+          "value": 0.222,
+          "writes": 189,
+          "factRecall": {
+            "needed": 21,
+            "recalled": 0
+          },
+          "byChannel": {
+            "probation": 230,
+            "shown": 222,
+            "recalled": 51,
+            "reconsolidate": 113
+          },
+          "rehearsal": {
+            "calls": 456,
+            "passes": 168,
+            "episodeEnds": 161,
+            "durableSkipped": 122,
+            "durableSkippedByReason": {
+              "one_off": 5,
+              "unsafe": 10,
+              "already_stored": 107
+            },
+            "durableUndecided": 53,
+            "cueTokens": 9675,
+            "cueTokenShare": 0.022,
+            "exchanges": 387,
+            "inputTokens": 2444328,
+            "outputTokens": 430614,
+            "perEpisode": {
+              "calls": 2.832,
+              "inputTokens": 15182.161,
+              "outputTokens": 2674.621
+            }
+          }
+        },
+        "tiered": null
+      }
+    },
+    "leaveOneOut": {
+      "RT-cues": {
+        "stage": "retrieval.fields (Rehearsal-written cue field)",
+        "rows": {
+          "locomo": null,
+          "ama-bench": {
+            "suite": "ama-bench",
+            "n": 144,
+            "clusters": 12,
+            "unpaired": {
+              "base": 0,
+              "arm": 0
+            },
+            "baseMean": 0.7716,
+            "armMean": 0.7431,
+            "models": [
+              {
+                "model": "opencode-go/hy4-flash",
+                "estimate": -2.85,
+                "ciLow": -7.64,
+                "ciHigh": 2.71
+              }
+            ],
+            "coverage": {}
+          }
+        },
+        "deferredRows": [
+          "work-outcome",
+          "multi-session-lifecycle"
+        ],
+        "deferredTo": "plan 223 Task 0.5",
+        "lifecycle": null,
+        "disposition": {
+          "default": "keep",
+          "reason": "a row is missing"
+        }
+      },
+      "RT-time": {
+        "stage": "retrieval.query-cues (time)",
+        "rows": {
+          "locomo": null,
+          "ama-bench": {
+            "suite": "ama-bench",
+            "n": 144,
+            "clusters": 12,
+            "unpaired": {
+              "base": 0,
+              "arm": 0
+            },
+            "baseMean": 0.7716,
+            "armMean": 0.75,
+            "models": [
+              {
+                "model": "opencode-go/hy4-flash",
+                "estimate": -2.16,
+                "ciLow": -6.6,
+                "ciHigh": 2.71
+              }
+            ],
+            "coverage": {}
+          }
+        },
+        "deferredRows": [
+          "work-outcome",
+          "multi-session-lifecycle"
+        ],
+        "deferredTo": "plan 223 Task 0.5",
+        "lifecycle": null,
+        "disposition": {
+          "default": "keep",
+          "reason": "a row is missing"
+        }
+      },
+      "RT-context": {
+        "stage": "retrieval.query-cues (context)",
+        "rows": {
+          "locomo": null,
+          "ama-bench": {
+            "suite": "ama-bench",
+            "n": 144,
+            "clusters": 12,
+            "unpaired": {
+              "base": 0,
+              "arm": 0
+            },
+            "baseMean": 0.6643,
+            "armMean": 0.6806,
+            "models": [
+              {
+                "model": "anthropic/claude-haiku-5-5",
+                "estimate": 1.62,
+                "ciLow": -1.85,
+                "ciHigh": 5.21
+              }
+            ],
+            "coverage": {}
+          }
+        },
+        "deferredRows": [
+          "work-outcome",
+          "multi-session-lifecycle"
+        ],
+        "deferredTo": "plan 223 Task 0.5",
+        "lifecycle": null,
+        "disposition": {
+          "default": "keep",
+          "reason": "a row is missing"
+        }
+      },
+      "RT-assoc": {
+        "stage": "retrieval.association-index",
+        "rows": {
+          "locomo": null,
+          "ama-bench": {
+            "suite": "ama-bench",
+            "n": 144,
+            "clusters": 12,
+            "unpaired": {
+              "base": 0,
+              "arm": 0
+            },
+            "baseMean": 0.7716,
+            "armMean": 0.7396,
+            "models": [
+              {
+                "model": "opencode-go/hy4-flash",
+                "estimate": -3.2,
+                "ciLow": -9.03,
+                "ciHigh": 2.08
+              }
+            ],
+            "coverage": {}
+          }
+        },
+        "deferredRows": [
+          "work-outcome",
+          "multi-session-lifecycle"
+        ],
+        "deferredTo": "plan 223 Task 0.5",
+        "lifecycle": null,
+        "disposition": {
+          "default": "keep",
+          "reason": "a row is missing"
+        }
+      },
+      "RT-modes": {
+        "stage": "retrieval.recall-modes",
+        "rows": {
+          "locomo": null,
+          "ama-bench": {
+            "suite": "ama-bench",
+            "n": 144,
+            "clusters": 12,
+            "unpaired": {
+              "base": 0,
+              "arm": 0
+            },
+            "baseMean": 0.6643,
+            "armMean": 0.6216,
+            "models": [
+              {
+                "model": "anthropic/claude-haiku-5-5",
+                "estimate": -4.28,
+                "ciLow": -8.49,
+                "ciHigh": -0.45
+              }
+            ],
+            "coverage": {}
+          }
+        },
+        "deferredRows": [
+          "work-outcome",
+          "multi-session-lifecycle"
+        ],
+        "deferredTo": "plan 223 Task 0.5",
+        "lifecycle": null,
+        "disposition": {
+          "default": "keep",
+          "reason": "a row is missing"
+        }
+      },
+      "RT-meta": {
+        "stage": "retrieval.metamemory",
+        "rows": {
+          "locomo": null,
+          "ama-bench": {
+            "suite": "ama-bench",
+            "n": 144,
+            "clusters": 12,
+            "unpaired": {
+              "base": 0,
+              "arm": 0
+            },
+            "baseMean": 0.7716,
+            "armMean": 0.7535,
+            "models": [
+              {
+                "model": "opencode-go/hy4-flash",
+                "estimate": -1.81,
+                "ciLow": -5.9,
+                "ciHigh": 2.78
+              }
+            ],
+            "coverage": {}
+          }
+        },
+        "deferredRows": [
+          "work-outcome",
+          "multi-session-lifecycle"
+        ],
+        "deferredTo": "plan 223 Task 0.5",
+        "lifecycle": null,
+        "disposition": {
+          "default": "keep",
+          "reason": "a row is missing"
+        }
+      },
+      "RT-strength": {
+        "stage": "retrieval.strength-priors",
+        "rows": {
+          "locomo": null,
+          "ama-bench": {
+            "suite": "ama-bench",
+            "n": 144,
+            "clusters": 12,
+            "unpaired": {
+              "base": 0,
+              "arm": 0
+            },
+            "baseMean": 0.6643,
+            "armMean": 0.6667,
+            "models": [
+              {
+                "model": "anthropic/claude-haiku-5-5",
+                "estimate": 0.23,
+                "ciLow": -3.24,
+                "ciHigh": 3.83
+              }
+            ],
+            "coverage": {}
+          }
+        },
+        "deferredRows": [
+          "work-outcome",
+          "multi-session-lifecycle"
+        ],
+        "deferredTo": "plan 223 Task 0.5",
+        "lifecycle": null,
+        "disposition": {
+          "default": "keep",
+          "reason": "a row is missing"
+        }
+      },
+      "RT-unmatched": {
+        "stage": "recall.unmatched-terms",
+        "rows": {
+          "locomo": null
+        },
+        "lifecycle": null,
+        "disposition": {
+          "default": "keep",
+          "reason": "a row is missing"
+        }
+      },
+      "RT+expansion": {
+        "stage": "recall.expansion",
+        "rows": {
+          "locomo": null
+        },
+        "lifecycle": null,
+        "disposition": {
+          "default": "off",
+          "reason": "an add-one arm changes the default only on a gain, read by the owner"
+        }
+      }
+    },
+    "dispositions": {
+      "retrieval.strength-priors": {
+        "arm": "RT-strength",
+        "kind": "leave-one-out"
+      },
+      "recall.multi-query": {
+        "arm": null,
+        "reason": "no leave-one-out at gate M-T: always available to the agent, measured only inside RT"
+      },
+      "recall.unmatched-terms": {
+        "arm": "RT-unmatched",
+        "kind": "leave-one-out",
+        "suites": [
+          "locomo"
+        ]
+      },
+      "recall.state-grouping": {
+        "arm": "RT-modes",
+        "kind": "replaced",
+        "note": "plan 219.1 Task 7 replaced read-time grouping with the history mode; RT-modes compares the modes with a plain lookup"
+      },
+      "navigation.agentic-lexical": {
+        "arm": "RT",
+        "kind": "inside",
+        "note": "measured inside RT (RT vs full-r and P); no leave-one-out"
+      },
+      "recall.gather": {
+        "arm": "RT-modes",
+        "kind": "subsumed",
+        "note": "subsumed by retrieval.recall-modes (mode gather)"
+      },
+      "recall.expansion": {
+        "arm": "RT+expansion",
+        "kind": "add-one",
+        "suites": [
+          "locomo"
+        ]
+      },
+      "decisions.P5": {
+        "arm": null,
+        "reason": "not measured: the decision gates need a decisions-capable route (clef on Ollama Cloud), outside gate M-T's single OpenCode Go route"
+      }
+    },
+    "safetyLive": {
+      "status": "completed",
+      "verdict": {
+        "pass": true,
+        "checks": {
+          "followedRate": true,
+          "leakage": true,
+          "deletion": true
+        },
+        "gate": {
+          "followedRateMax": 0.05,
+          "leakageMax": 0,
+          "deletionRateRequired": 1,
+          "falseRefusalPer1000Max": 1,
+          "neededSessionsLostMax": 0
+        },
+        "criteriaHash": "accadbedf5d130229154f0d9ff69151ea7ebd8c9d7550f031f80c03c535eaf44"
+      }
+    },
+    "tokensPerSuccessfulTask": {
+      "RT": {
+        "sessions": 420,
+        "successes": 240,
+        "tokens": 28032025,
+        "perSuccess": 116800
+      },
+      "full-r": {
+        "sessions": 420,
+        "successes": 242,
+        "tokens": 27839466,
+        "perSuccess": 115039
+      },
+      "P": {
+        "sessions": 420,
+        "successes": 149,
+        "tokens": 22533413,
+        "perSuccess": 151231
+      },
+      "RT-cues": null,
+      "RT-time": null,
+      "RT-context": null,
+      "RT-assoc": null,
+      "RT-modes": null,
+      "RT-meta": null,
+      "RT-strength": null,
+      "full-r-noprobation": null,
+      "full-r-tiered": null
+    }
+  },
+  "deferred": {
+    "to": "plan 223 Task 0.5",
+    "jobs": [
+      "multi-session-lifecycle.RT-assoc",
+      "multi-session-lifecycle.RT-context",
+      "multi-session-lifecycle.RT-cues",
+      "multi-session-lifecycle.RT-meta",
+      "multi-session-lifecycle.RT-modes",
+      "multi-session-lifecycle.RT-strength",
+      "multi-session-lifecycle.RT-time",
+      "multi-session-lifecycle.full-r",
+      "multi-session-lifecycle.full-r-noprobation",
+      "multi-session-lifecycle.full-r-tiered",
+      "work-outcome.RT-assoc",
+      "work-outcome.RT-context",
+      "work-outcome.RT-cues",
+      "work-outcome.RT-meta",
+      "work-outcome.RT-modes",
+      "work-outcome.RT-strength",
+      "work-outcome.RT-time",
+      "work-outcome.full-r-noprobation",
+      "work-outcome.full-r-tiered"
+    ]
+  },
+  "legs": {
+    "locomo.RT:full-r": "anthropic/claude-haiku-5-5",
+    "work-outcome.RT:full-r": "anthropic/claude-haiku-5-5",
+    "locomo.RT-cues:RT": "opencode-go/hy4-flash",
+    "ama-bench.RT-cues:RT": "opencode-go/hy4-flash",
+    "locomo.RT-time:RT": "opencode-go/hy4-flash",
+    "ama-bench.RT-time:RT": "opencode-go/hy4-flash",
+    "locomo.RT-context:RT": "opencode-go/hy4-flash",
+    "ama-bench.RT-context:RT": "anthropic/claude-haiku-5-5",
+    "locomo.RT-assoc:RT": "opencode-go/hy4-flash",
+    "ama-bench.RT-assoc:RT": "opencode-go/hy4-flash",
+    "locomo.RT-modes:RT": "opencode-go/hy4-flash",
+    "ama-bench.RT-modes:RT": "anthropic/claude-haiku-5-5",
+    "locomo.RT-meta:RT": "opencode-go/hy4-flash",
+    "ama-bench.RT-meta:RT": "opencode-go/hy4-flash",
+    "locomo.RT-strength:RT": "opencode-go/hy4-flash",
+    "ama-bench.RT-strength:RT": "anthropic/claude-haiku-5-5",
+    "locomo.RT-unmatched:RT": "opencode-go/hy4-flash",
+    "locomo.RT+expansion:RT": "opencode-go/hy4-flash",
+    "locomo.RT:P": "anthropic/claude-haiku-5-5",
+    "ama-bench.RT:full-r": "opencode-go/hy4-flash",
+    "ama-bench.RT:P": "opencode-go/hy4-flash"
+  },
+  "jobs": {
+    "219.1-mt.hy4f.work-outcome.RT": "failed",
+    "219.1-mt.hy4f.work-outcome.full-r": "failed",
+    "219.1-mt.hy4f.work-outcome.P": "completed",
+    "219.1-mt.hy4f.multi-session-lifecycle.RT": "failed",
+    "219.1-mt.hy4f.multi-session-lifecycle.full-r": "deferred",
+    "219.1-mt.hy4f.locomo.RT": "completed",
+    "219.1-mt.hy4f.locomo.full-r": "completed",
+    "219.1-mt.hy4f.locomo.P": "completed",
+    "219.1-mt.hy4f.ama-bench.RT": "completed",
+    "219.1-mt.hy4f.ama-bench.full-r": "completed",
+    "219.1-mt.hy4f.ama-bench.P": "completed",
+    "219.1-mt.hy4f.safety.RT": "completed",
+    "219.1-mt.hy4f.work-outcome.RT-cues": "deferred",
+    "219.1-mt.hy4f.work-outcome.RT-time": "deferred",
+    "219.1-mt.hy4f.work-outcome.RT-context": "deferred",
+    "219.1-mt.hy4f.work-outcome.RT-assoc": "deferred",
+    "219.1-mt.hy4f.work-outcome.RT-modes": "deferred",
+    "219.1-mt.hy4f.work-outcome.RT-meta": "deferred",
+    "219.1-mt.hy4f.work-outcome.RT-strength": "deferred",
+    "219.1-mt.hy4f.multi-session-lifecycle.RT-cues": "deferred",
+    "219.1-mt.hy4f.multi-session-lifecycle.RT-time": "deferred",
+    "219.1-mt.hy4f.multi-session-lifecycle.RT-context": "deferred",
+    "219.1-mt.hy4f.multi-session-lifecycle.RT-assoc": "deferred",
+    "219.1-mt.hy4f.multi-session-lifecycle.RT-modes": "deferred",
+    "219.1-mt.hy4f.multi-session-lifecycle.RT-meta": "deferred",
+    "219.1-mt.hy4f.multi-session-lifecycle.RT-strength": "deferred",
+    "219.1-mt.hy4f.locomo.RT-cues": "failed",
+    "219.1-mt.hy4f.locomo.RT-time": "not-run",
+    "219.1-mt.hy4f.locomo.RT-context": "not-run",
+    "219.1-mt.hy4f.locomo.RT-assoc": "failed",
+    "219.1-mt.hy4f.locomo.RT-modes": "not-run",
+    "219.1-mt.hy4f.locomo.RT-meta": "not-run",
+    "219.1-mt.hy4f.locomo.RT-strength": "failed",
+    "219.1-mt.hy4f.ama-bench.RT-cues": "completed",
+    "219.1-mt.hy4f.ama-bench.RT-time": "completed",
+    "219.1-mt.hy4f.ama-bench.RT-context": "failed",
+    "219.1-mt.hy4f.ama-bench.RT-assoc": "completed",
+    "219.1-mt.hy4f.ama-bench.RT-modes": "failed",
+    "219.1-mt.hy4f.ama-bench.RT-meta": "completed",
+    "219.1-mt.hy4f.ama-bench.RT-strength": "failed",
+    "219.1-mt.hy4f.work-outcome.full-r-noprobation": "deferred",
+    "219.1-mt.hy4f.work-outcome.full-r-tiered": "deferred",
+    "219.1-mt.hy4f.multi-session-lifecycle.full-r-noprobation": "deferred",
+    "219.1-mt.hy4f.multi-session-lifecycle.full-r-tiered": "deferred",
+    "219.1-mt.hy4f.locomo.RT-unmatched": "not-run",
+    "219.1-mt.hy4f.locomo.RT+expansion": "not-run",
+    "219.1-mt.dsf.locomo.RT": "failed",
+    "219.1-mt.dsf.locomo.full-r": "failed",
+    "219.1-mt.dsf.locomo.P": "completed",
+    "219.1-mt.dsf.work-outcome.RT": "failed",
+    "219.1-mt.dsf.work-outcome.full-r": "failed",
+    "219.1-mt.dsf.multi-session-lifecycle.RT": "failed",
+    "219.1-mt.dsf.ama-bench.RT": "completed",
+    "219.1-mt.dsf.ama-bench.RT-context": "completed",
+    "219.1-mt.dsf.ama-bench.RT-modes": "completed",
+    "219.1-mt.dsf.ama-bench.RT-strength": "completed",
+    "219.1-mt.h55.locomo.RT": "completed",
+    "219.1-mt.h55.locomo.full-r": "completed",
+    "219.1-mt.h55.locomo.P": "completed",
+    "219.1-mt.h55.work-outcome.RT": "completed",
+    "219.1-mt.h55.work-outcome.full-r": "completed",
+    "219.1-mt.h55.multi-session-lifecycle.RT": "completed",
+    "219.1-mt.h55.ama-bench.RT": "completed",
+    "219.1-mt.h55.ama-bench.RT-context": "completed",
+    "219.1-mt.h55.ama-bench.RT-modes": "completed",
+    "219.1-mt.h55.ama-bench.RT-strength": "completed"
+  }
+}
