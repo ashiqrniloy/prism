@@ -31,6 +31,8 @@ import {
   pairRows,
   rankingBandViolations,
   rerunReportKey,
+  MT_RT3_WORKTREE,
+  MT_TERRA_ROUTE,
 } from "./retrieval-gate.mjs";
 import { frozenMemoryModelHash } from "./robustness.mjs";
 
@@ -249,5 +251,23 @@ describe("gate M-T Haiku rerun leg (owner, 2026-12-05)", () => {
     expect(rerunReportKey(has, "h55", "work-outcome", "RT")).toBe("h55r");
     expect(rerunReportKey(has, "h55", "work-outcome", "full-r")).toBe("h55");
     expect(rerunReportKey(has, "dsf", "work-outcome", "RT")).toBe("dsf");
+  });
+});
+
+describe("gate M-T terra LoCoMo leg (owner, 2026-12-05)", () => {
+  test("both arms answer on terra from the Haiku leg's stores; RT from rt3-tree; terra never judges", () => {
+    const leg = MT_LEGS[MT_TERRA_ROUTE];
+    const jobs = mtJobs().filter((job) => job.suite === "locomo" && ["RT", "full-r"].includes(job.arm));
+    const moved = Object.fromEntries(jobs.map((job) => [job.arm, onLeg(job, leg)]));
+    expect(moved.RT.cwd).toBe(MT_RT3_WORKTREE);
+    expect(moved["full-r"].cwd).toBe(MT_WORKTREE);
+    for (const arm of ["RT", "full-r"]) {
+      expect(moved[arm].id).toBe(`219.1-mt.t61.locomo.${arm}`);
+      expect(`${moved[arm].provider}/${moved[arm].model}`).toBe("openai-codex/gpt-6.1-terra");
+      expect(moved[arm].judges.split(",")).toEqual(["anthropic/claude-haiku-5-5", "bedrock/global.amazon.ergo-1.0"]);
+      expect(moved[arm].writeSnapshot).toBeUndefined();
+    }
+    expect(moved.RT.seedSnapshot).toBe(".cache/memory-bench/219.1/h55/rt/locomo");
+    expect(moved["full-r"].seedSnapshot).toBe(".cache/memory-bench/219.1/h55/full-r/locomo");
   });
 });

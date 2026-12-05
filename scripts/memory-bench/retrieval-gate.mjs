@@ -504,6 +504,9 @@ export const MT_RT_WORKTREE = ".cache/memory-bench/219.1/rt-tree";
  */
 export const MT_RT2_REVISION = "2258b3995bae3898b69a67159708110347e94d74";
 export const MT_RT2_WORKTREE = ".cache/memory-bench/219.1/rt2-tree";
+/** The gate M-T follow-up fixes (cross-project delivery, lexical recall floor): the terra leg's RT tree. */
+export const MT_RT3_REVISION = "a844cd32cfa89129384a0826ec6414a8c505168c";
+export const MT_RT3_WORKTREE = ".cache/memory-bench/219.1/rt3-tree";
 export const MT_CACHE = ".cache/memory-bench/219.1";
 export const MT_RUNS = `${MT_EVIDENCE}/runs`;
 export const MT_MANIFEST = `${MT_DIR}/manifest.json`;
@@ -595,6 +598,19 @@ export const MT_CODEX_MAP = Object.freeze({
 /** The Haiku rerun leg (owner, 2026-12-05): the Haiku leg's models, RT from `rt2-tree`, its own job ids. */
 export const MT_RERUN_ROUTE = "haiku-rerun";
 export const MT_RERUN_KEY = "h55r";
+/**
+ * The terra LoCoMo leg (owner, 2026-12-05: "start the locomo rerun. But use gpt-6.1-terra as the model for the run").
+ * gpt-6.1-terra answers both arms on the ChatGPT subscription; the answer model never judges, so Claude Haiku 5.5 and
+ * Amazon Ergo 1.0 judge (two families). Both arms answer from the Haiku leg's LoCoMo stores (`seedFrom`), so the pair
+ * differs only in the product that reads them: RT from `rt3-tree` (the follow-up fixes), full-r from the base tree.
+ */
+export const MT_TERRA_ROUTE = "terra";
+export const MT_TERRA_KEY = "t61";
+export const MT_TERRA_MAP = Object.freeze({
+  [`${M3_PROVIDER}/hy4-flash`]: "openai-codex/gpt-6.1-terra",
+  [`${M3_PROVIDER}/muse-spark-1.3-contributor`]: "anthropic/claude-haiku-5-5",
+  [`${M3_PROVIDER}/deepseek-v4.1-flash`]: "bedrock/global.amazon.ergo-1.0",
+});
 export const MT_LEGS = Object.freeze({
   [MT_DS_ROUTE]: Object.freeze({ key: MT_DS_KEY, map: MT_DS_MAP, record: "deepseekLeg" }),
   [MT_CODEX_ROUTE]: Object.freeze({ key: MT_CODEX_KEY, map: MT_CODEX_MAP, record: "haikuLeg" }),
@@ -605,6 +621,13 @@ export const MT_LEGS = Object.freeze({
     rtWorktree: MT_RT2_WORKTREE,
     supersedes: MT_CODEX_KEY,
   }),
+  [MT_TERRA_ROUTE]: Object.freeze({
+    key: MT_TERRA_KEY,
+    map: MT_TERRA_MAP,
+    record: "terraLeg",
+    rtWorktree: MT_RT3_WORKTREE,
+    seedFrom: MT_CODEX_KEY,
+  }),
 });
 /**
  * A rerun leg's report stands in for the leg it supersedes, job by job: `work-outcome.RT` on `h55r` is read as the
@@ -614,7 +637,7 @@ export function rerunReportKey(has, key, suite, arm) {
   const rerun = Object.values(MT_LEGS).find((leg) => leg.supersedes === key && has(`219.1-mt.${leg.key}.${suite}.${arm}`));
   return rerun ? rerun.key : key;
 }
-export const MT_LEG_ORDER = Object.freeze([MT_CODEX_KEY, MT_DS_KEY]);
+export const MT_LEG_ORDER = Object.freeze([MT_TERRA_KEY, MT_CODEX_KEY, MT_DS_KEY]);
 const legByKey = (key) => Object.values(MT_LEGS).find((leg) => leg.key === key);
 const providerOf = (ref) => ref.slice(0, ref.indexOf("/"));
 
@@ -637,6 +660,11 @@ export function onLeg(job, leg) {
       .join(`219.1-mt.${leg.key}.`),
   );
   const answer = leg.map[`${M3_PROVIDER}/${job.model}`];
+  // A seeded leg answers LoCoMo from another leg's stores: no ingest, so no store is written.
+  if (leg.seedFrom && job.suite === "locomo") {
+    delete out.writeSnapshot;
+    out.seedSnapshot = `${MT_CACHE}/${leg.seedFrom}/${job.arm === "full-r" ? "full-r" : "rt"}/locomo`;
+  }
   return {
     ...out,
     ...(cwd ? { cwd } : {}),
@@ -1127,13 +1155,14 @@ export function assertMTWorktree({ root = ".", run = Bun.spawnSync, jobs } = {})
     used(MT_WORKTREE) && assertPinnedTree({ root, run, worktree: MT_WORKTREE, revision: MT_BASE_REVISION }),
     used(MT_RT_WORKTREE) && assertPinnedTree({ root, run, worktree: MT_RT_WORKTREE, revision: MT_RT_REVISION, harness: true }),
     used(MT_RT2_WORKTREE) && assertPinnedTree({ root, run, worktree: MT_RT2_WORKTREE, revision: MT_RT2_REVISION, harness: true }),
+    used(MT_RT3_WORKTREE) && assertPinnedTree({ root, run, worktree: MT_RT3_WORKTREE, revision: MT_RT3_REVISION, harness: true }),
   ].filter(Boolean);
 }
 
 export async function preflightMT(manifest, options = {}) {
   if (manifest.jobs.some((job) => job.cwd)) assertMTWorktree({ ...options, jobs: manifest.jobs });
   if (manifest.route === MT_FALLBACK_PROVIDER) return preflightMTFallback(manifest, options);
-  if (manifest.route === MT_CODEX_ROUTE || manifest.route === MT_RERUN_ROUTE) return preflightMTLeg(manifest, MT_LEGS[manifest.route]);
+  if ([MT_CODEX_ROUTE, MT_RERUN_ROUTE, MT_TERRA_ROUTE].includes(manifest.route)) return preflightMTLeg(manifest, MT_LEGS[manifest.route]);
   return preflightM3(manifest, { ...options, allowedRoutes: MT_ROUTES });
 }
 

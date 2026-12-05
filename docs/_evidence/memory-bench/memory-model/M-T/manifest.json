@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-04T19:20:47.044Z",
+  "generatedAt": "2026-12-04T23:19:58.199Z",
   "kind": "219.1-mt-gate-manifest",
   "schemaVersion": 1,
   "plan": "219.1",
@@ -31,7 +31,7 @@
     "packages/memory/core/src",
     "src"
   ],
-  "harnessHash": "194d50e047a64824cd98e497b17182589b4b9f89eb27e3f0c550e1d43f9f6f82",
+  "harnessHash": "f30290e4ad06fa37fe9e048c8f97aaa08cdcfd3745a1dd907de4cde691a9c705",
   "harnessPaths": [
     "scripts/memory-bench/rehearsal-gate.mjs",
     "scripts/memory-bench/work-outcome/run.mjs",
@@ -1641,5 +1641,5 @@
       ]
     }
   ],
-  "manifestHash": "24c3be636f6c3a4b72e552b09d13366da5b740ceccfe823b09d4c4e6a6c0d751"
+  "manifestHash": "f3e9a10211c774024e861a61e1d5f375d5a9757fa3fc25b0bbd792f23c1bebf7"
 }

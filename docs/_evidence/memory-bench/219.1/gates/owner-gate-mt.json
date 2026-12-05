@@ -148,7 +148,7 @@
     "notRun": {
       "memoryarena": "not adopted (owner, 2026-11-12); T7 reads missing whatever the live rows show"
     },
-    "manifestHash": "24c3be636f6c3a4b72e552b09d13366da5b740ceccfe823b09d4c4e6a6c0d751",
+    "manifestHash": "f3e9a10211c774024e861a61e1d5f375d5a9757fa3fc25b0bbd792f23c1bebf7",
     "jobs": 46,
     "fallback": {
       "provider": "commandcode",
@@ -312,6 +312,86 @@
           "W3": "-7.60 [-15.94, 0.81]"
         },
         "startMemoryShare": 0.799
+      }
+    },
+    "terraLeg": {
+      "providers": [
+        "openai-codex",
+        "anthropic",
+        "bedrock"
+      ],
+      "routeEnv": "PRISM_MEMORY_BENCH_2191_ROUTE=terra",
+      "modelKey": "t61",
+      "routes": {
+        "answer": "openai-codex/gpt-6.1-terra",
+        "worker": "openai-codex/gpt-6.1-terra",
+        "judges": [
+          "anthropic/claude-haiku-5-5",
+          "bedrock/global.amazon.ergo-1.0"
+        ]
+      },
+      "rtTree": {
+        "revision": "a844cd32cfa89129384a0826ec6414a8c505168c",
+        "worktree": ".cache/memory-bench/219.1/rt3-tree"
+      },
+      "jobs": [
+        "locomo.RT",
+        "locomo.full-r"
+      ],
+      "seedFrom": "h55",
+      "pairs": "read inside the leg: RT (rt3-tree, the gate M-T follow-up fixes) paired with full-r (base tree), both answered by gpt-6.1-terra from the Haiku leg's LoCoMo stores (no ingest); the answer model never judges, so Haiku 5.5 and Ergo 1.0 judge. T7 still reads missing: the frozen criteria keep it awaiting MemoryArena or STATE-Bench (scope.awaitingSuite), so this reading is reported beside, never decisive",
+      "budget": {
+        "stopAboveUsd": 20
+      },
+      "approvedBy": "owner",
+      "approvedAt": "2026-12-05",
+      "ownerWords": "commit and start the locomo rerun. But use gpt-6.1-terra as the model for the run",
+      "rebind": {
+        "from": "24c3be636f6c3a4b72e552b09d13366da5b740ceccfe823b09d4c4e6a6c0d751",
+        "to": "f3e9a10211c774024e861a61e1d5f375d5a9757fa3fc25b0bbd792f23c1bebf7",
+        "why": "harness only: the terra leg in retrieval-gate.mjs and a844cd32's safety deletion probe (scripts/memory-bench/safety/live.mjs); jobs, product hash and criteria unchanged"
+      },
+      "outcome": {
+        "jobs": [
+          "219.1-mt.t61.locomo.RT",
+          "219.1-mt.t61.locomo.full-r"
+        ],
+        "status": "completed",
+        "finishedAt": "2026-12-05T00:24:06Z",
+        "spendUsd": "under 0.10 (judges only; terra on the ChatGPT subscription)",
+        "correct": {
+          "RT": "27/60",
+          "full-r": "27/60",
+          "RTOnly": 4,
+          "fullROnly": 4
+        },
+        "runLimited": {
+          "RT": [
+            "conv-48:36",
+            "conv-43:4"
+          ],
+          "full-r": [
+            "conv-48:36",
+            "conv-50:180"
+          ]
+        },
+        "vsFullRByAbility": {
+          "adversarial": "-9.09 [-16.67, 0]",
+          "multi-hop": "+9.09 [0, 27.27]",
+          "open-domain": "-9.09 [-33.33, 0]",
+          "single-hop": "-8.33 [-30, 0]",
+          "temporal": "+8.33 [-21.43, 37.5]"
+        },
+        "haikuLegReading": {
+          "RT": "34/60",
+          "full-r": "35/60",
+          "single-hop": "8/12 vs 11/12"
+        },
+        "judgeKappa": {
+          "RT": 0.829,
+          "full-r": 0.795
+        },
+        "t7": "missing (awaitingSuite)"
       }
     }
   },
