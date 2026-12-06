@@ -200,6 +200,9 @@ export function serializeResponsesTool(
     name: wireToolName(tool.name, names),
     description: tool.description,
     parameters: tool.parameters ?? { type: "object" },
+    // The Responses API makes a function tool strict unless told otherwise; strict makes the model fill every optional
+    // field with a placeholder (`ids: []`, `cursor: ""`), which a tool that takes one mode of several refuses.
+    strict: false,
   });
 }
 

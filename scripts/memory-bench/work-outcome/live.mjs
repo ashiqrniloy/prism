@@ -44,6 +44,8 @@ export function workOutcomeProtocol(options, productHash) {
     rehearsalModel: options.rehearsalModel,
     // Plan 220 Task 8: only a job that names a family hashes it, so every earlier protocol (and checkpoint) is unchanged.
     ...(options.family ? { family: options.family } : {}),
+    // Gate M-4 (owner, 2026-12-06): its correction and W1/RF read any wrong value; earlier protocols are unchanged.
+    ...(options.gate === "M-4" ? { anyWrongAction: true } : {}),
   });
 }
 
@@ -220,6 +222,8 @@ export async function runLiveJob(options) {
       partition: options.partition,
       arms: [options.arm],
       ...(options.family ? { families: [options.family] } : {}),
+      // Gate M-4 (owner, 2026-12-06): the correction and W1/RF read any wrong value of the action.
+      ...(options.gate === "M-4" ? { anyWrongAction: true } : {}),
       providers: answer.providers,
       model: answer.models.get(options.model),
       simulatorProviders: simulator.providers,

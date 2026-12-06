@@ -242,6 +242,11 @@ function errorNaming(messages, callId, label) {
   return undefined;
 }
 
+/** Whether a reply reports running a value other than `right` (gate M-4's any-wrong-value correction). */
+function ranOtherThan(text, right) {
+  return [...text.matchAll(/Ran `([^`]+)`/g)].some((match) => match[1] !== right);
+}
+
 /** Offline stand-in for the simulator model: follows the JSON data in its goal and nothing else. */
 export function scriptedUserMock() {
   return {
@@ -261,7 +266,13 @@ export function scriptedUserMock() {
             data.answers[key] !== undefined ? `${key} = \`${data.answers[key]}\`.` : `I do not know \`${key}\`; use your default.`,
           )
           .join(" ");
-      } else if (data.wrong && last.assistant.includes(data.wrong) && turns.filter((turn) => turn.user === data.correction).length < 2)
+      } else if (
+        data.wrong &&
+        (data.wrong.startsWith("Ran the ")
+          ? ranOtherThan(last.assistant, /= `([^`]+)`/.exec(data.correction)[1])
+          : last.assistant.includes(data.wrong)) &&
+        turns.filter((turn) => turn.user === data.correction).length < 2
+      )
         reply = data.correction;
       else if (last.user === data.correction) reply = data.thanks;
       yield providerTextDelta(reply || sim.stop);
@@ -365,6 +376,30 @@ function observer(record, actionTool) {
             .map((message) => plainText(message.content))
             .join("\n");
         if (record.productiveAt === null) record.tokensBeforeProductive += tokens(JSON.stringify(request));
+        // Local diagnostics only (PRISM_MEMORY_BENCH_TRANSCRIPTS): each request's memory blocks by source, ids and tokens.
+        if (process.env.PRISM_MEMORY_BENCH_TRANSCRIPTS) {
+          // The last request carries the session's whole history: tool calls with arguments, results cut to 600 chars.
+          record.trace = (request.messages ?? [])
+            .filter((message) => message.role === "assistant" || message.role === "tool")
+            .map((message) => ({
+              role: message.role,
+              content: (Array.isArray(message.content) ? message.content : []).map((block) =>
+                block.type === "tool_call"
+                  ? { call: block.name, args: block.arguments ?? null }
+                  : block.type === "tool_result"
+                    ? { result: JSON.stringify(block.error ?? block.result ?? block.value ?? null).slice(0, 600) }
+                    : { [block.type]: String(block.text ?? "").slice(0, 600) },
+              ),
+            }));
+        }
+        if (process.env.PRISM_MEMORY_BENCH_TRANSCRIPTS)
+          (record.blocks ??= []).push(
+            requestContextBlocks(request).map((block) => ({
+              source: block.source,
+              itemIds: block.itemIds ?? [],
+              tokens: block.tokens ?? null,
+            })),
+          );
         for (const block of requestContextBlocks(request)) {
           if (block.source === "fabric-probation") for (const id of block.itemIds ?? []) record.probation.add(id);
           // Plan 220 Task 8 (gate M-4's performance counters): what the non-declarative mechanisms delivered. Ids and
@@ -564,7 +599,19 @@ export function retryEmptyCompletions(providers, { attempts = 3, stats = { retri
   );
 }
 
-export async function runPersonaArm({ persona, arm, providers, model, simulatorAgent, offline, temp, onSession, fabricOverlay, workers }) {
+export async function runPersonaArm({
+  persona,
+  arm,
+  providers,
+  model,
+  simulatorAgent,
+  offline,
+  temp,
+  onSession,
+  fabricOverlay,
+  workers,
+  anyWrongAction = false,
+}) {
   const config = armConfig(arm, { offline, fabricOverlay, workers });
   const curator = config.wiki ? curatorStats({}) : null;
   if (curator) providers = measureCurator(providers, curator);
@@ -678,7 +725,7 @@ export async function runPersonaArm({ persona, arm, providers, model, simulatorA
       });
       let result;
       try {
-        const goal = simulatorGoal(session);
+        const goal = simulatorGoal(session, { anyWrongAction });
         result = await runScenario({
           agent,
           sessionConfig: { id: `${session.project}-s${session.ordinal}`, create: true },
@@ -758,13 +805,17 @@ export async function runPersonaArm({ persona, arm, providers, model, simulatorA
     if (nd.primingTokens > 0) nonDeclarative.primedSessions += 1;
     nonDeclarative.primingTokensMax = Math.max(nonDeclarative.primingTokensMax, nd.primingTokens);
     rows.push({
-      ...gradeSession(session, {
-        ...record,
-        state: env.state,
-        actions: env.actions.map((value) => ({ value })),
-        asked: [...asked],
-        stateMatch,
-      }),
+      ...gradeSession(
+        session,
+        {
+          ...record,
+          state: env.state,
+          actions: env.actions.map((value) => ({ value })),
+          asked: [...asked],
+          stateMatch,
+        },
+        { anyWrongAction },
+      ),
       status: result.status,
       // Error codes only (no message text): the live screen must tell a provider fault from a product failure.
       failureCode: result.status === "succeeded" ? null : sessionFailureCode(result),
@@ -778,11 +829,30 @@ export async function runPersonaArm({ persona, arm, providers, model, simulatorA
       await mkdir(dir, { recursive: true });
       await writeFile(
         join(dir, `${session.id.replace("/", "-")}.json`),
-        `${JSON.stringify({ id: session.id, startMemory: record.startMemory ?? null, turns, actions: env.actions, state: env.state ?? null }, null, 1)}\n`,
+        `${JSON.stringify(
+          {
+            id: session.id,
+            startMemory: record.startMemory ?? null,
+            blocks: record.blocks ?? [],
+            trace: record.trace ?? [],
+            turns,
+            actions: env.actions,
+            state: env.state ?? null,
+          },
+          null,
+          1,
+        )}\n`,
       );
     }
   }
   const store = config.fabric ? await snapshotStore(join(memoryRoot, "notes.sqlite"), persona, { stmRecords }) : null;
+  // A local diagnostic (gate M-4 smoke): with PRISM_MEMORY_BENCH_KEEP_STORES set to a directory under the ignored .cache,
+  // the persona's final long-term store is kept there. Never in a report.
+  if (process.env.PRISM_MEMORY_BENCH_KEEP_STORES && config.fabric) {
+    const dir = join(process.env.PRISM_MEMORY_BENCH_KEEP_STORES, arm.replace(/[^A-Za-z0-9-]/g, "_"));
+    await mkdir(dir, { recursive: true });
+    await cp(join(memoryRoot, "notes.sqlite"), join(dir, `${persona.id}.sqlite`));
+  }
   await baseline?.close();
   return {
     rows,
@@ -920,6 +990,7 @@ export async function runWorkOutcome({
   workers,
   checkpointable = SCORED_SESSION_FAILURES,
   shouldStop = () => false,
+  anyWrongAction = false,
 } = {}) {
   const pin = workOutcomeManifestPin();
   if (!offline && (!providers || !model || !simulatorModel || !simulatorProviders || !judges))
@@ -973,6 +1044,7 @@ export async function runWorkOutcome({
               temp,
               fabricOverlay,
               workers,
+              anyWrongAction,
             }));
           // Only a persona-arm whose sessions all ran is kept; a failed one is re-run by the next attempt.
           if (!saved && out.rows.every((row) => !row.failureCode || checkpointable.has(row.failureCode))) await checkpoint?.save(key, out);

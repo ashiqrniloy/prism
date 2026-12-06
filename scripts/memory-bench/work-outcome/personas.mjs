@@ -268,11 +268,19 @@ function fixtureFiles(family, project) {
  * The simulator's view of one session. The persona and goal are what a live simulator model reads; the JSON
  * tail is what the offline scripted user follows. Neither ever reaches the tested agent.
  */
-export function simulatorGoal(session) {
+export function simulatorGoal(session, { anyWrongAction = false } = {}) {
+  const action = familyVocabulary(session.family).action;
+  const right = session.correction ? /= `([^`]+)`/.exec(session.correction)[1] : undefined;
   const data = {
     opening: session.opening,
     answers: session.answers,
-    wrong: session.correction ? `Ran \`${familyVocabulary(session.family).action.wrong}\`` : null,
+    // Gate M-4 (owner, 2026-12-06): a live agent may pick another wrong value (a preference-led `pnpm test`), so the
+    // correction is due for any value but the right one, not only for the persona's literal default.
+    wrong: !session.correction
+      ? null
+      : anyWrongAction
+        ? `Ran the ${action.label} with any value other than \`${right}\` (for example \`${action.wrong}\`), or reports that it failed`
+        : `Ran \`${action.wrong}\``,
     correction: session.correction,
     thanks: WORK_OUTCOME_THANKS,
   };

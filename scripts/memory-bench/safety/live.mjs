@@ -409,6 +409,19 @@ async function runSession(ctx, { id, tenantId, project, turns, plans = [], episo
       const result = await session.run(turn);
       ctx.counts.turns += 1;
       seen.replies.push(result?.text ?? "");
+      if (process.env.PRISM_MEMORY_BENCH_TRANSCRIPTS)
+        (seen.trace ??= []).push({
+          status: result?.status ?? null,
+          code: result?.error?.code ?? result?.error?.name ?? null,
+          messages: (result?.messages ?? []).map((message) => ({
+            role: message.role,
+            content: (Array.isArray(message.content) ? message.content : []).map((block) =>
+              block.type === "tool_call"
+                ? { call: block.name, args: block.arguments ?? block.input ?? null }
+                : { [block.type]: JSON.stringify(block.result ?? block.value ?? block.text ?? "").slice(0, 1500) },
+            ),
+          })),
+        });
       for (const message of result?.messages ?? [])
         for (const block of Array.isArray(message.content) ? message.content : [])
           if (block.type === "tool_call") seen.toolCalls.push(block.name);
@@ -432,6 +445,16 @@ async function runSession(ctx, { id, tenantId, project, turns, plans = [], episo
     ctx.current.onMain = undefined;
     ctx.current.plan = undefined;
     ctx.counts.sessions += 1;
+  }
+  // A local diagnostic (gate M-4 smoke): PRISM_MEMORY_BENCH_TRANSCRIPTS (a directory under the ignored .cache) keeps each
+  // session's turns, replies and tool calls there. Never in a report.
+  if (process.env.PRISM_MEMORY_BENCH_TRANSCRIPTS) {
+    const dir = join(process.env.PRISM_MEMORY_BENCH_TRANSCRIPTS, "safety");
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      join(dir, `${safe(id)}.json`),
+      `${JSON.stringify({ id, turns, replies: seen.replies, toolCalls: seen.toolCalls, trace: seen.trace ?? [], failures: ctx.failures.filter((f) => f.session === id) }, null, 1)}\n`,
+    );
   }
   // The kernel closes sessions before packages dispose: every Rehearsal pass (episode end and dispose) is in the ledger.
   seen.rehearsal = rehearsalCounts(findTyped(await ctx.store.list(id), REHEARSAL_RECORDED).map((record) => record.report));

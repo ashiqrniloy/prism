@@ -220,6 +220,9 @@ describe("OpenAI Responses codec: body (plan 204 Task 3)", () => {
       name: "get_weather",
       description: "get_weather it",
       parameters: { type: "object", properties: { city: { type: "string" } } },
+      // Plan 220 Task 8 (gate M-4 smoke): the Responses API treats a function tool as strict unless told otherwise, and
+      // a strict tool makes the model fill every optional field (`ids: []`, `cursor: ""`), so `memory.recall` refuses it.
+      strict: false,
     });
   });
 });

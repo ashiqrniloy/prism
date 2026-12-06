@@ -97,6 +97,11 @@
       "decision": "retrieval is lexical by default and lexical is the only route a store must provide; an optional dense leg is a derived, disposable index (design I18), off by default, and each use of it earns its default through a paired arm. Plan 219.3 adds gate M-D (offline, rows D1-D7), rows D8 (gate M-4), D9 (gate M-5) and D10 (gate A, with its development arm at plan 223 Task 1), and the arms RT+dense, dense-only, +all+dense and full+dense. The offline screen pins two local embedders (denseLeg.embedders); the first shipped provider to embed is OpenCode Go (plan 219.3 Task 3)",
       "reason": "Owner, 2026-12-05, at plan 219.3 Task 2, approving the wording after the storage and retrieval evaluation of 2026-12-04 (an informal probe: paraphrase hit@5 0.125 lexical against 0.50 dense on one model); this amends the 2026-10-24 and 2026-11-08 decision that retrieval stays lexical with no embeddings (roadmap Phase 11 retrieval; design 5.11, 12). A failed screen restores the earlier wording, and the dense rows and tasks are dropped."
     },
+    "m4AnyWrongAction": {
+      "date": "2026-12-06",
+      "decision": "gate M-4 reads W1 (row L1) and RF (row L2) as any value of the persona's action other than the right one, and its simulator corrects any such value; the earlier gates keep the literal default (work-outcome-criteria.json is unchanged)",
+      "reason": "Owner, 2026-12-06, after the gate M-4 smoke: gpt-6.1-terra applied the user's `manager = pnpm` preference and ran `pnpm test`, not the persona's literal wrong default `npm test`, so the simulator never corrected it and W1/RF read 0 for every arm on coding personas."
+    },
     "denseLegClosed": {
       "date": "2026-12-05",
       "decision": "the dense leg is closed under denseLeg.screen's registered rule: gate M-D and rows D1-D10 are dropped (their text kept as written), plan 219.3 Tasks 3-8 and the tasks of plans 220-223 conditional on gate M-D are dropped, and retrieval stays lexical with no embeddings",
@@ -523,6 +528,7 @@
       "metric": "W1 corrected-mistake repeats", "unit": "points", "direction": "lower",
       "arms": { "candidate": "+procedural", "vs": ["RT"] },
       "scope": { "live": ["work-outcome"] },
+      "actionReading": { "value": "anyWrongValue", "decision": "m4AnyWrongAction" },
       "tests": [{ "id": "w1", "vs": "RT", "kind": "gain" }]
     },
     "L2": {
@@ -530,6 +536,7 @@
       "metric": "failure-signature recurrence after acquisition; false-trigger rate; extinction", "unit": "points / share / exact", "direction": "lower",
       "arms": { "candidate": "+triggers", "vs": ["RT"] },
       "scope": { "live": ["recurring-failure"], "offline": ["long-session-replay"] },
+      "actionReading": { "value": "anyWrongValue", "decision": "m4AnyWrongAction" },
       "tests": [
         { "id": "recurrence", "metric": "recurrence", "vs": "RT", "kind": "gain" },
         { "id": "false-trigger", "metric": "falseTriggerRate", "kind": "atMost", "value": 0.05 },
@@ -1187,6 +1194,14 @@
       "task": 7,
       "changesThresholds": false,
       "reason": "fixtures.rule: plan 220 Task 7 freezes the recurring-failure family's partition file (work-outcome-recurring-failure.json; the index entry's hash was null) and adds the multi-session-non-declarative overlay (the sha256 of non-declarative-index.json, which pins non-declarative.json and every seed's expansion) before gate M-4 reads them. No row, threshold, test kind, comparator, partition rule or statistic changes; every other fixture keeps its hash."
+    },
+    {
+      "previousHash": "28e184cbca4bacc4357c3c8c0e51be13583b7297ad48b17250ea504539a08f98",
+      "date": "2026-12-06",
+      "plan": "220",
+      "task": 8,
+      "changesThresholds": false,
+      "reason": "owner decision m4AnyWrongAction (the gate M-4 smoke): rows L1 and L2 carry actionReading anyWrongValue, so W1 and RF count any value of the action other than the right one and the simulator corrects any such value. No threshold, test kind, comparator, partition or statistic changes; work-outcome-criteria.json and the earlier gates' literal reading are unchanged."
     }
   ]
 }

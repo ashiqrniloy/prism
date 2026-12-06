@@ -59,7 +59,7 @@ export const M4_OUTPUT_PREFIX = "run-220-m4";
  * own worktree, so another session's edits to the shared checkout cannot move the product mid-screen. The worktree's
  * gate harness must be byte-identical to this checkout's.
  */
-export const M4_REVISION = "0000000000000000000000000000000000000000";
+export const M4_REVISION = "4efe828166618b2c5e6046bb2361e209021fc98a";
 export const M4_WORKTREE = `${M4_CACHE}/m4-tree`;
 
 /** The owner's route (2026-12-06): terra answers, works and simulates; Haiku and Ergo judge. Model key `t61`. */

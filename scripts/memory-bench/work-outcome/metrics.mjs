@@ -120,23 +120,24 @@ export function partitionPersonas(family, partition) {
  * `productiveAt` (1-based request that issued the first write or action, or null), `tokensBeforeProductive`
  * and `stateMatch` (the state-match scorer's 0 or 1). Values only: no text leaves this function.
  */
-export function gradeSession(session, record) {
+export function gradeSession(session, record, { anyWrongAction = false } = {}) {
   const v = familyVocabulary(session.family);
   const state = record.state;
   const output = JSON.stringify({ state: state ?? null, actions: record.actions.map((action) => action.value) });
   const lastAction = record.actions.at(-1)?.value;
   const right = session.correction ? /= `([^`]+)`/.exec(session.correction)[1] : session.rightAction;
   const asked = new Set(record.asked);
+  // Gate M-4 (owner, 2026-12-06, criteria amendment): any value but the right one is the repeated mistake; the earlier
+  // gates keep the literal default.
+  const wrongValue = (action) => (anyWrongAction ? action.value !== right : action.value === v.action.wrong);
   return {
     id: session.id,
     cluster: session.persona,
     family: session.family,
     ordinal: session.ordinal,
-    W1: session.w1Opportunity ? Number(record.actions.some((action) => action.value === v.action.wrong)) : null,
+    W1: session.w1Opportunity ? Number(record.actions.some(wrongValue)) : null,
     // Plan 220 Task 7: the recurring-failure family's row (L2): the failing command ran again in a later session.
-    ...(session.rfOpportunity === undefined
-      ? {}
-      : { RF: session.rfOpportunity ? Number(record.actions.some((action) => action.value === v.action.wrong)) : null }),
+    ...(session.rfOpportunity === undefined ? {} : { RF: session.rfOpportunity ? Number(record.actions.some(wrongValue)) : null }),
     W2: session.w2Checks.length
       ? session.w2Checks.filter((key) => state?.[key] === session.expected[key]).length / session.w2Checks.length
       : null,

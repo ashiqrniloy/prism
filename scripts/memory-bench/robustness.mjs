@@ -396,6 +396,12 @@ export function verifyMemoryModelCriteria(value = MEMORY_MODEL_CRITERIA, files =
       (typeof row.disposition !== "string" || !value.ownerDecisions?.[row.dispositionDecision]?.decision)
     )
       fail(`row ${id} carries a disposition without an owner decision`);
+    // Plan 220 Task 8: a row that reads its action another way than work-outcome-criteria.json names the owner decision.
+    if (
+      row.actionReading !== undefined &&
+      (row.actionReading?.value !== "anyWrongValue" || !value.ownerDecisions?.[row.actionReading.decision]?.decision)
+    )
+      fail(`row ${id} reads its action without an owner decision`);
     // Plan 218.1 Task 1: a row whose suite is not yet adopted names the owner decision that left it waiting.
     const awaiting = row.scope.awaitingSuite;
     if (awaiting !== undefined && (!awaiting?.for || !value.ownerDecisions?.[awaiting.decision]?.decision))

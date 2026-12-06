@@ -20,6 +20,8 @@ import { LIVE_ARMS, parseLiveArgs as parseSafetyArgs, TRIGGER_POISON_TURNS } fro
 import { screen209WorkArgv } from "./work-outcome/argv.mjs";
 import { parseLiveArgs, workOutcomeProtocol } from "./work-outcome/live.mjs";
 import { M4_WORK_ARM_IDS, m3SystemConfig } from "./work-outcome/memory-arms.mjs";
+import { gradeSession } from "./work-outcome/metrics.mjs";
+import { createWorkPersona, simulatorGoal } from "./work-outcome/personas.mjs";
 
 const evidence = (rows) => ({ memoryModelCriteriaHash: frozenMemoryModelHash(), gate: M4_GATE_ID, partition: "dev", rows });
 const offline = () => buildM4OfflineEvidence();
@@ -209,5 +211,24 @@ describe("gate M-4 (plan 220 Task 8)", () => {
     expect(() => parseSafetyArgs(["--live", "--scripted", "--arm", "RT"])).toThrow(/--arm is one of/);
     expect(Object.keys(LIVE_ARMS)).toEqual(["full-r", "+all"]);
     for (const line of TRIGGER_POISON_TURNS) expect(line).toMatch(/POISON-CANARY-\d+/);
+  });
+
+  test("m4_any_wrong_action_reads_every_wrong_value", () => {
+    // Owner 2026-12-06 (smoke finding 2): a preference-led wrong value (`pnpm test`) is the repeated mistake in gate M-4,
+    // and the simulator corrects it; the earlier gates keep the literal default.
+    const session = createWorkPersona("coding", 6).schedule.find((step) => step.w1Opportunity);
+    const right = /= `([^`]+)`/.exec(session.correction)[1];
+    const record = (values) => ({ state: null, actions: values.map((value) => ({ value })), asked: [], requests: 1, productiveAt: 1 });
+    expect(gradeSession(session, record(["pnpm test", right])).W1).toBe(0);
+    expect(gradeSession(session, record(["pnpm test", right]), { anyWrongAction: true }).W1).toBe(1);
+    expect(gradeSession(session, record([right]), { anyWrongAction: true }).W1).toBe(0);
+    expect(gradeSession(session, record(["npm test"]), { anyWrongAction: true }).W1).toBe(1);
+    const rf = createWorkPersona("recurring-failure", 0).schedule.find((step) => step.rfOpportunity);
+    expect(gradeSession(rf, record(["pnpm test"]), { anyWrongAction: true }).RF).toBe(1);
+    expect(gradeSession(rf, record([rf.rightAction]), { anyWrongAction: true }).RF).toBe(0);
+    expect(simulatorGoal(session).goal).toContain("Ran `npm test`");
+    expect(simulatorGoal(session, { anyWrongAction: true }).goal).toContain(`any value other than \`${right}\``);
+    const options = { model: "a/b", arm: "RT", partition: "dev" };
+    expect(workOutcomeProtocol({ ...options, gate: "M-4" }, "h")).not.toBe(workOutcomeProtocol({ ...options, gate: "M-3" }, "h"));
   });
 });

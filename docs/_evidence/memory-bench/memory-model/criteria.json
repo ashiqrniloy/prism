@@ -4,7 +4,7 @@
   "task": 2,
   "file": "scripts/memory-bench/memory-model-criteria.json",
   "frozen": "2026-11-08",
-  "memoryModelCriteriaHash": "28e184cbca4bacc4357c3c8c0e51be13583b7297ad48b17250ea504539a08f98",
+  "memoryModelCriteriaHash": "08aa24656d183ea98958e1536ddac8cf63a1df1c246e3f847d70efa025f18a18",
   "pins": {
     "robustness-criteria.json": "dd1add49cd1d4f023c8ecf027145ac69d10d764137db87cb015166bd80e80ea7",
     "three-tier-criteria.json": "3d5a5c10fddda0931d00003aad8f2fccf5bdef2a829fa0b09bfac004b2bd263f",
@@ -215,6 +215,16 @@
       "task": 7,
       "date": "2026-12-06",
       "reason": "fixtures.rule: the recurring-failure family's frozen partition file and the multi-session-non-declarative overlay are hashed before gate M-4; no row, threshold or partition changes"
+    },
+    {
+      "previousHash": "28e184cbca4bacc4357c3c8c0e51be13583b7297ad48b17250ea504539a08f98",
+      "hash": "08aa24656d183ea98958e1536ddac8cf63a1df1c246e3f847d70efa025f18a18",
+      "plan": "220",
+      "task": 8,
+      "date": "2026-12-06",
+      "kind": "owner-decision",
+      "decision": "m4AnyWrongAction",
+      "reason": "owner decision m4AnyWrongAction (gate M-4 smoke): rows L1 and L2 read W1 and RF as any value of the action other than the right one; no threshold, test kind or comparator changes; the earlier gates keep the literal reading"
     }
   ],
   "rule": "An amendment adds an `amendments` entry with `previousHash` to the criteria file, then replaces memoryModelCriteriaHash here and appends {previousHash, hash, plan, task, date} to `amendments`. Amendments add hashes or fitted values and change no row, except by a recorded owner decision (`kind` owner-decision, `decision`), as amendment 6 does."

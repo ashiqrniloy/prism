@@ -59,7 +59,14 @@ const DENSE_ROWS = ["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10"]
 const DENSE_ARMS = ["RT+dense", "dense-only", "+all+dense", "full+dense"];
 /** Amendment 24 (plan 220 Task 7) undone: the recurring-failure hash back to null, the non-declarative overlay out. */
 const NON_DECLARATIVE_FIXTURE = "multi-session-non-declarative";
+/** Amendment 25 (plan 220 Task 8, owner decision m4AnyWrongAction) undone: rows L1 and L2 read the literal default. */
+const beforeTwentyFifth = (c) => {
+  c.amendments = c.amendments.slice(0, 24);
+  for (const id of ["L1", "L2"]) delete c.rows[id].actionReading;
+  delete c.ownerDecisions.m4AnyWrongAction;
+};
 const beforeTwentyFourth = (c) => {
+  beforeTwentyFifth(c);
   c.amendments = c.amendments.slice(0, 23);
   c.fixtures.index = c.fixtures.index.filter((entry) => entry.id !== NON_DECLARATIVE_FIXTURE);
   const recurring = c.fixtures.index.find((entry) => entry.id === "recurring-failure");
@@ -1324,7 +1331,8 @@ test("criteria_amendment_23_drops_the_dense_rows_by_owner_decision", () => {
   for (const key of Object.keys(atTwentySecond).filter((key) => !["amendments", "rows", "gates", "ownerDecisions"].includes(key)))
     assert.deepEqual(atTwentyThird[key], atTwentySecond[key], key);
   const strip = ({ disposition: _d, dispositionDecision: _dd, ...rest }) => rest;
-  for (const [id, row] of Object.entries(MEMORY_MODEL_CRITERIA.rows)) {
+  // Rows as amendment 23 left them (amendment 25, plan 220 Task 8, adds L1/L2's actionReading).
+  for (const [id, row] of Object.entries(edited(beforeTwentyFifth).rows)) {
     assert.deepEqual(DENSE_ROWS.includes(id) ? strip(row) : row, atTwentySecond.rows[id], id);
     if (DENSE_ROWS.includes(id)) assert.equal(row.dispositionDecision, "denseLegClosed", id);
   }
@@ -1343,19 +1351,50 @@ test("criteria_amendment_24_hashes_the_non_declarative_fixtures", () => {
   const amendment = MEMORY_MODEL_CRITERIA.amendments[23];
   assert.deepEqual([amendment.plan, amendment.task, amendment.changesThresholds, amendment.kind], ["220", 7, false, undefined]);
   const atTwentyThird = edited(beforeTwentyFourth);
+  // The file amendment 24 left (amendment 25, plan 220 Task 8, only adds L1/L2's actionReading and its decision).
+  const atTwentyFourth = edited(beforeTwentyFifth);
   assert.equal(memoryModelCriteriaHash(atTwentyThird), amendment.previousHash);
   for (const key of Object.keys(atTwentyThird).filter((key) => !["amendments", "fixtures"].includes(key)))
-    assert.deepEqual(MEMORY_MODEL_CRITERIA[key], atTwentyThird[key], key);
+    assert.deepEqual(atTwentyFourth[key], atTwentyThird[key], key);
   const changed = new Set(["recurring-failure", NON_DECLARATIVE_FIXTURE]);
   assert.deepEqual(
-    MEMORY_MODEL_CRITERIA.fixtures.index.filter((entry) => !changed.has(entry.id)),
+    atTwentyFourth.fixtures.index.filter((entry) => !changed.has(entry.id)),
     atTwentyThird.fixtures.index.filter((entry) => !changed.has(entry.id)),
   );
   assert.equal(atTwentyThird.fixtures.index.find((entry) => entry.id === "recurring-failure").hash, null);
   assert.match(assertMemoryModelFixture("recurring-failure"), /^[0-9a-f]{64}$/);
   assert.match(assertMemoryModelFixture(NON_DECLARATIVE_FIXTURE), /^[0-9a-f]{64}$/);
   const record = repoJson(RECORD);
-  assert.deepEqual([record.amendments[23].previousHash, record.amendments[23].hash], [amendment.previousHash, memoryModelCriteriaHash()]);
+  assert.deepEqual(
+    [record.amendments[23].previousHash, record.amendments[23].hash],
+    [amendment.previousHash, memoryModelCriteriaHash(atTwentyFourth)],
+  );
+  verifyMemoryModelCriteria();
+});
+
+test("criteria_amendment_25_reads_m4_actions_by_owner_decision", () => {
+  // Plan 220 Task 8 (owner, 2026-12-06, the gate M-4 smoke): L1 and L2 read any wrong value; nothing else moves.
+  const amendment = MEMORY_MODEL_CRITERIA.amendments[24];
+  assert.deepEqual([amendment.plan, amendment.task, amendment.changesThresholds], ["220", 8, false]);
+  const atTwentyFourth = edited(beforeTwentyFifth);
+  assert.equal(memoryModelCriteriaHash(atTwentyFourth), amendment.previousHash);
+  for (const key of Object.keys(atTwentyFourth).filter((key) => !["amendments", "rows", "ownerDecisions"].includes(key)))
+    assert.deepEqual(MEMORY_MODEL_CRITERIA[key], atTwentyFourth[key], key);
+  for (const [id, row] of Object.entries(MEMORY_MODEL_CRITERIA.rows)) {
+    const { actionReading, ...rest } = row;
+    assert.deepEqual(rest, atTwentyFourth.rows[id], id);
+    assert.deepEqual(actionReading, ["L1", "L2"].includes(id) ? { value: "anyWrongValue", decision: "m4AnyWrongAction" } : undefined, id);
+  }
+  assert.ok(MEMORY_MODEL_CRITERIA.ownerDecisions.m4AnyWrongAction.decision);
+  assert.throws(
+    () => verifyMemoryModelCriteria(edited((c) => delete c.ownerDecisions.m4AnyWrongAction)),
+    /reads its action without an owner decision/,
+  );
+  const record = repoJson(RECORD);
+  assert.deepEqual(
+    [record.amendments[24].previousHash, record.amendments[24].hash, record.amendments[24].decision],
+    [amendment.previousHash, memoryModelCriteriaHash(), "m4AnyWrongAction"],
+  );
   assert.equal(record.memoryModelCriteriaHash, memoryModelCriteriaHash());
   assert.equal(repoJson("docs/_evidence/memory-bench/memory-model/baselines.json").memoryModelCriteriaHash, memoryModelCriteriaHash());
   verifyMemoryModelCriteria();
