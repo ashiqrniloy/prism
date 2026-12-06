@@ -273,6 +273,21 @@ prints it on the line after the mode. The fitted thresholds replace the 0.34 flo
 | probation's floor (0.34) | — | `ltm.retrieval.metamemory.answer` (0.2779) |
 | — | — | new config `ltm.retrieval.metamemory` (`false`, or `{ enabled, answer, partial }`); `MemoryFabricRecallResult.confidence` and `.archiveSearched`; tool value `confidence`, `confidenceScore`, `routesAgree`, `matchedTerms`, `suggestedTerms`; exports `ConfidenceReading`, `MetamemoryConfig`, `MetamemoryConfigInput`, `RecallConfidence`, `RouteAgreement` |
 
+## Priming config (plan 220 Task 5)
+
+Every mechanism that brings long-term memory to the agent before it asks now sits under one section,
+`ltm.delivery.priming` (system README `## Priming`). The fields moved unchanged, with no alias.
+
+| Removed or changed | Was | Migration |
+| --- | --- | --- |
+| config `ltm.directory` | the long-term memory index in the prefix | `ltm.delivery.priming.directory`. The old key fails with `priming_fields_moved` |
+| config `ltm.rules` | standing rules and rule capture | `ltm.delivery.priming.rules`. The old key fails with `priming_fields_moved` |
+| config `ltm.cues` | path cues | `ltm.delivery.priming.cues`. The old key fails with `priming_fields_moved` |
+| config `ltm.inject` | the passive tail | `ltm.delivery.priming.inject`. The old key fails with `priming_fields_moved` |
+| `ResolvedMemoryFabricConfig.directory`, `.rules`, `.cues`, `.inject` | resolved at the top level | `resolved.delivery.priming.*`, plus `enabled`, `scope` and `exemplar` |
+| a preset's `inject`, `rules`, `cues` | top-level fields a host field replaced whole | `delivery.priming.<field>`: a host's `delivery.priming.<field>` replaces that one field; `delivery.priming: false` replaces them all; `preset.overridden` names `delivery.priming.<field>` |
+| — | — | new: `ltm.delivery.priming.scope` (the scope pre-activation block, default on, `maxTokens` 400), `ltm.delivery.priming.exemplar` (default `false`), `ltm.delivery.priming: false` (every mechanism off and the `priming` activation term 0), recall option `primed`, error code `priming_fields_moved` |
+
 ## Observational memory → `@arnilo/prism-memory-system`
 
 Plan 216 Task 4 (owner decision 2026-11-08) moved the session tiers into the memory system, under the component names of the memory model (STM → WM → rehearsal → LTM). WM was later removed (plan 218.4): the `wm` key, `wm.*`, `stm`/`wm` `.instruction` for WM, `memory:session:model { wm }` and the `wmModel` state field below are retired, and a `wm` key fails closed ([migration.md](migration.md)). There is no alias: a manifest or host config that still names `@arnilo/prism-memory-observational` fails closed with the loader's own `package_missing` or `import_failed` error, which names the package. The old name was never published.
@@ -317,7 +332,7 @@ Plan 216 Task 7 (owner decision 2026-11-08) removed three long-term memory featu
 | --- | --- | --- |
 | `kind: "working"`, labeled blocks, `MEMORY_FABRIC_WORKING_KEY`, `FABRIC_BLOCK_LABEL`, `readFabricBlock` | per-thread working memory in long-term memory, sent as the `fabric-working` tail block | write a durable kind (`fact`, `preference`, `procedure`, `decision`) or use the WM component; `remember({ kind: "working" })` fails with `working_memory_retired` |
 | the `block` parameter of `memory.insert`, `memory.replace` and `memory.forget`; `working` in `memory.recall` `kinds`; `MemoryFabricForgetInput.block` | edits to a labeled working block | `memory.insert { kind \| path }`, `memory.replace { path \| id }`, `memory.forget { id }`. With `semantic: false` only file paths remain writable |
-| config `ltm.workingMemoryTemplate`, `ltm.limits.maxWorkingMemoryBytes`, `"working"` in `ltm.inject.kinds` | the working block's template and byte cap | remove them |
+| config `ltm.workingMemoryTemplate`, `ltm.limits.maxWorkingMemoryBytes`, `"working"` in `ltm.delivery.priming.inject.kinds` | the working block's template and byte cap | remove them |
 | `Memory.getWorking`, `updateWorking`, `deleteWorking`, `renderWorking`, `createWorkingMemoryProcessor`; `CreateMemoryOptions.workingStore`, `.schema`, `.validateWorkingMemory`, `.workingMemoryTemplate`; `MemoryContextProviderOptions.includeWorking`; `MemoryLimits.maxWorkingMemoryBytes` | the library working-memory API | none in long-term memory; drop the calls and options |
 | `WorkingMemoryStore`, `WorkingMemoryRecord`, `WorkingMemoryKey`, `WorkingMemoryUpdateMode`, `WorkingMemoryUpdateOptions`, `WorkingMemoryProcessorOptions`, `renderTemplate` (`@arnilo/prism-memory-system/core`); `createMemoryWorkingStore`, `MemoryWorkingStoreOptions` (`@arnilo/prism-memory-system`); the `workingStore` member of the SQLite, Postgres, markdown and conformance store sets and of `MemoryOkfStores`; `ExportMemoryOkfResult.working` | the working store contract and its drivers | pass only `vectorStore`. A markdown store (or OKF bundle) that still holds `<resource>/working/<thread>.md` fails to open with `working_memory_retired`: export what you need from the file (one fenced JSON block), then move the `working/` directory out of the root. An SQL `working_memory` table is left in place and never read |
 | the episode view: `remember({ kind: "episode", id })` over an observational-memory id | a note read from the session ledger without writing a row | a stored, immutable episode (plan 219 Task 1): `remember({ kind: "episode", content, episode: { title, startedAt, endedAt, outcome } })`; the old call fails with `requires the episode fields`. `observational` stays for `searchConversation` |
