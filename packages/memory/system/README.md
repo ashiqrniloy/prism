@@ -2786,8 +2786,10 @@ prior stays the `retrieval` activation term (`ltm.retrieval.terms.retrieval`). T
 with no alias: `ltm.directory`, `ltm.rules`, `ltm.cues` and `ltm.inject` fail with `priming_fields_moved`.
 
 - **Scope pre-activation.** At episode start — a scope set (`memory:scope`, `scope.text`), or the first context build
-  of a session that has one — one lexical recall over the scope text fills a `memory-priming` block in the prompt
-  prefix, after the directory and the rules:
+  of a session that has one — a lexical recall over the scope text fills a `memory-priming` block in the prompt
+  prefix, after the directory and the rules. The scope is queried as short cue groups (its `key=` names, list
+  fields, paths and named entities; at most three), as probation does, so a note's share is read against one short
+  group, not against a whole task sentence:
 
   ```text
   Primed for this episode's scope (verified notes; cite [id] when it helps):

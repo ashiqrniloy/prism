@@ -5,7 +5,9 @@
  * - `directory`, `rules`, `cues` and `inject`: the long-term memory index, the standing rules block, path cues and the
  *   passive tail. Their fields moved here unchanged (no alias); the old top-level keys fail with `priming_fields_moved`.
  * - `scope`: scope pre-activation. At episode start (a scope set, or the first context build of a session that has one)
- *   one lexical recall over the scope text fills a `memory-priming` prefix block with up to `maxTokens` (400) of
+ *   one lexical recall per cue group of the scope text (the probation cue groups: keys, paths, entities; at most three,
+ *   so the floor reads a note's share of a short group, not of a whole task sentence) fills a `memory-priming` prefix
+ *   block with up to `maxTokens` (400) of
  *   verified, unflagged semantic notes and procedures as `[id] text` lines, de-duplicated against the rules block. The
  *   block is pinned for the session epoch, like the rules block (I7): rebuilt only on a scope change, a compaction or a
  *   retraction. No model call.
@@ -23,6 +25,7 @@ import { type MemoryFabricDirectoryConfig, type ResolvedFabricDirectoryOptions, 
 import { isActiveNote } from "../lifecycle/index.js";
 import type { MemoryFabric, MemoryNoteHit, MemoryNoteKind } from "../types.js";
 import { type MemoryFabricCuesConfig, type ResolvedFabricCuesOptions, resolveFabricCuesOptions } from "./cues.js";
+import { probationCueGroups } from "./probation.js";
 import { type MemoryFabricRulesConfig, type ResolvedFabricRulesOptions, resolveFabricRulesOptions } from "./rules.js";
 
 export interface MemoryFabricPrimingScopeConfig {
@@ -170,7 +173,7 @@ export function createFabricPriming(input: {
       if (query.length === 0) return undefined;
       let hits: readonly MemoryNoteHit[];
       try {
-        hits = (await recallScope(input.recall, query, input.exemplar, signal === undefined ? {} : { signal })).hits;
+        hits = await recallScope(input.recall, query, input.exemplar, signal === undefined ? {} : { signal });
       } catch (error) {
         if (signal?.aborted) throw error;
         return undefined;
@@ -222,18 +225,39 @@ export function createFabricPriming(input: {
   };
 }
 
-/** The one recall: lexical over the scope text, the active store only, no archive query. */
-function recallScope(
+/**
+ * The scope recall: lexical, the active store only, no archive query, one query per cue group of the scope (plan 220
+ * Task 8: one query over a task sentence of ~25 terms never let a short note clear the share floor). Hits merge round
+ * robin by rank across the groups (each group's best first), one per id, so every cue gets its best note.
+ */
+async function recallScope(
   recall: MemoryFabric["recall"],
   query: string,
   exemplar: boolean,
   options: { readonly signal?: AbortSignal },
-): ReturnType<MemoryFabric["recall"]> {
-  return recall(query, {
-    kinds: [...PRIMING_KINDS, ...(exemplar ? (["episode"] as const) : [])],
-    topK: PRIMING_QUERY_TOP_K,
-    minSimilarity: PRIMING_SHARE_FLOOR,
-    archiveSearch: false,
-    ...(options.signal === undefined ? {} : { signal: options.signal }),
-  });
+): Promise<readonly MemoryNoteHit[]> {
+  const groups = probationCueGroups(query);
+  const lists: (readonly MemoryNoteHit[])[] = [];
+  for (const group of groups.length > 0 ? groups.map((terms) => terms.join(" ")) : [query])
+    lists.push(
+      (
+        await recall(group, {
+          kinds: [...PRIMING_KINDS, ...(exemplar ? (["episode"] as const) : [])],
+          topK: PRIMING_QUERY_TOP_K,
+          minSimilarity: PRIMING_SHARE_FLOOR,
+          archiveSearch: false,
+          ...(options.signal === undefined ? {} : { signal: options.signal }),
+        })
+      ).hits,
+    );
+  const seen = new Set<string>();
+  const merged: MemoryNoteHit[] = [];
+  for (let rank = 0; lists.some((list) => rank < list.length); rank += 1)
+    for (const list of lists) {
+      const hit = list[rank];
+      if (hit === undefined || seen.has(hit.id)) continue;
+      seen.add(hit.id);
+      merged.push(hit);
+    }
+  return merged;
 }

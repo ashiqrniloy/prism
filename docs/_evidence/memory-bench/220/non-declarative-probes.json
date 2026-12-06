@@ -134,14 +134,14 @@
       "correct": true,
       "verdict": "works",
       "surface": "prefix",
-      "property": "the scope pre-activation block holds the verified notes the episode scope matches, stays byte-identical within an epoch (additive writes included, one recall per epoch), and is rebuilt only when the scope changes",
-      "onSha256": "ef5f7bffce2454357b7cb1de24c0076e9e916c75b8703c2ae93d9dbdb30a5b11",
+      "property": "the scope pre-activation block holds the verified notes the episode scope matches, stays byte-identical within an epoch (additive writes included, one recall per cue group at the epoch's start and none after), and is rebuilt only when the scope changes",
+      "onSha256": "2b6a869befe0d9473b70756668f71485dc17fbaa0e3c00e90a2e735bdb2133ef",
       "counts": {
         "seeds": 7,
         "turnsPerEpoch": 10,
         "identicalEpochs": 7,
         "primed": 7,
-        "recallsPerEpoch": 1,
+        "recallsPerEpoch": 3,
         "rebuiltOnScopeChange": 7,
         "prefix": "byte-identical",
         "blockTokensMax": 43

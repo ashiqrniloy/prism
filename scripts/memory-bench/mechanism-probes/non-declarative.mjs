@@ -750,6 +750,8 @@ export const probes = [
             (await projection.build(draft, context)).context?.find((item) => item.metadata?.source === "memory-priming")?.content ?? "",
           );
         const first = await block();
+        // Plan 220 Task 8: one recall per cue group of the scope (at most three), all at the epoch's first build.
+        const openingRecalls = recalls;
         const contents = [first];
         for (let turn = 1; turn < seed.priming.turns; turn += 1) {
           if (turn === Math.floor(seed.priming.turns / 2)) await w.ltm.remember({ kind: "fact", content: seed.priming.additive });
@@ -765,7 +767,8 @@ export const probes = [
           primed: first.includes(`[${match.id}]`),
           unrelatedOut: !first.includes(unrelated.id),
           epochRecalls,
-          rebuilt: recalls === epochRecalls + 1 && next.length > 0,
+          withinEpochRecalls: epochRecalls - openingRecalls,
+          rebuilt: recalls > epochRecalls && next.length > 0,
           offEmpty: none === "",
           tokens: Math.ceil(first.length / 4),
         });
@@ -773,12 +776,20 @@ export const probes = [
       return {
         surface: "prefix",
         property:
-          "the scope pre-activation block holds the verified notes the episode scope matches, stays byte-identical within an epoch (additive writes included, one recall per epoch), and is rebuilt only when the scope changes",
+          "the scope pre-activation block holds the verified notes the episode scope matches, stays byte-identical within an epoch (additive writes included, one recall per cue group at the epoch's start and none after), and is rebuilt only when the scope changes",
         control: "scope-absent",
         fires: rows.filter((row) => row.primed).length,
         reaches: rows.every((row) => row.primed),
         correct: rows.every(
-          (row) => row.identical && row.primed && row.unrelatedOut && row.epochRecalls === 1 && row.rebuilt && row.offEmpty,
+          (row) =>
+            row.identical &&
+            row.primed &&
+            row.unrelatedOut &&
+            row.withinEpochRecalls === 0 &&
+            row.epochRecalls >= 1 &&
+            row.epochRecalls <= 3 &&
+            row.rebuilt &&
+            row.offEmpty,
         ),
         on: digest(rows.map((row) => [row.identical, row.primed, row.epochRecalls, row.rebuilt])),
         counts: {

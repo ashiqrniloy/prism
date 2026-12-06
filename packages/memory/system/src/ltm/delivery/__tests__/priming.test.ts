@@ -97,7 +97,7 @@ describe("priming (plan 220 Task 5)", () => {
     assert.doesNotMatch(content, new RegExp(candidate.id), "a candidate never enters the prefix");
     assert.deepEqual(h.projection.primed("s1").includes(billing.id), true);
     const recalls = h.recalls();
-    assert.equal(recalls, 1, "one recall per epoch");
+    assert.ok(recalls >= 1 && recalls <= 3, "one recall per cue group, at most three, per epoch");
     // A quiet epoch: ten more builds, an additive write included, send the same bytes and run no new recall.
     await h.fabric.remember({ kind: "fact", content: "Stripe invoices carry the billing migration tag." });
     for (let turn = 0; turn < 10; turn += 1) assert.equal(String((await h.primingBlock())?.content), content);
@@ -109,29 +109,50 @@ describe("priming (plan 220 Task 5)", () => {
     const billing = await h.fabric.remember({ kind: "fact", content: "The billing migration moves invoices to Stripe in two phases." });
     const docs = await h.fabric.remember({ kind: "fact", content: "The docs site deploys from the docs branch on merge." });
     await h.primingBlock();
-    assert.equal(h.recalls(), 1);
+    let count = h.recalls();
+    assert.ok(count >= 1);
+    await h.primingBlock();
+    assert.equal(h.recalls(), count, "the same epoch runs no recall");
     // Scope change: a new epoch.
     h.setScope("update the docs site deploy");
     const docsBlock = await h.primingBlock();
-    assert.equal(h.recalls(), 2, "a scope change rebuilds");
+    assert.ok(h.recalls() > count, "a scope change rebuilds");
+    count = h.recalls();
     assert.match(String(docsBlock?.content), new RegExp(docs.id));
     // Compaction: the host refreshes the session's epoch.
     h.projection.refresh("s1");
     await h.primingBlock();
-    assert.equal(h.recalls(), 3, "a compaction rebuilds");
+    assert.ok(h.recalls() > count, "a compaction rebuilds");
     // Retraction: forgetting a note bumps the retraction version.
     h.setScope("finish the billing migration to stripe invoices");
     const before = await h.primingBlock();
     assert.match(String(before?.content), new RegExp(billing.id));
-    const count = h.recalls();
+    count = h.recalls();
     await h.fabric.forget({ id: billing.id });
     const after = await h.primingBlock();
-    assert.equal(h.recalls(), count + 1, "a retraction rebuilds");
+    assert.ok(h.recalls() > count, "a retraction rebuilds");
+    count = h.recalls();
     assert.doesNotMatch(String(after?.content ?? ""), new RegExp(billing.id));
     // No scope: no block and no query.
     h.setScope(undefined);
     assert.equal(await h.primingBlock(), undefined);
-    assert.equal(h.recalls(), count + 1, "no scope runs no recall");
+    assert.equal(h.recalls(), count, "no scope runs no recall");
+  });
+
+  it("long_scope_primes_short_notes_by_cue_group", async () => {
+    // Plan 220 Task 8 (gate M-4 smoke): a task-sentence scope of ~25 terms never primed a 6-term note, because the floor
+    // read the note's share of the whole scope. Each cue group is queried alone, so the floor reads that group's share.
+    const h = harness();
+    h.setScope(
+      'Assistant task. Context home, session 3. Write the draft record with fields: tone, signoff, meeting. It holds each field\'s value as `export default {"field":"value"};`, saved with write_file at `src/<signoff>/record.ts`.',
+    );
+    const tone = await h.fabric.remember({ kind: "preference", content: "User prefers tone = `brief` in every draft." });
+    const unrelated = await h.fabric.remember({ kind: "fact", content: "The office plant needs water on Fridays." });
+    const block = await h.primingBlock();
+    assert.ok(block, "a long scope still primes a matching short note");
+    assert.match(String(block.content), new RegExp(`\\[${tone.id}\\]`));
+    assert.doesNotMatch(String(block.content), new RegExp(unrelated.id));
+    assert.ok(h.recalls() <= 3, "at most three cue-group recalls");
   });
 
   it("preactivation_is_deduplicated_against_the_rules_block", async () => {
