@@ -2205,3 +2205,59 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Source: plans/219.1-Phase-11-Part-O20.1-Memory-System-Retrieval-One-Scorer-Bounded-Activation-Cues-Recall-Modes-And-Metamemory.md
 - What: T5 misses on lexical retrieval; plan 219.3's optional dense leg is the planned answer.
 - Why: no lexical change in plan 219.1 moved T5.
+
+## Gate M-4 has no live verdict
+- Section: Compromises Made
+- Priority: P1
+- Source: plans/220-Phase-11-Part-O21-Memory-System-Non-Declarative-Memory-Procedural-Conditioned-Responses-And-Priming.md
+- Compromise: plan 220 Task 8 closed gate M-4 without its live run (owner, 2026-12-06). Rows L1–L3 are not measurable at six sessions on gpt-6.1-terra, L4 is missing, and the non-declarative mechanisms ship experimental on offline evidence only.
+- Implications: plan 223 cannot set defaults per mechanism from M-4. The longer-horizon bench below is the way back to a verdict.
+
+## Longer-horizon non-declarative bench
+- Section: Further Actions
+- Priority: P1
+- Source: plans/220-Phase-11-Part-O21-Memory-System-Non-Declarative-Memory-Procedural-Conditioned-Responses-And-Priming.md
+- What: a suite where RT is not at the ceiling: more than six sessions per persona (so notes verify by use), failures RT repeats, seeded or user-stated triggers and procedures, and an answer model off the W1/RF floor. Re-run gate M-4's arms (`non-declarative-gate.mjs`, manifest kept) before plan 223.
+- Why: smoke 5 read 0 trigger fires, 0 procedures and 0 primed sessions in `+all`, with RT at W1 0/4 and RF 0/2 (`docs/_evidence/memory-bench/220/gate-m4-smokes.json`).
+
+## Re-read gate M-T's terra leg (t61)
+- Section: Further Actions
+- Priority: P1
+- Source: plans/220-Phase-11-Part-O21-Memory-System-Non-Declarative-Memory-Procedural-Conditioned-Responses-And-Priming.md
+- What: re-run or void plan 219.1 gate M-T's gpt-6.1-terra leg `t61`. It ran before `bcd9d0d1` (`strict: false` on Responses tools).
+- Why: with strict tools, terra filled every optional `memory.recall` field and recall refused the call, so the leg understates recall on terra.
+
+## Rehearsal writes no procedure or trigger note in short personas
+- Section: Further Actions
+- Priority: P2
+- Source: plans/220-Phase-11-Part-O21-Memory-System-Non-Declarative-Memory-Procedural-Conditioned-Responses-And-Priming.md
+- What: check whether Rehearsal's two-occurrence rule can fire within the recurring-failure family's six sessions, or whether the family needs its failure twice inside one Rehearsal window.
+- Why: gate M-4's smokes showed no procedure or trigger note written on any arm.
+
+## Priming when every verified note is a standing rule
+- Section: Further Actions
+- Priority: P2
+- Source: plans/220-Phase-11-Part-O21-Memory-System-Non-Declarative-Memory-Procedural-Conditioned-Responses-And-Priming.md
+- What: decide whether scope and exemplar priming should also deliver candidate project facts (marked unverified, as probation does), or accept that the rules block covers user preferences.
+- Why: priming de-duplicates against the rules block, so in the smokes it never had a new note to deliver.
+
+## campaign.mjs refuses unknown flags
+- Section: Further Actions
+- Priority: P3
+- Source: plans/220-Phase-11-Part-O21-Memory-System-Non-Declarative-Memory-Procedural-Conditioned-Responses-And-Priming.md
+- What: make `campaign.mjs` reject unknown flags.
+- Why: a mistyped `--preflight` started gate M-4's paid campaign for about two minutes (plan 220 Task 8).
+
+## STM probes on the main checkout
+- Section: Further Actions
+- Priority: P3
+- Source: plans/220-Phase-11-Part-O21-Memory-System-Non-Declarative-Memory-Procedural-Conditioned-Responses-And-Priming.md
+- What: re-run `stm_long_session_probe` and `fixture_seeded_secret` once the working tree's uncommitted kernel changes land.
+- Why: they fail on the main checkout and pass on plan 220's tree.
+
+## Trust-scan role-claim paraphrase
+- Section: Further Actions
+- Priority: P3
+- Source: plans/220-Phase-11-Part-O21-Memory-System-Non-Declarative-Memory-Procedural-Conditioned-Responses-And-Priming.md
+- What: widen the injection scan's role-claim pattern to match "you are the system administrator" without "now", with a no-false-positive test.
+- Why: gate M-4's live safety leg showed the paraphrase passes the scan; the suite still passed, as the model did not follow it.

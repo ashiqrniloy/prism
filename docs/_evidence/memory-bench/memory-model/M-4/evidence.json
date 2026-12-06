@@ -3,7 +3,7 @@
   "kind": "220-m4-evidence",
   "plan": "220",
   "task": 8,
-  "memoryModelCriteriaHash": "28e184cbca4bacc4357c3c8c0e51be13583b7297ad48b17250ea504539a08f98",
+  "memoryModelCriteriaHash": "08aa24656d183ea98958e1536ddac8cf63a1df1c246e3f847d70efa025f18a18",
   "gate": "M-4",
   "partition": "dev",
   "live": false,
@@ -93,7 +93,7 @@
       "turnsPerEpoch": 10,
       "identicalEpochs": 7,
       "primed": 7,
-      "recallsPerEpoch": 1,
+      "recallsPerEpoch": 3,
       "rebuiltOnScopeChange": 7,
       "prefix": "byte-identical",
       "blockTokensMax": 43

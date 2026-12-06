@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- **Scope pre-activation queries by cue group (plan 220 Task 8, gate M-4 smoke).** `ltm.delivery.priming` session-scope pre-activation ran one recall over the whole scope text, and its 0.2 term-share floor against a task sentence (about 25 terms) let no short note pass. It now runs one recall per probation cue group (at most three, the whole scope when there is none) and merges the hits round-robin by rank, de-duplicated by id. Still one pass per epoch; the memory prefix stays byte-identical within it.
 - **Sensitization (plan 220 Task 6; experimental).**
   - New config `ltm.sensitization` (default on; `turns` 10, `operations` and `tests` argument-glob lists; type `MemorySensitizationConfig`). It acts only through conditioned responses, so it does nothing while `ltm.triggers` is off; `false` turns it off.
   - Severe failures, from kernel events with no model call: a call blocked by a `tool.call` deny or a refused ask (`tool.completed` `blocked` with code `hook_denied`: a refused kernel confirm, a dismissed approval-package prompt, a policy deny), except a block caused by a memory trigger's own ask; a failed call matching `operations` (destructive git and file operations); a failed call matching `tests` after an `edit` or `write` succeeded in the same run; a user turn that corrects the last answer with a negative cue.

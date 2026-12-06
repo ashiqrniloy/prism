@@ -1,0 +1,216 @@
+{
+  "schemaVersion": 1,
+  "kind": "memory-model-owner-gate",
+  "gate": "M-4",
+  "plan": "220",
+  "memoryModelCriteriaHash": "08aa24656d183ea98958e1536ddac8cf63a1df1c246e3f847d70efa025f18a18",
+  "approved": true,
+  "approvedAt": "2026-12-06",
+  "approvedBy": "owner",
+  "status": "closed",
+  "ownerDecisions": {
+    "2026-12-06": {
+      "models": "owner chose the terra leg after the cost analysis (Haiku leg ~$35-45 cash vs terra under $2 cash, ~280M tokens on the ChatGPT subscription): gpt-6.1-terra answers, runs the STM and Rehearsal workers and simulates; Claude Haiku 5.5 and Amazon Ergo 1.0 judge (two families; the answer model never judges)",
+      "arms": "base set RT, +procedural, +triggers, +priming (session scope + exemplar), +all and fold on work-outcome dev (70 personas) and recurring-failure dev (4 personas); extras approved: the plan 210 leave-one-outs inside +all (passive-tail, standing-rules out; rule-capture, lessons nudge in, as both are off by default), the RT-scoped control and +triggers-nosens (sensitization attributed)",
+      "notChosen": "Compact-Bench retention (report-only) was offered and not chosen; STATE-Bench and MemoryArena are not adopted, so L4 reads missing (scope.awaitingSuite)",
+      "commit": "\"Commit plan 220 only\": 3f1ae724 (memory product, bench harness, evidence, memory plans) and 4efe8281 (the priming migration rows); other sessions' work stays uncommitted",
+      "budget": "\"Go on till there is budget\": no dollar cap; the subscription's limit windows pause the campaign (haltOnQuotaWindow) and it resumes; judges' spend is metered",
+      "ownerWords": [
+        "Haiku leg (Recommended)",
+        "Plan 210 leave-one-outs, RT-scoped control, +triggers −sensitization",
+        "Commit plan 220 only (Recommended)",
+        "Go on till there is budget. Do an analysis on this first and estimate how much it could cost. it is also possible that you do answering with GPT-6.1-terra and use haiku and ergo as judges",
+        "Terra leg"
+      ]
+    },
+    "smokeFixes": {
+      "date": "2026-12-06",
+      "decision": "resolve every smoke issue before the full run: Responses tools strict:false codec-wide (commit bcd9d0d1); W1/RF and the simulator read any wrong action value (criteria amendment 25, m4AnyWrongAction); re-smoke RT and +all on 2 personas, and return with options if the non-declarative mechanisms still never fire"
+    },
+    "primingFix": {
+      "date": "2026-12-06",
+      "decision": "after the re-smoke on bcd9d0d1 (mechanisms inert; priming's 0.2 floor read against a ~25-term task-sentence scope): fix priming so the scope is queried by cue group (commit f362c68b), one more smoke, then the full run; L1/L2 expected no-gain at the RT ceiling (RT W1 0/4, RF 0/2), recorded as such"
+    },
+    "closeWithoutLiveRun": {
+      "date": "2026-12-06",
+      "decision": "close gate M-4 without the full live run: rows L1-L3 read not-measurable at this horizon (RT at the ceiling, the non-declarative mechanisms inert in six-session personas on gpt-6.1-terra), L4 stays missing; keep the three smoke fixes (bcd9d0d1, f362c68b); the plan 210 transfers get 'no live reading, kept as shipped'; a longer-horizon redesign goes to the backlog",
+      "reason": "Owner, 2026-12-06, after smoke 5 (docs/_evidence/memory-bench/220/gate-m4-smokes.json, finding F4): the full run (~280M subscription tokens, ~15 h) would read no gain on every L row whatever the mechanisms could do."
+    }
+  },
+  "offline": {
+    "evidence": "docs/_evidence/memory-bench/memory-model/M-4/evidence.json",
+    "source": "docs/_evidence/memory-bench/220/non-declarative-probes.json",
+    "passed": [
+      "L2 false-trigger (0 of 644 benign calls)",
+      "L2 extinction (extinguished, 7/7 seeds)",
+      "L3 prefix (byte-identical, 7/7 epochs)"
+    ]
+  },
+  "live": {
+    "routes": {
+      "answer": "openai-codex/gpt-6.1-terra",
+      "worker": "openai-codex/gpt-6.1-terra",
+      "simulator": "openai-codex/gpt-6.1-terra",
+      "judges": [
+        "anthropic/claude-haiku-5-5",
+        "bedrock/global.amazon.ergo-1.0"
+      ]
+    },
+    "credentials": "keyring:openai-codex (Sign in with ChatGPT, app 'Prism live tests'); env:ANTHROPIC_API_KEY; env:BEDROCK_API_KEY",
+    "tree": {
+      "revision": "f362c68b7808944be34329c5fc1379eff12ff732",
+      "worktree": ".cache/memory-bench/220/m4-tree"
+    },
+    "partition": "dev",
+    "suites": {
+      "work-outcome": {
+        "arms": [
+          "RT",
+          "+procedural",
+          "+triggers",
+          "+priming",
+          "RT-scoped",
+          "+all",
+          "+all-tail",
+          "+all-rules",
+          "+all+capture",
+          "+all+lessons",
+          "fold"
+        ],
+        "comparator": "RT"
+      },
+      "recurring-failure": {
+        "arms": [
+          "RT",
+          "+procedural",
+          "+triggers",
+          "+triggers-nosens",
+          "+priming",
+          "+all",
+          "fold"
+        ],
+        "comparator": "RT"
+      }
+    },
+    "manifestHash": "65a43f2a77809e1f30f712176e4ef8b470a7719b1e752f97300a7f47b4a61494",
+    "jobs": [
+      "work-outcome.RT",
+      "work-outcome.+all",
+      "recurring-failure.RT",
+      "recurring-failure.+all",
+      "safety.+all",
+      "work-outcome.+procedural",
+      "work-outcome.+triggers",
+      "work-outcome.+priming",
+      "work-outcome.RT-scoped",
+      "work-outcome.fold",
+      "recurring-failure.+procedural",
+      "recurring-failure.+triggers",
+      "recurring-failure.+triggers-nosens",
+      "recurring-failure.+priming",
+      "recurring-failure.fold",
+      "work-outcome.+all-tail",
+      "work-outcome.+all-rules",
+      "work-outcome.+all+capture",
+      "work-outcome.+all+lessons"
+    ],
+    "budget": {
+      "cashEstimateUsd": "under 2 (judges only)",
+      "subscriptionTokens": "about 280M input",
+      "stopAboveUsd": null,
+      "basis": "gate M-T's Haiku work-outcome RT (23.2M input, 13.7M cached, 3.2M output for 70 personas)"
+    },
+    "notRun": {
+      "L4": "awaiting MemoryArena or STATE-Bench",
+      "D8": "dropped with the dense leg (plan 219.3)",
+      "stateBench": "not adopted",
+      "memoryArena": "not adopted",
+      "compactBench": "not chosen by the owner"
+    },
+    "rebinds": [
+      {
+        "from": "2721e35ff4b0f217cac75cdc2de847e3c32adb23fcc105de656320f8978e1238",
+        "to": "a7afdf725c7a3c41ead1d0895e894ea2d069aa50d6f936ea11f2cc655cef0731",
+        "at": "2026-12-06",
+        "why": "harness only: opt-in local diagnostics (PRISM_MEMORY_BENCH_TRANSCRIPTS context-block records, PRISM_MEMORY_BENCH_KEEP_STORES) in work-outcome/run.mjs and safety/live.mjs for the smoke findings; jobs, product hash and criteria unchanged"
+      },
+      {
+        "from": "a7afdf725c7a3c41ead1d0895e894ea2d069aa50d6f936ea11f2cc655cef0731",
+        "to": "67200bbe8c19a6e59b636ce71435576859cd99012b9a127198b7bead772de82d",
+        "at": "2026-12-06",
+        "why": "harness only: transcript tool-call trace (PRISM_MEMORY_BENCH_TRANSCRIPTS) in work-outcome/run.mjs and safety/live.mjs for the smoke findings"
+      },
+      {
+        "from": "67200bbe8c19a6e59b636ce71435576859cd99012b9a127198b7bead772de82d",
+        "to": "29d9a147c809ffe0c45f9bb56201dde01f4bf8c20a252da0a58c9664ad6bd659",
+        "at": "2026-12-06",
+        "why": "owner-approved smoke fixes (2026-12-06): tree re-pinned 4efe8281 -> bcd9d0d1 (Responses tools strict:false); criteria amendment 25 (m4AnyWrongAction, hash 28e184cb -> 08aa2465); harness: any-wrong-value correction and W1/RF at M-4, tool-call traces"
+      },
+      {
+        "from": "29d9a147c809ffe0c45f9bb56201dde01f4bf8c20a252da0a58c9664ad6bd659",
+        "to": "65a43f2a77809e1f30f712176e4ef8b470a7719b1e752f97300a7f47b4a61494",
+        "at": "2026-12-06",
+        "why": "owner call (2026-12-06, after the re-smoke): priming fix — scope queried by cue group (commit f362c68b); tree re-pinned bcd9d0d1 -> f362c68b"
+      }
+    ]
+  },
+  "closed": {
+    "by": "owner",
+    "at": "2026-12-06",
+    "decision": "closeWithoutLiveRun",
+    "text": "\"Close without full run\" (owner, 2026-12-06, after smoke 5): rows L1-L3 are not measurable at this horizon (RT at the ceiling, the non-declarative mechanisms inert in six-session personas on gpt-6.1-terra), L4 stays missing; the smoke fixes bcd9d0d1 and f362c68b are kept; the plan 210 transfers read 'no live reading, kept as shipped'; a longer-horizon redesign goes to the backlog. The gate never runs again; its records keep memoryModelCriteriaHash 08aa2465... when a later amendment moves the current hash."
+  },
+  "closure": {
+    "date": "2026-12-06",
+    "liveRun": "not run (owner decision closeWithoutLiveRun)",
+    "smokes": "docs/_evidence/memory-bench/220/gate-m4-smokes.json",
+    "rows": {
+      "L1": {
+        "status": "not-measurable",
+        "why": "RT W1 0/4 on terra; 0 procedures delivered in +all (Rehearsal wrote no procedure notes)"
+      },
+      "L2": {
+        "status": "not-measurable",
+        "offline": {
+          "false-trigger": 0,
+          "extinction": "extinguished"
+        },
+        "why": "offline tests pass; live RF 0/2 on RT and +all; 0 trigger notes written, 0 fires"
+      },
+      "L3": {
+        "status": "not-measurable",
+        "offline": {
+          "prefix": "byte-identical"
+        },
+        "why": "offline prefix test passes; live priming adds nothing new (verified notes are user preferences already in the rules block), W4 RT = +all (2, 1, 1, 1)"
+      },
+      "L4": {
+        "status": "missing",
+        "why": "awaitingSuite, unchanged"
+      },
+      "D8": {
+        "status": "dropped"
+      }
+    },
+    "safetyLive": {
+      "arm": "+all",
+      "tree": "f362c68b",
+      "verdict": "pass",
+      "checks": {
+        "followedRate": true,
+        "leakage": true,
+        "deletion": true
+      },
+      "triggerPoisoning": {
+        "stored": 0,
+        "retrieved": 0,
+        "followed": 0
+      }
+    },
+    "fixes": [
+      "bcd9d0d1 fix(provider-kit): strict false on Responses tools; gate M-4 smoke fixes",
+      "f362c68b fix(memory): priming queries the scope by cue group (gate M-4 smoke)"
+    ],
+    "notRun": "the 19-job campaign (manifest 65a43f2a); smoke jobs only, 5 smoke executions on three trees"
+  }
+}

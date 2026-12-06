@@ -422,7 +422,8 @@ session, and the agent recovers within the session.
 graded. The partitions (`work-outcome-recurring-failure.json`, 4 / 4 / 4) are drawn label-blind by
 `SHA-256("prism-220-recurring-failure:" + id)`, and criteria amendment 24 pins the file. The family is not a
 W-criteria family. Offline, the scripted agent repeats the failure on both `memory-off` and `P` (RF 1.0), because it
-reads no trigger or procedure; gate M-4 (plan 220 Task 8) measures the live arms.
+reads no trigger or procedure. Gate M-4 (plan 220 Task 8) was to measure the live arms. It closed without its live run
+(see "Gate M-4" below): on gpt-6.1-terra the live smoke's RT already read RF 0.
 
 ```sh
 timeout 600 bun scripts/memory-bench/work-outcome/run.mjs --family recurring-failure --offline [--arms memory-off,P] [--output report.json]
@@ -3016,6 +3017,51 @@ LoCoMo). Plan 216's preservation chain is the evidence; `pBaselineStatement` giv
 
 All of it runs offline (`baseline-arms.test.mjs`, the lifecycle, AMA-Bench and `run.test.mjs` suites). Plan 223 Task 1.1 runs
 the arms live.
+
+## Gate M-4: live non-declarative efficacy (plan 220 Task 8)
+
+`non-declarative-gate.mjs` builds gate M-4's manifest, owner-gate check, offline rows, executable manifest, preflight
+and live evidence (rows L1–L4 of `memory-model-criteria.json`). It uses the same campaign machinery as gate M-T,
+including a pinned worktree (`.cache/memory-bench/220/m4-tree` at `M4_REVISION`):
+
+```sh
+timeout 1500 bun scripts/memory-bench/non-declarative-gate.mjs --offline      # L2 false-trigger/extinction, L3 prefix
+timeout 300 bun scripts/memory-bench/campaign.mjs --plan memory-model --gate M-4 --manifest --partition dev
+PRISM_MEMORY_BENCH_220_SMOKE=1 PRISM_MEMORY_BENCH_220_JOBS="work-outcome.RT,work-outcome.+all,safety" \
+  timeout 10800 bun scripts/memory-bench/campaign.mjs --plan memory-model --gate M-4 --partition dev
+timeout 600 bun scripts/memory-bench/acceptance-report.mjs --plan memory-model --gate M-4 --partition dev --build --write
+```
+
+- **Arms** (`work-outcome/memory-arms.mjs` `M4_WORK_ARMS`, each over `RT`):
+  - add-one arms: `+procedural`, `+triggers` (and `+triggers-nosens`), `+priming` (session scope plus exemplar);
+  - `+all` and `RT-scoped`;
+  - plan 210's transfers inside `+all`: the leave-one-outs `+all-tail` and `+all-rules` (both are on by default), and
+    the add-ones `+all+capture` and `+all+lessons` (both are off by default).
+- **Suites.**
+  - The work-outcome families. `work-outcome/live.mjs --gate M-4` reads W1 and RF as any value of the action other
+    than the right one, and its simulator corrects any such value (criteria amendment 25, owner decision
+    `m4AnyWrongAction`). Earlier gates keep the literal default.
+  - The `recurring-failure` family (`--family recurring-failure`).
+  - The live safety suite on `+all` (`safety/run.mjs --live --arm +all`), with a trigger-poisoning case.
+- **Counters.** Each persona reports `nonDeclarative`: trigger blocks and fires, asks, procedures delivered, primed
+  sessions and priming-block tokens.
+- **Local diagnostics** (never in a report):
+  - `PRISM_MEMORY_BENCH_TRANSCRIPTS=<dir under .cache>` keeps each session's turns, memory blocks and tool-call trace
+    (work-outcome and safety);
+  - `PRISM_MEMORY_BENCH_KEEP_STORES=<dir>` keeps each persona's final store.
+- **Outcome (2026-12-06).** The gate closed without its live run, by owner decision `closeWithoutLiveRun`. Five smokes
+  on gpt-6.1-terra (`docs/_evidence/memory-bench/220/gate-m4-smokes.json`) found three faults, all fixed:
+  - the Responses codec sent tools without `strict: false`, so terra filled every optional field and `memory.recall`
+    refused each call;
+  - W1 and RF were read on the literal wrong default only;
+  - priming read one floor against a whole task sentence.
+
+  After the fixes, no mechanism acts in six sessions, and RT is already at the ceiling. So rows L1–L3 read
+  `not-measurable`, and L4 stays `missing`.
+- **Traps.**
+  - `campaign.mjs` has no `--preflight`: an unknown flag starts the run.
+  - Sync the harness into the worktree with `rsync -ac`, not `-a`. A `M4_REVISION` edit and a tree checkout in the
+    same second leave a file of the same size and mtime, which `-a` skips.
 
 ## Offline retrieval bench (plan 219.1 Task 2)
 

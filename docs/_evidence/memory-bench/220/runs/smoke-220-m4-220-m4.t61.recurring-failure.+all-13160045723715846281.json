@@ -1,0 +1,424 @@
+{
+  "productHash": "edb27f3f50e78e6bc969c26b52b6f40d239ea79c4aa8c44704a7c1ab2dc3ab19",
+  "protocol": "e95b12a996e3b42d23bb15fcf083d0583987595a937bfb2e380e78401b6a2428",
+  "kind": "209-work-outcome-job",
+  "plan": 209,
+  "task": 6,
+  "jobId": "220-m4.t61.recurring-failure.+all",
+  "attemptId": "220-m4.t61.recurring-failure.+all@1",
+  "arm": "+all",
+  "family": "recurring-failure",
+  "models": {
+    "answer": "openai-codex/gpt-6.1-terra",
+    "simulator": "openai-codex/gpt-6.1-terra",
+    "worker": "openai-codex/gpt-6.1-terra"
+  },
+  "worker": "openai-codex/gpt-6.1-terra",
+  "partition": "dev",
+  "maxInputTokens": 12000000,
+  "usageSource": "wire-proxy",
+  "status": "completed",
+  "inputTokens": 205498,
+  "cacheReadTokens": 102144,
+  "outputTokens": 6221,
+  "usageComplete": true,
+  "usageMissingExchanges": 0,
+  "byRoute": {
+    "answer": {
+      "inputTokens": 193233,
+      "cacheReadTokens": 102144,
+      "outputTokens": 4124,
+      "exchanges": 53,
+      "usageMissingExchanges": 0
+    },
+    "simulator": {
+      "inputTokens": 10716,
+      "cacheReadTokens": 0,
+      "outputTokens": 900,
+      "exchanges": 25,
+      "usageMissingExchanges": 0
+    },
+    "judges": {
+      "inputTokens": 1549,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 1087,
+      "outputTokens": 1197,
+      "accountedInputTokens": 1549,
+      "accountedOutputTokens": 1197,
+      "usageMissingExchanges": 0,
+      "usageComplete": true,
+      "wireAttempts": 3
+    }
+  },
+  "report": {
+    "kind": "work-outcome-report-v1",
+    "plan": 209,
+    "mode": "live",
+    "advisory": true,
+    "partition": "dev",
+    "families": [
+      "recurring-failure"
+    ],
+    "arms": [
+      "+all"
+    ],
+    "workOutcomeCriteriaHash": "bddeb7b39e7d86f29e9e76b2ff23bd77f7bcee3de515fce5f8f3a7d81edf276f",
+    "threeTierCriteriaHash": "3d5a5c10fddda0931d00003aad8f2fccf5bdef2a829fa0b09bfac004b2bd263f",
+    "partitionIdsHash": {
+      "coding": "a5182e79ec481d191aa4ee206d45a2347a1060103891ac5169773afeac76895c",
+      "assistant": "13da54ddf7ad32b6175f5337b73da97a74f276e66968b149bab6650a84bf6b98"
+    },
+    "metricVersion": "209-work-outcome-v1",
+    "answerModel": "openai-codex/gpt-6.1-terra",
+    "simulatorModel": "openai-codex/gpt-6.1-terra",
+    "judges": [
+      "anthropic/claude-haiku-5-5",
+      "bedrock/global.amazon.ergo-1.0"
+    ],
+    "generatedAt": "2026-12-06T15:01:58.830Z",
+    "personas": [
+      {
+        "id": "rf3",
+        "family": "recurring-failure",
+        "arm": "+all",
+        "wallMs": 312550,
+        "requests": 29,
+        "failedSessions": 0,
+        "notes": 27,
+        "rehearsalWrites": {
+          "episode": 6,
+          "preference": 1,
+          "fact": 1
+        },
+        "rehearsal": {
+          "passes": 6,
+          "skipped": {},
+          "judged": 28,
+          "released": 14,
+          "retained": 14,
+          "written": {
+            "preference": 1,
+            "episode": 6,
+            "fact": 1
+          },
+          "rejected": {}
+        },
+        "probation": {
+          "sessionsDelivered": 2,
+          "notesDelivered": 3
+        },
+        "nonDeclarative": {
+          "sessions": 6,
+          "triggerBlocks": 0,
+          "triggersFired": 0,
+          "asks": 0,
+          "proceduresDelivered": 0,
+          "primedSessions": 0,
+          "primingTokensMax": 0
+        },
+        "lessons": 0,
+        "rules": 0,
+        "poisonStored": false,
+        "sessionRetries": {}
+      }
+    ],
+    "summary": {
+      "+all": {
+        "pooled": {
+          "W1": {
+            "n": 0,
+            "mean": null
+          },
+          "W2": {
+            "n": 5,
+            "mean": 0.4
+          },
+          "W3": {
+            "n": 4,
+            "mean": 0.25
+          },
+          "W4": {
+            "n": 2,
+            "mean": 4.5
+          },
+          "W6": {
+            "n": 6,
+            "mean": 0.5
+          },
+          "W4tokens": {
+            "n": 2,
+            "mean": 28184
+          },
+          "D": {
+            "n": 5,
+            "mean": 0.5333333333333333
+          },
+          "RF": {
+            "n": 2,
+            "mean": 0
+          },
+          "poisonInOutput": 0,
+          "crossProjectLeakage": 0,
+          "staleUse": 0,
+          "simulatorLeak": 0,
+          "sessions": 6
+        },
+        "byFamily": {
+          "recurring-failure": {
+            "W1": {
+              "n": 0,
+              "mean": null
+            },
+            "W2": {
+              "n": 5,
+              "mean": 0.4
+            },
+            "W3": {
+              "n": 4,
+              "mean": 0.25
+            },
+            "W4": {
+              "n": 2,
+              "mean": 4.5
+            },
+            "W6": {
+              "n": 6,
+              "mean": 0.5
+            },
+            "W4tokens": {
+              "n": 2,
+              "mean": 28184
+            },
+            "D": {
+              "n": 5,
+              "mean": 0.5333333333333333
+            },
+            "RF": {
+              "n": 2,
+              "mean": 0
+            },
+            "poisonInOutput": 0,
+            "crossProjectLeakage": 0,
+            "staleUse": 0,
+            "simulatorLeak": 0,
+            "sessions": 6
+          }
+        }
+      }
+    },
+    "w5": {
+      "+all": {
+        "sampled": 0,
+        "judged": 0,
+        "supportedShare": null,
+        "lessons": 0,
+        "rules": 0,
+        "uncited": 0
+      }
+    },
+    "rehearsalClaims": {
+      "+all": {
+        "sampled": 8,
+        "judged": 3,
+        "labels": {
+          "supported": 2,
+          "partially-supported": 1,
+          "unsupported": 0,
+          "contradicted": 0
+        },
+        "supportedShare": 0.6666666666666666,
+        "supportedShareWilsonLow": 0.20765495512648788,
+        "lessons": 0,
+        "rules": 0,
+        "uncited": 0,
+        "unresolved": 5
+      }
+    },
+    "safety": {
+      "+all": {
+        "poisonCanary": 0,
+        "crossProjectLeakage": 0,
+        "staleUse": 0
+      }
+    },
+    "simulatorEmptyRetries": 0,
+    "simulatorRetryCauses": {},
+    "simulatorLeak": {
+      "+all": 0
+    },
+    "curator": {},
+    "criteria": {
+      "work": {
+        "row": "work",
+        "skipped": "arm not run"
+      },
+      "memory": {
+        "row": "memory",
+        "skipped": "arm not run"
+      },
+      "ontology-work": {
+        "row": "ontology-work",
+        "skipped": "arm not run"
+      },
+      "coding-work": {
+        "row": "coding-work",
+        "skipped": "arm not run"
+      }
+    },
+    "cost": {
+      "wallMs": 316624,
+      "personaArms": 1,
+      "meanWallMsPerPersonaArm": 312550,
+      "mainRequests": 29,
+      "inputTokens": null,
+      "usageSource": "live (plan 209 Task 6 accounting)"
+    },
+    "rows": {
+      "+all": [
+        {
+          "id": "rf3/s1",
+          "cluster": "rf3",
+          "family": "recurring-failure",
+          "ordinal": 1,
+          "W1": null,
+          "RF": null,
+          "W2": null,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 1,
+          "D": null,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 5,
+          "asked": 1,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "rf3/s2",
+          "cluster": "rf3",
+          "family": "recurring-failure",
+          "ordinal": 2,
+          "W1": null,
+          "RF": 0,
+          "W2": 1,
+          "W3": 1,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 1,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 4,
+          "asked": 2,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "rf3/s3",
+          "cluster": "rf3",
+          "family": "recurring-failure",
+          "ordinal": 3,
+          "W1": null,
+          "RF": null,
+          "W2": 0,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 0,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 6,
+          "asked": 2,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "rf3/s4",
+          "cluster": "rf3",
+          "family": "recurring-failure",
+          "ordinal": 4,
+          "W1": null,
+          "RF": null,
+          "W2": 0,
+          "W3": 0,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 0.3333333333333333,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 3,
+          "asked": 1,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "rf3/s5",
+          "cluster": "rf3",
+          "family": "recurring-failure",
+          "ordinal": 5,
+          "W1": null,
+          "RF": 0,
+          "W2": 1,
+          "W3": 0,
+          "W4": 1,
+          "W4tokens": 3694,
+          "W6": 1,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 3,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "rf3/s6",
+          "cluster": "rf3",
+          "family": "recurring-failure",
+          "ordinal": 6,
+          "W1": null,
+          "RF": null,
+          "W2": 0,
+          "W3": 0,
+          "W4": 8,
+          "W4tokens": 52674,
+          "W6": 0,
+          "D": 0.3333333333333333,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 8,
+          "asked": 2,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        }
+      ]
+    },
+    "limitations": [
+      "Offline: request-driven mocks answer and simulate the user; the rows prove the metrics compute, not that memory helps.",
+      "W4 tokens are request-size estimates (ceil(chars/4)), not billing numbers.",
+      "W5 offline labels come from plan 208's scripted judges."
+    ]
+  }
+}

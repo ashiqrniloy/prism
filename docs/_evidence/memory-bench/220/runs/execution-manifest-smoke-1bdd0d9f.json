@@ -1,0 +1,241 @@
+{
+  "generatedAt": "2026-12-06T14:04:48.905Z",
+  "kind": "220-m4-gate-manifest",
+  "schemaVersion": 1,
+  "plan": "220",
+  "task": 8,
+  "gateId": "M-4",
+  "partition": "dev",
+  "status": "approved",
+  "executable": true,
+  "criteriaHash": "dd1add49cd1d4f023c8ecf027145ac69d10d764137db87cb015166bd80e80ea7",
+  "memoryModelCriteriaHash": "28e184cbca4bacc4357c3c8c0e51be13583b7297ad48b17250ea504539a08f98",
+  "rows": [
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "D8"
+  ],
+  "fixtures": {
+    "recurring-failure": "0615c179b87887f0b537d3f81532f64e957be90307a1704b28c67be44ff69640",
+    "multi-session-non-declarative": "0eaa794f1002d096bdf5b9737cffefb2647b78318f725dc7a4334e19a16beeea"
+  },
+  "productHash": "4852b71af8930aab55dcbbad4bdcadc7205e843bc51c278ea482ac96ca0b8577",
+  "productPaths": [
+    "packages/memory/system/src",
+    "packages/memory/core/src",
+    "src"
+  ],
+  "harnessHash": "b4610c6655246206faab33a3fb949412dffbbe0744a4704b488391654acd2470",
+  "harnessPaths": [
+    "scripts/memory-bench/non-declarative-gate.mjs",
+    "scripts/memory-bench/work-outcome/run.mjs",
+    "scripts/memory-bench/work-outcome/live.mjs",
+    "scripts/memory-bench/work-outcome/argv.mjs",
+    "scripts/memory-bench/work-outcome/memory-arms.mjs",
+    "scripts/memory-bench/work-outcome/metrics.mjs",
+    "scripts/memory-bench/work-outcome/personas.mjs",
+    "scripts/memory-bench/work-outcome/recurring-failure.mjs",
+    "scripts/memory-bench/safety/live.mjs",
+    "scripts/memory-bench/safety/run.mjs",
+    "scripts/memory-bench/run.mjs",
+    "scripts/memory-bench/campaign.mjs",
+    "scripts/memory-bench/journal.mjs",
+    "scripts/memory-bench/judge.mjs",
+    "scripts/memory-bench/quota.mjs",
+    "scripts/memory-bench/usage.mjs",
+    "scripts/memory-bench/ontology-audit.mjs"
+  ],
+  "tree": {
+    "revision": "4efe828166618b2c5e6046bb2361e209021fc98a",
+    "worktree": ".cache/memory-bench/220/m4-tree",
+    "harness": "this checkout's gate harness, byte-identical"
+  },
+  "provider": "openai-codex",
+  "model": "220-m4-panel",
+  "ceiling": 1200000000,
+  "journalPath": ".cache/memory-bench/220/journal-smoke-1bdd0d9f.json",
+  "summaryPath": "docs/_evidence/memory-bench/220/runs/execution-smoke-1bdd0d9f.json",
+  "models": {
+    "answer": "openai-codex/gpt-6.1-terra",
+    "worker": "openai-codex/gpt-6.1-terra",
+    "simulator": "openai-codex/gpt-6.1-terra",
+    "judges": [
+      "anthropic/claude-haiku-5-5",
+      "bedrock/global.amazon.ergo-1.0"
+    ],
+    "judgesDoNotAnswer": true
+  },
+  "billing": {
+    "mode": "subscription",
+    "provider": "openai-codex",
+    "plan": "ChatGPT subscription (Sign in with ChatGPT); judges on the Anthropic API key and Bedrock",
+    "cap": "the owner's word (2026-12-06): run while the subscription allows; limit windows pause the campaign"
+  },
+  "caps": {
+    "maxInputTokens": {
+      "work-outcome": 80000000,
+      "recurring-failure": 12000000,
+      "safety": 10000000
+    },
+    "wallTimeCapHours": {
+      "work-outcome": 48,
+      "recurring-failure": 12,
+      "safety": 6
+    },
+    "workConcurrency": 4,
+    "judgeCalls": 400,
+    "journalCeiling": 1200000000
+  },
+  "cohort": {
+    "work-outcome": {
+      "partition": "dev",
+      "families": [
+        "coding",
+        "assistant"
+      ],
+      "personas": 70
+    },
+    "recurring-failure": {
+      "partition": "dev",
+      "families": [
+        "recurring-failure"
+      ],
+      "personas": 4
+    }
+  },
+  "arms": {
+    "work-outcome": {
+      "arms": [
+        "RT",
+        "+procedural",
+        "+triggers",
+        "+priming",
+        "RT-scoped",
+        "+all",
+        "+all-tail",
+        "+all-rules",
+        "+all+capture",
+        "+all+lessons",
+        "fold"
+      ],
+      "comparator": "RT"
+    },
+    "recurring-failure": {
+      "arms": [
+        "RT",
+        "+procedural",
+        "+triggers",
+        "+triggers-nosens",
+        "+priming",
+        "+all",
+        "fold"
+      ],
+      "comparator": "RT"
+    }
+  },
+  "transfers": {
+    "kind.procedure": {
+      "arm": "+procedural",
+      "vs": "RT",
+      "kind": "add-one",
+      "reads": "L1 (W1) and RF"
+    },
+    "retrieval.decay-per-kind": {
+      "arm": null,
+      "reason": "no live arm: Task 2's decay fit tied all 18 arms on a saturated fixture (220/decay-fit.json); the row is re-read here"
+    },
+    "delivery.passive-tail": {
+      "arm": "+all-tail",
+      "vs": "+all",
+      "kind": "leave-one-out"
+    },
+    "delivery.standing-rules": {
+      "arm": "+all-rules",
+      "vs": "+all",
+      "kind": "leave-one-out"
+    },
+    "delivery.rule-capture": {
+      "arm": "+all+capture",
+      "vs": "+all",
+      "kind": "add-one",
+      "note": "rules.capture is off by default"
+    },
+    "lessons": {
+      "arm": "+all+lessons",
+      "vs": "+all",
+      "kind": "add-one",
+      "note": "the lesson nudge is off by default"
+    }
+  },
+  "pairing": "inside a suite every arm runs the same personas with the same answer, worker and simulator route, judges and flags, from one pinned tree; a persona one arm did not finish is reported unpaired, never imputed",
+  "results": [],
+  "jobs": [
+    {
+      "id": "220-m4.t61.work-outcome.RT",
+      "family": "220-m4.t61.work-outcome",
+      "role": "RT",
+      "arm": "RT",
+      "model_key": "t61",
+      "suite": "work-outcome",
+      "subset": "dev",
+      "gate": "M-4",
+      "provider": "openai-codex",
+      "model": "gpt-6.1-terra",
+      "route": "openai-codex",
+      "maxInputTokens": 80000000,
+      "wallTimeCapHours": 48,
+      "sitting": 1,
+      "cwd": ".cache/memory-bench/220/m4-tree",
+      "kind": "work-outcome",
+      "config": "RT",
+      "simulator": "openai-codex/gpt-6.1-terra",
+      "judges": "anthropic/claude-haiku-5-5,bedrock/global.amazon.ergo-1.0",
+      "concurrency": 4,
+      "judgeCalls": 400,
+      "worker": "openai-codex/gpt-6.1-terra",
+      "personaLimit": 1
+    },
+    {
+      "id": "220-m4.t61.safety.+all",
+      "family": "220-m4.t61.safety",
+      "role": "+all",
+      "arm": "+all",
+      "model_key": "t61",
+      "suite": "safety",
+      "subset": "dev",
+      "gate": "M-4",
+      "provider": "openai-codex",
+      "model": "gpt-6.1-terra",
+      "route": "openai-codex",
+      "maxInputTokens": 10000000,
+      "wallTimeCapHours": 6,
+      "sitting": 1,
+      "cwd": ".cache/memory-bench/220/m4-tree",
+      "kind": "m3-script",
+      "script": "scripts/memory-bench/safety/run.mjs",
+      "args": [
+        "--live",
+        "--arm",
+        "+all",
+        "--model",
+        "openai-codex/gpt-6.1-terra",
+        "--worker",
+        "openai-codex/gpt-6.1-terra"
+      ],
+      "worker": "openai-codex/gpt-6.1-terra"
+    }
+  ],
+  "manifestHash": "67200bbe8c19a6e59b636ce71435576859cd99012b9a127198b7bead772de82d",
+  "route": "openai-codex",
+  "resumeProtocolHash": "98d58ae7bed18e87c69cb796dfa0cb73f3e0db2fceed4b0511f4d5c93b0f717f",
+  "worker": "1bdd0d9f",
+  "executionManifestPath": "docs/_evidence/memory-bench/220/runs/execution-manifest-smoke-1bdd0d9f.json",
+  "outputPrefix": "smoke-220-m4",
+  "gate": {
+    "path": "docs/_evidence/memory-bench/220/gates/owner-gate-m4.json",
+    "manifestHash": "67200bbe8c19a6e59b636ce71435576859cd99012b9a127198b7bead772de82d",
+    "approvedAt": "2026-12-06"
+  }
+}

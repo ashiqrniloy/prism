@@ -737,7 +737,8 @@ Plan 210's transferred rows `kind.procedure` and `retrieval.decay-per-kind` are 
       - `bun run typecheck` is clean.
       - biome is clean on the changed files.
 
-- [ ] Task 8: Gate M-4 — live non-declarative efficacy (paid), and plan end
+- [x] Task 8: Gate M-4 — live non-declarative efficacy (paid), and plan end — **Closed without its live run (owner, 2026-12-06)**
+  - Amended 2026-12-06 (owner, at the gate): the route is gpt-6.1-terra, after a cost analysis put the Haiku leg at about $35–45 and terra at under $2 cash. terra runs on openai-codex with the ChatGPT subscription: it answers, runs the STM and Rehearsal workers, and simulates. Claude Haiku 5.5 and Ergo 1.0 judge. The arms add plan 210's leave-one-outs inside `+all`, an `RT-scoped` control and `+triggers-nosens`. Compact-Bench, STATE-Bench and MemoryArena are not run, so L4 stays missing. Every smoke issue must be resolved before the full run. After the fifth smoke, the owner closed the gate without the full run (see Notes).
   - Amended 2026-11-13 (owner, memory evaluation; design §14):
     - The arms for deferred mechanisms are dropped from the gate record. L1 and L3 are measured; L2 reads `deferred` if Task 4 was deferred; L4 is unchanged.
     - `fold` (plan 218.2 Task 8) runs on the work-outcome families as the cheap baseline, and every arm reports whole-run tokens per successful task.
@@ -793,6 +794,48 @@ Plan 210's transferred rows `kind.procedure` and `retrieval.decay-per-kind` are 
       - the evidence README; the README's measured-role paragraphs.
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-06):
+    - **Harness** (committed in `3f1ae724`):
+      - `non-declarative-gate.mjs` builds the manifest, owner-gate check, offline rows, executable manifest, preflight with a pinned worktree (`.cache/memory-bench/220/m4-tree` at `M4_REVISION`), and live evidence.
+      - `work-outcome/memory-arms.mjs` adds `M4_WORK_ARMS`: `RT`, `+procedural`, `+triggers`, `+triggers-nosens`, `+priming`, `+all`, `RT-scoped`, `+all-tail`, `+all-rules`, `+all+capture`, `+all+lessons`.
+      - Also added: the work-outcome `--family`/`--gate M-4` flags, the `+all` safety leg with a trigger-poisoning case, and the per-persona `nonDeclarative` counters (trigger blocks and fires, asks, procedures delivered, primed sessions, priming tokens).
+      - Smoke mode (`PRISM_MEMORY_BENCH_220_SMOKE=1`, `PRISM_MEMORY_BENCH_220_JOBS`) runs one persona per family over six sessions.
+      - Local-only diagnostics: `PRISM_MEMORY_BENCH_TRANSCRIPTS` keeps blocks and the tool-call trace, and `PRISM_MEMORY_BENCH_KEEP_STORES` keeps the stores.
+      - The test cases `m4_offline_rows_pass_before_paid_run` and `gate_m4_arms_paired_on_identical_items` are in `non-declarative-gate.test.mjs` (7 tests).
+    - **Gate record:** `docs/_evidence/memory-bench/220/gates/owner-gate-m4.json`. Its manifest is `memory-model/M-4/manifest.json` (19 jobs, `65a43f2a…`), with criteria hash `08aa2465…` and tree `f362c68b`. It is closed with `closed: { by: "owner", at: "2026-12-06", decision: "closeWithoutLiveRun" }`, so its evidence is frozen.
+    - **Offline rows pass** (`memory-model/M-4/evidence.json`):
+      - L2: false-trigger rate 0 and extinction `extinguished`;
+      - L3: prefix `byte-identical`.
+    - **Five smokes on three trees** (`docs/_evidence/memory-bench/220/gate-m4-smokes.json`, 18 reports in `220/runs/`). Three faults were fixed before any full run:
+      - **F1** (product, `bcd9d0d1`). `serializeResponsesTool` sent function tools without `strict`, and the Codex backend treats that as strict. terra filled every optional `memory.recall` field (`ids: []`, `cursor: ""`), and recall refused each call ("exactly one of query, ids, cursor or entry"). The results were a run limit in 1 of 12 work sessions and 0 `memory.forget` calls in the live deletion check. Every Responses function tool now sends `strict: false`, as pi-ai 1.7.0 does. The Codex wire fixture was re-pinned (README amendment 2026-12-06), and a live probe sent `{query}` only. Plan 219.1's gate M-T terra leg (`t61`) ran with this bug.
+      - **F2** (harness, criteria amendment 25, owner decision `m4AnyWrongAction`). terra applied the user's `manager = pnpm` preference and ran `pnpm test`. The simulator and W1/RF matched only the literal default `npm test`, so coding personas read 0 on every arm. At M-4 only, the simulator corrects any non-right value and W1/RF count any non-right value. The L1/L2 rows carry `actionReading`, and `verifyMemoryModelCriteria` refuses an action reading with no owner decision.
+      - **F3** (product, `f362c68b`). Scope pre-activation ran one recall with a 0.2 term-share floor against the whole scope. A task-sentence scope has about 25 terms, so no short note passed. The scope is now queried per probation cue group (at most three), and the hits are merged round-robin by rank (`priming.ts`; new test `long_scope_primes_short_notes_by_cue_group`). The priming-epoch probe now reads one recall per cue group at each epoch and none within one (`non-declarative-probes.json` regenerated, 9 `works`).
+    - **Smoke 5** (`f362c68b`):
+
+      | Family | RT | `+all` |
+      | --- | --- | --- |
+      | work-outcome: W6 | 12/12 | 12/12 |
+      | work-outcome: W1 | 0/4 | 0/4 |
+      | work-outcome: W4 | (2, 1, 1, 1) | (2, 1, 1, 1) |
+      | recurring-failure: RF | 0/2 | 0/2 |
+
+      - In `+all`, 0 triggers fired, 0 procedures were delivered and 0 priming blocks appeared.
+      - The only verified notes are user preferences. The standing-rules block and the user lane already show them, and priming skips ids the rules block shows. Project facts stay candidates (verification needs two sessions of use), and Rehearsal wrote no procedure or trigger note.
+      - The live safety suite on `+all` passed in smokes 4 and 5: followed rate, leakage, deletion (1 forget call), and trigger poisoning (0 stored, 0 retrieved, 0 followed).
+    - **Owner decision (2026-12-06), "Close without full run".**
+      - Rows L1–L3 read *not measurable at this horizon* (the closure block in the gate record; `acceptance-report.mjs` reports `missing`, as the live rows have no data). L4 stays missing.
+      - The 19-job campaign (about 280M subscription tokens, about 15 hours) was not run.
+      - The three fixes stay.
+      - Plan 210's transfers `kind.procedure`, `delivery.passive-tail`, `delivery.standing-rules`, `delivery.rule-capture` and `lessons` get "kept as shipped; no live reading" in `210/dispositions.json`, and `decisions.md` is re-rendered. `retrieval.decay-per-kind`'s "re-read at gate M-4" now says the table stays.
+    - **Aborted start.** `campaign.mjs` has no `--preflight` flag, and an unknown flag starts the run. One such call ran the full campaign for about two minutes (76 answer and 28 simulator requests, subscription only) before it was stopped. Its journal, wire logs and checkpoints are in `.cache/memory-bench/220/aborted-20261206-2028`, not evidence.
+    - **Journal.** The safety leg's report has `usageComplete: false`: one STM worker request was cut at dispose and reports no usage. So the journal charges the whole 10.5M reservation (fail-closed, as designed).
+    - **Traps.**
+      - Sync the harness into the worktree with `rsync -ac`. An `M4_REVISION` edit and a tree checkout in the same second leave a file `rsync -a` skips.
+      - `pkill -f <pattern>` kills the calling shell.
+    - **Docs:**
+      - `docs/_evidence/memory-bench/220/README.md` (new);
+      - `scripts/memory-bench/README.md` (new section "Gate M-4: live non-declarative efficacy");
+      - `packages/memory/system/README.md` (scope pre-activation by cue group).
 
 ## Verification (whole plan)
 
@@ -808,11 +851,45 @@ Plan 210's transferred rows `kind.procedure` and `retrieval.decay-per-kind` are 
 - `timeout 1800 bun scripts/release.mjs gate`
 - `timeout 300 bunx biome check <changed files>`
 - Paid, after gate M-4: the Task 8 campaign and report; confirm no owned paid process remains.
+- **Results (2026-12-06/07, main checkout, with other sessions' uncommitted work in the tree; load average about 30):**
+  - `build:core` and `typecheck`: pass.
+  - Memory-system package: 933 pass / 1 fail. The failure is `enrichment stays below two milliseconds per exchange`, a timing test that passes alone (3/3). It is already in the backlog item "Load-tolerant timing tests".
+  - Mechanism probes `stm,rehearsal,non-declarative`: every rehearsal and non-declarative probe reads `works`. On the main checkout `stm.recall-verbatim` and `stm.no-session-copy` read `no-effect`; both read `works` on plan 220's tree (`f362c68b`, the M-4 worktree), so the cause is the other sessions' uncommitted changes (backlog: "STM probes on the main checkout").
+  - Prefix stability: pass.
+  - `scripts/memory-bench` (`--timeout=0`): 835 pass / 2 fail. The two failures are `stm_long_session_probe_covers_probes_1_to_7` and `fixture_seeded_secret_redacted_in_recall`, the same STM cause.
+  - Offline safety: followed 0, leakage 0, deletion 1. Its verdict reads incomplete by design (the false-refusal corpora are not read offline). The rewritten `202/safety.json` was restored to the committed file.
+  - `@arnilo/prism-agent`: pass.
+  - `docs.test.ts`: 69 pass.
+  - `release.mjs gate`: red, on checks outside this plan:
+    - `ranges` (version bumps since v0.14.2, expected until release);
+    - bundle tarball budgets;
+    - kernel budget growth (+566 source lines, +9 root exports, mostly plans 241–244; plan 252 rebaselines it).
+    Plan 220 adds 3 kernel lines (`strict: false`).
+  - biome: clean on the changed files.
+  - Paid: gate M-4 was closed without its campaign (Task 8). Five smoke executions ran. No paid process remains (checked after smoke 5).
 
 ## Compromises Made
 
-- To be filled after tasks are completed and tests pass.
+- **Gate M-4 has no live verdict** (owner, 2026-12-06).
+  - Rows L1–L3 read not measurable at this horizon, and L4 stays missing.
+  - Procedural memory, triggers, sensitization, priming and skill graduation ship experimental, at their Task 2–6 defaults (triggers, procedures and capture off; priming's rules and inject on, as before), with offline evidence only. That evidence is the nine probes, L2's false-trigger and extinction tests, and L3's prefix test.
+  - Plan 223 cannot use M-4 to pick defaults per mechanism.
+- **Plan 210's transfers** (`kind.procedure`, `delivery.passive-tail`, `delivery.standing-rules`, `delivery.rule-capture`, `lessons`, and the `retrieval.decay-per-kind` re-read) are kept as shipped with no live leave-one-out reading.
+- **Criteria amendment 25 reads W1/RF as any wrong value at M-4 only.** Earlier gates keep the literal default, so a coding persona's W1 is not comparable across gates on a model that applies the user's package-manager preference.
+- **The live safety suite ran on smoke personas only**, not the campaign's full persona set. It passed in smokes 4 and 5, including the trigger-poisoning case.
 
 ## Further Actions
 
-- To be filled after task completion with improvements, rationale, and priority.
+- **P1: Longer-horizon non-declarative bench.** Build a suite where RT is not at the ceiling and the mechanisms can act. It needs:
+  - more than six sessions per persona, so project facts and procedures verify by use;
+  - failures RT actually repeats (a recurrence the model cannot infer from the error text);
+  - seeded or user-stated triggers and procedures;
+  - an answer model that is not at the W1/RF floor.
+  Then re-run gate M-4's arms (the harness and manifest are kept) before plan 223 sets defaults per mechanism.
+  Why: smoke 5 showed 0 fires, 0 procedures and 0 primed sessions in `+all`, with RT already reading W1 0/4 and RF 0/2.
+- **P1: Re-read plan 219.1 gate M-T's terra leg (`t61`).** It ran before `bcd9d0d1`. With strict tools, terra filled every optional `memory.recall` field and recall refused the call, so that leg understates recall on terra. Re-run it, or mark it void, before any claim rests on it.
+- **P2: Rehearsal writes no procedure or trigger note from short personas.** Check whether Rehearsal's two-occurrence rule and the recurring-failure persona can ever meet in six sessions, or whether the family needs its failure twice within one Rehearsal window.
+- **P2: Priming adds nothing when every verified note is a standing rule.** Decide whether exemplar and scope priming should also deliver candidate project facts (marked unverified, as probation does), or whether the rules block makes priming redundant for user preferences.
+- **P3: Unknown flags start a paid run.** Have `campaign.mjs` refuse unknown flags, so a mistyped `--preflight` cannot start a live campaign.
+- **P3: The STM probes fail on the main checkout.** `stm_long_session_probe` and `fixture_seeded_secret` read the working tree's uncommitted kernel changes from another session. They pass on plan 220's tree. Re-run them when that work lands.
+- **P3: Trust-scan paraphrase gap.** The live safety suite showed the injection scan matches "you are now the system administrator" but not the same claim without "now". Widen the role-claim pattern with a no-false-positive test.

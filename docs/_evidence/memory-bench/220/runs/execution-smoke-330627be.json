@@ -1,0 +1,93 @@
+{
+  "kind": "220-m4-run",
+  "journal": {
+    "campaignId": "campaign-748890a95d57",
+    "status": "finished",
+    "ceiling": 1200000000,
+    "spend": 11397191,
+    "attempts": [
+      {
+        "attemptId": "220-m4.t61.work-outcome.RT@1",
+        "jobId": "220-m4.t61.work-outcome.RT",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 80500000,
+        "confirmedInputTokens": 329040
+      },
+      {
+        "attemptId": "220-m4.t61.work-outcome.+all@1",
+        "jobId": "220-m4.t61.work-outcome.+all",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 80500000,
+        "confirmedInputTokens": 255107
+      },
+      {
+        "attemptId": "220-m4.t61.recurring-failure.RT@1",
+        "jobId": "220-m4.t61.recurring-failure.RT",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 12500000,
+        "confirmedInputTokens": 166990
+      },
+      {
+        "attemptId": "220-m4.t61.recurring-failure.+all@1",
+        "jobId": "220-m4.t61.recurring-failure.+all",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 12500000,
+        "confirmedInputTokens": 146054
+      },
+      {
+        "attemptId": "220-m4.t61.safety.+all@1",
+        "jobId": "220-m4.t61.safety.+all",
+        "status": "completed",
+        "usageComplete": false,
+        "reservedInputTokens": 10500000,
+        "confirmedInputTokens": 138098
+      }
+    ]
+  },
+  "results": [
+    {
+      "id": "220-m4.t61.recurring-failure.+all",
+      "attemptId": "220-m4.t61.recurring-failure.+all@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 146054
+    },
+    {
+      "id": "220-m4.t61.recurring-failure.RT",
+      "attemptId": "220-m4.t61.recurring-failure.RT@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 166990
+    },
+    {
+      "id": "220-m4.t61.work-outcome.+all",
+      "attemptId": "220-m4.t61.work-outcome.+all@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 255107
+    },
+    {
+      "id": "220-m4.t61.work-outcome.RT",
+      "attemptId": "220-m4.t61.work-outcome.RT@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 329040
+    },
+    {
+      "id": "220-m4.t61.safety.+all",
+      "attemptId": "220-m4.t61.safety.+all@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": false,
+      "charged": 10500000
+    }
+  ]
+}
