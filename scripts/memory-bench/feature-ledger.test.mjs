@@ -34,7 +34,7 @@ describe("plan 210 Task 1 feature ledger", () => {
     // Plan 219.2 Task 23.1: the dropper became Rehearsal (plan 219), and concepts left the memory kinds (plan 216 Task 3).
     expect(surface.config).toContain("om:rehearsal.policy");
     expect(surface.config).toContain("wiki:consolidate.triggers");
-    expect(surface.kinds).toEqual(["episode", "fact", "preference", "procedure", "decision", "file", "exchange"]);
+    expect(surface.kinds).toEqual(["episode", "fact", "preference", "procedure", "decision", "file", "exchange", "trigger"]);
     expect(surface.tools).toEqual(expect.arrayContaining(["memory.recall", "memory.forget", "wiki_ingest"]));
     expect(surface.commands).toEqual(expect.arrayContaining(["memory:maintain", "memory:share", "memory:session:view", "wiki:lint"]));
     for (const kind of ["config", "kinds", "tools", "commands"]) {

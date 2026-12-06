@@ -21,6 +21,7 @@ import { type FabricDirectoryHandle, pageFabricDirectory, renderFabricDirectory 
 import { queryExcerpt } from "./excerpt.js";
 import { createFabricFileJail, type FabricFileJail } from "./files.js";
 import { EvidenceNotFoundError, LessonRequiresEvidenceError } from "./lessons.js";
+import { PROCEDURE_INPUT_SCHEMA, ProcedureRequiresEvidenceError } from "./procedures.js";
 import { DEFAULT_RECALL_WINDOW, noteTime, parseRecallKinds, preferSemanticNotes } from "./recall.js";
 import {
   bestConfidence,
@@ -106,6 +107,8 @@ export interface MemoryFabricToolDeps {
   readonly readNotes?: (ids: readonly string[], signal?: AbortSignal) => Promise<readonly MemoryVectorRecord[]>;
   /** The session's touched files, used to arm a `path` note's prior and, as segments, the context cue. */
   readonly touchedPaths?: (sessionId: string) => readonly string[];
+  /** The session epoch's primed note ids (plan 220 Task 5): `memory.recall` gives them the `priming` activation term. */
+  readonly primed?: (sessionId: string) => readonly string[];
   /** The query cues (`ltm.retrieval.time` and `.context`, plan 219.1 Task 5); both default on. */
   readonly cues?: { readonly time?: TimeCueConfig; readonly context?: ContextCueConfig };
   /** The scope this tool set runs in; set only when the fabric is scoped. Widening writes `agent`. */
@@ -673,7 +676,7 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
         name: insertName,
         kind: "edit",
         description:
-          'Append to fabric memory. Pass `path` to append to a file under the memory root (which also refreshes that file\'s recallable note). Pass kind fact, preference, procedure, or decision to write a typed durable note; a decision is a proposed rule with a rationale and becomes active only after the user confirms it or it is used in two sessions. A lesson (what you learned, what to do differently, a gotcha) is a procedure or fact with tags ["lesson"] and evidence: the ids of the exchanges or notes that show it; it is verified only when a later session uses it. Exactly one target is required. For durable notes, `keywords` should include synonyms and aliases: they are indexed with extra weight. Scope rule: user-wide preferences go to `user`; anything learned in this repository goes to `project`; only a lesson proven across projects goes to `agent`; use `path` with appliesTo for a note that holds for one subtree only; when unsure, choose the narrower scope.',
+          'Append to fabric memory. Pass `path` to append to a file under the memory root (which also refreshes that file\'s recallable note). Pass kind fact, preference, procedure, or decision to write a typed durable note; a decision is a proposed rule with a rationale and becomes active only after the user confirms it or it is used in two sessions. A lesson (what you learned, what to do differently, a gotcha) is a procedure or fact with tags ["lesson"] and evidence: the ids of the exchanges or notes that show it; it is verified only when a later session uses it. A procedure may be structured: `when` (the context it applies in: a task phrase, path globs, a tool, or a scope phrase), `steps` and `preconditions`, with evidence; it is then shown to you when its context recurs, and its outcomes decide whether it is shown again. Exactly one target is required. For durable notes, `keywords` should include synonyms and aliases: they are indexed with extra weight. Scope rule: user-wide preferences go to `user`; anything learned in this repository goes to `project`; only a lesson proven across projects goes to `agent`; use `path` with appliesTo for a note that holds for one subtree only; when unsure, choose the narrower scope.',
         parameters: {
           type: "object",
           properties: {
@@ -702,6 +705,7 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
               description:
                 'Ids of the notes this one is grounded in (an exchange id, whose steps show what happened, or another note). Required with tags ["lesson"].',
             },
+            ...PROCEDURE_INPUT_SCHEMA,
             tRef: { type: "string" },
             validFrom: { type: "string" },
             validTo: { type: "string" },
@@ -754,7 +758,22 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
                   content: text,
                   ...(args.kind === "decision" ? { decisionStatus: "proposed" as const } : {}),
                   ...Object.fromEntries(
-                    ["rationale", "supersedes", "evidence", "tRef", "validFrom", "validTo", "tags", "keywords", "scope", "appliesTo", "key"]
+                    [
+                      "rationale",
+                      "supersedes",
+                      "evidence",
+                      "tRef",
+                      "validFrom",
+                      "validTo",
+                      "tags",
+                      "keywords",
+                      "scope",
+                      "appliesTo",
+                      "key",
+                      "when",
+                      "steps",
+                      "preconditions",
+                    ]
                       .filter((key) => args[key] !== undefined)
                       .map((key) => [key, args[key]]),
                   ),
@@ -767,7 +786,11 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
               );
             } catch (error) {
               // Lesson and evidence refusals are answers the model can act on, not tool failures.
-              if (error instanceof EvidenceNotFoundError || error instanceof LessonRequiresEvidenceError)
+              if (
+                error instanceof EvidenceNotFoundError ||
+                error instanceof LessonRequiresEvidenceError ||
+                error instanceof ProcedureRequiresEvidenceError
+              )
                 return fail(insertName, context, error.code, error.message);
               throw error;
             }
@@ -1011,6 +1034,7 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
             .map((query) => (timeConfig.enabled ? parseTimeCue(query, clock) : { text: query }))
             .map((one) => ({ ...one, text: stripModeWords(one.text, mode) }));
           const touched = deps.touchedPaths?.(context.sessionId);
+          const primed = deps.primed?.(context.sessionId) ?? [];
           const contextTerms = contextConfig.enabled
             ? contextCueTerms(
                 {
@@ -1035,6 +1059,7 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
             ...(context.signal === undefined ? {} : { signal: context.signal }),
             ...(touched === undefined ? {} : { touchedPaths: touched }),
             ...(contextTerms.length === 0 ? {} : { context: contextTerms }),
+            ...(primed.length === 0 ? {} : { primed }),
           };
           const budget = typeof args.budget === "number" ? args.budget : wide ? modes.gather.budget : 1200;
           const analyzed = cued.map((one) => analyzeLexical(one.text));

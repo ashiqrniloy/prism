@@ -168,7 +168,7 @@ async function runPrefixProbe() {
           memorySystem({
             ltm: {
               ...(preset ? { preset } : {}),
-              ...(core === false ? { rules: false, inject: { query: "user", minSimilarity: 0 } } : {}),
+              ...(core === false ? { delivery: { priming: { rules: false, inject: { query: "user", minSimilarity: 0 } } } } : {}),
               tools: { root: dir },
               store: { sqlite: { path } },
               scopes: { tenantId: scope.tenantId, project: { id: "probe--01234567", root: dir }, agent: false, user: false },

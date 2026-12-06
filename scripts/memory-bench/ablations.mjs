@@ -7,6 +7,7 @@ import {
 } from "@arnilo/prism-memory-system";
 import { presetFields } from "../../packages/memory/system/src/ltm/config.ts";
 import { BENCH_SCOPES } from "./bench-scope.mjs";
+import { presetField, withPrimingFields } from "./priming-config.mjs";
 import { parseVariantSpecs, VARIANT_PATHS } from "./variants.mjs";
 
 export function historicalVariants(specs = []) {
@@ -238,7 +239,7 @@ export function memoryConfigs(options, { lifecycle = false, policy = {} } = {}) 
   if (fullR && fabric) fabric.exchanges = { ...structuredClone(presetFields(fabric.preset).exchanges ?? {}), steps: true };
   // MAB supplies raw fact lists, not conversations. Record this explicit corpus adapter override.
   if (fabric && options.suite === "memoryagentbench-cr" && fabric.inject !== false) {
-    fabric.inject = { ...(fabric.inject ?? presetFields(fabric.preset)?.inject), kinds: ["fact"] };
+    fabric.inject = { ...(fabric.inject ?? presetField(fabric.preset, "inject")), kinds: ["fact"] };
   }
   // Plan 208 Task 3: `--ontology` installs `@arnilo/prism-knowledge/wiki` next to the fabric. The key exists only on
   // an ontology arm, so every other arm's resolved config (and its protocol hash) is unchanged.
@@ -277,7 +278,7 @@ export function memoryConfigs(options, { lifecycle = false, policy = {} } = {}) 
     if (!target) throw new Error("MemoryBenchAblation: setting does not belong to selected arm");
     // An explicit field replaces the preset's whole value, so an ablation of one nested key starts from the preset's field.
     if (arm === "fabric" && fabric.preset !== undefined && fabric[keys[0]] === undefined) {
-      const inherited = presetFields(fabric.preset)[keys[0]];
+      const inherited = presetField(fabric.preset, keys[0]);
       if (inherited !== undefined) fabric[keys[0]] = inherited;
     }
     if (options.config === "fabric-agentic" && path.startsWith("fabric.inject"))
@@ -302,11 +303,13 @@ export function memoryConfigs(options, { lifecycle = false, policy = {} } = {}) 
       throw new Error("MemoryBenchAblation: invalid session-memory settings");
     resolveMemorySystemConfig(observational);
   }
-  if (fabric) {
-    if (!validateJsonSchema(memoryFabricConfigSchema, fabric).ok) throw new Error("MemoryBenchAblation: invalid fabric settings");
-    resolveMemoryFabricConfig(fabric);
+  // The arm is written in the bench's vocabulary; the product reads the priming fields under `delivery.priming`.
+  const product = withPrimingFields(fabric);
+  if (product) {
+    if (!validateJsonSchema(memoryFabricConfigSchema, product).ok) throw new Error("MemoryBenchAblation: invalid fabric settings");
+    resolveMemoryFabricConfig(product);
   }
-  return { observational, fabric, ...(wiki ? { wiki } : {}) };
+  return { observational, fabric: product, ...(wiki ? { wiki } : {}) };
 }
 
 export function resolvedMemoryConfigs(configs) {

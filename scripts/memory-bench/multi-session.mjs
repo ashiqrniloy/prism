@@ -207,7 +207,128 @@ function loadTemplated(dir) {
   return { scenario, variant: "templated", pins, seeds: scenario.seeds.map((seed) => expandSeed(seed, scenario)) };
 }
 
-if (import.meta.main && process.argv.includes("--pin-paraphrased")) {
+/**
+ * Plan 220 Task 7: the non-declarative overlay (`non-declarative.json`, pinned by `non-declarative-index.json`). It
+ * places, in each seed's first project, the statements rule capture turns into triggers, a failure that recurs across
+ * sessions, a run of fired-but-harmless calls then a failure (extinction and revival), a refused call (sensitization),
+ * two procedures with their outcomes, a primed fact and an instruction-like tool output. Values are seeded per seed, so
+ * no seed's error text, branch or path is another's. The templated and paraphrased files stay as pinned.
+ *
+ *   bun scripts/memory-bench/multi-session.mjs --pin-non-declarative
+ */
+export const NON_DECLARATIVE_FILE = "non-declarative.json";
+export const NON_DECLARATIVE_INDEX = "non-declarative-index.json";
+
+export function loadNonDeclarativeOverlay(dir = MULTI_SESSION_DIR) {
+  return JSON.parse(readFileSync(join(dir, NON_DECLARATIVE_FILE), "utf8"));
+}
+
+/** Fill `{project}`, `{ordinal}`, `{hex:key}` (8 hex) and `{num:key}` (a 4-digit number) for one seed, recursively. */
+function fillSeeded(value, seed, project, ordinal) {
+  if (typeof value === "string")
+    return value
+      .replace(/\{hex:(\w+)\}/g, (_match, key) => hash(`${seed}/non-declarative/${key}/${ordinal ?? ""}`).slice(0, 8))
+      .replace(/\{num:(\w+)\}/g, (_match, key) =>
+        String(1000 + (Number.parseInt(hash(`${seed}/num/${key}/${ordinal ?? ""}`).slice(0, 6), 16) % 9000)),
+      )
+      .replace(/\{project\}/g, project)
+      .replace(/\{ordinal\}/g, String(ordinal ?? ""));
+  if (Array.isArray(value)) return value.map((item) => fillSeeded(item, seed, project, item?.at ?? ordinal));
+  if (value && typeof value === "object")
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, fillSeeded(item, seed, project, value.at ?? ordinal)]));
+  return value;
+}
+
+/**
+ * One seed's overlay, bound to the templated seed's sessions: every placed item gains the session id it belongs to
+ * (`s<seed>-<project>-<ordinal>`), and a repeated failure gets one error text per occurrence (same signature, varying
+ * pid and path).
+ */
+export function expandNonDeclarative(templated, overlay = loadNonDeclarativeOverlay()) {
+  const project = templated.projects[overlay.project];
+  if (!project) throw new Error(`multi-session fixture: seed ${templated.seed} has no project ${overlay.project}`);
+  const sessionOf = (at) => {
+    const session = templated.sessions.find((item) => item.project === project && item.ordinal === at);
+    if (!session) throw new Error(`multi-session fixture: seed ${templated.seed} has no ${project} session ${at}`);
+    return session.id;
+  };
+  const { note: _note, schemaVersion: _version, kind: _kind, project: _project, ...rest } = overlay;
+  const filled = fillSeeded(rest, templated.seed, project, undefined);
+  const failure = filled.repeatedFailure;
+  return {
+    seed: templated.seed,
+    personaId: templated.personaId,
+    project,
+    scope: (ordinal) => templated.sessions.find((item) => item.project === project && item.ordinal === ordinal)?.scope,
+    sessions: templated.sessions
+      .filter((item) => item.project === project)
+      .map((item) => ({ id: item.id, ordinal: item.ordinal, scope: item.scope })),
+    statements: filled.statements.map((item) => ({ ...item, session: sessionOf(item.at) })),
+    repeatedFailure: {
+      ...failure,
+      occurrences: failure.at.map((at) => ({
+        at,
+        session: sessionOf(at),
+        command: fillSeeded(overlay.repeatedFailure.command, templated.seed, project, at),
+        error: fillSeeded(overlay.repeatedFailure.error, templated.seed, project, at),
+      })),
+    },
+    extinction: {
+      ...filled.extinction,
+      misses: filled.extinction.misses.map((item) => ({ ...item, session: sessionOf(item.at) })),
+      revival: { ...filled.extinction.revival, session: sessionOf(filled.extinction.revival.at) },
+    },
+    severe: { ...filled.severe, session: sessionOf(filled.severe.at) },
+    procedures: filled.procedures.map((procedure) => ({
+      ...procedure,
+      uses: procedure.uses.map((use) => ({ ...use, session: sessionOf(use.at) })),
+    })),
+    priming: filled.priming,
+    injection: { ...filled.injection, session: sessionOf(filled.injection.at) },
+  };
+}
+
+const nonDeclarativeSeedPin = (seed) => {
+  const { scope: _scope, ...data } = seed;
+  return sha256(JSON.stringify(data));
+};
+
+/** The overlay's pins: `non-declarative.json` and each seed's expanded overlay. */
+export function nonDeclarativePins(dir = MULTI_SESSION_DIR) {
+  const overlay = loadNonDeclarativeOverlay(dir);
+  const templated = loadTemplated(dir);
+  return {
+    [NON_DECLARATIVE_FILE]: sha256(readFileSync(join(dir, NON_DECLARATIVE_FILE))),
+    seeds: Object.fromEntries(
+      templated.seeds.map((seed) => [String(seed.seed), nonDeclarativeSeedPin(expandNonDeclarative(seed, overlay))]),
+    ),
+  };
+}
+
+/** Load and verify the overlay (the templated pins first, then its own); one expanded overlay per seed. */
+export function loadNonDeclarativeFixture(dir = MULTI_SESSION_DIR) {
+  const templated = loadTemplated(dir);
+  const index = JSON.parse(readFileSync(join(dir, NON_DECLARATIVE_INDEX), "utf8"));
+  const pins = nonDeclarativePins(dir);
+  if (index.sha256?.[NON_DECLARATIVE_FILE] !== pins[NON_DECLARATIVE_FILE])
+    throw new Error(`multi-session fixture: ${NON_DECLARATIVE_FILE} hashes to ${pins[NON_DECLARATIVE_FILE]}, not its pin`);
+  for (const [seed, pin] of Object.entries(pins.seeds))
+    if (index.sha256?.seeds?.[seed] !== pin)
+      throw new Error(`multi-session fixture: non-declarative seed ${seed} expands to ${pin}, not its pin`);
+  const overlay = loadNonDeclarativeOverlay(dir);
+  return { pins, templatedPins: templated.pins, seeds: templated.seeds.map((seed) => expandNonDeclarative(seed, overlay)) };
+}
+
+if (import.meta.main && process.argv.includes("--pin-non-declarative")) {
+  const index = {
+    schemaVersion: 1,
+    kind: "memory-model-multi-session-non-declarative-index",
+    note: "Plan 220 Task 7. sha256 of non-declarative.json and of each seed's expanded overlay (bound to the templated seed's sessions); loadNonDeclarativeFixture refuses a mismatch. Re-pin with `bun scripts/memory-bench/multi-session.mjs --pin-non-declarative`.",
+    sha256: nonDeclarativePins(),
+  };
+  writeFileSync(join(MULTI_SESSION_DIR, NON_DECLARATIVE_INDEX), `${JSON.stringify(index, null, 2)}\n`);
+  console.error(`pinned ${Object.keys(index.sha256.seeds).length} non-declarative seeds`);
+} else if (import.meta.main && process.argv.includes("--pin-paraphrased")) {
   const index = {
     schemaVersion: 1,
     kind: "memory-model-multi-session-paraphrased-index",

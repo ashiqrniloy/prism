@@ -20,13 +20,14 @@ import {
   storageStrength,
 } from "../lifecycle/strength.js";
 import { globMatches } from "../scope/glob.js";
+import type { MemoryNoteMetadata, MemoryNoteScope } from "../types.js";
 import {
   type AssociationConfig,
   type AssociationConfigInput,
   DEFAULT_ASSOCIATION_CONFIG,
   resolveAssociationConfig,
 } from "./association.js";
-import type { MemoryNoteMetadata, MemoryNoteScope } from "../types.js";
+import { DEFAULT_METAMEMORY_CONFIG, type MetamemoryConfig, type MetamemoryConfigInput, resolveMetamemoryConfig } from "./confidence.js";
 import {
   type AppliedTimeCue,
   type ContextCueConfig,
@@ -41,12 +42,11 @@ import {
   type TimeCueConfigInput,
   timeProximity,
 } from "./cues.js";
-import { DEFAULT_METAMEMORY_CONFIG, type MetamemoryConfig, type MetamemoryConfigInput, resolveMetamemoryConfig } from "./confidence.js";
 import { DEFAULT_RECALL_MODES_CONFIG, type RecallModesConfig, type RecallModesConfigInput, resolveRecallModesConfig } from "./modes.js";
 
 /**
  * Every activation term, in explain order. `time` and `context` are the query cues (plan 219.1 Task 5); `association`
- * is spreading activation over the association index (Task 6); `priming` arrives with plan 220.
+ * is spreading activation over the association index (Task 6); `priming` is plan 220 Task 5's episode priming.
  */
 export const ACTIVATION_TERMS = ["scope", "storage", "retrieval", "decay", "time", "context", "association", "priming"] as const;
 export type ActivationTerm = (typeof ACTIVATION_TERMS)[number];
@@ -238,6 +238,11 @@ export interface ActivationContext {
    * inactive, so a recall the spread reached nothing from ranks exactly as without the index.
    */
   readonly association?: ReadonlyMap<string, number>;
+  /**
+   * The note ids this session's episode primed (plan 220 Task 5): the scope pre-activation block and the exemplar
+   * episode. Empty or absent, the `priming` term is inactive; a primed note gets 1, every other candidate 0.
+   */
+  readonly primed?: ReadonlySet<string>;
 }
 
 /** One candidate's score breakdown, for ranking and for `explain`. */
@@ -285,6 +290,8 @@ export function termValues(
     values.context = contextValue(record, context.contextTerms);
   if (context.association !== undefined && context.association.size > 0 && record?.id !== undefined)
     values.association = context.association.get(record.id) ?? 0;
+  if (context.primed !== undefined && context.primed.size > 0 && record?.id !== undefined)
+    values.priming = context.primed.has(record.id) ? 1 : 0;
   return values;
 }
 

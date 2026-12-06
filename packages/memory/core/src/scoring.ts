@@ -1,11 +1,13 @@
 import type { JsonObject, SecretRedactor } from "@arnilo/prism";
 import { MemoryValidationError } from "./errors.js";
+import { HARD_LINEAGE_EDGES } from "./lineage.js";
 import { LEXICAL_FIELD_NAMES } from "./lexical.js";
 import type {
   LexicalFieldWeights,
   LexicalStats,
   MemoryEntryInput,
   MemoryLexicalCandidate,
+  MemoryLexicalMatch,
   MemoryScope,
   MemoryVectorHit,
   RecallScoringOptions,
@@ -200,8 +202,8 @@ function fieldCounts(field: string, query: readonly string[]): { length: number;
 }
 
 /** One scored candidate before it becomes a hit: the candidate is copied only if it is returned. */
-interface ScoredCandidate {
-  readonly candidate: MemoryLexicalCandidate;
+interface ScoredCandidate<T extends MemoryLexicalMatch = MemoryLexicalCandidate> {
+  readonly candidate: T;
   readonly score: number;
   readonly coverage: number;
   readonly termShare: number;
@@ -218,13 +220,13 @@ function toLexicalHit({ candidate, score, coverage, termShare }: ScoredCandidate
 }
 
 /** BM25F relevance and confidence of each candidate that matches a term, unsorted. A candidate's score depends on the statistics alone, never on the other candidates. */
-function scoreCandidates(
-  candidates: readonly MemoryLexicalCandidate[],
+function scoreCandidates<T extends MemoryLexicalMatch>(
+  candidates: readonly T[],
   terms: readonly string[],
   stats: LexicalStats,
   weights: LexicalFieldWeights,
   groups: readonly (readonly string[])[] | undefined,
-): ScoredCandidate[] {
+): ScoredCandidate<T>[] {
   const query = [...new Set(terms)];
   const idf = query.map((term) => lexicalIdf(stats.n, stats.df[term] ?? 0));
   const idfSum = idf.reduce((sum, value) => sum + value, 0);
@@ -243,7 +245,7 @@ function scoreCandidates(
     (typeof LEXICAL_FIELD_NAMES)[number],
     number
   >;
-  const scored: ScoredCandidate[] = [];
+  const scored: ScoredCandidate<T>[] = [];
   for (const candidate of candidates) {
     const fields = LEXICAL_FIELD_NAMES.map((name) => {
       const { length, counts } = fieldCounts(candidate.fields[name], query);
@@ -313,6 +315,68 @@ const FIRST_FETCH_REST_SHARE = 0.25;
 /** Relative float margin on the bound comparison, far above summation error. */
 const BOUND_MARGIN = 1e-9;
 
+/** A lexical query without its terms: each fetch names its own. */
+type LexicalScopeQuery = Omit<VectorLexicalQuery, "terms">;
+
+/** How a lexical leg reads: what one fetch returns, and the exact visible top `topK` of what was scored. */
+interface LexicalReader<T extends MemoryLexicalMatch> {
+  fetch(terms: readonly string[]): Promise<readonly T[]>;
+  top(scored: readonly ScoredCandidate<T>[]): Promise<ScoredCandidate[]>;
+}
+
+/** Today's read: whole visible candidates from `lexicalQuery`, ranked and cut. */
+function fullReader(store: VectorStore, match: LexicalScopeQuery, topK: number): LexicalReader<MemoryLexicalCandidate> {
+  return {
+    fetch: (terms) => store.lexicalQuery!({ ...match, terms }),
+    top: async (scored) => [...scored].sort(byLexicalRank).slice(0, topK),
+  };
+}
+
+/**
+ * The slim read (plan 219.3 Task 9): `lexicalMatch` returns ids and fields, and only the records that can reach the top
+ * `topK` are read whole, by id, through `lexicalQuery`, which applies generation, invalidation and access. Slim rows are
+ * walked by score; a hidden record is skipped, and the walk stops once `topK` visible records are held and the next score
+ * is below the `topK`-th, so every tie at the cut is read and the sequence order is exact. The result equals the full read's.
+ */
+function slimReader(
+  store: VectorStore,
+  match: LexicalScopeQuery,
+  terms: readonly string[],
+  topK: number,
+): LexicalReader<MemoryLexicalMatch> {
+  const records = new Map<string, MemoryLexicalCandidate | null>();
+  const allowed = match.ids === undefined ? undefined : new Set(match.ids);
+  const read = async (ids: readonly string[]): Promise<void> => {
+    for (const record of await store.lexicalQuery!({ ...match, terms, ids, skipMatch: true })) records.set(record.id, record);
+    for (const id of ids) if (!records.has(id)) records.set(id, null);
+  };
+  return {
+    fetch: (fetched) => store.lexicalMatch!({ ...match, terms: fetched }),
+    async top(scored) {
+      const order = [...scored].sort((a, b) => b.score - a.score || a.candidate.id.localeCompare(b.candidate.id));
+      const held: ScoredCandidate[] = [];
+      for (let index = 0; index < order.length; ) {
+        const next = order[index]!;
+        if (held.length >= topK && next.score < held[topK - 1]!.score) break;
+        if (!records.has(next.candidate.id)) {
+          const batch: string[] = [];
+          const size = Math.min(HARD_LINEAGE_EDGES, Math.max(8, topK - held.length));
+          for (let at = index; at < order.length && batch.length < size; at += 1) {
+            const id = order[at]!.candidate.id;
+            if (!records.has(id) && (allowed === undefined || allowed.has(id))) batch.push(id);
+          }
+          if (batch.length > 0) await read(batch);
+          if (!records.has(next.candidate.id)) records.set(next.candidate.id, null);
+        }
+        const record = records.get(next.candidate.id);
+        if (record) held.push({ ...next, candidate: record });
+        index += 1;
+      }
+      return held.sort(byLexicalRank).slice(0, topK);
+    },
+  };
+}
+
 /**
  * Match, count and score one scope's lexical leg. Empty when the store has no lexical leg or the query no terms.
  *
@@ -320,21 +384,37 @@ const BOUND_MARGIN = 1e-9;
  * less than `idf / Σ idf` to a score, so a record holding only the terms left out of a fetch scores below their summed
  * share. The highest-IDF terms are fetched first; when the `topK`-th score already beats the share of the rest, the
  * rest cannot change the top `topK`. Otherwise one more fetch adds just the terms that score still allows. A query
- * that asks for a denial report is fetched whole: the report covers every matching record.
+ * that asks for a denial report is fetched whole: the report covers every matching record. A store with `lexicalMatch`
+ * is read slim, and only the records that can be returned are decoded (plan 219.3 Task 9).
  */
 export async function queryLexical(store: VectorStore, query: RankedLexicalQuery): Promise<MemoryVectorHit[]> {
   const { topK, stats, weights = DEFAULT_LEXICAL_FIELD_WEIGHTS, groups, terms: input, ...match } = query;
   const terms = [...new Set(input)];
   if (!store.lexicalQuery || !store.lexicalStats || terms.length === 0 || topK < 1) return [];
+  return store.lexicalMatch && match.onDeniedSources === undefined
+    ? rankLexical(store, match, terms, topK, stats, weights, groups, slimReader(store, match, terms, topK))
+    : rankLexical(store, match, terms, topK, stats, weights, groups, fullReader(store, match, topK));
+}
+
+async function rankLexical<T extends MemoryLexicalMatch>(
+  store: VectorStore,
+  match: LexicalScopeQuery,
+  terms: readonly string[],
+  topK: number,
+  stats: LexicalStats | undefined,
+  weights: LexicalFieldWeights,
+  groups: readonly (readonly string[])[] | undefined,
+  reader: LexicalReader<T>,
+): Promise<MemoryVectorHit[]> {
   const scope: Required<MemoryScope> = { tenantId: match.tenantId, resourceId: match.resourceId, threadId: match.threadId };
   const readStats = (): LexicalStats | Promise<LexicalStats> =>
     stats ?? store.lexicalStats!(scope, terms, match.signal === undefined ? {} : { signal: match.signal });
-  const top = (scored: ScoredCandidate[]): MemoryVectorHit[] => scored.sort(byLexicalRank).slice(0, topK).map(toLexicalHit);
+  const hits = (top: ScoredCandidate[]): MemoryVectorHit[] => top.map(toLexicalHit);
 
   if (terms.length === 1 || match.onDeniedSources !== undefined) {
-    const candidates = await store.lexicalQuery({ ...match, terms });
+    const candidates = await reader.fetch(terms);
     if (candidates.length === 0) return [];
-    return top(scoreCandidates(candidates, terms, await readStats(), weights, groups));
+    return hits(await reader.top(scoreCandidates(candidates, terms, await readStats(), weights, groups)));
   }
 
   const collection = await readStats();
@@ -350,8 +430,7 @@ export async function queryLexical(store: VectorStore, query: RankedLexicalQuery
     if (idfSum > 0) for (let k = from; k < ranked.length; k += 1) if ((restShare[k] ?? 0) * (1 + BOUND_MARGIN) < limit) return k;
     return ranked.length;
   };
-  const fetch = (from: number, to: number): Promise<readonly MemoryLexicalCandidate[]> =>
-    store.lexicalQuery!({ ...match, terms: ranked.slice(from, to).map((term) => term.term) });
+  const fetch = (from: number, to: number): Promise<readonly T[]> => reader.fetch(ranked.slice(from, to).map((term) => term.term));
 
   let first = leading(1, FIRST_FETCH_REST_SHARE);
   // Fewer matching records than `topK` can never settle the top `topK`: widen until the terms can hold that many.
@@ -359,13 +438,14 @@ export async function queryLexical(store: VectorStore, query: RankedLexicalQuery
     held += ranked[first]?.df ?? 0;
   const candidates = await fetch(0, first);
   const scored = scoreCandidates(candidates, terms, collection, weights, groups);
-  if (first === ranked.length) return top(scored);
-  scored.sort(byLexicalRank);
-  const floor = scored.length >= topK ? (scored[topK - 1]?.score ?? 0) : 0;
-  if ((restShare[first] ?? 0) * (1 + BOUND_MARGIN) < floor) return scored.slice(0, topK).map(toLexicalHit);
+  const best = await reader.top(scored);
+  if (first === ranked.length) return hits(best);
+  // The floor is the `topK`-th visible score: a hidden record never raises it.
+  const floor = best.length >= topK ? (best[topK - 1]?.score ?? 0) : 0;
+  if ((restShare[first] ?? 0) * (1 + BOUND_MARGIN) < floor) return hits(best);
   // The floor only rises as records are added, so the terms it rules out now stay ruled out.
   const wider = floor > 0 ? leading(first + 1, floor) : ranked.length;
   const seen = new Set(candidates.map((candidate) => candidate.id));
   const added = (await fetch(first, wider)).filter((candidate) => !seen.has(candidate.id));
-  return top([...scored, ...scoreCandidates(added, terms, collection, weights, groups)]);
+  return hits(await reader.top([...scored, ...scoreCandidates(added, terms, collection, weights, groups)]));
 }

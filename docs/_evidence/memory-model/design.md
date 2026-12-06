@@ -7,6 +7,10 @@ those plans cite. It is not a package page: each package README documents the co
 **Amended 2026-11-13** after an evaluation of the design and of the STM and WM evidence (§14). The amendment adds
 invariants I16 and I17, narrows I9, and inserts plan 218.2.
 
+**Amended and closed 2026-12-05** (owner; plan 219.3 Task 2): an optional dense leg (embeddings) was approved for an
+offline screen. It failed the screen's registered rule, and the owner closed it the same day. Retrieval stays lexical
+with no embeddings; I18 is withdrawn (§5.11, §12).
+
 **Amended 2026-11-22** (owner; plans 218.3, 218.5, 240):
 - Session memory (STM) is the compaction system the host turns on, and its only compaction when on. Prism's LLM compaction is the host's other option, with one system per agent.
 - Compaction runs on two triggers and removes only what STM has recorded. Originals are recalled from the session store; the chunk store is gone.
@@ -195,6 +199,10 @@ These are checked by tests in the plans that build each part.
 - **I17 — A removed record is findable by a query** (added 2026-11-13, §14 finding 2). Recall searches the
   descriptions of this session's STM and WM records, tombstones included. An id is not the only way back to a
   record the surface no longer shows.
+- **I18 — The dense index is derived and disposable** (added 2026-12-05, owner; plan 219.3). **Withdrawn the same day:
+  the dense leg failed its offline screen and was closed (§5.11).** Kept as written for a later attempt: it holds note
+  ids, vectors and the embedder's identity; dropping it changes ranking only; no vector is written to a note file; it
+  is off by default, and lexical is the only route a store must provide.
 
 ## 5. Components
 
@@ -417,6 +425,25 @@ development screen (plan 222) and in the single held-out read (plan 223).
 **Owner decision, 2026-11-08,** after a review of the retrieval path. Retrieval stays lexical: no embeddings (owner,
 2026-10-24). Robustness comes from writing good retrieval cues and combining independent cues, not from better string
 matching. Plan 219.1 builds it and measures it at gate M-T.
+
+**Amended by the owner, 2026-12-05** (plan 219.3 Task 2), after the storage and retrieval evaluation of 2026-12-04
+found lexical matching blind to rewording where nothing rewrites the query (passive delivery, confidence, Sleep's
+duplicate and conflict search). The amended rule: *lexical is the default and the only route a store must provide;
+an optional dense leg is a derived, disposable index, off by default, and each use of it earns its default through a
+paired arm.* The dense leg is built and measured in plan 219.3 (offline gate M-D, rows D1–D7), and its consumers in
+plans 220–223 (rows D8–D10). Lexical stays the first route: the dense leg adds candidates and a second, independent
+route for agreement (stage 8). It is never a vector database or graph store, and never a field of a note file (I18).
+
+**Closed by the owner, 2026-12-05,** after the offline screen failed its registered rule
+(`docs/_evidence/memory-bench/219.3/`). Retrieval stays lexical with no embeddings. The screen in brief:
+
+- The best pair was `bge-small-en-v1.5` with a convex fusion (weight 0.7). It lifted paraphrase hit@5 from 12.5% to
+  43.75% (15 to 0 discordant items) and LoCoMo and lifecycle coverage.
+- It lowered Compact-Bench shown and all-required coverage by about 4.5 points on the read split, against a 2-point
+  limit. The losses were mostly literal file paths that meaning-near chunks pushed out of the recall budget.
+- The multilingual model did not pass either.
+
+A later attempt starts from that evidence with its own pre-registered rule.
 
 **What the review found** (code as of 2026-11-08; today's paths):
 
@@ -710,6 +737,18 @@ wiki and not memory." Concepts, subject binding, concept-first recall and source
 
 These are built in a new plan inserted between 219 and 220 (219.1, gate M-T, rows T1–T8), with retrieval kept
 lexical (§5.11).
+
+**Owner, 2026-12-05: an optional dense leg.** After the storage and retrieval evaluation of 2026-12-04 the owner asked
+to plan and test embeddings as a second route (plan 219.3), and approved this wording at its Task 2: *lexical is the
+default and the only route a store must provide; an optional dense leg is a derived, disposable index, off by default,
+and each use of it earns its default through a paired arm.* Invariant I18 records the index's limits. The offline
+screen pins two local embedders (`bge-small-en-v1.5`, `paraphrase-multilingual-MiniLM-L12-v2`); the first shipped
+provider to embed is OpenCode Go. A failed screen restores the 2026-11-08 wording.
+
+**Owner, 2026-12-05: the dense leg is closed.** The screen failed its registered rule: no embedder and fusion pair
+gained on paraphrases without costing more than 2 points elsewhere. The owner applied the rule. Retrieval stays lexical
+with no embeddings, I18 is withdrawn, and plan 219.3 Tasks 3–8 and the dense tasks of plans 220–223 are dropped. The
+harness and evidence stay for a later attempt.
 
 **Decided in plan 216 Task 1 (owner, 2026-11-08):** `@arnilo/prism-memory-system` (`packages/memory/system`), `@arnilo/prism-wiki` (`packages/knowledge/wiki`), and RAG renamed `@arnilo/prism-rag`.
 

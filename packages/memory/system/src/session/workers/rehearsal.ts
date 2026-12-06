@@ -11,12 +11,13 @@
 import type { JsonObject, ModelClient, ProviderRequestOptions, SessionEntry, ToolDefinition, ToolResult } from "@arnilo/prism";
 import { redactSecrets } from "@arnilo/prism";
 import {
-  joinWorkerText,
   analyzeLexical,
+  joinWorkerText,
   type MemoryWorkerLimitOptions,
   resolveMemoryWorkerLimits,
   runMemoryWorkerLoop,
 } from "@arnilo/prism-memory-system/core";
+import { PROCEDURE_INPUT_SCHEMA } from "../../ltm/procedures.js";
 import type {
   LtmRehearsalPort,
   RehearsalNoteKind,
@@ -24,6 +25,7 @@ import type {
   RehearsalWriteInput,
   RehearsalWriteScope,
 } from "../../ltm/rehearsal-write.js";
+import { normalizeErrorText } from "../../ltm/triggers-match.js";
 import type { RecalledNote } from "../ledger.js";
 import { type EpisodeScope, renderScopeBlock, SCOPE_SYSTEM_RULE } from "../scope.js";
 import {
@@ -68,7 +70,7 @@ export const REHEARSAL_EPISODE_RULE =
 
 const RELEVANCE_RANK: Record<MemoryRelevance, number> = { low: 0, medium: 1, high: 2, critical: 3 };
 const RELEVANCE_IMPORTANCE: Record<MemoryRelevance, number> = { low: 0.25, medium: 0.5, high: 0.75, critical: 1 };
-const NOTE_KINDS = ["fact", "preference", "decision", "procedure"] as const;
+const NOTE_KINDS = ["fact", "preference", "decision", "procedure", "trigger"] as const;
 const WRITE_SCOPES = ["user", "project", "path"] as const;
 const SKIP_REASONS = ["one_off", "already_stored", "superseded", "unsafe"] as const;
 const OUTCOMES = ["done", "partial", "abandoned"] as const;
@@ -370,6 +372,7 @@ export async function runRehearsal(options: RunRehearsalOptions): Promise<Rehear
       const result = await options.writer.write(input, {
         session: options.session,
         sourceTexts: cited.map((record) => record.description),
+        failureRepeats: failureRepeats(cited),
         ...(options.secrets === undefined ? {} : { secrets: options.secrets }),
         ...(options.signal === undefined ? {} : { signal: options.signal }),
       });
@@ -411,6 +414,17 @@ export async function runRehearsal(options: RunRehearsalOptions): Promise<Rehear
             relevance: { type: "string", enum: ["low", "medium", "high", "critical"] },
             sources: { type: "array", items: { type: "integer", minimum: 1 }, minItems: 1, maxItems: MAX_WRITE_SOURCES },
             cues: cuesSchema,
+            ...PROCEDURE_INPUT_SCHEMA,
+            cue: {
+              type: "object",
+              description:
+                'Kind trigger only, from at least two identical failures you cite: { on: "tool.result", match: { tool?, error } } (the error text), or { on: "tool.call", match: { tool?, args } } (a literal glob).',
+            },
+            response: {
+              type: "string",
+              enum: ["remind", "suggest", "require-approval"],
+              description: "Kind trigger only: what firing does; an unverified trigger only reminds.",
+            },
             key: { type: "string", pattern: "^[a-z0-9.-]{1,64}$", description: "Stable key for the subject of the note." },
             supersedes: {
               type: "string",
@@ -463,6 +477,13 @@ export async function runRehearsal(options: RunRehearsalOptions): Promise<Rehear
                 importance: RELEVANCE_IMPORTANCE[relevance],
                 sourceIds: sourceIdsOf(cited),
                 ...(args.cues === undefined ? {} : { cues: args.cues as RehearsalWriteInput["cues"] }),
+                // Procedural memory (plan 220 Task 2): the shared validator runs in long-term memory's write gate.
+                ...(args.when === undefined ? {} : { when: args.when as RehearsalWriteInput["when"] }),
+                ...(args.steps === undefined ? {} : { steps: args.steps as RehearsalWriteInput["steps"] }),
+                ...(args.preconditions === undefined ? {} : { preconditions: args.preconditions as RehearsalWriteInput["preconditions"] }),
+                // Conditioned responses (plan 220 Task 4): the shared trigger validator runs in long-term memory's write gate.
+                ...(args.cue === undefined ? {} : { cue: args.cue as unknown as NonNullable<RehearsalWriteInput["cue"]> }),
+                ...(typeof args.response === "string" ? { response: args.response as NonNullable<RehearsalWriteInput["response"]> } : {}),
                 ...(typeof args.key === "string" ? { key: args.key } : {}),
                 ...(typeof args.supersedes === "string" ? { supersedes: args.supersedes } : {}),
                 ...(typeof args.coexistReason === "string" ? { coexistReason: args.coexistReason } : {}),
@@ -1032,4 +1053,16 @@ export function entryText(entry: SessionEntry): string {
       return "";
     })
     .join("\n");
+}
+
+/** The most identical failure events among the cited records, repeats (habituated `count`) included (plan 220 Task 4). */
+function failureRepeats(cited: readonly MemoryObservation[]): number {
+  const groups = new Map<string, number>();
+  for (const record of cited) {
+    if (record.kind !== "error") continue;
+    const key = normalizeErrorText(record.description);
+    if (key.length === 0) continue;
+    groups.set(key, (groups.get(key) ?? 0) + (record.count ?? 1));
+  }
+  return Math.max(0, ...groups.values());
 }

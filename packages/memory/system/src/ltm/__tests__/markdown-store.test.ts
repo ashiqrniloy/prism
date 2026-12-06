@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { createAgent, type JsonObject, type ProviderEvent, type ProviderRequest } from "@arnilo/prism";
 import { mockProvider, providerDone, providerTextDelta, providerToolCall, toolCallContent } from "@arnilo/prism/testing";
 
-import memorySystem, { type MemoryFabricConfig } from "../../index.js";
+import memorySystem, { type MemoryFabricConfig, resolveMemoryFabricConfig } from "../../index.js";
 import { projectResourceId, resolveProjectIdentity } from "../scope/identity.js";
 
 /** The default project resource: the test process cwd is inside the repo, so identity is stable. */
@@ -66,6 +66,32 @@ describe("fabric markdown store (plan 188.1 Task 5)", () => {
     for (const dir of ["../outside", join(await tempRoot(), "outside")]) {
       await assert.rejects(harness({ config: { tools: { root }, store: { markdown: { dir } } }, script }), /inside tools.root/);
     }
+  });
+
+  it("markdown_index_write_passes_through_and_close_writes_the_index", async () => {
+    // Plan 219.3 Task 10: `store.markdown.indexWrite` reaches the store; dispose writes the deferred index.
+    const root = await tempRoot();
+    const script = [[providerTextDelta("ok"), providerDone()]] as const;
+    const resolved = resolveMemoryFabricConfig({ tools: { root }, store: { markdown: { indexWrite: { coalesceMs: 500 } } } }).store;
+    assert.deepEqual(resolved, { markdown: { dir: join(root, "notes"), indexWrite: { coalesceMs: 500 } } });
+    await assert.rejects(
+      harness({ config: { tools: { root }, store: { markdown: { indexWrite: { coalesceMs: 0 } } } }, script }),
+      /config is invalid: \/ltm\/store/,
+    );
+    const { agent } = await harness({
+      config: { tools: { root }, store: { markdown: { indexWrite: { coalesceMs: 10_000 } } } },
+      script,
+    });
+    try {
+      const session = await agent.session({ id: "coalesced", create: true });
+      await session.run("hello");
+      await session.close();
+    } finally {
+      await agent.dispose();
+    }
+    assert.ok(existsSync(join(root, "notes", "index.md")));
+    assert.equal(existsSync(join(root, "notes", ".index.pending")), false, "close wrote the deferred index");
+    assert.equal(existsSync(join(root, "notes", ".lock")), false, "close released the lock");
   });
 
   it("fabric_notes_dir_excluded_from_file_reconcile", async () => {

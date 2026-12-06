@@ -54,12 +54,19 @@ describe("plan 210 Task 3.1 recall variants", () => {
 
   it("inject_card_excerpt_field_is_head_by_default_and_fails_closed_on_unknown_values", () => {
     assert.equal(
-      resolveMemoryFabricConfig({ inject: {} }).inject !== false &&
-        (resolveMemoryFabricConfig({ inject: {} }).inject as { cardExcerpt?: string }).cardExcerpt,
+      resolveMemoryFabricConfig({ delivery: { priming: { inject: {} } } }).delivery.priming.inject !== false &&
+        (resolveMemoryFabricConfig({ delivery: { priming: { inject: {} } } }).delivery.priming.inject as { cardExcerpt?: string }).cardExcerpt,
       undefined,
     );
-    assert.throws(() => resolveMemoryFabricConfig({ inject: { cardExcerpt: "wide" as never } }), /inject\.cardExcerpt/);
-    assert.equal((resolveMemoryFabricConfig({ inject: { cardExcerpt: "query" } }).inject as { cardExcerpt?: string }).cardExcerpt, "query");
+    assert.throws(
+      () => resolveMemoryFabricConfig({ delivery: { priming: { inject: { cardExcerpt: "wide" as never } } } }),
+      /inject\.cardExcerpt/,
+    );
+    assert.equal(
+      (resolveMemoryFabricConfig({ delivery: { priming: { inject: { cardExcerpt: "query" } } } }).delivery.priming.inject as { cardExcerpt?: string })
+        .cardExcerpt,
+      "query",
+    );
   });
   // `recall.expansion`: a deterministic table of informal and formal forms, no embeddings and no model call.
   it("expansion_matches_informal_forms_and_leaves_unrelated_queries_unchanged", () => {

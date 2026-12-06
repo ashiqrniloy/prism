@@ -111,7 +111,8 @@ function presetMembership(presetKeys) {
       continue;
     }
     const fields = presetFields(preset);
-    const values = presetKeys.map((key) => fields[key]);
+    // A key may be a dotted path (`delivery.priming.inject`, plan 220 Task 5).
+    const values = presetKeys.map((key) => key.split(".").reduce((value, part) => value?.[part], fields));
     out[preset] = values.some((v) => v !== undefined && v !== false)
       ? "member"
       : values.some((v) => v === false)
@@ -121,11 +122,15 @@ function presetMembership(presetKeys) {
   return out;
 }
 
-/** The preset's own top-level fields, each mapped to the rows that claim it (`presetKeys`). */
+/** The preset's own fields, each mapped to the rows that claim it (`presetKeys`); `delivery.priming` by its fields. */
 function presetComponents(rows) {
   const out = {};
   for (const preset of PRESETS) {
-    out[preset] = Object.keys(presetFields(preset))
+    const fields = presetFields(preset);
+    out[preset] = Object.keys(fields)
+      .flatMap((field) =>
+        field === "delivery" ? Object.keys(fields.delivery?.priming ?? {}).map((key) => `delivery.priming.${key}`) : [field],
+      )
       .sort()
       .map((field) => ({ field, features: rows.filter((f) => f.presetKeys?.includes(field)).map((f) => f.id) }));
   }

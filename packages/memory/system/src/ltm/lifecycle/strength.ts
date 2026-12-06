@@ -39,6 +39,8 @@ export const DEFAULT_DECAY: MemoryNoteDecay = Object.freeze({
   file: 0.4,
   // Verbatim history is detail, not a lesson: it fades faster than a fact but slower than an episode.
   exchange: 0.5,
+  // A trigger's strength is its pairings and misses (plan 220 Task 4); decay only paces its recall rank, as a procedure's.
+  trigger: 0.4,
 });
 
 export const DEFAULT_STORAGE_WEIGHTS: StorageWeights = Object.freeze({
@@ -63,19 +65,22 @@ function term(value: number | undefined): number {
 }
 
 /**
- * `S = a·explicit + b·log(1+useSessions) + c·helpful − d·harmful + e·outcome`, clamped at 0.
+ * `S = a·explicit + b·log(1+useSessions) + c·helpful − d·harmful + e·outcome`, clamped at 0. A procedure's
+ * `successes` add to `helpful` and its `failures` to `harmful`.
  * `explicit` and `outcome` are the two `prism.promotion` signals the consolidation pass records.
  */
 export function storageStrength(
-  metadata: Pick<MemoryNoteMetadata, "useSessions" | "helpful" | "harmful" | "promotion">,
+  metadata: Pick<MemoryNoteMetadata, "useSessions" | "helpful" | "harmful" | "promotion"> & Pick<Partial<MemoryNoteMetadata>, "procedure">,
   weights: StorageWeights = DEFAULT_STORAGE_WEIGHTS,
 ): number {
   const signals = metadata.promotion?.signals;
+  // A procedure's outcomes are its helpful and harmful evidence (plan 220 Task 2): a pass after use, a failure after use.
+  const procedure = metadata.procedure;
   const strength =
     weights.explicit * term(signals?.explicit) +
     weights.sessions * Math.log(1 + count(metadata.useSessions)) +
-    weights.helpful * count(metadata.helpful) -
-    weights.harmful * count(metadata.harmful) +
+    weights.helpful * (count(metadata.helpful) + count(procedure?.successes)) -
+    weights.harmful * (count(metadata.harmful) + count(procedure?.failures)) +
     weights.outcome * term(signals?.outcome);
   return Math.max(0, strength);
 }

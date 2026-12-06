@@ -71,6 +71,43 @@ describe("fabric prefix stability (plan 188.5 Task 4)", () => {
   });
 });
 
+// Plan 220 Task 5: the scope pre-activation block is part of the epoch's prefix, so quiet turns resend its bytes.
+it("scope_preactivation_prefix_is_identical_within_an_epoch", async () => {
+  const root = await tempRoot();
+  const requests: ProviderRequest[] = [];
+  const script: (readonly ProviderEvent[])[] = [
+    [
+      providerToolCall(toolCallContent("c1", "memory.insert", { kind: "fact", text: "canary rollouts go first in eu-west" })),
+      providerDone(),
+    ],
+    [providerTextDelta("stored"), providerDone()],
+    ...Array.from({ length: 10 }, (_unused, index) => [providerTextDelta(`turn ${index}`), providerDone()] as const),
+  ];
+  const agent = await createAgent({
+    model: { provider: "mock", model: "main" },
+    packages: [
+      mockProvider(script, { onRequest: (request) => requests.push(request) }),
+      // Rules off, so the note is not already shown by the rules block (the priming block de-duplicates against it).
+      memorySystem({ ltm: { tools: { root }, delivery: { priming: { rules: false } } }, scope: { text: "plan the canary rollouts" } }),
+    ],
+  });
+  try {
+    let session = await agent.session({ id: "seed", create: true });
+    await session.run("remember canary rollouts");
+    await session.close();
+    session = await agent.session({ id: "priming-prefix", create: true });
+    for (let turn = 0; turn < 10; turn += 1) await session.run(`turn ${turn}`);
+    const prefixes = requests.slice(2).map((request) => JSON.stringify(request.context ?? []));
+    assert.equal(prefixes.length, 10);
+    assert.equal(new Set(prefixes).size, 1, "ten quiet turns send one identical prefix");
+    assert.match(prefixes[0]!, /memory-priming/, "the scope pre-activation block is in the prefix");
+    assert.match(prefixes[0]!, /canary rollouts go first in eu-west/);
+    await session.close();
+  } finally {
+    await agent.dispose();
+  }
+});
+
 async function epochHarness() {
   const store = createMemoryVectorStore();
   const scope = { tenantId: "t", resourceId: "r", threadId: "thread", vectorStore: store };

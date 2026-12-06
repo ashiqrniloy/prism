@@ -38,8 +38,7 @@ export interface ResolvedFabricProbationOptions {
 export const DEFAULT_PROBATION_OPTIONS: ResolvedFabricProbationOptions = Object.freeze({ maxNotes: 2, budgetTokens: 200 });
 /** The kinds the user lane delivers verified: rules about how the user wants work done, not one project's facts. */
 const USER_LANE_KINDS: ReadonlySet<string> = new Set(["preference", "procedure"]);
-const USER_LANE_HEADER =
-  "User memory (verified preferences and procedures that apply in every project; cite [id] when it helps):";
+const USER_LANE_HEADER = "User memory (verified preferences and procedures that apply in every project; cite [id] when it helps):";
 /** Hits each probation query asks for before the filter. */
 export const PROBATION_QUERY_TOP_K = 8;
 /** Recalls one session start may run: one per cue group. */
@@ -193,12 +192,14 @@ export interface FabricProbation {
    * group, at most {@link PROBATION_MAX_CUE_GROUPS}), the same block again on a rebuild of that turn, and nothing after
    * it. `fresh` is true only when it was just built.
    */
-  block(
-    session: SessionContext,
-    turnKey: string,
-    query: string,
-    signal?: AbortSignal,
-  ): Promise<FabricProbationDelivery | undefined>;
+  block(session: SessionContext, turnKey: string, query: string, signal?: AbortSignal): Promise<FabricProbationDelivery | undefined>;
+  /**
+   * What is left of this session's probation allowance (`maxNotes`, `budgetTokens`) after its candidates and any
+   * candidate-procedure pointer lines (plan 220 Task 2) drew on it.
+   */
+  allowance(sessionId: string): { readonly notes: number; readonly tokens: number };
+  /** Count one candidate-procedure pointer line of `tokens` against the allowance. */
+  spend(sessionId: string, tokens: number): void;
   forget(sessionId: string): void;
 }
 
@@ -246,7 +247,19 @@ export function createFabricProbation(
   floor: number = PROBATION_SHARE_FLOOR,
 ): FabricProbation {
   const sessions = new Map<string, { readonly key: string; readonly delivery?: FabricProbationDelivery }>();
+  const pointers = new Map<string, { notes: number; tokens: number }>();
   return {
+    allowance(sessionId) {
+      const delivery = sessions.get(sessionId)?.delivery;
+      const spent = pointers.get(sessionId) ?? { notes: 0, tokens: 0 };
+      const notes = options.maxNotes - (delivery?.candidateIds.length ?? 0) - spent.notes;
+      const tokens = options.budgetTokens - Number(delivery?.block?.metadata?.tokens ?? 0) - spent.tokens;
+      return { notes: Math.max(0, notes), tokens: Math.max(0, tokens) };
+    },
+    spend(sessionId, tokens) {
+      const spent = pointers.get(sessionId) ?? { notes: 0, tokens: 0 };
+      pointers.set(sessionId, { notes: spent.notes + 1, tokens: spent.tokens + tokens });
+    },
     async block(session, turnKey, query, signal) {
       const seen = sessions.get(session.id);
       if (seen !== undefined) return seen.key === turnKey && seen.delivery !== undefined ? { ...seen.delivery, fresh: false } : undefined;
@@ -289,6 +302,7 @@ export function createFabricProbation(
     },
     forget(sessionId) {
       sessions.delete(sessionId);
+      pointers.delete(sessionId);
     },
   };
 }

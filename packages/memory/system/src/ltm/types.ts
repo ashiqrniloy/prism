@@ -15,8 +15,10 @@ import type { MemoryNoteCoReadEvent, MemoryNoteUseEvent } from "./lifecycle/even
 import { readCoReadEvents, readUseEvents } from "./lifecycle/events.js";
 import type { MemoryNoteStatus } from "./lifecycle/status.js";
 import { isMemoryNoteStatus } from "./lifecycle/status.js";
+import { type MemoryProcedure, type MemoryProcedureWhen, parseProcedureField } from "./procedures.js";
 import type { ConfidenceReading } from "./retrieval/confidence.js";
 import type { AppliedTimeCue, QueryTimeCue } from "./retrieval/cues.js";
+import { type MemoryTrigger, type MemoryTriggerInput, parseTriggerField } from "./triggers.js";
 
 /**
  * Note kinds a fabric record may carry. `episode` is the stored, immutable episode kind (plan 219 Task 1): one task
@@ -27,13 +29,24 @@ import type { AppliedTimeCue, QueryTimeCue } from "./retrieval/cues.js";
  * archive writes it, never a tool call. `decision` is a standing rule with a rationale, a decision
  * status and optional supersession (plan 202 Task 11). The ontology's `concept` kind left memory for the wiki
  * (`@arnilo/prism-knowledge/wiki`, plan 216 Task 3): a stored concept note is unreadable here (`retired-concept`).
+ * `trigger` is a conditioned response (plan 220 Task 4): a learned cue → response that fires without deliberation;
+ * only rule capture, lessons, Rehearsal and Sleep write one, never a tool.
  */
-export type MemoryNoteKind = "episode" | "fact" | "preference" | "procedure" | "decision" | "file" | "exchange";
+export type MemoryNoteKind = "episode" | "fact" | "preference" | "procedure" | "decision" | "file" | "exchange" | "trigger";
 
 export type { MemoryNoteCoReadEvent, MemoryNoteUseEvent } from "./lifecycle/events.js";
 export type { MemoryNoteStatus } from "./lifecycle/status.js";
 
-export const MEMORY_NOTE_KINDS: readonly MemoryNoteKind[] = ["episode", "fact", "preference", "procedure", "decision", "file", "exchange"];
+export const MEMORY_NOTE_KINDS: readonly MemoryNoteKind[] = [
+  "episode",
+  "fact",
+  "preference",
+  "procedure",
+  "decision",
+  "file",
+  "exchange",
+  "trigger",
+];
 
 /** Decision lifecycle, independent of the storage lifecycle (`candidate`/`verified`/`archived`). */
 export type MemoryDecisionStatus = "proposed" | "active" | "superseded";
@@ -496,6 +509,13 @@ export interface MemoryNote {
    * written by Rehearsal in its write call or by an agent; none are invented. Indexed as lexical keys.
    */
   readonly cues?: MemoryNoteCues;
+  /**
+   * The structured procedure (plan 220 Task 2): `when`, `steps`, `preconditions`, and the outcome counters. Only on
+   * `kind: "procedure"`; absent on a text-form procedure.
+   */
+  readonly procedure?: MemoryProcedure;
+  /** The conditioned response and its counters (plan 220 Task 4). Only on `kind: "trigger"`. */
+  readonly trigger?: MemoryTrigger;
 }
 
 export interface MemoryNoteHit extends MemoryNote {
@@ -582,6 +602,21 @@ export interface MemoryFabricRememberInput {
    * written by Rehearsal in its write call or by an agent; none are invented. Indexed as lexical keys.
    */
   readonly cues?: MemoryNoteCues;
+  /**
+   * `kind: "procedure"` only (plan 220 Task 2): the context the procedure applies in. Every field set must match:
+   * `task` (a phrase in the user turn), `paths` (1–8 globs a file tool touched), `tool` (its first call), `scope` (a
+   * phrase in the episode scope). A structured procedure needs `evidence`, as a lesson does (Rehearsal's are its sources).
+   */
+  readonly when?: MemoryProcedureWhen;
+  /** `kind: "procedure"` only: 1–12 one-line steps, rendered numbered into the note body. */
+  readonly steps?: readonly string[];
+  /** `kind: "procedure"` only: 1–8 one-line preconditions, rendered into the body as `Before:`. */
+  readonly preconditions?: readonly string[];
+  /**
+   * Required exactly for `kind: "trigger"` (plan 220 Task 4): the cue, the response, and the origin (a user statement,
+   * a lesson, a Rehearsal write or Sleep). The note's `content` is the trigger text.
+   */
+  readonly trigger?: MemoryTriggerInput;
   readonly importance?: number;
   readonly consent?: MemoryConsentInput;
 }
@@ -614,6 +649,11 @@ export interface MemoryFabricRecallOptions {
   readonly time?: QueryTimeCue | { readonly from: string; readonly to: string };
   /** The context cue's terms (`contextCueTerms`): a low-weight activation term, never a filter. */
   readonly context?: readonly string[];
+  /**
+   * Note ids the session's episode primed (plan 220 Task 5; `ltm.delivery.priming`): each gets the `priming` activation
+   * term, so recall favours them inside `ltm.retrieval.priorBand` (I13). The package passes them; never a filter.
+   */
+  readonly primed?: readonly string[];
   /** Time-scoped recall: only notes whose resolved date (else `tRef`) falls in the window, inclusive. */
   readonly from?: string;
   readonly to?: string;
@@ -958,6 +998,10 @@ export interface MemoryNoteMetadata {
    * written by Rehearsal in its write call or by an agent; none are invented. Indexed as lexical keys.
    */
   readonly cues?: MemoryNoteCues;
+  /** The structured procedure and its outcome counters; only on `kind: "procedure"` (plan 220 Task 2). */
+  readonly procedure?: MemoryProcedure;
+  /** The conditioned response and its pairing counters; exactly on `kind: "trigger"` (plan 220 Task 4). */
+  readonly trigger?: MemoryTrigger;
   /** Write provenance; stored top-level (next to `status`), not under the fabric key. */
   readonly generated?: MemoryNoteProvenance;
   /**
@@ -1010,6 +1054,8 @@ export const MEMORY_NOTE_FABRIC_KEYS: ReadonlySet<string> = new Set([
   "promotion",
   "episode",
   "cues",
+  "procedure",
+  "trigger",
 ]);
 
 /**
@@ -1137,6 +1183,14 @@ export function parseMemoryNoteMetadata(metadata: JsonObject | undefined): Memor
   if (record.episode !== undefined && episode === undefined) return undefined;
   const cues = record.cues === undefined ? undefined : parseCuesField(record.cues);
   if (record.cues !== undefined && cues === undefined) return undefined;
+  // The structured procedure sits only on a procedure note (plan 220 Task 2); a text-form procedure has none.
+  if (record.procedure !== undefined && record.kind !== "procedure") return undefined;
+  const procedure = record.procedure === undefined ? undefined : parseProcedureField(record.procedure);
+  if (record.procedure !== undefined && procedure === undefined) return undefined;
+  // A trigger carries its cue and response, and nothing else does (plan 220 Task 4).
+  if ((record.kind === "trigger") !== (record.trigger !== undefined)) return undefined;
+  const trigger = record.trigger === undefined ? undefined : parseTriggerField(record.trigger);
+  if (record.trigger !== undefined && trigger === undefined) return undefined;
   if (record.kind !== "decision" && (record.rationale !== undefined || record.decisionStatus !== undefined)) return undefined;
   const uses = record.uses === undefined ? [] : readUseEvents(record.uses);
   if (uses === undefined) return undefined;
@@ -1234,6 +1288,8 @@ export function parseMemoryNoteMetadata(metadata: JsonObject | undefined): Memor
     ...(promotion === undefined ? {} : { promotion }),
     ...(episode === undefined ? {} : { episode }),
     ...(cues === undefined ? {} : { cues }),
+    ...(procedure === undefined ? {} : { procedure }),
+    ...(trigger === undefined ? {} : { trigger }),
     ...(generated === undefined ? {} : { generated }),
   };
 }

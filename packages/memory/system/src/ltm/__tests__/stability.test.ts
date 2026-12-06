@@ -95,11 +95,14 @@ describe("config stability tiers", () => {
     const tiers = new Map(fields(memorySystemConfigSchema).map(([path, node]) => [path, tierOf(node)]));
     const documented = readmeTiers(text);
     assert.deepEqual([...EXPERIMENTAL_CONFIG_FIELDS].sort(), [
-      "directory",
-      "directory.maxFiles",
-      "directory.maxTokens",
-      "directory.maxTopics",
-      "directory.stopWords",
+      "delivery.priming.directory",
+      "delivery.priming.directory.maxFiles",
+      "delivery.priming.directory.maxTokens",
+      "delivery.priming.directory.maxTopics",
+      "delivery.priming.directory.stopWords",
+      "delivery.priming.exemplar",
+      "delivery.priming.scope",
+      "delivery.priming.scope.maxTokens",
     ]);
     for (const field of EXPERIMENTAL_FIELDS) {
       assert.equal(tiers.get(field), "tuning", `${field} is tuning in the schema`);
@@ -120,12 +123,14 @@ describe("config stability tiers", () => {
       {},
       { preset: "conversational" },
       { preset: "coding" },
-      { inject: { query: "task", kinds: ["exchange"], budgetTokens: 2000 } },
-      { inject: { query: "nope" } },
+      { delivery: { priming: { inject: { query: "task", kinds: ["exchange"], budgetTokens: 2000 } } } },
+      { delivery: { priming: { inject: { query: "nope" } } } },
+      { delivery: { priming: false } },
+      { inject: { query: "task" } },
       { enabled: "yes" },
       { unknownKey: true },
       { ltm: { preset: "conversational" } },
-      { ltm: { inject: { query: "nope" } } },
+      { ltm: { delivery: { priming: { inject: { query: "nope" } } } } },
       { ltm: { unknownKey: true } },
     ];
     for (const sample of samples) {

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { armFabricConfig, armRecallConfigHash, RT_ARMS } from "./retrieval-bench.mjs";
 import {
   agentWorkNonInferior,
@@ -7,12 +8,15 @@ import {
   bandPropertyViolations,
   buildExecutableMTManifest,
   buildMTLiveEvidence,
+  buildMTManifest,
   clusterOf,
   deliveryEntry,
   leaveOneOutDisposition,
   MT_BASE_ARMS,
   MT_DS_KEY,
+  MT_EVIDENCE_FILE,
   MT_FALLBACK_ROUTES,
+  MT_GATE,
   MT_GATE_ID,
   MT_LEAVE_ONE_OUTS,
   MT_LEGS,
@@ -21,7 +25,9 @@ import {
   MT_RERUN_ROUTE,
   MT_RT_WORKTREE,
   MT_RT2_WORKTREE,
+  MT_RT3_WORKTREE,
   MT_SUITE_ARMS,
+  MT_TERRA_ROUTE,
   MT_WORKTREE,
   mtJobs,
   onDeepseekLeg,
@@ -31,8 +37,6 @@ import {
   pairRows,
   rankingBandViolations,
   rerunReportKey,
-  MT_RT3_WORKTREE,
-  MT_TERRA_ROUTE,
 } from "./retrieval-gate.mjs";
 import { frozenMemoryModelHash } from "./robustness.mjs";
 
@@ -152,7 +156,19 @@ describe("gate M-T (plan 219.1 Task 9)", () => {
   });
 
   test("a job filter names whole jobs or suites, never every RT-* arm by substring", async () => {
-    const pick = async (only) => (await buildExecutableMTManifest({ only })).jobs.map((job) => `${job.suite}.${job.arm}`);
+    // The real approved record, re-bound to this tree's manifest: a later criteria or harness change (plan 219.3's
+    // amendment 22) moves the manifest hash, and the filter is what this test reads, not the approval.
+    const manifest = await buildMTManifest();
+    const record = JSON.parse(readFileSync(MT_GATE, "utf8"));
+    const gateRecord = {
+      ...record,
+      memoryModelCriteriaHash: manifest.memoryModelCriteriaHash,
+      live: { ...record.live, manifestHash: manifest.manifestHash },
+    };
+    const offline = JSON.parse(readFileSync(MT_EVIDENCE_FILE, "utf8"));
+    const evidenceRecord = { ...offline, memoryModelCriteriaHash: manifest.memoryModelCriteriaHash };
+    const pick = async (only) =>
+      (await buildExecutableMTManifest({ only, gateRecord, evidenceRecord })).jobs.map((job) => `${job.suite}.${job.arm}`);
     expect(await pick("work-outcome.RT")).toEqual(["work-outcome.RT"]);
     expect((await pick("ama-bench")).every((id) => id.startsWith("ama-bench."))).toBe(true);
     expect((await pick("ama-bench")).length).toBe(MT_SUITE_ARMS["ama-bench"].length);

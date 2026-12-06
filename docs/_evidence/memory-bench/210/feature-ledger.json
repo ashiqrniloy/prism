@@ -30,18 +30,18 @@
     "safety-proven"
   ],
   "summary": {
-    "features": 116,
-    "candidates": 95,
+    "features": 121,
+    "candidates": 100,
     "byStatus": {
       "benefit": 4,
       "neutral": 3,
       "negative": 0,
-      "unmeasured": 92,
+      "unmeasured": 97,
       "safety-proven": 17
     },
     "surface": {
-      "config": 237,
-      "kinds": 7,
+      "config": 262,
+      "kinds": 8,
       "tools": 7,
       "commands": 18
     }
@@ -100,6 +100,11 @@
       "delivery.rules-md-reconcile",
       "delivery.path-cues",
       "delivery.probation",
+      "delivery.procedures",
+      "lifecycle.skill-graduation",
+      "delivery.priming",
+      "delivery.triggers",
+      "delivery.sensitization",
       "delivery.working-memory",
       "decisions.binding",
       "decisions.P1",
@@ -568,7 +573,8 @@
           "procedure": 0.4,
           "decision": 0.2,
           "file": 0.4,
-          "exchange": 0.5
+          "exchange": 0.5,
+          "trigger": 0.4
         }
       },
       "presets": {
@@ -2424,20 +2430,21 @@
       "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
-          "fabric:inject",
-          "fabric:inject.query",
-          "fabric:inject.kinds",
-          "fabric:inject.topK",
-          "fabric:inject.budgetTokens",
-          "fabric:inject.fullTextScore",
-          "fabric:inject.cardExcerpt"
+          "fabric:delivery.priming.inject",
+          "fabric:delivery.priming.inject.query",
+          "fabric:delivery.priming.inject.kinds",
+          "fabric:delivery.priming.inject.topK",
+          "fabric:delivery.priming.inject.budgetTokens",
+          "fabric:delivery.priming.inject.fullTextScore",
+          "fabric:delivery.priming.inject.cardExcerpt",
+          "fabric:inject"
         ],
         "kinds": [],
         "tools": [],
         "commands": []
       },
       "default": {
-        "ref": "scripts/memory-bench/defaults.json#defaults.fabric.inject",
+        "ref": "scripts/memory-bench/defaults.json#defaults.fabric.delivery.priming.inject",
         "value": false
       },
       "presets": {
@@ -2490,8 +2497,8 @@
       "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
-          "fabric:inject.minSimilarity",
-          "fabric:inject.minScore"
+          "fabric:delivery.priming.inject.minSimilarity",
+          "fabric:delivery.priming.inject.minScore"
         ],
         "kinds": [],
         "tools": [],
@@ -2638,7 +2645,8 @@
       "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
-          "fabric:directory.*"
+          "fabric:delivery.priming.directory.*",
+          "fabric:directory"
         ],
         "kinds": [],
         "tools": [
@@ -2647,7 +2655,7 @@
         "commands": []
       },
       "default": {
-        "ref": "scripts/memory-bench/defaults.json#defaults.fabric.directory",
+        "ref": "scripts/memory-bench/defaults.json#defaults.fabric.delivery.priming.directory",
         "value": {
           "maxTopics": 8,
           "maxFiles": 10,
@@ -2699,17 +2707,18 @@
       "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
-          "fabric:rules",
-          "fabric:rules.maxTokens",
-          "fabric:rules.scopes",
-          "fabric:rules.kinds"
+          "fabric:delivery.priming.rules",
+          "fabric:delivery.priming.rules.maxTokens",
+          "fabric:delivery.priming.rules.scopes",
+          "fabric:delivery.priming.rules.kinds",
+          "fabric:rules"
         ],
         "kinds": [],
         "tools": [],
         "commands": []
       },
       "default": {
-        "ref": "scripts/memory-bench/defaults.json#defaults.fabric.rules",
+        "ref": "scripts/memory-bench/defaults.json#defaults.fabric.delivery.priming.rules",
         "value": {
           "maxTokens": 600,
           "scopes": [
@@ -2771,14 +2780,14 @@
       "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
-          "fabric:rules.capture"
+          "fabric:delivery.priming.rules.capture"
         ],
         "kinds": [],
         "tools": [],
         "commands": []
       },
       "default": {
-        "ref": "scripts/memory-bench/defaults.json#defaults.fabric.rules.capture",
+        "ref": "scripts/memory-bench/defaults.json#defaults.fabric.delivery.priming.rules.capture",
         "value": "off"
       },
       "presets": {
@@ -2868,14 +2877,15 @@
       "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
-          "fabric:cues.*"
+          "fabric:delivery.priming.cues.*",
+          "fabric:cues"
         ],
         "kinds": [],
         "tools": [],
         "commands": []
       },
       "default": {
-        "ref": "scripts/memory-bench/defaults.json#defaults.fabric.cues",
+        "ref": "scripts/memory-bench/defaults.json#defaults.fabric.delivery.priming.cues",
         "value": {
           "budgetTokens": 300,
           "maxPerTurn": 2
@@ -2918,19 +2928,18 @@
       "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
-          "fabric:delivery.*"
+          "fabric:delivery",
+          "fabric:delivery.probation.*"
         ],
         "kinds": [],
         "tools": [],
         "commands": []
       },
       "default": {
-        "ref": "scripts/memory-bench/defaults.json#defaults.fabric.delivery",
+        "ref": "scripts/memory-bench/defaults.json#defaults.fabric.delivery.probation",
         "value": {
-          "probation": {
-            "maxNotes": 2,
-            "budgetTokens": 200
-          }
+          "maxNotes": 2,
+          "budgetTokens": 200
         }
       },
       "presets": {
@@ -2962,6 +2971,286 @@
       ],
       "status": "unmeasured",
       "statusBasis": "No row yet: gate M-3 (plan 219 Task 7) runs the leave-one-out.",
+      "candidate": true
+    },
+    {
+      "id": "delivery.procedures",
+      "group": "delivery",
+      "name": "Procedures by cue (a verified procedure once per session when its `when` matches; candidate pointers inside probation)",
+      "owner": "@arnilo/prism-memory-system",
+      "surface": {
+        "config": [
+          "fabric:delivery.procedures.*"
+        ],
+        "kinds": [
+          "procedure"
+        ],
+        "tools": [],
+        "commands": []
+      },
+      "default": {
+        "ref": "scripts/memory-bench/defaults.json#defaults.fabric.delivery.procedures",
+        "value": false
+      },
+      "presets": {
+        "conversational": "not-set-by-preset",
+        "coding": "not-set-by-preset"
+      },
+      "cost": {
+        "modelCalls": "0 (one metadata scan of the project and user scopes per write version)",
+        "writes": "one outcome counter patch per decided use",
+        "tokens": "up to delivery.procedures.budgetTokens (300) per turn"
+      },
+      "roles": [
+        "accuracy"
+      ],
+      "evidence": [],
+      "tests": [
+        {
+          "file": "packages/memory/system/src/ltm/__tests__/procedures.test.ts",
+          "name": "verified_procedure_cued_once_on_matching_context"
+        },
+        {
+          "file": "packages/memory/system/src/ltm/__tests__/procedures.test.ts",
+          "name": "failing_procedure_flagged_and_not_delivered"
+        },
+        {
+          "file": "packages/memory/system/src/ltm/__tests__/procedures.test.ts",
+          "name": "policy_bypass_step_is_quarantined_and_trust_scan_applies"
+        }
+      ],
+      "status": "unmeasured",
+      "statusBasis": "No row yet: gate M-4 (plan 220 Task 8) runs the +procedural arm.",
+      "candidate": true
+    },
+    {
+      "id": "lifecycle.skill-graduation",
+      "group": "lifecycle",
+      "name": "Skill graduation (a mature procedure proposed as a SKILL.md draft through host.ui; the host's service writes it)",
+      "owner": "@arnilo/prism-memory-system",
+      "surface": {
+        "config": [
+          "fabric:skills.*"
+        ],
+        "kinds": [
+          "procedure"
+        ],
+        "tools": [],
+        "commands": []
+      },
+      "default": {
+        "ref": "scripts/memory-bench/defaults.json#defaults.fabric.skills",
+        "value": {
+          "minSuccesses": 5,
+          "minSessions": 3
+        }
+      },
+      "presets": {
+        "conversational": "not-set-by-preset",
+        "coding": "not-set-by-preset"
+      },
+      "cost": {
+        "modelCalls": "0 (the draft is a template)",
+        "writes": "one proposal-state patch per proposed procedure; the skill file is the host's",
+        "tokens": "0 until a person accepts; the skill then joins the host's catalog after a reload"
+      },
+      "roles": [
+        "accuracy"
+      ],
+      "evidence": [],
+      "tests": [
+        {
+          "file": "packages/memory/system/src/ltm/__tests__/skills.test.ts",
+          "name": "eligible_procedure_proposed_with_valid_skill_frontmatter"
+        },
+        {
+          "file": "packages/memory/system/src/ltm/__tests__/skills.test.ts",
+          "name": "accepted_skill_written_by_host_and_procedure_marked_graduated"
+        },
+        {
+          "file": "packages/memory/system/src/ltm/__tests__/skills.test.ts",
+          "name": "package_never_writes_skill_files"
+        }
+      ],
+      "status": "unmeasured",
+      "statusBasis": "No row yet: a command a person runs; gate M-4 (plan 220 Task 8) measures procedural memory, not graduation.",
+      "candidate": true
+    },
+    {
+      "id": "delivery.priming",
+      "group": "delivery",
+      "name": "Priming (one delivery config; the scope pre-activation prefix block, exemplar priming and the priming activation term)",
+      "owner": "@arnilo/prism-memory-system",
+      "surface": {
+        "config": [
+          "fabric:delivery.priming",
+          "fabric:delivery.priming.scope.*",
+          "fabric:delivery.priming.exemplar"
+        ],
+        "kinds": [],
+        "tools": [],
+        "commands": []
+      },
+      "default": {
+        "ref": "scripts/memory-bench/defaults.json#defaults.fabric.delivery.priming.scope",
+        "value": {
+          "maxTokens": 400
+        }
+      },
+      "presets": {
+        "conversational": "not-set-by-preset",
+        "coding": "not-set-by-preset"
+      },
+      "cost": {
+        "modelCalls": "0 (one recall query per session epoch with a scope)",
+        "writes": "0",
+        "tokens": "up to delivery.priming.scope.maxTokens (400) prefix tokens, cached within the epoch"
+      },
+      "roles": [
+        "accuracy"
+      ],
+      "evidence": [],
+      "tests": [
+        {
+          "file": "packages/memory/system/src/ltm/delivery/__tests__/priming.test.ts",
+          "name": "scope_preactivation_block_pinned_per_epoch"
+        },
+        {
+          "file": "packages/memory/system/src/ltm/delivery/__tests__/priming.test.ts",
+          "name": "primed_notes_lifted_inside_band_only"
+        },
+        {
+          "file": "packages/memory/system/src/ltm/delivery/__tests__/priming.test.ts",
+          "name": "exemplar_pointer_only_no_body"
+        },
+        {
+          "file": "packages/memory/system/src/ltm/__tests__/prefix-stability.test.ts",
+          "name": "scope_preactivation_prefix_is_identical_within_an_epoch"
+        }
+      ],
+      "status": "unmeasured",
+      "statusBasis": "No row yet: gate M-4 (plan 220 Task 8) measures priming (row L3).",
+      "candidate": true
+    },
+    {
+      "id": "delivery.triggers",
+      "group": "delivery",
+      "name": "Conditioned responses (learned cue → response triggers: an ask on a tool call or a tail reminder; acquired from evidence, extinguished by misses)",
+      "owner": "@arnilo/prism-memory-system",
+      "surface": {
+        "config": [
+          "fabric:triggers",
+          "fabric:triggers.*"
+        ],
+        "kinds": [
+          "trigger"
+        ],
+        "tools": [],
+        "commands": []
+      },
+      "default": {
+        "ref": "scripts/memory-bench/defaults.json#defaults.fabric.triggers",
+        "value": false
+      },
+      "presets": {
+        "conversational": "not-set-by-preset",
+        "coding": "not-set-by-preset"
+      },
+      "cost": {
+        "modelCalls": "0 (one metadata scan and one text read of the project and user scopes per write version)",
+        "writes": "one counter patch per decided fire; extinction and revival are the same patch",
+        "tokens": "one tail line per fire, at most triggers.maxPerTurn (2) per turn"
+      },
+      "roles": [
+        "accuracy"
+      ],
+      "evidence": [],
+      "tests": [
+        {
+          "file": "packages/memory/system/src/ltm/__tests__/triggers.test.ts",
+          "name": "require_approval_trigger_returns_ask_only"
+        },
+        {
+          "file": "packages/memory/system/src/ltm/__tests__/triggers.test.ts",
+          "name": "trigger_cannot_allow_deny_rewrite_or_respond"
+        },
+        {
+          "file": "packages/memory/system/src/ltm/__tests__/triggers.test.ts",
+          "name": "misses_extinguish_and_pairing_revives"
+        }
+      ],
+      "status": "unmeasured",
+      "statusBasis": "No row yet: gate M-4 (plan 220 Task 8) measures conditioned responses (row L2).",
+      "candidate": true
+    },
+    {
+      "id": "delivery.sensitization",
+      "group": "delivery",
+      "name": "Sensitization (after a severe failure, related verified triggers fire one level higher for a few turns, plus a decaying caution line; session only)",
+      "owner": "@arnilo/prism-memory-system",
+      "surface": {
+        "config": [
+          "fabric:sensitization",
+          "fabric:sensitization.*"
+        ],
+        "kinds": [],
+        "tools": [],
+        "commands": []
+      },
+      "default": {
+        "ref": "scripts/memory-bench/defaults.json#defaults.fabric.sensitization",
+        "value": {
+          "turns": 10,
+          "operations": [
+            "*git*reset*--hard*",
+            "*git*push*--force*",
+            "*git*clean*-*f*",
+            "*git*checkout*--*",
+            "*git*branch*-D*",
+            "*git*stash*drop*",
+            "*rm*-rf*",
+            "*rm*-fr*"
+          ],
+          "tests": [
+            "*bun*test*",
+            "*npm*test*",
+            "*pnpm*test*",
+            "*yarn*test*",
+            "*pytest*",
+            "*cargo*test*",
+            "*go*test*"
+          ]
+        }
+      },
+      "presets": {
+        "conversational": "not-set-by-preset",
+        "coding": "not-set-by-preset"
+      },
+      "cost": {
+        "modelCalls": "0 (event matching only, through the trigger matcher)",
+        "writes": "none (windows live in memory per session)",
+        "tokens": "one tail line per open window (at most 4), while triggers are on"
+      },
+      "roles": [
+        "safety"
+      ],
+      "evidence": [],
+      "tests": [
+        {
+          "file": "packages/memory/system/src/ltm/__tests__/sensitization.test.ts",
+          "name": "denial_raises_related_trigger_level_for_n_turns"
+        },
+        {
+          "file": "packages/memory/system/src/ltm/__tests__/sensitization.test.ts",
+          "name": "sensitization_decays_and_ends_with_session"
+        },
+        {
+          "file": "packages/memory/system/src/ltm/__tests__/sensitization.test.ts",
+          "name": "sensitization_never_exceeds_host_allow_list"
+        }
+      ],
+      "status": "unmeasured",
+      "statusBasis": "No row yet: gate M-4 (plan 220 Task 8) runs it inside the `+triggers` arm (row L2).",
       "candidate": true
     },
     {
@@ -5971,15 +6260,15 @@
   "presetComponents": {
     "conversational": [
       {
-        "field": "exchanges",
+        "field": "delivery.priming.inject",
         "features": [
-          "write.exchange-archive"
+          "delivery.passive-tail"
         ]
       },
       {
-        "field": "inject",
+        "field": "exchanges",
         "features": [
-          "delivery.passive-tail"
+          "write.exchange-archive"
         ]
       },
       {
@@ -5991,27 +6280,27 @@
     ],
     "coding": [
       {
-        "field": "cues",
+        "field": "delivery.priming.cues",
         "features": [
           "delivery.path-cues"
+        ]
+      },
+      {
+        "field": "delivery.priming.inject",
+        "features": [
+          "delivery.passive-tail"
+        ]
+      },
+      {
+        "field": "delivery.priming.rules",
+        "features": [
+          "delivery.standing-rules"
         ]
       },
       {
         "field": "exchanges",
         "features": [
           "write.exchange-archive"
-        ]
-      },
-      {
-        "field": "inject",
-        "features": [
-          "delivery.passive-tail"
-        ]
-      },
-      {
-        "field": "rules",
-        "features": [
-          "delivery.standing-rules"
         ]
       },
       {
@@ -6823,77 +7112,101 @@
       "fabric:enabled": [
         "fabric.toggle-status"
       ],
-      "fabric:inject": [
-        "delivery.passive-tail"
-      ],
-      "fabric:inject.minSimilarity": [
-        "delivery.precision-filter"
-      ],
-      "fabric:inject.minScore": [
-        "delivery.precision-filter"
-      ],
-      "fabric:inject.fullTextScore": [
-        "delivery.passive-tail"
-      ],
-      "fabric:inject.cardExcerpt": [
-        "delivery.passive-tail"
-      ],
-      "fabric:inject.topK": [
-        "delivery.passive-tail"
-      ],
-      "fabric:inject.budgetTokens": [
-        "delivery.passive-tail"
-      ],
-      "fabric:inject.query": [
-        "delivery.passive-tail"
-      ],
-      "fabric:inject.kinds": [
-        "delivery.passive-tail"
-      ],
       "fabric:semantic": [
         "retrieval.lexical"
       ],
+      "fabric:inject": [
+        "delivery.passive-tail"
+      ],
       "fabric:directory": [
-        "delivery.directory"
-      ],
-      "fabric:directory.maxTopics": [
-        "delivery.directory"
-      ],
-      "fabric:directory.maxFiles": [
-        "delivery.directory"
-      ],
-      "fabric:directory.maxTokens": [
-        "delivery.directory"
-      ],
-      "fabric:directory.stopWords": [
         "delivery.directory"
       ],
       "fabric:rules": [
         "delivery.standing-rules"
       ],
-      "fabric:rules.capture": [
-        "delivery.rule-capture"
-      ],
-      "fabric:rules.maxTokens": [
-        "delivery.standing-rules"
-      ],
-      "fabric:rules.scopes": [
-        "delivery.standing-rules"
-      ],
-      "fabric:rules.kinds": [
-        "delivery.standing-rules"
-      ],
       "fabric:cues": [
-        "delivery.path-cues"
-      ],
-      "fabric:cues.budgetTokens": [
-        "delivery.path-cues"
-      ],
-      "fabric:cues.maxPerTurn": [
         "delivery.path-cues"
       ],
       "fabric:delivery": [
         "delivery.probation"
+      ],
+      "fabric:delivery.priming": [
+        "delivery.priming"
+      ],
+      "fabric:delivery.priming.inject": [
+        "delivery.passive-tail"
+      ],
+      "fabric:delivery.priming.inject.minSimilarity": [
+        "delivery.precision-filter"
+      ],
+      "fabric:delivery.priming.inject.minScore": [
+        "delivery.precision-filter"
+      ],
+      "fabric:delivery.priming.inject.fullTextScore": [
+        "delivery.passive-tail"
+      ],
+      "fabric:delivery.priming.inject.cardExcerpt": [
+        "delivery.passive-tail"
+      ],
+      "fabric:delivery.priming.inject.topK": [
+        "delivery.passive-tail"
+      ],
+      "fabric:delivery.priming.inject.budgetTokens": [
+        "delivery.passive-tail"
+      ],
+      "fabric:delivery.priming.inject.query": [
+        "delivery.passive-tail"
+      ],
+      "fabric:delivery.priming.inject.kinds": [
+        "delivery.passive-tail"
+      ],
+      "fabric:delivery.priming.directory": [
+        "delivery.directory"
+      ],
+      "fabric:delivery.priming.directory.maxTopics": [
+        "delivery.directory"
+      ],
+      "fabric:delivery.priming.directory.maxFiles": [
+        "delivery.directory"
+      ],
+      "fabric:delivery.priming.directory.maxTokens": [
+        "delivery.directory"
+      ],
+      "fabric:delivery.priming.directory.stopWords": [
+        "delivery.directory"
+      ],
+      "fabric:delivery.priming.rules": [
+        "delivery.standing-rules"
+      ],
+      "fabric:delivery.priming.rules.capture": [
+        "delivery.rule-capture"
+      ],
+      "fabric:delivery.priming.rules.maxTokens": [
+        "delivery.standing-rules"
+      ],
+      "fabric:delivery.priming.rules.scopes": [
+        "delivery.standing-rules"
+      ],
+      "fabric:delivery.priming.rules.kinds": [
+        "delivery.standing-rules"
+      ],
+      "fabric:delivery.priming.cues": [
+        "delivery.path-cues"
+      ],
+      "fabric:delivery.priming.cues.budgetTokens": [
+        "delivery.path-cues"
+      ],
+      "fabric:delivery.priming.cues.maxPerTurn": [
+        "delivery.path-cues"
+      ],
+      "fabric:delivery.priming.scope": [
+        "delivery.priming"
+      ],
+      "fabric:delivery.priming.scope.maxTokens": [
+        "delivery.priming"
+      ],
+      "fabric:delivery.priming.exemplar": [
+        "delivery.priming"
       ],
       "fabric:delivery.probation": [
         "delivery.probation"
@@ -6903,6 +7216,15 @@
       ],
       "fabric:delivery.probation.budgetTokens": [
         "delivery.probation"
+      ],
+      "fabric:delivery.procedures": [
+        "delivery.procedures"
+      ],
+      "fabric:delivery.procedures.maxPerTurn": [
+        "delivery.procedures"
+      ],
+      "fabric:delivery.procedures.budgetTokens": [
+        "delivery.procedures"
       ],
       "fabric:team": [
         "scope.team-store"
@@ -6944,6 +7266,12 @@
         "okf.markdown-files"
       ],
       "fabric:store.markdown.dir": [
+        "okf.markdown-files"
+      ],
+      "fabric:store.markdown.indexWrite": [
+        "okf.markdown-files"
+      ],
+      "fabric:store.markdown.indexWrite.coalesceMs": [
         "okf.markdown-files"
       ],
       "fabric:store.sqlite": [
@@ -7011,6 +7339,42 @@
       ],
       "fabric:episodes.maxExcerptBytes": [
         "kind.episode"
+      ],
+      "fabric:skills": [
+        "lifecycle.skill-graduation"
+      ],
+      "fabric:skills.minSuccesses": [
+        "lifecycle.skill-graduation"
+      ],
+      "fabric:skills.minSessions": [
+        "lifecycle.skill-graduation"
+      ],
+      "fabric:triggers": [
+        "delivery.triggers"
+      ],
+      "fabric:triggers.maxPerTurn": [
+        "delivery.triggers"
+      ],
+      "fabric:triggers.allow": [
+        "delivery.triggers"
+      ],
+      "fabric:triggers.extinctAfter": [
+        "delivery.triggers"
+      ],
+      "fabric:triggers.window": [
+        "delivery.triggers"
+      ],
+      "fabric:sensitization": [
+        "delivery.sensitization"
+      ],
+      "fabric:sensitization.turns": [
+        "delivery.sensitization"
+      ],
+      "fabric:sensitization.operations": [
+        "delivery.sensitization"
+      ],
+      "fabric:sensitization.tests": [
+        "delivery.sensitization"
       ],
       "fabric:lessons": [
         "lessons"
@@ -7545,6 +7909,8 @@
         "kind.preference"
       ],
       "procedure": [
+        "delivery.procedures",
+        "lifecycle.skill-graduation",
         "kind.procedure"
       ],
       "decision": [
@@ -7555,6 +7921,9 @@
       ],
       "exchange": [
         "kind.exchange"
+      ],
+      "trigger": [
+        "delivery.triggers"
       ]
     },
     "tools": {

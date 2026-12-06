@@ -8,6 +8,7 @@
  */
 import type { JsonObject } from "@arnilo/prism";
 import { type Memory, MemoryValidationError, type MemoryVectorRecord } from "@arnilo/prism-memory-system/core";
+import { isProcedureFailing, PROCEDURE_FAILING_FLAG } from "../procedures.js";
 import { encodeMemoryNoteMetadata, MEMORY_NOTE_METADATA_KEY, type MemoryNoteMetadata, parseMemoryNoteMetadata } from "../types.js";
 import { appendCoReadEvent, appendUseEvent, MAX_CO_READ_WITH, type MemoryNoteUseEvent } from "./events.js";
 import { type MemoryNoteStatus, normalizeNoteStatus } from "./status.js";
@@ -136,6 +137,38 @@ export interface FabricLifecycle {
   recordCoReads(events: readonly CoReadSet[], options?: RecordCoReadOptions): Promise<number>;
   /** Add the diagnostic retrieval counts; never touches status or either strength. */
   recordRetrievals(counts: Readonly<Record<string, number>>, options?: { readonly signal?: AbortSignal }): Promise<void>;
+  /**
+   * One procedure outcome (plan 220 Task 2): a pass increments `procedure.successes`, a failure `procedure.failures`,
+   * and either sets `lastUsedAt`. A procedure with more failures than successes after
+   * `PROCEDURE_REVIEW_MIN_USES` (3) uses gains the `procedure-failing` flag and leaves delivery. False when the note
+   * is missing or not a procedure.
+   */
+  recordProcedureOutcome(
+    id: string,
+    passed: boolean,
+    options?: { readonly now?: number; readonly signal?: AbortSignal },
+  ): Promise<{ readonly recorded: boolean; readonly flagged: boolean }>;
+  /**
+   * Record a skill proposal on a procedure (plan 220 Task 3): `graduated` once the host wrote the skill (the procedure
+   * leaves cue delivery), `proposed` with the reason when nothing was written. False when the note is missing or not a
+   * procedure.
+   */
+  recordSkillProposal(
+    id: string,
+    proposal: { readonly state: "proposed" | "graduated"; readonly name: string; readonly reason?: string; readonly now?: number },
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<boolean>;
+  /**
+   * One trigger outcome (plan 220 Task 4): a pairing increments `trigger.pairings`, resets the miss streak, and revives
+   * an extinguished trigger to the status it was archived from; a miss increments `misses` and the streak. A streak of
+   * `extinctAfter` misses extinguishes the trigger: archived (never deleted) with `extinctAt`. A miss on an
+   * extinguished trigger counts nothing. False when the note is missing or not a trigger.
+   */
+  recordTriggerOutcome(
+    id: string,
+    paired: boolean,
+    options: { readonly extinctAfter: number; readonly now?: number; readonly signal?: AbortSignal },
+  ): Promise<{ readonly recorded: boolean; readonly extinguished: boolean; readonly revived: boolean }>;
   /** Count helpful evidence, and harmful evidence that reopens a verified note for reconsolidation. */
   recordEvidence(
     evidence: LifecycleEvidence,
@@ -313,6 +346,115 @@ export function createFabricLifecycle(memory: Memory): FabricLifecycle {
     }
   }
 
+  async function recordProcedureOutcome(
+    id: string,
+    passed: boolean,
+    options: { readonly now?: number; readonly signal?: AbortSignal } = {},
+  ): Promise<{ readonly recorded: boolean; readonly flagged: boolean }> {
+    const [record] = await memory.get([id], options);
+    if (!record) return { recorded: false, flagged: false };
+    let flagged = false;
+    const recorded = await patch(
+      record,
+      (note) => {
+        if (note.kind !== "procedure") return undefined;
+        const current = note.procedure ?? {};
+        const procedure = {
+          ...current,
+          successes: (current.successes ?? 0) + (passed ? 1 : 0),
+          failures: (current.failures ?? 0) + (passed ? 0 : 1),
+          lastUsedAt: new Date(options.now ?? Date.now()).toISOString(),
+        };
+        const failing = isProcedureFailing(procedure) && !(note.flags ?? []).includes(PROCEDURE_FAILING_FLAG);
+        flagged = failing;
+        return {
+          fabric: evolve(note, { procedure, ...(failing ? { flags: [...(note.flags ?? []), PROCEDURE_FAILING_FLAG] } : {}) }),
+          ...(failing ? { auditVerb: "flagged-failing" } : {}),
+        };
+      },
+      options,
+    );
+    return { recorded, flagged: recorded && flagged };
+  }
+
+  async function recordTriggerOutcome(
+    id: string,
+    paired: boolean,
+    options: { readonly extinctAfter: number; readonly now?: number; readonly signal?: AbortSignal },
+  ): Promise<{ readonly recorded: boolean; readonly extinguished: boolean; readonly revived: boolean }> {
+    const [record] = await memory.get([id], options);
+    if (!record) return { recorded: false, extinguished: false, revived: false };
+    const status = statusOf(record);
+    let extinguished = false;
+    let revived = false;
+    const recorded = await patch(
+      record,
+      (note) => {
+        const current = note.trigger;
+        if (note.kind !== "trigger" || current === undefined) return undefined;
+        const extinct = status === "archived" && current.extinctAt !== undefined;
+        // An extinguished trigger is watched only for the pairing that revives it.
+        if (extinct && !paired) return undefined;
+        if (status !== "candidate" && status !== "verified" && !extinct) return undefined;
+        const at = new Date(options.now ?? Date.now()).toISOString();
+        const streak = paired ? 0 : (current.streak ?? 0) + 1;
+        const { extinctAt: _extinctAt, ...rest } = current;
+        const trigger = {
+          ...rest,
+          pairings: (current.pairings ?? 0) + (paired ? 1 : 0),
+          misses: (current.misses ?? 0) + (paired ? 0 : 1),
+          streak,
+          lastFiredAt: at,
+        };
+        if (extinct) {
+          revived = true;
+          return {
+            fabric: evolve(note, { trigger, archivedAt: undefined, archivedFrom: undefined }),
+            status: note.archivedFrom ?? "verified",
+            auditVerb: "trigger-revived",
+          };
+        }
+        if (streak >= options.extinctAfter) {
+          extinguished = true;
+          return {
+            fabric: evolve(note, { trigger: { ...trigger, extinctAt: at }, archivedAt: at, archivedFrom: status }),
+            status: "archived",
+            auditVerb: "trigger-extinguished",
+          };
+        }
+        return { fabric: evolve(note, { trigger }) };
+      },
+      options,
+    );
+    return { recorded, extinguished: recorded && extinguished, revived: recorded && revived };
+  }
+
+  async function recordSkillProposal(
+    id: string,
+    proposal: { readonly state: "proposed" | "graduated"; readonly name: string; readonly reason?: string; readonly now?: number },
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<boolean> {
+    const [record] = await memory.get([id], options);
+    if (!record) return false;
+    return patch(
+      record,
+      (note) => {
+        if (note.kind !== "procedure") return undefined;
+        const skill = {
+          state: proposal.state,
+          name: proposal.name,
+          at: new Date(proposal.now ?? Date.now()).toISOString(),
+          ...(proposal.reason === undefined ? {} : { reason: proposal.reason.slice(0, 64) }),
+        };
+        return {
+          fabric: evolve(note, { procedure: { ...(note.procedure ?? {}), skill } }),
+          auditVerb: proposal.state === "graduated" ? "skill-graduated" : "skill-proposed",
+        };
+      },
+      options,
+    );
+  }
+
   async function recordEvidence(
     evidence: LifecycleEvidence,
     options: { readonly signal?: AbortSignal } = {},
@@ -448,6 +590,9 @@ export function createFabricLifecycle(memory: Memory): FabricLifecycle {
     recordUses,
     recordCoReads,
     recordRetrievals,
+    recordProcedureOutcome,
+    recordSkillProposal,
+    recordTriggerOutcome,
     recordEvidence,
     archive,
     supersede,

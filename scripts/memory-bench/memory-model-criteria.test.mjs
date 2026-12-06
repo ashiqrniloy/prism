@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { memoryConfigs } from "./ablations.mjs";
 import { memoryModelReport } from "./acceptance-report.mjs";
 import { AMA_ARMS } from "./ama-bench/run.mjs";
+import { EMBEDDERS } from "./dense/embedders.mjs";
+import { SCREEN_RULES } from "./dense/screen.mjs";
 import { sizeMemoryModelRows } from "./power.mjs";
 import { M3_LOCOMO_CONFIGS } from "./rehearsal-gate.mjs";
 import {
@@ -52,8 +54,42 @@ const WORKER_REPLAY_WITH_WM = {
 const WORK_OUTCOME_BEFORE_14 = "d30681ec13dfd1e9f01ce9fdfe8ad2caa674b97182210c12788bd0bc77717bd2";
 /** The retrieval sets amendment 19 hashes, and the full-r snapshot manifest. */
 const RETRIEVAL_SET_IDS = ["paraphrase", "non-english", "parity", "abstention"];
+/** The rows, arms and gate amendment 22 adds (plan 219.3 Task 2, owner decision denseLegExplored). */
+const DENSE_ROWS = ["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10"];
+const DENSE_ARMS = ["RT+dense", "dense-only", "+all+dense", "full+dense"];
+/** Amendment 24 (plan 220 Task 7) undone: the recurring-failure hash back to null, the non-declarative overlay out. */
+const NON_DECLARATIVE_FIXTURE = "multi-session-non-declarative";
+const beforeTwentyFourth = (c) => {
+  c.amendments = c.amendments.slice(0, 23);
+  c.fixtures.index = c.fixtures.index.filter((entry) => entry.id !== NON_DECLARATIVE_FIXTURE);
+  const recurring = c.fixtures.index.find((entry) => entry.id === "recurring-failure");
+  recurring.hash = null;
+  delete recurring.hashOf;
+};
+/** Amendment 23 (plan 219.3 Task 2, owner decision denseLegClosed) undone: the dense rows' and gate M-D's dispositions out. */
+const beforeTwentyThird = (c) => {
+  beforeTwentyFourth(c);
+  c.amendments = c.amendments.slice(0, 22);
+  for (const entry of [c.gates["M-D"], ...DENSE_ROWS.map((id) => c.rows[id])]) {
+    delete entry.disposition;
+    delete entry.dispositionDecision;
+  }
+  delete c.ownerDecisions.denseLegClosed;
+};
+/** Amendment 22 undone: gate M-D, rows D1-D10 (and their places at gates M-4, M-5 and A), the arms and denseLeg out. */
+const beforeTwentySecond = (c) => {
+  beforeTwentyThird(c);
+  c.amendments = c.amendments.slice(0, 21);
+  for (const id of DENSE_ROWS) delete c.rows[id];
+  delete c.gates["M-D"];
+  for (const gate of ["M-4", "M-5", "A"]) c.gates[gate].rows = c.gates[gate].rows.filter((row) => !DENSE_ROWS.includes(row));
+  for (const arm of DENSE_ARMS) delete c.arms[arm];
+  delete c.denseLeg;
+  delete c.ownerDecisions.denseLegExplored;
+};
 /** Amendment 21 (plan 219.1 Task 9, owner decision deliveryRowT9) undone: row T9 out of gate M-T. */
 const beforeTwentyFirst = (c) => {
+  beforeTwentySecond(c);
   c.amendments = c.amendments.slice(0, 20);
   delete c.rows.T9;
   c.gates["M-T"].rows = c.gates["M-T"].rows.filter((row) => row !== "T9");
@@ -285,7 +321,8 @@ test("memory_model_criteria_hash_pinned_and_frozen", () => {
 
 test("every_row_names_metric_direction_arms_threshold_and_gate", () => {
   assert.deepEqual(Object.keys(MEMORY_MODEL_CRITERIA.rows).sort(), [...MEMORY_MODEL_ROW_IDS].sort());
-  assert.equal(MEMORY_MODEL_ROW_IDS.length, 34);
+  // 34 rows through plan 219.1, plus D1-D10 (plan 219.3 Task 2, amendment 22).
+  assert.equal(MEMORY_MODEL_ROW_IDS.length, 44);
   for (const [id, row] of Object.entries(MEMORY_MODEL_CRITERIA.rows)) {
     for (const field of ["gate", "metric", "unit", "direction"]) assert.ok(row[field], `${id} ${field}`);
     assert.ok(row.arms.candidate, `${id} candidate`);
@@ -688,7 +725,8 @@ test("fixture_hashes_come_by_amendment_and_change_no_row", () => {
   assert.match(assertMemoryModelFixture("long-session"), /^[0-9a-f]{64}$/);
   assert.match(assertMemoryModelFixture("long-session-replay"), /^[0-9a-f]{64}$/);
   assert.match(assertMemoryModelFixture("re-plan"), /^[0-9a-f]{64}$/);
-  assert.throws(() => assertMemoryModelFixture("recurring-failure"), /has no hash yet/);
+  // Unhashed until amendment 24 (plan 220 Task 7) froze its partition file.
+  assert.throws(() => assertMemoryModelFixture("recurring-failure", { value: edited(beforeTwentyFourth) }), /has no hash yet/);
 });
 
 test("amendment_6_removes_beam_and_longmemeval_from_every_row", () => {
@@ -1199,13 +1237,126 @@ test("criteria_amendment_21_adds_row_t9_by_owner_decision", () => {
     ["219.1", 9, "owner-decision", "deliveryRowT9", false],
   );
   const atTwentieth = edited(beforeTwentyFirst);
+  const atTwentyFirst = edited(beforeTwentySecond);
   assert.equal(memoryModelCriteriaHash(atTwentieth), amendment.previousHash);
-  for (const key of Object.keys(MEMORY_MODEL_CRITERIA).filter((key) => !["amendments", "rows", "gates", "ownerDecisions"].includes(key)))
-    assert.deepEqual(MEMORY_MODEL_CRITERIA[key], atTwentieth[key], key);
-  const { T9, ...rows } = MEMORY_MODEL_CRITERIA.rows;
+  for (const key of Object.keys(atTwentyFirst).filter((key) => !["amendments", "rows", "gates", "ownerDecisions"].includes(key)))
+    assert.deepEqual(atTwentyFirst[key], atTwentieth[key], key);
+  const { T9, ...rows } = atTwentyFirst.rows;
   assert.deepEqual(rows, atTwentieth.rows);
   assert.deepEqual(T9.tests, [{ id: "vs-full-r", vs: "full-r", kind: "nonInferior" }]);
-  assert.deepEqual(MEMORY_MODEL_CRITERIA.gates["M-T"].rows.at(-1), "T9");
+  assert.deepEqual(atTwentyFirst.gates["M-T"].rows.at(-1), "T9");
   const record = repoJson(RECORD);
-  assert.deepEqual([record.amendments[20].previousHash, record.amendments[20].hash], [amendment.previousHash, memoryModelCriteriaHash()]);
+  assert.deepEqual(
+    [record.amendments[20].previousHash, record.amendments[20].hash],
+    [amendment.previousHash, memoryModelCriteriaHash(atTwentyFirst)],
+  );
+});
+
+test("criteria_amendment_adds_d_rows_and_keeps_every_earlier_hash_chain", () => {
+  // Plan 219.3 Task 2 (owner, 2026-12-05): gate M-D, rows D1-D10, the dense arms and the screen's frozen rule.
+  const amendment = MEMORY_MODEL_CRITERIA.amendments[21];
+  assert.deepEqual(
+    [amendment.plan, amendment.task, amendment.kind, amendment.decision, amendment.changesThresholds],
+    ["219.3", 2, "owner-decision", "denseLegExplored", false],
+  );
+  const atTwentyFirst = edited(beforeTwentySecond);
+  const atTwentySecond = edited(beforeTwentyThird);
+  const CURRENT = atTwentySecond;
+  assert.equal(memoryModelCriteriaHash(atTwentyFirst), amendment.previousHash);
+  // Nothing outside the amendment moved: every earlier row, gate list, arm and decision is byte-equal.
+  const added = ["amendments", "rows", "gates", "arms", "ownerDecisions", "denseLeg"];
+  for (const key of Object.keys(atTwentyFirst).filter((key) => !added.includes(key)))
+    assert.deepEqual(CURRENT[key], atTwentyFirst[key], key);
+  for (const [id, row] of Object.entries(atTwentyFirst.rows)) assert.deepEqual(CURRENT.rows[id], row, id);
+  for (const [arm, text] of Object.entries(atTwentyFirst.arms)) assert.equal(CURRENT.arms[arm], text, arm);
+  for (const [gate, entry] of Object.entries(atTwentyFirst.gates))
+    if (gate !== "rule")
+      assert.deepEqual({ ...CURRENT.gates[gate], rows: CURRENT.gates[gate].rows.filter((row) => !DENSE_ROWS.includes(row)) }, entry, gate);
+  assert.deepEqual(CURRENT.gates["M-D"].rows, DENSE_ROWS.slice(0, 7));
+  assert.deepEqual(
+    ["M-4", "M-5", "A"].map((gate) => CURRENT.gates[gate].rows.at(-1)),
+    ["D8", "D9", "D10"],
+  );
+  for (const id of DENSE_ROWS) assert.ok(MEMORY_MODEL_ROW_IDS.includes(id), id);
+  // The frozen screen rule is the one the harness runs, and the embedder pins are the ones it checks.
+  const { screen, embedders } = CURRENT.denseLeg;
+  for (const [key, value] of Object.entries(SCREEN_RULES)) assert.deepEqual(screen[key], value, key);
+  for (const name of Object.keys(EMBEDDERS)) {
+    const { files, model, revision, pooling, dimensions } = EMBEDDERS[name];
+    assert.deepEqual(
+      { files, model, revision, pooling, dimensions },
+      {
+        files: embedders[name].files,
+        model: embedders[name].model,
+        revision: embedders[name].revision,
+        pooling: embedders[name].pooling,
+        dimensions: embedders[name].dimensions,
+      },
+    );
+  }
+  // Every earlier hash still chains: the record's log ends at the current hash.
+  const record = repoJson(RECORD);
+  assert.deepEqual(
+    [record.amendments[21].previousHash, record.amendments[21].hash],
+    [amendment.previousHash, memoryModelCriteriaHash(CURRENT)],
+  );
+  assert.equal(record.amendments.length, MEMORY_MODEL_CRITERIA.amendments.length);
+  record.amendments.forEach((entry, index) => {
+    assert.equal(entry.previousHash, MEMORY_MODEL_CRITERIA.amendments[index].previousHash, `amendment ${index + 1}`);
+    if (index > 0) assert.equal(entry.previousHash, record.amendments[index - 1].hash, `chain at ${index + 1}`);
+  });
+  assert.equal(record.amendments.at(-1).hash, memoryModelCriteriaHash());
+  assert.equal(record.memoryModelCriteriaHash, memoryModelCriteriaHash());
+  verifyMemoryModelCriteria();
+});
+
+test("criteria_amendment_23_drops_the_dense_rows_by_owner_decision", () => {
+  // Plan 219.3 Task 2 (owner, 2026-12-05): the screen failed its rule; gate M-D and D1-D10 are dropped, text kept.
+  const amendment = MEMORY_MODEL_CRITERIA.amendments[22];
+  assert.deepEqual(
+    [amendment.plan, amendment.task, amendment.kind, amendment.decision, amendment.changesThresholds],
+    ["219.3", 2, "owner-decision", "denseLegClosed", false],
+  );
+  const atTwentySecond = edited(beforeTwentyThird);
+  // Read against the file amendment 23 left (amendment 24, plan 220 Task 7, only hashes fixtures).
+  const atTwentyThird = edited(beforeTwentyFourth);
+  assert.equal(memoryModelCriteriaHash(atTwentySecond), amendment.previousHash);
+  for (const key of Object.keys(atTwentySecond).filter((key) => !["amendments", "rows", "gates", "ownerDecisions"].includes(key)))
+    assert.deepEqual(atTwentyThird[key], atTwentySecond[key], key);
+  const strip = ({ disposition: _d, dispositionDecision: _dd, ...rest }) => rest;
+  for (const [id, row] of Object.entries(MEMORY_MODEL_CRITERIA.rows)) {
+    assert.deepEqual(DENSE_ROWS.includes(id) ? strip(row) : row, atTwentySecond.rows[id], id);
+    if (DENSE_ROWS.includes(id)) assert.equal(row.dispositionDecision, "denseLegClosed", id);
+  }
+  assert.equal(MEMORY_MODEL_CRITERIA.gates["M-D"].dispositionDecision, "denseLegClosed");
+  const record = repoJson(RECORD);
+  assert.deepEqual(
+    [record.amendments[22].previousHash, record.amendments[22].hash],
+    [amendment.previousHash, memoryModelCriteriaHash(atTwentyThird)],
+  );
+  assert.equal(record.memoryModelCriteriaHash, memoryModelCriteriaHash());
+  verifyMemoryModelCriteria();
+});
+
+test("criteria_amendment_24_hashes_the_non_declarative_fixtures", () => {
+  // Plan 220 Task 7: the recurring-failure partition file and the non-declarative overlay enter hashed; nothing else moves.
+  const amendment = MEMORY_MODEL_CRITERIA.amendments[23];
+  assert.deepEqual([amendment.plan, amendment.task, amendment.changesThresholds, amendment.kind], ["220", 7, false, undefined]);
+  const atTwentyThird = edited(beforeTwentyFourth);
+  assert.equal(memoryModelCriteriaHash(atTwentyThird), amendment.previousHash);
+  for (const key of Object.keys(atTwentyThird).filter((key) => !["amendments", "fixtures"].includes(key)))
+    assert.deepEqual(MEMORY_MODEL_CRITERIA[key], atTwentyThird[key], key);
+  const changed = new Set(["recurring-failure", NON_DECLARATIVE_FIXTURE]);
+  assert.deepEqual(
+    MEMORY_MODEL_CRITERIA.fixtures.index.filter((entry) => !changed.has(entry.id)),
+    atTwentyThird.fixtures.index.filter((entry) => !changed.has(entry.id)),
+  );
+  assert.equal(atTwentyThird.fixtures.index.find((entry) => entry.id === "recurring-failure").hash, null);
+  assert.match(assertMemoryModelFixture("recurring-failure"), /^[0-9a-f]{64}$/);
+  assert.match(assertMemoryModelFixture(NON_DECLARATIVE_FIXTURE), /^[0-9a-f]{64}$/);
+  const record = repoJson(RECORD);
+  assert.deepEqual([record.amendments[23].previousHash, record.amendments[23].hash], [amendment.previousHash, memoryModelCriteriaHash()]);
+  assert.equal(record.memoryModelCriteriaHash, memoryModelCriteriaHash());
+  assert.equal(repoJson("docs/_evidence/memory-bench/memory-model/baselines.json").memoryModelCriteriaHash, memoryModelCriteriaHash());
+  verifyMemoryModelCriteria();
 });

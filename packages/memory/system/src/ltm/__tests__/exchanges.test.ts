@@ -315,7 +315,7 @@ describe("exchange archive module", () => {
       host: { ui: ui.ui },
       packages: [
         mockProvider([[providerTextDelta("ok"), providerDone()]]),
-        memorySystem({ ltm: { preset: "conversational", rules: { capture: "confirm" }, tools: { root } } }),
+        memorySystem({ ltm: { preset: "conversational", delivery: { priming: { rules: { capture: "confirm" } } }, tools: { root } } }),
       ],
       slots: { store: createMemorySessionStore() },
     });

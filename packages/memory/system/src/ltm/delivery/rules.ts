@@ -21,11 +21,12 @@ import {
   type MemoryVectorMetadataPage,
   type MemoryVectorMetadataRow,
   redactJson,
+  scanScopedMemoryContent,
   type VectorScanMetadataQuery,
 } from "@arnilo/prism-memory-system/core";
 import { memoryWriteVersion } from "../directory.js";
 import { isActiveNote, normalizeNoteStatus, type StorageWeights, storageStrength } from "../lifecycle/index.js";
-import { scanScopedMemoryContent } from "@arnilo/prism-memory-system/core";
+import { captureTrigger } from "../triggers.js";
 import {
   isMemoryNoteValidAt,
   type MemoryFabricRememberInput,
@@ -818,6 +819,13 @@ export interface RuleCaptureInput {
   readonly pin: (id: string) => Promise<boolean>;
   readonly supersede: (id: string) => Promise<boolean>;
   readonly activeRules: (level: FabricRulesScope) => Promise<readonly { readonly id: string; readonly text: string }[]>;
+  /**
+   * Conditioned responses are on (plan 220 Task 4): a turn that states a trigger ("never X without asking", "ask me
+   * before X", "whenever you run X, Y") proposes that trigger instead of a rule, through the same confirmation.
+   */
+  readonly triggers?: boolean;
+  /** Rules capture is on; when false only a trigger statement is captured. Default true. */
+  readonly rules?: boolean;
   readonly signal?: AbortSignal;
 }
 
@@ -828,7 +836,38 @@ export interface RuleCaptureInput {
  */
 export async function captureAndConfirmRule(input: RuleCaptureInput): Promise<{ readonly proposed: boolean; readonly activated: boolean }> {
   if (input.gate?.instructionLike === true) return { proposed: false, activated: false };
-  const proposal = captureRule(input.userText, [input.userEntryId, input.assistantEntryId]);
+  const sources = [input.userEntryId, input.assistantEntryId];
+  const stated = input.triggers === true ? captureTrigger(input.userText) : undefined;
+  if (stated !== undefined) {
+    // The user's own words, written as a candidate; only a person's yes verifies it (until then it only reminds).
+    const scan = scanScopedMemoryContent(`${stated.content}\n${stated.statement}`);
+    if (!scan.ok) return { proposed: false, activated: false };
+    const note = await input.remember(
+      {
+        kind: "trigger",
+        id: ruleNoteId(input.sessionId, input.userEntryId),
+        content: stated.content,
+        trigger: stated.trigger,
+        scope: "project",
+        session: input.sessionId,
+        sourceEntryIds: sources,
+      },
+      { sessionId: input.sessionId, status: "candidate", ...(input.signal === undefined ? {} : { signal: input.signal }) },
+    );
+    const match = stated.trigger.cue.on === "tool.call" ? stated.trigger.cue.match.args : undefined;
+    const approved = await confirmRuleProposals(input.ui, [
+      {
+        id: note.id,
+        kind: "trigger",
+        text: `${stated.trigger.response === "require-approval" ? "ask before" : "remind on"} calls matching ${match ?? "the cue"}: ${note.content}`,
+      },
+    ]);
+    if (!approved.includes(note.id)) return { proposed: true, activated: false };
+    await input.verify(note.id);
+    return { proposed: true, activated: true };
+  }
+  if (input.rules === false) return { proposed: false, activated: false };
+  const proposal = captureRule(input.userText, sources);
   if (proposal === undefined) return { proposed: false, activated: false };
   const note = await input.remember(
     { ...proposal, id: ruleNoteId(input.sessionId, input.userEntryId), session: input.sessionId },

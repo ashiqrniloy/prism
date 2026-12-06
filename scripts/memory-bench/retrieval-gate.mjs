@@ -1020,12 +1020,15 @@ export async function buildExecutableMTManifest({
   only = process.env.PRISM_MEMORY_BENCH_2191_JOBS,
   smoke = process.env.PRISM_MEMORY_BENCH_2191_SMOKE === "1",
   route = process.env.PRISM_MEMORY_BENCH_2191_ROUTE,
+  // Tests only: a gate record and offline evidence to check instead of the ones on disk (still checked in full).
+  gateRecord,
+  evidenceRecord,
 } = {}) {
   const manifest = await buildMTManifest({ root });
   const gate = assertMTGate(
-    JSON.parse(await readFile(join(root, MT_GATE), "utf8")),
+    gateRecord ?? JSON.parse(await readFile(join(root, MT_GATE), "utf8")),
     manifest,
-    JSON.parse(await readFile(join(root, MT_EVIDENCE_FILE), "utf8")),
+    evidenceRecord ?? JSON.parse(await readFile(join(root, MT_EVIDENCE_FILE), "utf8")),
   );
   const patterns = String(only ?? "")
     .split(",")

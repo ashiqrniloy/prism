@@ -14,8 +14,8 @@
 import { type LexicalStats, mergeLexicalStats, type RecallScoringOptions } from "@arnilo/prism-memory-system/core";
 import { isActiveNote } from "../lifecycle/index.js";
 import type { FabricCandidate } from "../recall.js";
-import { completeEpisodes, spreadActivation } from "../retrieval/association.js";
 import { type ActivationConfig, type ActivationContext, activate, relevanceOf } from "../retrieval/activation.js";
+import { completeEpisodes, spreadActivation } from "../retrieval/association.js";
 import { type AppliedTimeCue, type QueryTimeCue, resolveTimeCue } from "../retrieval/cues.js";
 import {
   type FabricScopeLevel,
@@ -57,6 +57,8 @@ export interface RecallCues {
   /** The session clock an anchor's "after" interval runs to (ms). */
   readonly reference?: number;
   readonly context?: readonly string[];
+  /** The note ids the session's episode primed (plan 220 Task 5), for the `priming` activation term. */
+  readonly primed?: readonly string[];
 }
 
 /** Lexical recall inputs the loader passes to every scope: union statistics and the caller's synonym groups. */
@@ -243,6 +245,7 @@ export function createScopeRecall(deps: {
       ...(time === undefined ? {} : { time }),
       ...(contextTerms.length === 0 ? {} : { contextTerms }),
       ...(association.size === 0 ? {} : { association }),
+      ...(cues?.primed === undefined || cues.primed.length === 0 ? {} : { primed: new Set(cues.primed) }),
     });
     // Key shadowing: the narrowest scope wins, regardless of rank. A note without a key never shadows.
     const winners = new Map<string, FabricCandidate>();
@@ -338,4 +341,3 @@ export function activationExplain(
     ...(candidate.hit.coverage === undefined ? {} : { confidence: candidate.hit.coverage }),
   };
 }
-

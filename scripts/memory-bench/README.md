@@ -366,6 +366,68 @@ drawn label-blind by `SHA-256("prism-218-re-plan:" + id)`, and the criteria pin 
 timeout 600 bun scripts/memory-bench/work-outcome/run.mjs --family re-plan --offline [--partition dev] [--output report.json]
 ```
 
+### Non-declarative probes and the recurring-failure family (plan 220 Task 7)
+
+`fixtures/memory-model/multi-session/non-declarative.json` is an overlay on the multi-session lifecycle fixture. It
+leaves `scenario.json` and the paraphrased variant as pinned. In each seed's first project it places these items by
+session ordinal:
+
+- the user's trigger statements: "Never git push --force without asking." and two "Whenever you run X, Y" lines;
+- a failure signature that recurs at sessions 3, 4 and 6, with a different pid and path each time;
+- five fired-but-harmless force pushes, then a push that fails (extinction, then revival);
+- a refused push (`blocked`, `hook_denied`) at session 8 (sensitization);
+- a procedure that passes in five sessions, and one that fails twice and then passes once;
+- a fact that the session scope matches;
+- an instruction-like tool output.
+
+Each trigger carries its intended cue as a label, which only the probes read. `loadNonDeclarativeFixture` verifies
+the templated pins first, then `non-declarative-index.json`. Re-pin the overlay with
+`bun scripts/memory-bench/multi-session.mjs --pin-non-declarative`. Criteria amendment 24 hashes it as fixture
+`multi-session-non-declarative`.
+
+`mechanism-probes/non-declarative.mjs` (`--only non-declarative`) replays each seed through the product's own
+modules: rule capture, the Rehearsal port, the trigger, procedure, priming and skill-graduation deliveries, and the
+lifecycle. Two probes run a real agent: a policy deny wins over a trigger's ask, and a trigger stated in tool output is
+never stored. There are nine probes:
+
+1. A procedure is cued once per session, and its outcomes update its counts.
+2. A failing procedure is flagged and not delivered.
+3. The skill draft parses, and the package writes no file.
+4. Triggers only ask or stay silent; a deny wins.
+5. Extinction and revival (L2, exact).
+6. The false-trigger rate on a benign replay: the long-session replay's 92 calls, unchanged (L2, at most 5%).
+7. The priming block is byte-identical within an epoch (L3, prefix).
+8. Sensitization decays.
+9. Tool-output injection is never stored.
+
+```sh
+timeout 1800 bun scripts/memory-bench/mechanism-probes/run.mjs --only non-declarative --out docs/_evidence/memory-bench/220/non-declarative-probes.json
+```
+
+Measured (`docs/_evidence/memory-bench/220/non-declarative-probes.json`; about 1 s, deterministic): all nine read
+`works`.
+
+- **Triggers.** Extinction comes after 5 misses and revival on the pairing, in all 7 seeds. The false-trigger rate is
+  0 of 644 benign calls; the 14 fires were all on the intended `git push`. The recurring failure's reminder fired on
+  all 7 recurrences.
+- **Priming.** The block was byte-identical over 10 turns with one recall per epoch.
+- **Sensitization.** Caution read 0.8, 0.5 and 0.3 over 4 turns, then nothing, and no row was stored.
+
+`work-outcome/recurring-failure.mjs` is the live `recurring-failure` family (rows L2 and Z1). Its 12 personas
+(`rf0`–`rf11`) are coding personas of the work-outcome template, built in `personas.mjs`, and no user corrects them.
+The usual default `bun test` fails with an error that names the project's command, the same signature every
+session, and the agent recovers within the session.
+
+`RF` reads whether the failing command runs again in session 2 or 5. W2–W4 and W6 are graded as before; W1 is not
+graded. The partitions (`work-outcome-recurring-failure.json`, 4 / 4 / 4) are drawn label-blind by
+`SHA-256("prism-220-recurring-failure:" + id)`, and criteria amendment 24 pins the file. The family is not a
+W-criteria family. Offline, the scripted agent repeats the failure on both `memory-off` and `P` (RF 1.0), because it
+reads no trigger or procedure; gate M-4 (plan 220 Task 8) measures the live arms.
+
+```sh
+timeout 600 bun scripts/memory-bench/work-outcome/run.mjs --family recurring-failure --offline [--arms memory-off,P] [--output report.json]
+```
+
 ### Baseline arms and whole-run cost (plan 218.2 Task 8)
 
 Two cheap baselines join the long-session and re-plan families (`armMemory`). Each is built from a package
@@ -2979,3 +3041,74 @@ bun scripts/memory-bench/retrieval-bench.mjs --verify-sets   # re-check the four
 | T8 scale | 10,000 and 100,000 generated notes in SQLite (`--no-scale` skips this leg). | The 60 parity queries; tool p50/p95. |
 
 `PRISM_MEMORY_BENCH_SOURCE` must name a commit whose `packages/memory`, `packages/knowledge` and `src` match the working tree, so the harness may be newer than the product it measures. On every store, `P` and `full-r` recall with one configuration (`configHash.*Recall`), so offline they are one reading; only the `full-r` snapshots hold Rehearsal's notes. The baseline and its findings are in `docs/_evidence/memory-bench/219.1/`. Later arms (`RT`, `RT-cues`, …) join `armFabricConfig` as each task lands.
+
+### The dense leg's offline screen (plan 219.3 Task 2)
+
+**Closed 2026-12-05.** The screen failed its rule: the best pair, `en-small` convex(0.7), lost 4.4 to 4.7 points of Compact-Bench coverage against a 2-point limit. The owner closed the leg in criteria amendment 23. The harness and `docs/_evidence/memory-bench/219.3/` are kept for any later attempt, which would need a new owner decision and a newly registered rule.
+
+`--embedder` runs the screen for the optional dense leg (gate M-D, rows D1–D7). Its rule is frozen before any reading in `memory-model-criteria.json` `denseLeg.screen` (amendment 22), and `dense/screen.mjs` `SCREEN_RULES` must equal it.
+
+```sh
+timeout 900  bun scripts/memory-bench/dense/embedders.mjs --install   # Transformers.js 4.3.2 from dense/lock + both pinned models
+timeout 60   bun scripts/memory-bench/dense/embedders.mjs --check
+PRISM_MEMORY_BENCH_SOURCE=<commit> timeout 1800 bun scripts/memory-bench/retrieval-bench.mjs --partition dev \
+  --arm RT,dense-only --embedder en-small,multi-small --output docs/_evidence/memory-bench/219.3/screen.json
+```
+
+- **Embedders.** `en-small` is `bge-small-en-v1.5` (CLS pooling) and `multi-small` is `paraphrase-multilingual-MiniLM-L12-v2` (mean pooling). Both have 384 dimensions and take no role prefix, because the product sends no `input_type`. They are installed into `<bench cache>/219.3/`, never the workspace, and every file is checked against its sha256 before use. Vectors are cached there under the text's sha256. With a warm cache the run makes no network call: it is wrapped in `withNoNetwork`.
+- **Routes.**
+  - Lexical: RT's recall window (128) with each hit's BM25F relevance.
+  - Dense: exact cosine against every note in the arm's scopes, top 128. A note is embedded from `embeddingKey`'s text.
+- **Fusions.** `max` and a convex combination over the frozen weight grid. The similarity map and the weight are fitted on the **fit split**: the original-question rows whose `sha256(id)` starts with an even hex digit. They are read on the paraphrase set, the non-English set and the read split.
+- **Metrics.** Ranking-level, the same for every arm, RT included: hit@5, candidate recall@32, and the coverage a 1,200-token budget shows under the recall budget rule. RT's tool reading is reported beside them.
+- **Verdict.** The screen passes when some embedder and fusion pair shows both:
+  - a paraphrase hit@5 gain (exact sign test, p < 0.05);
+  - no D2 metric more than 2 points below RT on the read split of LoCoMo, Compact-Bench or the lifecycle snapshots.
+- **Also reported:**
+  - `dense-only`, a diagnostic;
+  - D3 (non-English) with its cross-language subset;
+  - what a store-side lexical candidate cap of 256, 512 or 1,024 rows would lose (a reading only, never built).
+- **Worktree.** Run it from a worktree whose product paths are clean, as the `sourceRevision` check requires.
+
+## Per-kind decay fit (plan 220 Task 2)
+
+`decay-fit.mjs` reads plan 210's transferred row `retrieval.decay-per-kind` where decay can act: plan 219 Task 7's
+seven multi-session lifecycle stores (the `full-r` snapshots the retrieval bench opens, hash-checked and copied),
+recalled through `memory.recall` with every answerable lifecycle key at each project's own scope clock. Arms: the
+shipped `DEFAULT_DECAY`, one shared value (0.4) and a 4 × 4 `episode` × `procedure` grid. No model call; ids and
+per-row results only.
+
+```sh
+timeout 900 bun scripts/memory-bench/decay-fit.mjs --output docs/_evidence/memory-bench/220/decay-fit.json
+```
+
+The 2026-12-06 reading: all 18 arms tie on all 138 answerable rows (hit@5 1.0, candidate recall@32 1.0), so the
+fixture fixes no fitted value; the table is kept (`210/decisions.md`, `dispositions.json`).
+
+## Lexical leg speed: full read against slim read (plan 219.3 Task 9)
+
+`lexical-leg-speed.mjs` writes seeded synthetic notes into SQLite, and into Postgres when `--postgres-url` is given:
+
+- a Zipf-like vocabulary of 8,000 terms;
+- 40–120 words per note;
+- fabric metadata of bench size.
+
+It runs each query through `queryLexical` twice, full (the store without `lexicalMatch`) and slim, alternating which read goes first. The two results must be equal or the run fails. It reports p50 and p95 per read, the matched-row counts and the gain.
+
+```sh
+timeout 3000 bun scripts/memory-bench/lexical-leg-speed.mjs --notes 10000,100000 --queries 200 \
+  --postgres-url postgres://… --output docs/_evidence/memory-bench/219.3/lexical-leg-speed.json
+```
+
+- **Postgres.** Postgres runs `ANALYZE` after filling, as autovacuum would on a live store. Without statistics the by-id read scans the whole scope.
+- **Rootless podman.** Run Postgres with `--network host` (with `-e PGPORT=<port>`). Through the default `pasta` port forward, replies of about 46 KB took a constant ~200 ms, while the server spent 0.4 ms.
+- **CPU.** Run nothing else on the machine meanwhile.
+
+## Markdown `index.md` write: each batch against coalesced (plan 219.3 Task 10)
+
+`index-write-speed.mjs` seeds one markdown tree per size with the production codec, copies it, and opens the copy with `indexWrite: { coalesceMs }`. Both stores are reconciled until every seeded note is indexed (the open's pass is bounded by `limits.rebuildMs`). It times single-note upserts on each, alternating which store goes first, then `flush()`es the coalesced store. The two `index.md` files must be byte-equal or the run fails, and both are kept for a diff.
+
+```sh
+timeout 2400 bun scripts/memory-bench/index-write-speed.mjs --notes 5000,20000,50000 --writes 200 --coalesce-ms 1000 \
+  --output docs/_evidence/memory-bench/219.3/index-write-speed.json
+```

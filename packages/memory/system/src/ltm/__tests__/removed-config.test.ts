@@ -43,7 +43,17 @@ const REMOVED: readonly (readonly [Record<string, unknown>, RegExp, string])[] =
   [{ workingMemoryTemplate: "Name: {{name}}" }, unknownKey("workingMemoryTemplate"), "`ltm.workingMemoryTemplate`"],
   [{ limits: { maxWorkingMemoryBytes: 64 } }, unknownKey("maxWorkingMemoryBytes"), "`ltm.limits.maxWorkingMemoryBytes`"],
   [{ lifecycle: { merge: { episodes: { minCluster: 5 } } } }, unknownKey("episodes"), "`ltm.lifecycle.merge.episodes`"],
-  [{ inject: { kinds: ["working"] } }, /\/ltm\/inject/, '`"working"` in `ltm.inject.kinds`'],
+  // Plan 220 Task 5: the priming fields moved under `delivery.priming`, with no alias.
+  [{ inject: { query: "task" } }, /priming_fields_moved/, "config `ltm.inject`"],
+  [{ directory: false }, /priming_fields_moved/, "config `ltm.directory`"],
+  [{ rules: { capture: "confirm" } }, /priming_fields_moved/, "config `ltm.rules`"],
+  [{ cues: false }, /priming_fields_moved/, "config `ltm.cues`"],
+  [
+    { delivery: { priming: { inject: { kinds: ["working"] } } } },
+    // `priming` is `false` or an object, so the kernel names the path rather than the key.
+    /\/ltm\/delivery\/priming does not match any allowed shape/,
+    '`"working"` in `ltm.delivery.priming.inject.kinds`',
+  ],
 ];
 
 describe("removed fabric config (plan 210 Task 7)", () => {
@@ -62,6 +72,6 @@ describe("removed fabric config (plan 210 Task 7)", () => {
     // The shipped presets are unchanged: a config written for revision 1 or 2 still validates.
     await load({ preset: "conversational", store: "memory" });
     await load({ preset: "coding", store: "memory" });
-    await load({ preset: "conversational", store: "memory", inject: { budgetTokens: 2000 } });
+    await load({ preset: "conversational", store: "memory", delivery: { priming: { inject: { budgetTokens: 2000 } } } });
   });
 });

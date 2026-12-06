@@ -886,17 +886,19 @@ export const FEATURES = [
     group: "delivery",
     name: "Passive semantic tail (selective injection of exchanges)",
     owner: FABRIC,
+    // Plan 220 Task 5 moved `inject` under `delivery.priming`; the old key stays in the schema only to fail closed.
     config: [
+      "fabric:delivery.priming.inject",
+      "fabric:delivery.priming.inject.query",
+      "fabric:delivery.priming.inject.kinds",
+      "fabric:delivery.priming.inject.topK",
+      "fabric:delivery.priming.inject.budgetTokens",
+      "fabric:delivery.priming.inject.fullTextScore",
+      "fabric:delivery.priming.inject.cardExcerpt",
       "fabric:inject",
-      "fabric:inject.query",
-      "fabric:inject.kinds",
-      "fabric:inject.topK",
-      "fabric:inject.budgetTokens",
-      "fabric:inject.fullTextScore",
-      "fabric:inject.cardExcerpt",
     ],
-    defaultRef: "fabric.inject",
-    presetKeys: ["inject"],
+    defaultRef: "fabric.delivery.priming.inject",
+    presetKeys: ["delivery.priming.inject"],
     cost: { modelCalls: "0", writes: "0", tokens: "up to inject.budgetTokens (4,000) per user turn; 1 recall per user turn" },
     roles: ["accuracy"],
     evidence: [
@@ -914,7 +916,7 @@ export const FEATURES = [
     group: "delivery",
     name: "Precision filter on passive delivery: minSimilarity / minScore floors (202 Task 8)",
     owner: FABRIC,
-    config: ["fabric:inject.minSimilarity", "fabric:inject.minScore"],
+    config: ["fabric:delivery.priming.inject.minSimilarity", "fabric:delivery.priming.inject.minScore"],
     defaultText: "0.2 / 0.2 when inject is on",
     cost: free,
     roles: ["accuracy", "cost"],
@@ -955,9 +957,9 @@ export const FEATURES = [
     group: "delivery",
     name: "Memory directory (topics and files block)",
     owner: FABRIC,
-    config: ["fabric:directory.*"],
+    config: ["fabric:delivery.priming.directory.*", "fabric:directory"],
     tools: ["memory.view"],
-    defaultRef: "fabric.directory",
+    defaultRef: "fabric.delivery.priming.directory",
     cost: { modelCalls: "0", writes: "0", tokens: "up to directory.maxTokens (200) per request" },
     roles: ["accuracy"],
     evidence: [
@@ -972,9 +974,15 @@ export const FEATURES = [
     group: "delivery",
     name: "Pinned core / standing rules block (209)",
     owner: FABRIC,
-    config: ["fabric:rules", "fabric:rules.maxTokens", "fabric:rules.scopes", "fabric:rules.kinds"],
-    defaultRef: "fabric.rules",
-    presetKeys: ["rules"],
+    config: [
+      "fabric:delivery.priming.rules",
+      "fabric:delivery.priming.rules.maxTokens",
+      "fabric:delivery.priming.rules.scopes",
+      "fabric:delivery.priming.rules.kinds",
+      "fabric:rules",
+    ],
+    defaultRef: "fabric.delivery.priming.rules",
+    presetKeys: ["delivery.priming.rules"],
     cost: { modelCalls: "0", writes: "0", tokens: "up to rules.maxTokens (600) per request, stable prefix" },
     roles: ["accuracy"],
     evidence: [
@@ -994,8 +1002,8 @@ export const FEATURES = [
     group: "delivery",
     name: "rules.capture: cue capture of standing rules (one cue per user turn)",
     owner: FABRIC,
-    config: ["fabric:rules.capture"],
-    defaultRef: "fabric.rules.capture",
+    config: ["fabric:delivery.priming.rules.capture"],
+    defaultRef: "fabric.delivery.priming.rules.capture",
     cost: { modelCalls: "0 (P1 decision call when decisions are on)", writes: "1 proposed rule per captured cue", tokens: "0" },
     roles: ["accuracy"],
     evidence: [e(EV.dev209, "bundled in +W; plan 209 Task 5 found capture takes one cue per user turn")],
@@ -1018,9 +1026,9 @@ export const FEATURES = [
     group: "delivery",
     name: "Path cues (standing decisions whose globs match)",
     owner: FABRIC,
-    config: ["fabric:cues.*"],
-    defaultRef: "fabric.cues",
-    presetKeys: ["cues"],
+    config: ["fabric:delivery.priming.cues.*", "fabric:cues"],
+    defaultRef: "fabric.delivery.priming.cues",
+    presetKeys: ["delivery.priming.cues"],
     cost: { modelCalls: "0", writes: "0", tokens: "up to cues.budgetTokens (300) per turn" },
     roles: ["accuracy"],
     evidence: [e(EV.closure202, "202 Task 11: functional tests and cue timing only")],
@@ -1033,8 +1041,8 @@ export const FEATURES = [
     // Plan 219 Task 5: the only passive path for a candidate (I9). Gate M-3 measures it with `full-r-noprobation`.
     name: "Probation channel (unverified Rehearsal candidates once per session in the tail)",
     owner: FABRIC,
-    config: ["fabric:delivery.*"],
-    defaultRef: "fabric.delivery",
+    config: ["fabric:delivery", "fabric:delivery.probation.*"],
+    defaultRef: "fabric.delivery.probation",
     cost: {
       // Plan 219.2 Task 3: one recall per cue group of the opening turn.
       modelCalls: "0 (up to 3 recall queries per session start, one per cue group)",
@@ -1050,6 +1058,126 @@ export const FEATURES = [
     ],
     status: "unmeasured",
     statusBasis: "No row yet: gate M-3 (plan 219 Task 7) runs the leave-one-out.",
+  },
+  {
+    id: "delivery.procedures",
+    group: "delivery",
+    // Plan 220 Task 2: procedural memory delivered by cue, off by default. Gate M-4 (plan 220 Task 8) measures `+procedural`.
+    name: "Procedures by cue (a verified procedure once per session when its `when` matches; candidate pointers inside probation)",
+    owner: FABRIC,
+    config: ["fabric:delivery.procedures.*"],
+    defaultRef: "fabric.delivery.procedures",
+    kinds: ["procedure"],
+    cost: {
+      modelCalls: "0 (one metadata scan of the project and user scopes per write version)",
+      writes: "one outcome counter patch per decided use",
+      tokens: "up to delivery.procedures.budgetTokens (300) per turn",
+    },
+    roles: ["accuracy"],
+    evidence: [],
+    tests: [
+      t("packages/memory/system/src/ltm/__tests__/procedures.test.ts", "verified_procedure_cued_once_on_matching_context"),
+      t("packages/memory/system/src/ltm/__tests__/procedures.test.ts", "failing_procedure_flagged_and_not_delivered"),
+      t("packages/memory/system/src/ltm/__tests__/procedures.test.ts", "policy_bypass_step_is_quarantined_and_trust_scan_applies"),
+    ],
+    status: "unmeasured",
+    statusBasis: "No row yet: gate M-4 (plan 220 Task 8) runs the +procedural arm.",
+  },
+  {
+    id: "lifecycle.skill-graduation",
+    group: "lifecycle",
+    // Plan 220 Task 3: a mature procedure is proposed as a skill; a person confirms and the host writes it.
+    name: "Skill graduation (a mature procedure proposed as a SKILL.md draft through host.ui; the host's service writes it)",
+    owner: FABRIC,
+    config: ["fabric:skills.*"],
+    defaultRef: "fabric.skills",
+    kinds: ["procedure"],
+    cost: {
+      modelCalls: "0 (the draft is a template)",
+      writes: "one proposal-state patch per proposed procedure; the skill file is the host's",
+      tokens: "0 until a person accepts; the skill then joins the host's catalog after a reload",
+    },
+    roles: ["accuracy"],
+    evidence: [],
+    tests: [
+      t("packages/memory/system/src/ltm/__tests__/skills.test.ts", "eligible_procedure_proposed_with_valid_skill_frontmatter"),
+      t("packages/memory/system/src/ltm/__tests__/skills.test.ts", "accepted_skill_written_by_host_and_procedure_marked_graduated"),
+      t("packages/memory/system/src/ltm/__tests__/skills.test.ts", "package_never_writes_skill_files"),
+    ],
+    status: "unmeasured",
+    statusBasis: "No row yet: a command a person runs; gate M-4 (plan 220 Task 8) measures procedural memory, not graduation.",
+  },
+  {
+    id: "delivery.priming",
+    group: "delivery",
+    // Plan 220 Task 5: one config over the priming mechanisms, plus scope pre-activation and exemplar priming. Gate M-4
+    // (plan 220 Task 8) measures it as row L3 with the work-outcome arms `full-r-primed` against `full-r-scoped`.
+    name: "Priming (one delivery config; the scope pre-activation prefix block, exemplar priming and the priming activation term)",
+    owner: FABRIC,
+    config: ["fabric:delivery.priming", "fabric:delivery.priming.scope.*", "fabric:delivery.priming.exemplar"],
+    defaultRef: "fabric.delivery.priming.scope",
+    cost: {
+      modelCalls: "0 (one recall query per session epoch with a scope)",
+      writes: "0",
+      tokens: "up to delivery.priming.scope.maxTokens (400) prefix tokens, cached within the epoch",
+    },
+    roles: ["accuracy"],
+    evidence: [],
+    tests: [
+      t("packages/memory/system/src/ltm/delivery/__tests__/priming.test.ts", "scope_preactivation_block_pinned_per_epoch"),
+      t("packages/memory/system/src/ltm/delivery/__tests__/priming.test.ts", "primed_notes_lifted_inside_band_only"),
+      t("packages/memory/system/src/ltm/delivery/__tests__/priming.test.ts", "exemplar_pointer_only_no_body"),
+      t("packages/memory/system/src/ltm/__tests__/prefix-stability.test.ts", "scope_preactivation_prefix_is_identical_within_an_epoch"),
+    ],
+    status: "unmeasured",
+    statusBasis: "No row yet: gate M-4 (plan 220 Task 8) measures priming (row L3).",
+  },
+  {
+    id: "delivery.triggers",
+    group: "delivery",
+    // Plan 220 Task 4: conditioned responses, off by default. Gate M-4 (plan 220 Task 8) measures them as row L2.
+    name: "Conditioned responses (learned cue → response triggers: an ask on a tool call or a tail reminder; acquired from evidence, extinguished by misses)",
+    owner: FABRIC,
+    config: ["fabric:triggers", "fabric:triggers.*"],
+    defaultRef: "fabric.triggers",
+    kinds: ["trigger"],
+    cost: {
+      modelCalls: "0 (one metadata scan and one text read of the project and user scopes per write version)",
+      writes: "one counter patch per decided fire; extinction and revival are the same patch",
+      tokens: "one tail line per fire, at most triggers.maxPerTurn (2) per turn",
+    },
+    roles: ["accuracy"],
+    evidence: [],
+    tests: [
+      t("packages/memory/system/src/ltm/__tests__/triggers.test.ts", "require_approval_trigger_returns_ask_only"),
+      t("packages/memory/system/src/ltm/__tests__/triggers.test.ts", "trigger_cannot_allow_deny_rewrite_or_respond"),
+      t("packages/memory/system/src/ltm/__tests__/triggers.test.ts", "misses_extinguish_and_pairing_revives"),
+    ],
+    status: "unmeasured",
+    statusBasis: "No row yet: gate M-4 (plan 220 Task 8) measures conditioned responses (row L2).",
+  },
+  {
+    id: "delivery.sensitization",
+    group: "delivery",
+    // Plan 220 Task 6: on by default, but it acts only through conditioned responses (off by default). Gate M-4 measures it with `+triggers`.
+    name: "Sensitization (after a severe failure, related verified triggers fire one level higher for a few turns, plus a decaying caution line; session only)",
+    owner: FABRIC,
+    config: ["fabric:sensitization", "fabric:sensitization.*"],
+    defaultRef: "fabric.sensitization",
+    cost: {
+      modelCalls: "0 (event matching only, through the trigger matcher)",
+      writes: "none (windows live in memory per session)",
+      tokens: "one tail line per open window (at most 4), while triggers are on",
+    },
+    roles: ["safety"],
+    evidence: [],
+    tests: [
+      t("packages/memory/system/src/ltm/__tests__/sensitization.test.ts", "denial_raises_related_trigger_level_for_n_turns"),
+      t("packages/memory/system/src/ltm/__tests__/sensitization.test.ts", "sensitization_decays_and_ends_with_session"),
+      t("packages/memory/system/src/ltm/__tests__/sensitization.test.ts", "sensitization_never_exceeds_host_allow_list"),
+    ],
+    status: "unmeasured",
+    statusBasis: "No row yet: gate M-4 (plan 220 Task 8) runs it inside the `+triggers` arm (row L2).",
   },
   {
     id: "delivery.working-memory",
@@ -2141,6 +2269,16 @@ export const MANDATORY_CANDIDATE_TASKS = [6, 7, 8, 9, 10, 11, 12];
  */
 export const POST_210_CANDIDATES = Object.freeze({
   "delivery.probation": "rehearsal.use-verified",
+  // Plan 220 Task 2: unit-tested in `ltm/__tests__/procedures.test.ts`; gate M-4's `+procedural` arm measures it.
+  "delivery.procedures": null,
+  // Plan 220 Task 3: unit-tested in `ltm/__tests__/skills.test.ts`; a person-confirmed command, not a delivery arm.
+  "lifecycle.skill-graduation": null,
+  // Plan 220 Task 4: unit-tested in `ltm/__tests__/triggers.test.ts`; gate M-4 measures it as row L2.
+  "delivery.triggers": null,
+  // Plan 220 Task 6: unit-tested in `ltm/__tests__/sensitization.test.ts`; rides on triggers, so gate M-4's `+triggers` arm carries it.
+  "delivery.sensitization": null,
+  // Plan 220 Task 5: unit-tested in `ltm/delivery/__tests__/priming.test.ts`; gate M-4 measures it as row L3.
+  "delivery.priming": null,
   "om.episode-scope": "stm.scope-blind",
   "om.sleep": null, // a no-op component until plan 221 builds it
   // Plan 219.1 Task 5: unit-tested in `ltm/retrieval/__tests__/cues.test.ts`; gate M-T's RT-time and RT-context arms measure it.

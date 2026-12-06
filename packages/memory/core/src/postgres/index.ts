@@ -12,6 +12,7 @@ import type {
   LexicalStats,
   MemoryConsent,
   MemoryLexicalCandidate,
+  MemoryLexicalMatch,
   MemoryInvalidationRecord,
   MemoryScope,
   MemoryShareGrant,
@@ -23,6 +24,7 @@ import type {
   ScopeCounterKey,
   StoreDenial,
   VectorDeleteFilter,
+  VectorLexicalQuery,
   VectorListResourcesQuery,
   VectorQuery,
   VectorScanMetadataQuery,
@@ -564,6 +566,35 @@ async function reportDeniedSources(options: DeniedSourcesQuery): Promise<readonl
 /** All vector statements bound to one Queryable — pool for direct use, PoolClient inside transactions. */
 function createVectorMethods(q: Queryable, deps: VectorTableDeps): PostgresVectorSourceStore {
   const { table } = deps;
+  /** The lexical leg's one statement: exact scope, any term, generation, ACL, ids and invalidation, all in SQL. */
+  async function lexicalSelect(
+    columns: string,
+    lexicalQuery: VectorLexicalQuery,
+    scope: Required<MemoryScope>,
+    terms: readonly string[],
+  ): Promise<{ rows: Record<string, unknown>[] }> {
+    await assertLexicalReady(q, deps);
+    const params: unknown[] = [scope.tenantId, scope.resourceId, scope.threadId];
+    // With ids and `skipMatch`, the ids are read by key: `lexicalMatch` already matched them.
+    let search = "";
+    if (!(lexicalQuery.ids && lexicalQuery.skipMatch)) {
+      params.push(terms);
+      search = `\n         AND ${lexicalMatch(`$${params.length}`)}`;
+    }
+    const acl = authorizationPredicate(lexicalQuery.authorization, deps.aclTable, scope.tenantId, params);
+    const ids = idsPredicate(lexicalQuery.ids, params);
+    const inv = invalidationPredicate(deps.invalidationTable);
+    return q.query(
+      `SELECT ${columns}
+       FROM ${table} t
+       WHERE tenant_id = $1 AND resource_id = $2 AND thread_id = $3${search}
+         AND (generation IS NULL OR generation = COALESCE(
+               (SELECT current_generation FROM ${deps.generationsTable}
+                WHERE tenant_id = $1 AND resource_id = $2 AND thread_id = $3), generation))
+         ${acl}${ids}${inv}`,
+      params,
+    );
+  }
   const base: PostgresVectorSourceStore = {
     authorization: "acl",
     lineage: "invalidation",
@@ -1132,22 +1163,7 @@ function createVectorMethods(q: Queryable, deps: VectorTableDeps): PostgresVecto
         lexicalQuery.onDeniedSources?.([]);
         return [];
       }
-      await assertLexicalReady(q, deps);
-      const params: unknown[] = [scope.tenantId, scope.resourceId, scope.threadId, terms];
-      const acl = authorizationPredicate(lexicalQuery.authorization, deps.aclTable, scope.tenantId, params);
-      const ids = idsPredicate(lexicalQuery.ids, params);
-      const inv = invalidationPredicate(deps.invalidationTable);
-      const result = await q.query(
-        `SELECT ${VECTOR_COLUMNS}, lex_body, lex_keys, lex_cues
-         FROM ${table} t
-         WHERE tenant_id = $1 AND resource_id = $2 AND thread_id = $3
-           AND ${lexicalMatch("$4")}
-           AND (generation IS NULL OR generation = COALESCE(
-                 (SELECT current_generation FROM ${deps.generationsTable}
-                  WHERE tenant_id = $1 AND resource_id = $2 AND thread_id = $3), generation))
-           ${acl}${ids}${inv}`,
-        params,
-      );
+      const result = await lexicalSelect(`${VECTOR_COLUMNS}, lex_body, lex_keys, lex_cues`, lexicalQuery, scope, terms);
       if (lexicalQuery.onDeniedSources) {
         lexicalQuery.onDeniedSources(
           lexicalQuery.authorization
@@ -1157,7 +1173,7 @@ function createVectorMethods(q: Queryable, deps: VectorTableDeps): PostgresVecto
                 scope,
                 authorization: lexicalQuery.authorization,
                 ids: lexicalQuery.ids,
-                terms,
+                ...(lexicalQuery.ids && lexicalQuery.skipMatch ? {} : { terms }),
               })
             : [],
         );
@@ -1165,6 +1181,20 @@ function createVectorMethods(q: Queryable, deps: VectorTableDeps): PostgresVecto
       return result.rows.map(
         (row): MemoryLexicalCandidate => ({
           ...(mapVectorRow(row, 0) as MemoryVectorHit),
+          fields: { body: String(row.lex_body ?? ""), keys: String(row.lex_keys ?? ""), cues: String(row.lex_cues ?? "") },
+        }),
+      );
+    },
+    async lexicalMatch(lexicalQuery) {
+      assertNotAborted(lexicalQuery.signal);
+      const scope = requireScope(lexicalQuery, true) as Required<MemoryScope> & { threadId: string };
+      const terms = lexicalQueryTerms(lexicalQuery.terms);
+      if (terms.length === 0) return [];
+      // The same predicates as `lexicalQuery`, without the record columns.
+      const result = await lexicalSelect("id, lex_body, lex_keys, lex_cues", lexicalQuery, scope, terms);
+      return result.rows.map(
+        (row): MemoryLexicalMatch => ({
+          id: String(row.id),
           fields: { body: String(row.lex_body ?? ""), keys: String(row.lex_keys ?? ""), cues: String(row.lex_cues ?? "") },
         }),
       );

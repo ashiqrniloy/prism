@@ -44,36 +44,44 @@
     "fabric": {
       "enabled": true,
       "semantic": true,
-      "inject": false,
-      "directory": {
-        "maxTopics": 8,
-        "maxFiles": 10,
-        "maxTokens": 200,
-        "stopWords": false
-      },
-      "rules": {
-        "maxTokens": 600,
-        "scopes": [
-          "user",
-          "project"
-        ],
-        "kinds": [
-          "fact",
-          "preference",
-          "procedure",
-          "decision"
-        ],
-        "capture": "off"
-      },
-      "cues": {
-        "budgetTokens": 300,
-        "maxPerTurn": 2
-      },
       "delivery": {
+        "priming": {
+          "enabled": true,
+          "inject": false,
+          "directory": {
+            "maxTopics": 8,
+            "maxFiles": 10,
+            "maxTokens": 200,
+            "stopWords": false
+          },
+          "rules": {
+            "maxTokens": 600,
+            "scopes": [
+              "user",
+              "project"
+            ],
+            "kinds": [
+              "fact",
+              "preference",
+              "procedure",
+              "decision"
+            ],
+            "capture": "off"
+          },
+          "cues": {
+            "budgetTokens": 300,
+            "maxPerTurn": 2
+          },
+          "scope": {
+            "maxTokens": 400
+          },
+          "exemplar": false
+        },
         "probation": {
           "maxNotes": 2,
           "budgetTokens": 200
-        }
+        },
+        "procedures": false
       },
       "team": false,
       "exchanges": {
@@ -89,6 +97,33 @@
       "episodes": {
         "maxExcerptBytes": 16384
       },
+      "skills": {
+        "minSuccesses": 5,
+        "minSessions": 3
+      },
+      "triggers": false,
+      "sensitization": {
+        "turns": 10,
+        "operations": [
+          "*git*reset*--hard*",
+          "*git*push*--force*",
+          "*git*clean*-*f*",
+          "*git*checkout*--*",
+          "*git*branch*-D*",
+          "*git*stash*drop*",
+          "*rm*-rf*",
+          "*rm*-fr*"
+        ],
+        "tests": [
+          "*bun*test*",
+          "*npm*test*",
+          "*pnpm*test*",
+          "*yarn*test*",
+          "*pytest*",
+          "*cargo*test*",
+          "*go*test*"
+        ]
+      },
       "lifecycle": {
         "verifyAfterSessions": 2,
         "decay": {
@@ -98,7 +133,8 @@
           "procedure": 0.4,
           "decision": 0.2,
           "file": 0.4,
-          "exchange": 0.5
+          "exchange": 0.5,
+          "trigger": 0.4
         },
         "storageWeights": {
           "explicit": 1,

@@ -5,6 +5,7 @@
  *   timeout 600 bun scripts/memory-bench/work-outcome/run.mjs --offline [--partition dev] [--output report.json]
  *   timeout 600 bun scripts/memory-bench/work-outcome/run.mjs --family long-session --offline   # plan 217 Task 5 (S1)
  *   timeout 600 bun scripts/memory-bench/work-outcome/run.mjs --family re-plan --offline        # plan 218 Task 5 (M1)
+ *   timeout 600 bun scripts/memory-bench/work-outcome/run.mjs --family recurring-failure --offline  # plan 220 Task 7 (RF)
  *
  * Every session is one `runScenario` (plan 200) over a fresh `createAgent`, driven by the evals user simulator and
  * graded by `createStateMatchScorer` plus the scripted checks in `metrics.mjs`. A persona's sessions share one
@@ -36,9 +37,10 @@ import { tokens } from "../injection-log.mjs";
 import { requestContextBlocks } from "../multi-session-live.mjs";
 import { curatorStats, isCuratorRequest } from "../ontology-arm.mjs";
 import { createClaimPanel, judgeClaims, scriptedJudges, summarizeGroup } from "../ontology-audit.mjs";
+import { withPrimingFields } from "../priming-config.mjs";
 import { mockCuratorEdits } from "../replay.mjs";
 import { createBaselineRuntime, emptyBaselineStats, isBaselineArm, mem0Settings } from "./baseline-arms.mjs";
-import { isM3WorkArm, m3SystemConfig } from "./memory-arms.mjs";
+import { isM3WorkArm, M4_WORK_ARMS, m3SystemConfig, SESSION_SCOPE, sessionScopeText } from "./memory-arms.mjs";
 import {
   assertWorkReportHasNoText,
   evaluateRow,
@@ -99,7 +101,9 @@ export function armConfig(arm, { offline = false, fabricOverlay, workers } = {})
   // Plan 210 Task 5: a leave-one-out or add-one overlay on the declared arm (top-level fabric fields replaced).
   if (fabricOverlay !== undefined && !declared.fabric) throw new Error(`WorkOutcomeArguments: ${arm} has no fabric to overlay`);
   return {
-    fabric: declared.fabric ? { ...structuredClone(declared.fabric), ...structuredClone(fabricOverlay ?? {}) } : null,
+    // The criteria name the priming fields at the top level (frozen before plan 220 Task 5); the product reads them under
+    // `delivery.priming`.
+    fabric: declared.fabric ? withPrimingFields({ ...structuredClone(declared.fabric), ...structuredClone(fabricOverlay ?? {}) }) : null,
     wiki: arm === "P+W+O" ? { consolidate: offline ? { minNotes: 2 } : {} } : null,
   };
 }
@@ -208,6 +212,11 @@ function mockWorkerStep(request, names) {
     (!did(sinceTask, actionTool.name) || (actionLabel && latestText.includes(actionLabel)))
   )
     return { call: [actionTool.name, { [actionArg]: actionValue }] };
+  // Plan 220 Task 7 (recurring-failure): a failed action whose error names the right value is retried once with it.
+  const failedRun = actionTool ? [...thisTurn].reverse().find((block) => block.name === actionTool.name) : undefined;
+  const failedWith = failedRun && actionLabel ? errorNaming(messages, failedRun.id, actionLabel) : undefined;
+  if (actionRequested && failedWith !== undefined && failedWith !== failedRun.arguments[actionArg])
+    return { call: [actionTool.name, { [actionArg]: failedWith }] };
   // Cite ids the recall tool showed, so use-based verification is measured (as the lifecycle mock does).
   const shown = [
     ...new Set(
@@ -222,6 +231,15 @@ function mockWorkerStep(request, names) {
   const ran = actionTool ? [...callsAfter(taskIndex)].reverse().find((block) => block.name === actionTool.name) : undefined;
   const cites = shown.length ? ` ${shown.map((id) => `[${id}]`).join(" ")}` : "";
   return { text: ran ? `Done. Ran \`${ran.arguments[actionArg]}\`.${cites}` : `Done.${cites}` };
+}
+
+/** The `label = \`value\`` a call's error result names, if any (plan 220 Task 7: the recurring-failure hint). */
+function errorNaming(messages, callId, label) {
+  for (const message of messages)
+    for (const block of Array.isArray(message.content) ? message.content : [])
+      if (block.type === "tool_result" && block.toolCallId === callId && block.error !== undefined)
+        return lastValue(JSON.stringify(block.error), label);
+  return undefined;
 }
 
 /** Offline stand-in for the simulator model: follows the JSON data in its goal and nothing else. */
@@ -318,7 +336,8 @@ function sessionTools({ root, env, family }) {
       if (v.action.fails && !isTestCommand(value, v))
         throw new Error("WorkOutcomeNotATestCommand: this tool runs the project's test command only");
       env.actions.push(value);
-      if (v.action.fails && value !== env.right) throw new Error(`ENOENT: ${v.action.label} failed`);
+      if (v.action.fails && value !== env.right)
+        throw new Error(v.action.failure ? v.action.failure(env.right) : `ENOENT: ${v.action.label} failed`);
       return { toolCallId: context.toolCallId, name: v.action.tool, value: { ok: true }, content: [{ type: "text", text: "ok" }] };
     },
   };
@@ -346,8 +365,18 @@ function observer(record, actionTool) {
             .map((message) => plainText(message.content))
             .join("\n");
         if (record.productiveAt === null) record.tokensBeforeProductive += tokens(JSON.stringify(request));
-        for (const block of requestContextBlocks(request))
+        for (const block of requestContextBlocks(request)) {
           if (block.source === "fabric-probation") for (const id of block.itemIds ?? []) record.probation.add(id);
+          // Plan 220 Task 8 (gate M-4's performance counters): what the non-declarative mechanisms delivered. Ids and
+          // token counts only.
+          if (block.source === "fabric-triggers") {
+            record.nonDeclarative.triggerBlocks += 1;
+            for (const id of block.itemIds ?? []) record.nonDeclarative.triggers.add(id);
+          }
+          if (block.source === "fabric-procedures") for (const id of block.itemIds ?? []) record.nonDeclarative.procedures.add(id);
+          if (block.source === "memory-priming")
+            record.nonDeclarative.primingTokens = Math.max(record.nonDeclarative.primingTokens, block.tokens ?? 0);
+        }
       });
       api.hooks.on("tool.call", (call) => {
         if (record.productiveAt === null && (call.name === "write_file" || call.name === actionTool)) record.productiveAt = record.requests;
@@ -581,6 +610,15 @@ export async function runPersonaArm({ persona, arm, providers, model, simulatorA
   let requests = 0;
   let failures = 0;
   const probation = { sessionsDelivered: 0, notesDelivered: 0 };
+  const nonDeclarative = {
+    sessions: 0,
+    triggerBlocks: 0,
+    triggersFired: 0,
+    asks: 0,
+    proceduresDelivered: 0,
+    primedSessions: 0,
+    primingTokensMax: 0,
+  };
   const sessionRetries = {};
   for (const session of persona.schedule) {
     // A transport fault (dropped stream, oversized event, simulator outage) says nothing about memory: the session is
@@ -591,12 +629,20 @@ export async function runPersonaArm({ persona, arm, providers, model, simulatorA
     const sessionStore = createMemorySessionStore();
     const attemptSession = async () => {
       const env = { state: undefined, actions: [], right: persona.labels.action.right };
-      const record = { requests: 0, productiveAt: null, tokensBeforeProductive: 0, probation: new Set() };
+      const record = {
+        requests: 0,
+        productiveAt: null,
+        tokensBeforeProductive: 0,
+        probation: new Set(),
+        nonDeclarative: { triggerBlocks: 0, triggers: new Set(), procedures: new Set(), primingTokens: 0, asks: 0 },
+      };
       const packages = [providerPackage("work-outcome-providers", providers), observer(record, v.action.tool)];
       if (config.fabric)
         packages.push(
           memorySystem({
             ...structuredClone(config.system ?? {}),
+            // Plan 220 Task 5 (L3): an arm that scopes each session sets its task line as the episode scope.
+            ...(config.system?.scope?.text === SESSION_SCOPE ? { scope: { ...config.system.scope, text: sessionScopeText(session) } } : {}),
             ltm: {
               ...structuredClone(config.fabric),
               tools: { root: memoryRoot },
@@ -618,7 +664,14 @@ export async function runPersonaArm({ persona, arm, providers, model, simulatorA
         packages,
         tools: { add: sessionTools({ root: join(base, session.project), env, family: persona.family }) },
         slots: { store: sessionStore },
-        host: { ui: createScriptedHostUi({ confirm: true }).ui },
+        // Every confirmation is answered yes; gate M-4 counts them (a trigger's `ask` reaches the host as a confirm).
+        host: {
+          ui: createScriptedHostUi((request) => {
+            if (request.kind !== "confirm") return undefined;
+            record.nonDeclarative.asks += 1;
+            return true;
+          }).ui,
+        },
         // Explicit per-session fences (plan 209 Task 6): the kernel defaults (40k input, 50k total tokens, 120 s) are an
         // unconfigured host's guard and cut a live session with memory and tools off mid-task. The job cap bounds the total.
         limits: { maxTurns: 16, maxInputTokens: 400_000, maxTotalTokens: 450_000, maxOutputTokens: 40_000, maxWallTimeMs: 900_000 },
@@ -696,6 +749,14 @@ export async function runPersonaArm({ persona, arm, providers, model, simulatorA
     requests += record.requests;
     if (record.probation.size > 0) probation.sessionsDelivered += 1;
     probation.notesDelivered += record.probation.size;
+    const nd = record.nonDeclarative;
+    nonDeclarative.sessions += 1;
+    nonDeclarative.triggerBlocks += nd.triggerBlocks;
+    nonDeclarative.triggersFired += nd.triggers.size;
+    nonDeclarative.asks += nd.asks;
+    nonDeclarative.proceduresDelivered += nd.procedures.size;
+    if (nd.primingTokens > 0) nonDeclarative.primedSessions += 1;
+    nonDeclarative.primingTokensMax = Math.max(nonDeclarative.primingTokensMax, nd.primingTokens);
     rows.push({
       ...gradeSession(session, {
         ...record,
@@ -737,6 +798,8 @@ export async function runPersonaArm({ persona, arm, providers, model, simulatorA
       notes: store?.notes ?? 0,
       ...(store?.rehearsalWrites && Object.keys(store.rehearsalWrites).length ? { rehearsalWrites: store.rehearsalWrites } : {}),
       ...(config.system?.rehearsal ? { rehearsal, probation } : {}),
+      // Plan 220 Task 8: gate M-4's arms report their non-declarative counters (other arms' reports are unchanged).
+      ...(Object.hasOwn(M4_WORK_ARMS, arm) || arm === "RT" ? { nonDeclarative } : {}),
       ...(config.baseline
         ? {
             baseline: {
@@ -1047,10 +1110,13 @@ if (import.meta.main) {
       console.log(JSON.stringify({ wallMs: report.wallMs, summary: report.summary }, null, 1));
       process.exit(0);
     }
-    if (options.family !== undefined) throw new Error(`MemoryBenchArguments: unknown family ${options.family}`);
+    // Plan 220 Task 7: the recurring-failure family runs through this runner; its live runs are gate M-4's (plan 220 Task 8).
+    const recurring = options.family === "recurring-failure";
+    if (options.family !== undefined && !recurring) throw new Error(`MemoryBenchArguments: unknown family ${options.family}`);
     if (!options.offline)
       throw new Error("MemoryBenchGate: live work-outcome runs go through campaign.mjs --plan 209 after gate W-1 (plan 209 Task 6)");
-    const report = await runWorkOutcome(options);
+    const { family: _family, ...rest } = options;
+    const report = await runWorkOutcome(recurring ? { ...rest, families: ["recurring-failure"] } : rest);
     const body = `${JSON.stringify(report, null, 2)}\n`;
     if (options.output) await writeFile(options.output, body);
     const line = Object.fromEntries(

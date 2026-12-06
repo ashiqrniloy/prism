@@ -311,11 +311,12 @@ export function createFabricRecall(deps: {
       kinds.has("episode") && kinds.size > 1 && mode !== "chronology" && from === undefined && to === undefined && timeCue === undefined;
     const asOfMs = resolveRecallAsOf(recallOptions.asOf);
     const cues: RecallCues | undefined =
-      timeCue === undefined && (recallOptions.context?.length ?? 0) === 0
+      timeCue === undefined && (recallOptions.context?.length ?? 0) === 0 && (recallOptions.primed?.length ?? 0) === 0
         ? undefined
         : {
             ...(timeCue === undefined ? {} : { time: timeCue, reference: asOfMs }),
             ...(recallOptions.context === undefined ? {} : { context: recallOptions.context }),
+            ...(recallOptions.primed === undefined || recallOptions.primed.length === 0 ? {} : { primed: recallOptions.primed }),
           };
     const topK = resolveMemoryLimits({ topK: recallOptions.topK ?? (wide ? gather.hits : limits.topK) }).topK;
     // Gather and chronology rank a widened window (`gather.window`) and keep up to `gather.hits` of it by MMR.

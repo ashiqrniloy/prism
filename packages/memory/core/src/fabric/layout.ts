@@ -22,6 +22,8 @@ export const ARCHIVE_DIRECTORY = "archive";
 export const INDEX_FILE = "index.md";
 export const LOG_FILE = "log.md";
 export const LOCK_FILE = ".lock";
+/** Present while an `index.md` write is deferred (`indexWrite.coalesceMs`); open and reconcile rewrite the index and remove it. */
+export const INDEX_PENDING_FILE = ".index.pending";
 export const INDEX_DB_FILE = ".index.sqlite";
 export const FILE_MAP_FILE = ".index-files.json";
 /** Append-only journal of file-map changes since the snapshot; folded back in by reconcile. */

@@ -109,14 +109,15 @@ test("memory_bench_calibrate_consolidation_threshold_meets_precision_floor", () 
 test("memory_bench_ablate_flag_toggles_feature", async () => {
   const options = parseArgs(["--offline", "--config", "fabric", "--ablate", "fabric.inject=off", "--ablate", "fabric.directory=off"]);
   const report = await runBench(options);
-  assert.equal(report.memoryConfig.fabric.inject, false);
-  assert.equal(report.memoryConfig.fabric.directory, false);
+  // The bench's `fabric.inject` path lands on the product's `delivery.priming.inject` (plan 220 Task 5).
+  assert.equal(report.memoryConfig.fabric.delivery.priming.inject, false);
+  assert.equal(report.memoryConfig.fabric.delivery.priming.directory, false);
   assert.equal(report.injections.length, 0);
   assert.equal(report.recallCalls, 0);
   assert.deepEqual(report.ablations, options.ablate);
   const on = memoryConfigs({ config: "fabric", ablate: ["fabric.inject.budgetTokens=1200", "fabric.inject.query=user"] });
-  assert.equal(on.fabric.inject.budgetTokens, 1200);
-  assert.equal(on.fabric.inject.query, "user");
+  assert.equal(on.fabric.delivery.priming.inject.budgetTokens, 1200);
+  assert.equal(on.fabric.delivery.priming.inject.query, "user");
   assert.throws(() => memoryConfigs({ config: "full", ablate: ["fabric.inject=off"] }));
   assert.throws(() => memoryConfigs({ config: "fabric", ablate: ["fabric.stem=off"] }));
   assert.throws(() => memoryConfigs({ config: "fabric", ablate: ["fabric.inject.budgetTokens=-1"] }));
@@ -181,7 +182,12 @@ test("bench_fabric_x_tools_is_the_preset", async () => {
   const { resolveMemoryFabricConfig } = await import("@arnilo/prism-memory-system");
   const { BENCH_SCOPES } = await import("./bench-scope.mjs");
   // The 188.10 Task 9 `fabric-x-tools` arm as it was spelled before the preset existed.
-  const accepted = { retrieval: "lexical", inject: { query: "task", kinds: ["exchange"] }, scopes: BENCH_SCOPES, exchanges: {} };
+  const accepted = {
+    retrieval: "lexical",
+    delivery: { priming: { inject: { query: "task", kinds: ["exchange"] } } },
+    scopes: BENCH_SCOPES,
+    exchanges: {},
+  };
   for (const config of ["fabric-x", "fabric-x-tools"]) {
     const arm = memoryConfigs({ config }).fabric;
     assert.equal(arm.preset, "conversational", `${config} is expressed as the preset`);
@@ -191,5 +197,5 @@ test("bench_fabric_x_tools_is_the_preset", async () => {
   }
   // An ablation of one nested key starts from the preset's field, as the arm did before the preset.
   const ablated = memoryConfigs({ config: "fabric-x-tools", ablate: ["fabric.inject.budgetTokens=1200"] }).fabric;
-  assert.deepEqual(ablated.inject, { query: "task", kinds: ["exchange"], budgetTokens: 1200 });
+  assert.deepEqual(ablated.delivery.priming.inject, { query: "task", kinds: ["exchange"], budgetTokens: 1200 });
 });

@@ -25,7 +25,9 @@ import { assertScreen209Partition, SCREEN209_CHECKPOINTS, SCREEN209_WIRE } from 
  * low spends 4,096 tokens on reasoning before a tool call (the gate M-3 smoke: Rehearsal capped with no write); plan
  * 218.5 settled on 16,384 for this model.
  */
-export const workOutcomeOutputTokens = ({ gate }) => (gate === "M-3" ? 16_384 : 4096);
+export const workOutcomeOutputTokens = ({ gate }) => (gate === "M-3" || gate === "M-4" ? 16_384 : 4096);
+/** The persona families a live job may name (plan 220 Task 8): the default pair, or gate M-4's recurring-failure family. */
+export const LIVE_WORK_FAMILIES = Object.freeze(["recurring-failure"]);
 
 export function workOutcomeProtocol(options, productHash) {
   return stableHash({
@@ -40,6 +42,8 @@ export function workOutcomeProtocol(options, productHash) {
     fabricOverlay: options.fabricOverlay,
     worker: options.worker,
     rehearsalModel: options.rehearsalModel,
+    // Plan 220 Task 8: only a job that names a family hashes it, so every earlier protocol (and checkpoint) is unchanged.
+    ...(options.family ? { family: options.family } : {}),
   });
 }
 
@@ -66,6 +70,7 @@ export function parseLiveArgs(argv) {
     else if (arg === "--worker") options.worker = next();
     else if (arg === "--rehearsal-model") options.rehearsalModel = next();
     else if (arg === "--gate") options.gate = next();
+    else if (arg === "--family") options.family = next();
     // The campaign passes its previous attempt's report; this job resumes from its persona checkpoints instead.
     else if (arg === "--resume") next();
     else throw new Error(`MemoryBenchArguments: unknown flag ${arg}`);
@@ -75,6 +80,8 @@ export function parseLiveArgs(argv) {
   if (!Number.isSafeInteger(options.maxInputTokens) || options.maxInputTokens < 1)
     throw new Error("MemoryBenchArguments: --max-input-tokens must be a positive integer");
   assertScreen209Partition(options.partition);
+  if (options.family !== undefined && !LIVE_WORK_FAMILIES.includes(options.family))
+    throw new Error(`MemoryBenchArguments: unknown work-outcome family ${options.family}`);
   return options;
 }
 
@@ -168,6 +175,7 @@ export async function runLiveJob(options) {
     jobId: options.job,
     attemptId: reserved.attempt.attemptId,
     arm: options.arm,
+    ...(options.family ? { family: options.family } : {}),
     models: {
       answer: options.model,
       simulator: options.simulator,
@@ -211,6 +219,7 @@ export async function runLiveJob(options) {
       offline: false,
       partition: options.partition,
       arms: [options.arm],
+      ...(options.family ? { families: [options.family] } : {}),
       providers: answer.providers,
       model: answer.models.get(options.model),
       simulatorProviders: simulator.providers,

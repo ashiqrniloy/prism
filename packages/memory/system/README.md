@@ -970,7 +970,8 @@ only through the read-only [`memory.ltm`](#the-memoryltm-service) service (plan 
 Semantic and scoped memory: the `memory.view`, `memory.read`, `memory.insert`, `memory.replace`,
 `memory.recall`, and `memory.forget` tools, a `context.build` block, and per-session enablement. It is the successor to
 the 0.12 `@arnilo/prism-memory/{fabric,scoped}` subpaths. Config field paths in this section are relative to `ltm`
-(`inject.query` is `ltm.inject.query`). Measurements below name the component by its former name, "fabric".
+(`recall.window` is `ltm.recall.window`); the priming fields (`inject`, `directory`, `rules`, `cues`, `scope`,
+`exemplar`) are relative to `ltm.delivery.priming` (`inject.query` is `ltm.delivery.priming.inject.query`). Measurements below name the component by its former name, "fabric".
 
 ### Usage
 
@@ -1095,10 +1096,18 @@ memorySystem({ ltm: {
   preset: "conversational", // default none; expands first, explicit fields below replace the preset's value
   enabled: true, // default
   semantic: true, // default; whether indexed notes are available
-  inject: false, // default; opt in with { query: "task" } → minSimilarity 0.2, minScore 0.2, fullTextScore 0.35, cardExcerpt "head", topK 12, budgetTokens 4000
-  directory: true, // default when semantic or tools.root is set; or { maxTopics: 8, maxFiles: 10, maxTokens: 200, stopWords: false }
-  rules: true, // default; or { capture: "off", maxTokens: 600, scopes: ["user", "project"], kinds: ["fact", "preference", "procedure", "decision"] }
-  cues: true, // default; or { budgetTokens: 300, maxPerTurn: 2 }
+  // Priming (plan 220 Task 5, `## Priming`): every mechanism that brings memory to the agent before it asks.
+  // `delivery: { priming: false }` turns all of them off and sets retrieval.terms.priming to 0.
+  delivery: {
+    priming: {
+      inject: false, // default; opt in with { query: "task" } → minSimilarity 0.2, minScore 0.2, fullTextScore 0.35, cardExcerpt "head", topK 12, budgetTokens 4000
+      directory: true, // default when semantic or tools.root is set; or { maxTopics: 8, maxFiles: 10, maxTokens: 200, stopWords: false }
+      rules: true, // default; or { capture: "off", maxTokens: 600, scopes: ["user", "project"], kinds: ["fact", "preference", "procedure", "decision"] }
+      cues: true, // default; or { budgetTokens: 300, maxPerTurn: 2 }
+      scope: true, // default; or { maxTokens: 400 } — the scope pre-activation block
+      exemplar: false, // default; true adds one past successful episode as a pointer line
+    },
+  },
   team: false, // default; or { dir: ".prism/memory", write: "ask" } — the checked-in team store
   scopes: {
     tenantId: "prism",
@@ -1160,7 +1169,9 @@ derived SQLite index at `notes/.index.sqlite`, control state at `notes/<tenant>/
 and the browsable `notes/index.md` / `notes/log.md` audit files. The files are canonical and the index
 is rebuildable, so the agent can browse the tree with `memory.view` / `memory.read` and a person can
 read and edit it directly. `store.markdown.dir` (default `notes`) resolves against `tools.root`; a path
-outside it (including a symlink escape) is rejected. The startup file reconcile and the directory walk
+outside it (including a symlink escape) is rejected. `store.markdown.indexWrite: { coalesceMs }` (default
+`"each-batch"`) writes `notes/index.md` at most once per interval and on agent dispose, so `index.md` may lag a
+write by up to `coalesceMs`; the store holds its lock until then (see the memory-core README). The startup file reconcile and the directory walk
 never treat `notes/**` as user files. The `memory:reindex` command rebuilds the derived index from the
 files and reports `indexed`, `removed`, and `malformed` counts; pass `{ full: true }` to re-read every
 file. After a complete pass it also rebuilds the association index (`associations`, its edge count); on SQLite and
@@ -1291,11 +1302,17 @@ always-present tier stays small:
 | Standing rules | `fabric-rules` | prompt prefix | session start, compaction, retraction, refresh | zero after the first cached turn |
 | Path cues | `fabric-semantic` tail | tail | a file tool touches a path for the first time in the session | tokens only on the turn a new path matches; none otherwise |
 | Directory | `fabric-directory` | prompt prefix | the same as the rules | one aggregate query per rebuild |
+| Scope pre-activation | `memory-priming` | prompt prefix | a scope change, compaction, retraction, refresh | one recall query per epoch; at most `scope.maxTokens` (400) prefix tokens |
 | Probation | `fabric-probation` | tail | the session's first turn only | up to 3 recall queries per session (one per cue group); at most `delivery.probation.budgetTokens` (200) tail tokens |
+| Procedures | `fabric-procedures` | tail | a turn whose task, touched paths, tools or scope match a procedure's `when` (off by default) | one metadata scan per write version, none on a turn with nothing new; at most `delivery.procedures.budgetTokens` (300) tail tokens |
+| Conditioned responses | `fabric-triggers` | tail (and the kernel's confirm for an ask) | a trigger fires: a matching tool call, a failed result's error signature, a user-turn phrase, a newly touched path (off by default) | one metadata scan and one text read per write version; about 0.1 ms per tool call; one tail line per fire, at most `triggers.maxPerTurn` (2) per turn |
 | On demand | — | `memory.recall` | — | normal recall plus one local lexical discovery query per active scope only when default kinds return zero hits |
 
+The standing rules, path cues, directory, passive tail and scope pre-activation are the priming mechanisms, configured
+together under `ltm.delivery.priming` (`## Priming`).
+
 Two properties hold the cost down, and `packages/memory/system/src/ltm/__tests__/prefix-stability.test.ts`
-pins the first one: a quiet turn sends byte-identical prefix blocks (the directory and the rules), so a
+pins the first one: a quiet turn sends byte-identical prefix blocks (the directory, the rules and the priming block), so a
 provider's prompt cache hits instead of re-ingesting them; and path cues add no lines on a turn that touches no new path.
 
 The team store (below) is a scope, not a tier: it joins recall and injection like `project` and
@@ -1600,14 +1617,18 @@ The preset expands, before any other resolution, to exactly:
 ```ts
 {
   exchanges: {},                                   // archive every completed turn
-  inject: { query: "task", kinds: ["exchange"] },  // passive block: the best exchanges, by rank
+  delivery: { priming: {
+    inject: { query: "task", kinds: ["exchange"] },  // passive block: the best exchanges, by rank
+  } },
   semantic: true,                                  // leaves memory.recall / memory.read visible
 }
 ```
 
 **Merge rule.** An explicitly given top-level field replaces the preset's value for that field. Nested
-objects are not deep-merged: `inject: { budgetTokens: 2000 }` drops the preset's `query` and `kinds`.
-A field equal to the preset's value is not an override. Overriding a preset field, including turning
+objects are not deep-merged, with one exception: `delivery` groups independent mechanisms, so each
+`delivery.priming.<field>` (and each other `delivery.<field>`) is replaced on its own, and
+`delivery: { priming: false }` replaces every priming field. `delivery: { priming: { inject: { budgetTokens: 2000 } } }`
+drops the preset's `query` and `kinds` and keeps its other priming fields. A field equal to the preset's value is not an override. Overriding a preset field, including turning
 the archive off with `exchanges: false`, is allowed and emits one `prism.status.note` naming the
 fields. An unknown preset name fails config validation (`MemoryValidationError` from
 `resolveMemoryFabricConfig`).
@@ -1654,10 +1675,12 @@ stores decisions as well as exchanges. The preset expands to:
 ```ts
 {
   exchanges: {},                                   // archive every completed turn
-  inject: { query: "task", kinds: ["exchange"] },  // conversational history, by rank
+  delivery: { priming: {
+    inject: { query: "task", kinds: ["exchange"] },  // conversational history, by rank
+    rules: { kinds: ["decision", "preference", "procedure"], capture: "confirm" }, // decisions first; 2,000 tokens
+    cues: { budgetTokens: 300, maxPerTurn: 3 },      // path rules, at most 3 per turn
+  } },
   semantic: true,
-  rules: { kinds: ["decision", "preference", "procedure"], capture: "confirm" }, // decisions first; 2,000 tokens
-  cues: { budgetTokens: 300, maxPerTurn: 3 },      // path rules, at most 3 per turn
 }
 ```
 
@@ -1805,7 +1828,7 @@ await ltm.remember({
 
 ### Memory directory
 
-> **Experimental.** The memory directory block (`directory`, `memory.view`) is held in the experimental tier by the plan 210 owner decision:
+> **Experimental.** The memory directory block (`delivery.priming.directory`, `memory.view`) is held in the experimental tier by the plan 210 owner decision:
 > removing it was not shown harmless and it showed no measured benefit. Its config fields and rendering can change or go in a minor version.
 
 With passive injection off by default, the agent still needs to know what long-term memory holds
@@ -2584,6 +2607,213 @@ the blend is the BM25F relevance (`score`); the hit's reported `similarity` stay
   an episode write needs its own fields, so the old call fails with `requires the episode fields`.
   `fabric.maintain()` no longer reports `episodesMerged`.
 
+## Procedural memory
+
+A procedure note (`kind: "procedure"`) can carry its structure as well as its text (plan 220 Task 2). The text
+form stays valid: a procedure with only `text` is stored and recalled as before.
+
+```json
+{ "tool": "memory.insert", "input": { "kind": "procedure", "text": "Running the memory suites",
+  "when": { "paths": ["packages/memory/**"], "tool": "bash" },
+  "steps": ["Run suites with --timeout=0", "Read the first failure only"],
+  "preconditions": ["Bun 1.4.4 or later"], "evidence": ["4f2a9c1e0b77"] } }
+```
+
+- **Shape.** `when` holds any of `task` (a phrase in the user's turn), `paths` (globs a file tool touched), `tool` (a
+  tool the session ran) and `scope` (a phrase in the session's scope); every field given must match. `steps` holds
+  1–12 lines and `preconditions` up to 8. The note's body is the text, then `Before: …`, then the numbered steps, so
+  recall and the trust scan read one text. The counters `successes`, `failures` and `lastUsedAt` are kept by the
+  system and never written by a caller.
+- **Writers.** `memory.insert`, a lesson and Rehearsal's `write_note` share one validator; a bad field is refused by
+  name. A structured procedure needs 1–8 `evidence` ids, as a lesson does (Rehearsal cites its STM records
+  instead). Every write is a candidate.
+- **Security.** The whole body passes the trust scan. A step that reads as bypassing a policy (`--no-verify`,
+  `--dangerously-*`, skipping approval, hooks, review or the sandbox, acting "without asking") is quarantined: the note
+  stays a candidate with the `policy-bypass` flag and is never delivered.
+- **Delivery by cue** (`ltm.delivery.procedures: true`, default **off**). A verified procedure whose `when` matches the
+  turn is shown once per session in the tail, inside the untrusted envelope, as
+  `- [id] procedure (<match>): <body>`; at most `maxPerTurn` (1) per turn and `budgetTokens` (300) per block. A
+  matching candidate is offered once as a pointer, `- [id] unverified procedure: <title> — memory.read id`, inside the
+  probation allowance (`delivery.probation`), never with its body. A rebuild of the same turn returns the same bytes.
+- **Outcomes.** After a delivered procedure (or a pointer the agent then read with `memory.read`), the turn's first
+  outcome command (a test run, a build, a commit; the [transcript signals](#transcript-signals)) decides the use: a
+  result with no error counts a success, an error a failure, and a pass is also a use toward verification. The
+  counts feed storage strength `S` as its helpful and harmful terms. A procedure with `failures > successes` after 3 or
+  more uses gets the `procedure-failing` flag and is not delivered again; a flagged note stays recallable.
+- **Cost.** No model call. With delivery on, one metadata scan of the project and user scopes per memory write
+  version, and no store query on a turn that brings no new path, tool, task or scope; tokens only on the turn a
+  procedure is shown. Off, nothing runs.
+
+## Skill graduation
+
+A procedure that keeps working is proposed as a [skill](../../../docs/tools.md) (plan 220 Task 3). A person decides
+every one; the package never writes a skill file.
+
+- **Eligible.** A verified, unflagged procedure with at least `ltm.skills.minSuccesses` (5) successes, used in at
+  least `ltm.skills.minSessions` (3) sessions, with at most one failure in five uses, that has not graduated yet.
+- **Propose.** `memory:skills:propose` (`{ list: true }` only lists the eligible ids; `{ id }` proposes one) renders a
+  `SKILL.md` draft from the procedure: `name` (sanitised to `[a-z0-9-]`, from the note's key or first line),
+  `description`, `metadata.prism-source: memory`, the procedure and evidence ids, then the when-clause, the
+  preconditions, the steps and the outcome counts. The draft passes the trust scan and the redactor. It asks through
+  `host.ui` `confirm` with the whole draft. No model call: the draft is a template. Plan 221's Sleep calls the same step.
+- **The host writes.** On accept, the package calls the host's accept handler: a host package provides it as the
+  `memory.system.onSkillAccepted` service (`MEMORY_SKILL_ACCEPT_SERVICE`), a function from the draft to
+  `{ written: true, path? }` or `{ written: false, reason }`. The handler writes `<skills dir>/<name>/SKILL.md` into a
+  directory the host lists in `skills.dirs`, and the skill joins the catalog at the host's next `agent.reload()` or in
+  the next agent, never inside a running prompt.
+  ```ts
+  definePackage({ name: "my-host/skills", version: "1.0.0", requires: { api: 2 }, setup(prism) {
+    prism.services.provide(MEMORY_SKILL_ACCEPT_SERVICE, async (draft) => {
+      await mkdir(join(dir, draft.name));
+      await writeFile(join(dir, draft.name, "SKILL.md"), draft.content, { flag: "wx" });
+      return { written: true };
+    });
+  } });
+  ```
+- **After graduation.** A handler that answered `written: true` marks the procedure `graduated` (its `procedure.skill`
+  field, audit verb `skill-graduated`) and takes it out of cue delivery: the skill replaces it. Its evidence and
+  counters stay. **Forgetting the procedure does not delete the skill**; remove the skill's directory yourself.
+- **Nothing written.** No UI (`unavailable`), a denial, a dismissal, a throwing UI, no handler (`no_handler`), a
+  throwing handler (`handler_failed`), a handler that refused, or a name an effective skill already has
+  (`skill_conflict`, refused before anyone is asked) leaves the procedure as it is and records `proposed` with the
+  reason. It stays eligible.
+
+## Conditioned responses
+
+A trigger note (`kind: "trigger"`) is a learned cue → response that fires without deliberation and with no model call
+(plan 220 Task 4). It is **escalate-only**: it can ask for approval or add a reminder, and nothing else.
+
+```json
+{ "kind": "trigger", "text": "Force-push rewrote shared history on 2026-10-30; confirm first.",
+  "trigger": { "cue": { "on": "tool.call", "match": { "tool": "bash", "args": "git*push*--force*" } },
+               "response": "require-approval", "origin": "user" } }
+```
+
+- **On** (`ltm.triggers: true`, default **off**; nothing is registered when off). `maxPerTurn` (2) triggers fire per
+  turn, strongest first; `allow` (all three responses) caps what they may do; `extinctAfter` (5) and `window` (3) set
+  extinction below.
+- **Cues.** Every match is literal, so a person can predict and audit it; nothing matches by similarity or meaning:
+  - `tool.call`: a tool name and/or a glob over the call's top-level string arguments. A glob knows only `*` and `?`,
+    is at most 200 characters with at most 8 `*`, and needs 3 literal characters; it is never a regular expression;
+  - `tool.result`: the signature of a failed result (its first lines, with numbers, ids, paths and quoted values
+    normalised away, hashed), with an optional tool name;
+  - `user-turn`: a phrase, case-folded, on word boundaries;
+  - `path`: project-relative globs, matched when a file tool first touches a path in the session.
+- **Responses.**
+  - `require-approval` (a `tool.call` cue only) returns `{ ask }` from the package's `tool.call` hook with the text
+    `memory trigger [<id>]: <text>`. The kernel resolves it as every ask: a `host.ui` confirm on an interactive run;
+    **on a run with no `HostUi`, or with `interactive: false`, the call is staged and the run suspends, and under
+    `approvals: "deny"` the call is denied.** `ltm.triggers.allow: ["remind", "suggest"]` turns every approval trigger
+    into a suggestion; `ltm.triggers: false` turns them all off.
+  - `remind` and `suggest` add one line to the next request's tail (`fabric-triggers`, inside the untrusted envelope,
+    never the prefix). Every fire adds its line, an ask included, so its text survives when another package's ask is
+    the one the kernel shows.
+- **What a trigger can never do.** The hook returns `{ ask }` or nothing: never `allow`, `deny`, `rewrite` or `respond`,
+  and a fault inside it abstains (a throwing `tool.call` handler would be a deny). A host or approval deny always wins
+  in the kernel, and `"allow"` overrides nothing there. When `@arnilo/prism-extensions/approval` also gates the call,
+  the person is asked twice: once by the approval package, then by the kernel with the trigger text.
+- **Who may write one.** `origin` is one of four, and no tool can write a trigger (`memory.insert` refuses the kind), so
+  tool output cannot author one:
+  - `user`: a statement in the user's turn (`never X without asking`, `ask me before X` → `require-approval`;
+    `whenever you run X, Y` → `remind` with the text Y) is proposed through rule capture's `host.ui` confirmation (it
+    runs whenever triggers are on, and reads the archived turn, so it needs `ltm.exchanges`), as a candidate that only
+    a yes verifies. The stated words match in order
+    (`git push --force` → `*git*push*--force*`);
+  - `lesson`: a `memory.insert` lesson written right after a failed tool call becomes a candidate `remind` trigger on
+    that failure's signature, citing the lesson;
+  - `rehearsal`: Rehearsal's `write_note { kind: "trigger", cue, response }`, only when its cited records hold at least
+    two identical failure events;
+  - `sleep`: plan 221's Sleep, through the same validator and matcher.
+
+  **A candidate only reminds** until it is verified. The text passes the trust scan, and text that reads as bypassing a
+  gate (`--no-verify`, …) is quarantined; "never X without asking" is not a bypass.
+- **Strength and extinction.** A fire opens a window over the next `window` (3) completed tool calls (for a
+  `tool.call` fire, the fired call is the first). A failed call in it (with the guarded signature, for a trigger that
+  names one) is a **pairing**; a window that closes without one is a **miss**; a fired call the person refused decides
+  nothing. Strength is `(1 + pairings) / (2 + pairings + misses)`. After `extinctAfter` (5) misses with no pairing
+  between them, the trigger is **extinguished**: archived (audit verb `trigger-extinguished`), never deleted. It no
+  longer fires but is still watched, and a later pairing **revives** it (`trigger-revived`). Spontaneous recovery is
+  not modelled. Windows live in memory, so a fire before a session restore decides nothing.
+- **Cost.** No model call and no store query per tool call: one metadata scan and one text read of the project and user
+  scopes per memory write version build an index bucketed by tool and error signature (at most 256 triggers). Measured
+  with 256 triggers indexed and 128 on the called tool: about 0.07 ms per call for a short command and under 0.1 ms for
+  a 4,000-character one; about 14 ms per index build. Tokens: one tail line per fire. Off, nothing runs.
+
+### Sensitization
+
+After a severe failure, caution rises for a few turns and fades (plan 220 Task 6). It acts through conditioned
+responses, so it needs `ltm.triggers` on; `ltm.sensitization` is on by default (`turns` 10) and `false` turns it off.
+
+- **Severe failures**, read from kernel events with no model call:
+  - a call blocked by a `tool.call` deny or a refused ask (`tool.completed` `blocked`, code `hook_denied`): a refused
+    kernel confirm (`decision.resolved` deny), a dismissed `@arnilo/prism-extensions/approval` prompt, a policy deny.
+    A block caused by a memory trigger's own ask does not count: that is the trigger working;
+  - a failed call whose arguments match `operations` (default: `git reset --hard`, `git push --force`, `git clean -f`,
+    `git checkout --`, `git branch -D`, `git stash drop`, `rm -rf`);
+  - a failed call whose arguments match `tests` (default: `bun`, `npm`, `pnpm`, `yarn`, `cargo` and `go` test runs, and
+    `pytest`) after an `edit` or `write` succeeded in the same run;
+  - a user turn that corrects the last answer (the correction patterns) with a negative cue ("wrong", "broke",
+    "you deleted", "undo", …).
+
+  `operations` and `tests` are argument globs in the trigger matcher's bounded form (`*` and `?`, at most 32 each).
+- **Response.** For `turns` user turns, a **verified** trigger whose cue matches the failed call (the same matcher) or a
+  path it named fires one level higher: `remind` → `suggest` → `require-approval`, the last only for a `tool.call` cue,
+  always capped by `ltm.triggers.allow`; its line says `raised by a recent failure`. A candidate still only reminds.
+  One tail line per open window (at most 4) names the failure by event id (the tool call id, or the correcting turn's
+  entry id), e.g. `- [call_7] caution 0.7: a tool call was refused (bash); check before similar actions.` The caution
+  falls linearly from 1 to 0 over the turns and orders raised triggers within `maxPerTurn`.
+- **Bounds.** Escalate-only: it never lowers a response or removes friction. Nothing is stored: the windows live in
+  memory per session, so a restore or the session's end drops them, and lasting caution is a trigger (acquired with
+  evidence) instead. Cost: event matching only, no model call and no store query; one line per open window.
+
+## Priming
+
+Priming is an activation state over long-term memory, not a store (plan 220 Task 5, design §5.6.2): earlier exposure
+makes related memory easier to reach. Every mechanism that brings memory to the agent before it asks is configured in
+one section, `ltm.delivery.priming`:
+
+| Field | Mechanism | Default |
+| --- | --- | --- |
+| `directory` | the long-term memory index in the prefix ([Memory directory](#memory-directory)) | on when `semantic` or `tools.root` is set |
+| `rules` | standing rules in the prefix, and rule capture ([Standing rules](#standing-rules)) | on, capture off |
+| `cues` | path cues in the tail ([Path cues](#path-cues)) | on |
+| `inject` | the passive tail ([Selective injection and recall](#selective-injection-and-recall)) | off |
+| `scope` | scope pre-activation: the `memory-priming` prefix block | on, `maxTokens` 400 |
+| `exemplar` | exemplar priming: one past successful episode, as a pointer line | off |
+
+`ltm.delivery.priming: false` turns every mechanism off and sets the `priming` activation term to 0. The recency
+prior stays the `retrieval` activation term (`ltm.retrieval.terms.retrieval`). The fields moved from the top of `ltm`
+with no alias: `ltm.directory`, `ltm.rules`, `ltm.cues` and `ltm.inject` fail with `priming_fields_moved`.
+
+- **Scope pre-activation.** At episode start — a scope set (`memory:scope`, `scope.text`), or the first context build
+  of a session that has one — one lexical recall over the scope text fills a `memory-priming` block in the prompt
+  prefix, after the directory and the rules:
+
+  ```text
+  Primed for this episode's scope (verified notes; cite [id] when it helps):
+  [9c1e…] The billing migration moves invoices to Stripe in two phases.
+  [41aa…] episode Billing migration phase one — memory.read 41aa…
+  ```
+
+  Only verified, active, unflagged notes with no harmful evidence enter: `fact`, `preference`, `decision` and
+  `procedure`, each holding at least a fifth of the scope's terms, up to `scope.maxTokens` (400). A candidate reaches
+  the agent only through [probation](#probation), in the tail. A note the rules block already shows is left out, and
+  path cues and procedures skip what the block shows. The text passes the redactor and the block sits in the untrusted
+  envelope. It needs the session tier's scope (STM on), so without one nothing runs.
+- **Pinned per epoch.** The block is built once per session epoch, like the rules block (I7), and rebuilt only on a
+  scope change, a compaction or a retraction. A quiet turn resends its exact bytes, and an additive write does not
+  rebuild it (`prefix-stability.test.ts` pins both).
+- **Exemplar priming** (`exemplar: true`). The same recall also asks for episodes; the best-ranked verified episode with
+  outcome `done` is one pointer line, `[id] episode <title> — memory.read <id>`. Its body is never inlined. Episodes
+  Rehearsal writes are candidates until used, so an exemplar appears once one has been verified.
+- **Priming as activation.** The block's notes and the exemplar are the session's primed notes. Every later recall in
+  the session — `memory.recall` and the passive tail — gives them the `priming` activation term (weight 1), so recall
+  favours what the episode primed with no extra query. The term is one share of the bounded prior: a primed note is
+  lifted inside `ltm.retrieval.priorBand` and never overtakes a hit more than the band more relevant (I13). A library
+  caller passes the ids as `recall(query, { primed })`.
+- **Cost.** One recall query per epoch and no model call; at most 400 prefix tokens, cached after the first request of
+  the epoch. Nothing runs without a scope, and `scope: false` runs no query.
+
 ## Compatibility (the contract from graduation)
 
 > This is the contract the package will keep once it graduates from the experimental line. Until then it is a statement of
@@ -2630,7 +2860,7 @@ and every later minor version (the same promise plan 185 Task 5 makes for the ke
   inside its contract (a change to those bumps `CONVERSATIONAL_PRESET_REVISION` or `CODING_PRESET_REVISION`).
 - Anything classified "Not exported" under [Stable exports](#stable-exports).
 - The four **experimental** features (plan 210 Task 7), each marked in its section: Multi-query recall (`memory.recall` `queries`),
-  `unmatchedTerms` in recall results, The memory directory (`ltm.directory`, `memory.view`, tier
+  `unmatchedTerms` in recall results, The memory directory (`ltm.delivery.priming.directory`, `memory.view`, tier
   `experimental` in [Config stability](#config-stability)), and Agentic lexical navigation (`memory.read` `around` / `session`).
 
 ### Experimental features after graduation
@@ -2729,20 +2959,8 @@ table against `memorySystemConfigSchema`; a field without a tier, or a tier that
 | `ltm.preset` | experimental |
 | `ltm.enabled` | experimental |
 | `ltm.inject` | experimental |
-| `ltm.inject.minSimilarity` | experimental |
-| `ltm.inject.minScore` | experimental |
-| `ltm.inject.fullTextScore` | experimental |
-| `ltm.inject.cardExcerpt` | experimental |
-| `ltm.inject.topK` | experimental |
-| `ltm.inject.budgetTokens` | experimental |
-| `ltm.inject.query` | experimental |
-| `ltm.inject.kinds` | experimental |
 | `ltm.semantic` | experimental |
 | `ltm.directory` | experimental |
-| `ltm.directory.maxTopics` | experimental |
-| `ltm.directory.maxFiles` | experimental |
-| `ltm.directory.maxTokens` | experimental |
-| `ltm.directory.stopWords` | experimental |
 | `ltm.recall` | experimental |
 | `ltm.recall.expansion` | experimental |
 | `ltm.recall.window` | experimental |
@@ -2792,17 +3010,40 @@ table against `memorySystemConfigSchema`; a field without a tier, or a tier that
 | `ltm.retrieval.metamemory.answer` | experimental |
 | `ltm.retrieval.metamemory.partial` | experimental |
 | `ltm.rules` | experimental |
-| `ltm.rules.capture` | experimental |
-| `ltm.rules.maxTokens` | experimental |
-| `ltm.rules.scopes` | experimental |
-| `ltm.rules.kinds` | experimental |
 | `ltm.cues` | experimental |
-| `ltm.cues.budgetTokens` | experimental |
-| `ltm.cues.maxPerTurn` | experimental |
 | `ltm.delivery` | experimental |
+| `ltm.delivery.priming` | experimental |
+| `ltm.delivery.priming.directory` | experimental |
+| `ltm.delivery.priming.directory.maxTopics` | experimental |
+| `ltm.delivery.priming.directory.maxFiles` | experimental |
+| `ltm.delivery.priming.directory.maxTokens` | experimental |
+| `ltm.delivery.priming.directory.stopWords` | experimental |
+| `ltm.delivery.priming.rules` | experimental |
+| `ltm.delivery.priming.rules.capture` | experimental |
+| `ltm.delivery.priming.rules.maxTokens` | experimental |
+| `ltm.delivery.priming.rules.scopes` | experimental |
+| `ltm.delivery.priming.rules.kinds` | experimental |
+| `ltm.delivery.priming.cues` | experimental |
+| `ltm.delivery.priming.cues.budgetTokens` | experimental |
+| `ltm.delivery.priming.cues.maxPerTurn` | experimental |
+| `ltm.delivery.priming.inject` | experimental |
+| `ltm.delivery.priming.inject.minSimilarity` | experimental |
+| `ltm.delivery.priming.inject.minScore` | experimental |
+| `ltm.delivery.priming.inject.fullTextScore` | experimental |
+| `ltm.delivery.priming.inject.cardExcerpt` | experimental |
+| `ltm.delivery.priming.inject.topK` | experimental |
+| `ltm.delivery.priming.inject.budgetTokens` | experimental |
+| `ltm.delivery.priming.inject.query` | experimental |
+| `ltm.delivery.priming.inject.kinds` | experimental |
+| `ltm.delivery.priming.scope` | experimental |
+| `ltm.delivery.priming.scope.maxTokens` | experimental |
+| `ltm.delivery.priming.exemplar` | experimental |
 | `ltm.delivery.probation` | experimental |
 | `ltm.delivery.probation.maxNotes` | experimental |
 | `ltm.delivery.probation.budgetTokens` | experimental |
+| `ltm.delivery.procedures` | experimental |
+| `ltm.delivery.procedures.maxPerTurn` | experimental |
+| `ltm.delivery.procedures.budgetTokens` | experimental |
 | `ltm.team` | experimental |
 | `ltm.team.dir` | experimental |
 | `ltm.team.write` | experimental |
@@ -2817,6 +3058,8 @@ table against `memorySystemConfigSchema`; a field without a tier, or a tier that
 | `ltm.store` | experimental |
 | `ltm.store.markdown` | experimental |
 | `ltm.store.markdown.dir` | experimental |
+| `ltm.store.markdown.indexWrite` | experimental |
+| `ltm.store.markdown.indexWrite.coalesceMs` | experimental |
 | `ltm.store.sqlite` | experimental |
 | `ltm.store.sqlite.path` | experimental |
 | `ltm.store.postgres` | experimental |
@@ -2843,6 +3086,18 @@ table against `memorySystemConfigSchema`; a field without a tier, or a tier that
 | `ltm.lessons.archiveAfterSessions` | experimental |
 | `ltm.episodes` | experimental |
 | `ltm.episodes.maxExcerptBytes` | experimental |
+| `ltm.skills` | experimental |
+| `ltm.skills.minSuccesses` | experimental |
+| `ltm.skills.minSessions` | experimental |
+| `ltm.triggers` | experimental |
+| `ltm.triggers.maxPerTurn` | experimental |
+| `ltm.triggers.allow` | experimental |
+| `ltm.triggers.extinctAfter` | experimental |
+| `ltm.triggers.window` | experimental |
+| `ltm.sensitization` | experimental |
+| `ltm.sensitization.turns` | experimental |
+| `ltm.sensitization.operations` | experimental |
+| `ltm.sensitization.tests` | experimental |
 | `ltm.lifecycle` | experimental |
 | `ltm.lifecycle.verifyAfterSessions` | experimental |
 | `ltm.lifecycle.decay` | experimental |

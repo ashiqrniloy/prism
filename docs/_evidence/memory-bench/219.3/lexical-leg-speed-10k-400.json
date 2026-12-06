@@ -1,0 +1,41 @@
+{
+  "kind": "memory-lexical-leg-speed",
+  "plan": "219.3 Task 9",
+  "machine": {
+    "platform": "linux",
+    "release": "7.3.5-2-cachyos",
+    "cpu": "AMD Ryzen 9 PRO 7940HS w/ Radeon 780M Graphics",
+    "cores": 16,
+    "bun": "1.4.5"
+  },
+  "rows": [
+    {
+      "store": "sqlite",
+      "notes": 10000,
+      "queries": 400,
+      "topK": 32,
+      "matchedP50": 817,
+      "matchedP95": 7455,
+      "fullP50Ms": 7.64,
+      "fullP95Ms": 18.86,
+      "slimP50Ms": 5.75,
+      "slimP95Ms": 13.07,
+      "gainP50": 0.25,
+      "gainP95": 0.31
+    },
+    {
+      "store": "postgres",
+      "notes": 10000,
+      "queries": 400,
+      "topK": 32,
+      "matchedP50": 817,
+      "matchedP95": 7455,
+      "fullP50Ms": 12.47,
+      "fullP95Ms": 26.95,
+      "slimP50Ms": 9.53,
+      "slimP95Ms": 17.01,
+      "gainP50": 0.24,
+      "gainP95": 0.37
+    }
+  ]
+}

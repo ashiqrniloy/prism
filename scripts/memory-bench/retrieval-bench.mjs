@@ -5,6 +5,8 @@
  *
  *   bun scripts/memory-bench/retrieval-bench.mjs --partition dev --arm P,full-r --output docs/_evidence/memory-bench/219.1/baseline.json
  *   bun scripts/memory-bench/retrieval-bench.mjs --verify-sets
+ *   bun scripts/memory-bench/retrieval-bench.mjs --partition dev --arm RT,dense-only --embedder en-small,multi-small \
+ *     --output docs/_evidence/memory-bench/219.3/screen.json   # plan 219.3 Task 2: the dense leg's offline screen
  *
  * Store sources (each a separate block of the report):
  * - `exchange-ingest`: deterministic exchange-only ingest (`replay.mjs` `ingestHaystackRounds`) of the LoCoMo dev draw
@@ -42,13 +44,29 @@ import { AMA_ARMS } from "./ama-bench/run.mjs";
 import { BENCH_SCOPE } from "./bench-scope.mjs";
 import { retrievalStage } from "./ceiling.mjs";
 import { DATASETS, loadDataset, normalizeDataset, selectQuestions } from "./datasets.mjs";
+import { cosine, EMBEDDER_NAMES, loadEmbedder, withNoNetwork } from "./dense/embedders.mjs";
+import {
+  cappedVectorStore,
+  deltaPoints,
+  denseWindow,
+  discordance,
+  DENSE_SCREEN_FUSIONS as FUSIONS,
+  fitConvexAlpha,
+  fitSimilarityMap,
+  fuseRanking,
+  pointsOf,
+  rankingRow,
+  SCREEN_RULES,
+  screenNote,
+  screenVerdict,
+  splitOf,
+} from "./dense/screen.mjs";
 import { loadDrawnHistories, pyJson } from "./external/compact-bench/adapter.mjs";
 import { hash as lifecycleHash } from "./lifecycle/io.mjs";
 import { createPersona } from "./lifecycle/persona.mjs";
 import { expandSeed, loadScenario } from "./multi-session.mjs";
 import { armOverlay, directoryHash } from "./multi-session-live.mjs";
 import { M3_LOCOMO_CONFIGS } from "./rehearsal-gate.mjs";
-import { applyRtAblations, RT_ABLATIONS } from "./work-outcome/memory-arms.mjs";
 import {
   causalSessions,
   EXCHANGE_MAX_CHARS,
@@ -58,6 +76,8 @@ import {
   REHEARSAL_ROUNDS_FILE,
   sessionRounds,
 } from "./replay.mjs";
+import { memoryModelManifestPin } from "./robustness.mjs";
+import { applyRtAblations, RT_ABLATIONS } from "./work-outcome/memory-arms.mjs";
 
 const REPO = new URL("../../", import.meta.url);
 export const RETRIEVAL_BENCH_PROTOCOL = "retrieval-bench-v1";
@@ -139,12 +159,13 @@ export function armRecallConfigHash(config) {
     tools: _tools,
     store: _store,
     preset: _preset,
-    inject: _inject,
     exchanges: _exchanges,
     lessons: _lessons,
     ...resolved
   } = resolveMemoryFabricConfig(config);
-  return sha256(JSON.stringify(resolved));
+  // Passive injection is not recall: it moved under `delivery.priming` (plan 220 Task 5) and stays out of the hash.
+  const { inject: _inject, ...priming } = resolved.delivery.priming;
+  return sha256(JSON.stringify({ ...resolved, delivery: { ...resolved.delivery, priming } }));
 }
 
 /** The options `ltm/index.ts` passes `createLongTermMemory` from a resolved config. */
@@ -1178,6 +1199,394 @@ export async function runRetrievalBench(options = {}, env = process.env) {
   };
 }
 
+// --- the dense leg's offline screen (plan 219.3 Task 2) --------------------------------------------------------------
+
+/** The arms the screen accepts: `RT` (the comparator, always run) and the diagnostic `dense-only`. */
+export const DENSE_SCREEN_ARMS = Object.freeze(["RT", "dense-only"]);
+/** The sets the screen reads, and which are the original-question (D2) sets the fit split divides. */
+export const DENSE_D2_SETS = Object.freeze(["locomo", "compact-bench", "lifecycle"]);
+
+/** Every note a store holds under the bound scopes, as the screen ranks it (paged, all statuses the list returns). */
+async function scopeNotes(vectorStore, tenantId, bindings) {
+  const notes = [];
+  for (const { resourceId } of bindings) {
+    let cursor;
+    do {
+      const page = await vectorStore.listByThread({ tenantId, resourceId, threadId: "default", cursor, limit: 500 });
+      for (const record of page.records) notes.push(screenNote(record, resourceId));
+      cursor = page.nextCursor;
+    } while (cursor);
+  }
+  return notes;
+}
+
+/**
+ * One store's queries for the screen: RT's lexical window (with relevance), RT's tool reading, and (on D2 sets) the
+ * tool's reading under each lexical candidate cap. `queries` are `{ set, id, ability, query, gold }`.
+ */
+async function screenStore({ vectorStore, source, tenantId, bindings, queries, caps, roundsOf = (id) => [id] }) {
+  const config = rtArmConfig("RT", source);
+  const { fabric, tool } = openFabric(vectorStore, config, { tenantId, bindings });
+  const cappedFabrics = (caps ?? [])
+    .map((cap) => ({ cap, counter: { capped: 0, maxMatched: 0 } }))
+    .map(({ cap, counter }) => ({
+      cap,
+      counter,
+      ...openFabric(cappedVectorStore(vectorStore, cap, counter), config, { tenantId, bindings }),
+    }));
+  const notes = await scopeNotes(vectorStore, tenantId, bindings);
+  const rows = [];
+  for (const query of queries) {
+    const recalled = await fabric.recall(query.query, { kinds: MEMORY_NOTE_KINDS, topK: SCREEN_RULES.lexicalWindow, minSimilarity: 0 });
+    const relevance = new Map((recalled.explain ?? []).map((entry) => [entry.id, entry.relevance ?? 0]));
+    const lexical = recalled.hits.map((hit) => ({ id: hit.id, relevance: relevance.get(hit.id) ?? 0 }));
+    const reading = await measureQuery({ fabric, tool, query: query.query, gold: query.gold, roundsOf });
+    const capReadings = {};
+    if (query.d2)
+      for (const one of cappedFabrics) {
+        const capped = await measureQuery({ fabric: one.fabric, tool: one.tool, query: query.query, gold: query.gold, roundsOf });
+        capReadings[one.cap] = { candidateHit: capped.candidateHit, allRequired: capped.allRequired };
+      }
+    const { hit5, candidateHit, allRequired, shownCoverage, gold } = reading;
+    rows.push({ ...query, lexical, tool: { hit5, candidateHit, allRequired, shownCoverage, gold }, caps: capReadings });
+  }
+  return {
+    notes,
+    rows,
+    roundsOf,
+    capCounters: Object.fromEntries(cappedFabrics.map((one) => [one.cap, one.counter])),
+  };
+}
+
+/** The stores the screen reads, one at a time: LoCoMo dev (originals and paraphrases), Compact-Bench, lifecycle, non-English. */
+async function* screenStores({ paraphrases }) {
+  const caps = SCREEN_RULES.lexicalCaps;
+  const projectBinding = [{ level: "project", resourceId: BENCH_SCOPE.resourceId }];
+  // LoCoMo exchange ingest: the original question (D2, split) and its rewrite (paraphrase, read).
+  const questions = await locomoQuestions();
+  const byConversation = new Map();
+  for (const question of questions)
+    (byConversation.get(question.conversationId) ?? byConversation.set(question.conversationId, []).get(question.conversationId)).push(
+      question,
+    );
+  const rewriteOf = new Map(paraphrases.map((row) => [row.id, row.query]));
+  for (const [, members] of [...byConversation].sort(([a], [b]) => a.localeCompare(b))) {
+    const root = await mkdtemp(join(tmpdir(), "prism-dense-screen-"));
+    try {
+      const stores = await createSqliteMemoryStores({ path: join(root, "notes.sqlite") });
+      await ingestHaystackRounds(locomoGold(members[0]).rounds, stores, null);
+      const queries = members.flatMap((question) => {
+        const { gold } = locomoGold(question);
+        const base = { ability: question.ability, gold };
+        const rows = [{ ...base, set: "locomo", id: question.id, query: question.question, d2: true }];
+        if (rewriteOf.has(question.id)) rows.push({ ...base, set: "paraphrase", id: question.id, query: rewriteOf.get(question.id) });
+        return rows;
+      });
+      yield await screenStore({
+        vectorStore: stores.vectorStore,
+        source: "exchange",
+        tenantId: BENCH_SCOPE.tenantId,
+        bindings: projectBinding,
+        queries,
+        caps,
+      });
+      await stores.close();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+  // Compact-Bench retention atoms (D2, split).
+  const draw = readRepoJson("scripts/memory-bench/work-outcome-compact-bench.json");
+  if (!existsSync(join(COMPACT_BENCH_DATA, "e2", "sessions.jsonl")))
+    throw new Error(`DenseScreen: the pinned Compact-Bench mirror is not cached at ${COMPACT_BENCH_DATA}`);
+  const histories = loadDrawnHistories({ track: "retention", draw, dataDir: COMPACT_BENCH_DATA });
+  const atomsById = new Map();
+  for (const line of readFileSync(join(COMPACT_BENCH_DATA, "e2", "sessions.jsonl"), "utf8").split("\n")) {
+    if (!line.trim()) continue;
+    const sample = JSON.parse(line);
+    if (histories.some((row) => row.id === sample.sample_id)) atomsById.set(sample.sample_id, sample.atoms);
+  }
+  for (const { id, H } of histories) {
+    const root = await mkdtemp(join(tmpdir(), "prism-dense-screen-cb-"));
+    try {
+      const rounds = compactBenchRounds(H);
+      const stores = await createSqliteMemoryStores({ path: join(root, "notes.sqlite") });
+      await ingestHaystackRounds(rounds, stores, null);
+      const queries = (atomsById.get(id) ?? []).map((atom, index) => {
+        const value = String(atom.value ?? "");
+        const gold = new Set(rounds.filter((round) => value && round.text.includes(value)).map((round) => round.id));
+        return { set: "compact-bench", id: `${id}#${index}`, ability: atom.kind, query: value, gold, d2: true };
+      });
+      yield await screenStore({
+        vectorStore: stores.vectorStore,
+        source: "exchange",
+        tenantId: BENCH_SCOPE.tenantId,
+        bindings: projectBinding,
+        queries,
+        caps,
+      });
+      await stores.close();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+  // Lifecycle snapshots (D2, split): one store per seed; a fabric per project.
+  const scenario = loadScenario();
+  const manifest = readRepoJson(SNAPSHOT_MANIFEST);
+  for (const entry of manifest.lifecycle) {
+    const root = await openSnapshotCopy(entry);
+    try {
+      const stores = await createSqliteMemoryStores({ path: join(root, "notes.sqlite") });
+      const tenantId = `persona-${entry.seed}`;
+      const queries = lifecycleQueries(entry.seed, scenario);
+      for (const project of [...new Set(queries.map((query) => query.project))].sort()) {
+        const bindings = [
+          { level: "project", resourceId: `projects/${projectId(project)}` },
+          { level: "agent", resourceId: "agent" },
+          { level: "user", resourceId: "user" },
+        ];
+        const notes = await scopeNotes(stores.vectorStore, tenantId, bindings);
+        const rows = queries
+          .filter((query) => query.project === project)
+          .map((query) => ({
+            set: "lifecycle",
+            id: query.id,
+            ability: query.ability,
+            query: query.key,
+            gold: new Set(query.truth === undefined ? [] : notes.filter((note) => note.text.includes(query.truth)).map((note) => note.id)),
+            d2: true,
+          }));
+        yield await screenStore({ vectorStore: stores.vectorStore, source: "lifecycle", tenantId, bindings, queries: rows, caps });
+      }
+      await stores.close();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+  // Non-English (read; D3 is read on the multilingual embedder).
+  const set = readRepoJson(SET_FILES["non-english"]);
+  const langOf = new Map(set.notes.map((note) => [note.id, note.lang]));
+  const vectorStore = createMemoryVectorStore();
+  await vectorStore.upsert(set.notes.map((note, index) => factRecord(note, index, BENCH_SCOPE.resourceId, BENCH_SCOPE.tenantId)));
+  const queries = set.queries.map((query) => ({
+    set: "non-english",
+    id: query.id,
+    ability: query.lang,
+    query: query.query,
+    gold: new Set(query.gold),
+    crossLanguage: query.gold.some((id) => langOf.get(id) !== query.lang),
+  }));
+  yield await screenStore({
+    vectorStore,
+    source: "exchange",
+    tenantId: BENCH_SCOPE.tenantId,
+    bindings: projectBinding,
+    queries,
+    caps: null,
+  });
+}
+
+/**
+ * The offline screen (plan 219.3 Task 2; memory-model-criteria.json `denseLeg.screen`). RT's lexical window and an
+ * exact dense window per pinned embedder, fused at harness level; the similarity map and the convex weight are fitted
+ * on the fit split; the registered rule reads the paraphrase set and the D2 read split. With a warm cache it makes no
+ * network call. `embedderFor(name)` loads an embedder (tests pass a fake).
+ */
+export async function runDenseScreen(options = {}, env = process.env) {
+  if (options.partition !== "dev") throw new Error("DenseScreen: the screen reads development partitions only (--partition dev)");
+  const arms = options.arms ?? [...DENSE_SCREEN_ARMS];
+  for (const arm of arms) if (!DENSE_SCREEN_ARMS.includes(arm)) throw new Error(`DenseScreen: unknown arm ${arm}`);
+  const names = options.embedders ?? [...EMBEDDER_NAMES];
+  const revision = options.revision ?? sourceRevision(env);
+  const started = Date.now();
+  const sets = options.sets ?? (await verifySets({ env }));
+  const paraphrases = options.paraphrases ?? loadParaphrases(env);
+  const embedderFor = options.embedderFor ?? ((name) => loadEmbedder(name, { env }));
+  const storeSource = options.stores ?? screenStores;
+  const embedders = [];
+  for (const name of names) embedders.push(await embedderFor(name));
+  const timing = Object.fromEntries(embedders.map((e) => [e.name, { notes: 0, noteMs: 0, queries: 0, queryMs: 0, scanMs: [] }]));
+  const rows = [];
+  const capTotals = Object.fromEntries(SCREEN_RULES.lexicalCaps.map((cap) => [cap, { storesCapped: 0, maxMatched: 0 }]));
+  for await (const store of storeSource({ paraphrases })) {
+    const notesById = new Map(store.notes.map((note) => [note.id, note]));
+    for (const [cap, counter] of Object.entries(store.capCounters ?? {})) {
+      capTotals[cap].storesCapped += counter.capped > 0 ? 1 : 0;
+      capTotals[cap].maxMatched = Math.max(capTotals[cap].maxMatched, counter.maxMatched);
+    }
+    const dense = new Map(store.rows.map((_row, index) => [index, {}]));
+    for (const embedder of embedders) {
+      const t = timing[embedder.name];
+      let at = performance.now();
+      const vectors = await embedder.embed(store.notes.map((note) => note.text));
+      t.noteMs += performance.now() - at;
+      t.notes += store.notes.length;
+      at = performance.now();
+      const queryVectors = await embedder.embed(store.rows.map((row) => row.query));
+      t.queryMs += performance.now() - at;
+      t.queries += store.rows.length;
+      store.rows.forEach((_row, index) => {
+        const scan = performance.now();
+        dense.get(index)[embedder.name] = denseWindow(queryVectors[index], store.notes, vectors, SCREEN_RULES.denseWindow, cosine);
+        t.scanMs.push(performance.now() - scan);
+      });
+    }
+    for (const [index, row] of store.rows.entries())
+      rows.push({
+        ...row,
+        split: row.d2 ? splitOf(`${row.set}:${row.id}`) : "read",
+        dense: dense.get(index),
+        notesById,
+        roundsOf: store.roundsOf,
+      });
+  }
+  for (const embedder of embedders) embedder.close?.();
+
+  // Fit (D7): per embedder, the similarity map and the convex weight on the fit split only.
+  const fitRows = rows.filter((row) => row.split === "fit");
+  const rank = (row, fusion, name, map, alpha) =>
+    fusion === "RT"
+      ? row.lexical.map((hit) => hit.id)
+      : fuseRanking({ lexical: row.lexical, dense: row.dense[name] ?? [], map, fusion, alpha });
+  const measure = (row, ranked) => rankingRow({ ranked, gold: row.gold, notesById: row.notesById, roundsOf: row.roundsOf });
+  const fits = {};
+  for (const embedder of embedders) {
+    const map = fitSimilarityMap(fitRows.flatMap((row) => (row.dense[embedder.name] ?? []).map((hit) => hit.cosine)));
+    const rowsByAlpha = new Map(
+      SCREEN_RULES.convexGrid.map((alpha) => [alpha, fitRows.map((row) => measure(row, rank(row, "convex", embedder.name, map, alpha)))]),
+    );
+    fits[embedder.name] = { map, ...fitConvexAlpha(rowsByAlpha), fitRows: fitRows.length };
+  }
+
+  // Read: every arm, ranking-level, the same way for RT and the fused arms.
+  const setsOf = ["locomo", "paraphrase", "compact-bench", "lifecycle", "non-english"];
+  const armRows = { RT: rows.map((row) => measure(row, rank(row, "RT"))) };
+  const fusionArms = [];
+  for (const embedder of embedders) {
+    const { map, alpha } = fits[embedder.name];
+    for (const fusion of [...FUSIONS, ...(arms.includes("dense-only") ? ["dense-only"] : [])]) {
+      const arm = `${fusion === "dense-only" ? "dense-only" : `RT+dense:${fusion}`}@${embedder.name}`;
+      armRows[arm] = rows.map((row) => measure(row, rank(row, fusion, embedder.name, map, alpha)));
+      fusionArms.push({ arm, fusion, embedder: embedder.name });
+    }
+  }
+  const indexesOf = (pick) => rows.map((row, index) => (pick(row) ? index : -1)).filter((index) => index >= 0);
+  const block = (arm, pick) => pointsOf(indexesOf(pick).map((index) => armRows[arm][index]));
+  const perArm = Object.fromEntries(
+    Object.keys(armRows).map((arm) => [
+      arm,
+      Object.fromEntries(
+        setsOf.map((set) => [
+          set,
+          {
+            all: block(arm, (row) => row.set === set),
+            ...(DENSE_D2_SETS.includes(set) ? { read: block(arm, (row) => row.set === set && row.split === "read") } : {}),
+          },
+        ]),
+      ),
+    ]),
+  );
+  const paraphraseIndexes = indexesOf((row) => row.set === "paraphrase");
+  const cells = fusionArms
+    .filter(({ fusion }) => fusion !== "dense-only")
+    .map(({ arm, fusion, embedder }) => ({
+      arm,
+      embedder,
+      fusion: fusion === "convex" ? `convex(${fits[embedder].alpha})` : fusion,
+      paraphrase: discordance(
+        paraphraseIndexes.map((index) => armRows[arm][index]),
+        paraphraseIndexes.map((index) => armRows.RT[index]),
+      ),
+      d2Read: Object.fromEntries(DENSE_D2_SETS.map((set) => [set, deltaPoints(perArm[arm][set].read, perArm.RT[set].read)])),
+    }));
+  const verdict = screenVerdict(cells);
+  const crossIndexes = indexesOf((row) => row.set === "non-english" && row.crossLanguage);
+  const lexicalCap = Object.fromEntries(
+    SCREEN_RULES.lexicalCaps.map((cap) => {
+      const changed = rows.filter(
+        (row) =>
+          row.d2 &&
+          row.caps[cap] &&
+          (row.caps[cap].candidateHit !== row.tool.candidateHit || row.caps[cap].allRequired !== row.tool.allRequired),
+      );
+      return [
+        cap,
+        {
+          ...capTotals[cap],
+          rowsChanged: changed.length,
+          candidateRecallLost: changed.filter((row) => row.tool.candidateHit && !row.caps[cap].candidateHit).length,
+          allRequiredLost: changed.filter((row) => row.tool.allRequired && !row.caps[cap].allRequired).length,
+          bySet: Object.fromEntries(DENSE_D2_SETS.map((set) => [set, changed.filter((row) => row.set === set).length])),
+        },
+      ];
+    }),
+  );
+  const toolBlock = (set) => pointsOf(rows.filter((row) => row.set === set).map((row) => row.tool));
+  return {
+    schemaVersion: 1,
+    kind: "memory-model-dense-screen",
+    protocol: "dense-screen-v1",
+    plan: "219.3",
+    task: 2,
+    partition: "dev",
+    sourceRevision: revision,
+    ...(options.pin === false ? {} : memoryModelManifestPin()),
+    sets: { ...sets.hashes, "full-r-snapshots": sets.snapshots },
+    rule: "memory-model-criteria.json denseLeg.screen",
+    screenRules: SCREEN_RULES,
+    embedders: Object.fromEntries(embedders.map((e) => [e.name, e.identity])),
+    fits,
+    verdict,
+    cells: cells.map(({ arm, embedder, fusion, paraphrase, d2Read }) => ({ arm, embedder, fusion, paraphrase, d2Read })),
+    perArm,
+    rtTool: Object.fromEntries(setsOf.map((set) => [set, toolBlock(set)])),
+    d3: Object.fromEntries(
+      Object.keys(armRows).map((arm) => [
+        arm,
+        {
+          nonEnglishHit5: block(arm, (row) => row.set === "non-english").hit5,
+          crossLanguage: { n: crossIndexes.length, hit5: pointsOf(crossIndexes.map((index) => armRows[arm][index])).hit5 },
+        },
+      ]),
+    ),
+    lexicalCap,
+    timing: Object.fromEntries(
+      Object.entries(timing).map(([name, t]) => [
+        name,
+        {
+          notes: t.notes,
+          embedMsPerNote: round4(t.noteMs / Math.max(1, t.notes)),
+          queries: t.queries,
+          embedMsPerQuery: round4(t.queryMs / Math.max(1, t.queries)),
+          denseScanMsP50: round4(quantile(t.scanMs, 0.5)),
+          denseScanMsP95: round4(quantile(t.scanMs, 0.95)),
+          vectorCache: embedders.find((e) => e.name === name)?.stats?.() ?? null,
+        },
+      ]),
+    ),
+    counts: Object.fromEntries(
+      setsOf.map((set) => [
+        set,
+        { rows: rows.filter((row) => row.set === set).length, fit: rows.filter((row) => row.set === set && row.split === "fit").length },
+      ]),
+    ),
+    rows: rows.map((row, index) => ({
+      set: row.set,
+      id: row.id,
+      ability: row.ability,
+      split: row.split,
+      gold: row.gold.size,
+      ...Object.fromEntries(
+        Object.keys(armRows).map((arm) => [
+          arm,
+          { hit5: armRows[arm][index].hit5, candidateHit: armRows[arm][index].candidateHit, allRequired: armRows[arm][index].allRequired },
+        ]),
+      ),
+    })),
+    durationSeconds: Math.round((Date.now() - started) / 1000),
+  };
+}
+
 // --- CLI -----------------------------------------------------------------------------------------------------------
 
 async function writeAtomic(path, value) {
@@ -1197,9 +1606,19 @@ if (import.meta.main) {
       "verify-sets": { type: "boolean" },
       "fit-thresholds": { type: "boolean" },
       "build-sets": { type: "boolean" },
+      embedder: { type: "string" },
     },
   });
-  if (values["fit-thresholds"]) {
+  if (values.embedder) {
+    // Plan 219.3 Task 2: the dense leg's offline screen; with a warm cache it makes no network call.
+    const arms = (values.arm ?? DENSE_SCREEN_ARMS.join(",")).split(",").map((arm) => arm.trim());
+    const embedders = values.embedder.split(",").map((name) => name.trim());
+    const report = await withNoNetwork(() => runDenseScreen({ partition: values.partition, arms, embedders }));
+    if (values.output) await writeAtomic(values.output, report);
+    else console.log(JSON.stringify(report, null, 2));
+    console.log(JSON.stringify({ verdict: report.verdict, fits: report.fits }, null, 2));
+    console.log(`dense screen: ${report.durationSeconds}s${values.output ? `; ${values.output}` : ""}`);
+  } else if (values["fit-thresholds"]) {
     const record = await runThresholdFit();
     if (values.output) await writeAtomic(values.output, record);
     console.log(JSON.stringify({ fit: record.fit, archivedRows: record.archivedRows, summary: record.summary }, null, 2));

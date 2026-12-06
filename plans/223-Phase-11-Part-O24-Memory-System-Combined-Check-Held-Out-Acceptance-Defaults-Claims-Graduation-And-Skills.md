@@ -12,6 +12,8 @@
 
 > **Amended 2026-12-04 (owner request, storage and retrieval evaluation; [plan 219.3](219.3-Phase-11-Part-O20.3-Memory-System-Optional-Dense-Leg-Derived-Vector-Index-One-Relevance-Route-Agreement-And-Store-Speed.md)):** if plan 219.3's gate M-D kept the optional dense leg, this plan reads it with everything else. Task 1 adds its offline rows, one paired development arm and a bisection step; Task 1.1 reads it beside mem0; Task 2 carries one side arm in the single held-out read (row D10); Task 3 sets its defaults and the wording of the retrieval claim. If gate M-D dropped the leg, these amendments are dropped and Task 3 records the measured negative result.
 
+> **Dropped 2026-12-05 (owner; plan 219.3 Task 2):** the dense leg's offline screen failed its registered rule and the owner closed the leg, so gate M-D never runs. Every item below marked as from plan 219.3 or conditional on gate M-D is dropped. Retrieval stays lexical (`docs/_evidence/memory-bench/219.3/`).
+
 ## Objectives
 
 - Accept the rebuilt memory system and the wiki **once**, on held-out partitions, and set what ships from the verdicts. This is the work plan 210 Tasks 8 (the freeze), 9, 10 and 11 carried until 2026-11-08, re-pointed at the final product.

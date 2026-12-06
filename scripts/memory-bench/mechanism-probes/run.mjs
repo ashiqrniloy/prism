@@ -6,10 +6,12 @@
  *   bun scripts/memory-bench/mechanism-probes/run.mjs --only lifecycle.verification
  *   timeout 1800 bun scripts/memory-bench/mechanism-probes/run.mjs --only stm --out docs/_evidence/memory-bench/217/stm-probes.json
  *   timeout 1800 bun scripts/memory-bench/mechanism-probes/run.mjs --only rehearsal --out docs/_evidence/memory-bench/219/rehearsal-probes.json
+ *   timeout 1800 bun scripts/memory-bench/mechanism-probes/run.mjs --only non-declarative --out docs/_evidence/memory-bench/220/non-declarative-probes.json
  *
  * `--only` takes probe ids or group names. The `stm` group (plan 217 Task 5) probes the memory model's short-term memory
  * on the long-session fixture, and the `rehearsal` group (plan 219 Task 6) probes Rehearsal on the multi-session
- * lifecycle fixture; neither is a plan 210 ledger row, so they stay out of `GROUPS` and each `--out` report is its own
+ * lifecycle fixture, and the `non-declarative` group (plan 220 Task 7) probes procedures, triggers, priming and
+ * sensitization on that fixture's non-declarative overlay; none is a plan 210 ledger row, so they stay out of `GROUPS` and each `--out` report is its own
  * (`memoryModelProbeReport`). The `wm` group (plan 218 Task 5; its evidence `218/wm-probes.json` stays as
  * written) left with working memory (plan 218.4 Task 5).
  *
@@ -24,9 +26,10 @@ import { probeRow, withProbeEnv, withTempRoot } from "./harness.mjs";
 const root = resolve(import.meta.dir, "../../..");
 export const GROUPS = ["lifecycle", "retrieval", "write", "scopes", "delivery", "kinds", "ontology", "om", "surface"];
 /** Memory-model groups (plans 217–222): probed on demand, never part of the plan 210 ledger coverage. */
-export const MEMORY_MODEL_GROUPS = ["stm", "rehearsal"];
+export const MEMORY_MODEL_GROUPS = ["stm", "rehearsal", "non-declarative"];
 export const STM_PROBES_KIND = "217-task5-stm-probes";
 export const REHEARSAL_PROBES_KIND = "219-task6-rehearsal-probes";
+export const NON_DECLARATIVE_PROBES_KIND = "220-task7-non-declarative-probes";
 const MEMORY_MODEL_REPORTS = {
   stm: {
     kind: STM_PROBES_KIND,
@@ -58,9 +61,24 @@ const MEMORY_MODEL_REPORTS = {
       };
     },
   },
+  "non-declarative": {
+    kind: NON_DECLARATIVE_PROBES_KIND,
+    plan: "220",
+    task: "7",
+    note: "Offline, deterministic non-declarative mechanism probes on the multi-session lifecycle fixture's non-declarative overlay (7 seeds) and the long-session replay (the benign replay): the product's rule capture, Rehearsal port, trigger, procedure, priming and skill-graduation modules over in-memory stores, and two real agents (deny over ask, tool-output injection). Counts, hashes and verdicts only.",
+    async fixture() {
+      const { nonDeclarative } = await import("./non-declarative.mjs");
+      const { longSessionHashes } = await import("../long-session.mjs");
+      const fixture = nonDeclarative();
+      return {
+        sha256: { overlay: fixture.pins, templated: fixture.templatedPins, longSessionReplay: longSessionHashes() },
+        seeds: fixture.seeds.length,
+      };
+    },
+  },
 };
 
-/** A memory-model group's evidence (`stm`, `rehearsal`): rows, errors and the fixture pins; counts, hashes and verdicts only. */
+/** A memory-model group's evidence (`stm`, `rehearsal`, `non-declarative`): rows, errors and the fixture pins; counts, hashes and verdicts only. */
 export async function memoryModelProbeReport({ rows, errors = [], group = "stm" }) {
   const verdicts = {};
   for (const row of rows) verdicts[row.verdict] = (verdicts[row.verdict] ?? 0) + 1;

@@ -313,6 +313,8 @@ export const MEMORY_MODEL_ROW_IDS = Object.freeze(
     ["T", 9],
     ["L", 4],
     ["Z", 4],
+    // Plan 219.3 Task 2 (owner decision denseLegExplored): the dense leg's rows.
+    ["D", 10],
   ].flatMap(([prefix, count]) => Array.from({ length: count }, (_, index) => `${prefix}${index + 1}`)),
 );
 const MEMORY_MODEL_QA_ROWS = ["R5", "R6", "T7", "L4", "Z1"];
@@ -417,7 +419,7 @@ export function verifyMemoryModelCriteria(value = MEMORY_MODEL_CRITERIA, files =
       if (!value.ownerDecisions?.[deferral.decision]?.decision) fail(`gate ${gate} defers ${id} without an owner decision`);
     }
   }
-  for (const gate of ["M-1", "M-2", "M-3", "M-T", "M-4", "M-5", "K-1", "A"]) {
+  for (const gate of ["M-1", "M-2", "M-3", "M-T", "M-D", "M-4", "M-5", "K-1", "A"]) {
     if (!gates[gate]) fail(`gate ${gate} is missing`);
     if (!/^docs\/_evidence\/memory-bench\/[0-9.]+\/gates\/owner-gate-[a-z0-9]+\.json$/.test(gates[gate].record ?? ""))
       fail(`gate ${gate} names no owner-gate record`);

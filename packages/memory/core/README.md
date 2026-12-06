@@ -41,7 +41,7 @@ const { createPostgresVectorStore } = await import("@arnilo/prism-memory-system/
 | Lexical scoring | `scoreLexical`, `queryLexical`, `mergeLexicalStats`, `resolveLexicalFieldWeights`, `DEFAULT_LEXICAL_FIELD_WEIGHTS` | The one BM25F scorer: stores match and count, this ranks and reports confidence. |
 | Postgres (`./postgres`) | `createPostgresVectorStore`, `createPostgresMemoryStores`, `queryPostgres`, `buildMemoryDdl`, `buildVectorSearchDdl`, `qualifyTable`, `quoteIdentifier`, `backfillPostgresLexicalIndex`, `POSTGRES_LEXICAL_BACKFILL_BATCH` | The `pg`-backed vector and memory stores and DDL builders. `pg` loads only here. |
 | SQLite (`./sqlite`) | `createSqliteMemoryStores`, `buildSqliteMemoryDdl`, `SqliteMemoryStoresOptions`, `SqliteMemoryStores` | Durable vector memory using Bun SQLite, exact cosine, and an FTS5 match index over the three analyzed fields. Schema version 5. The driver loads only when constructing the stores. |
-| Markdown (`./fabric`) | `createMarkdownMemoryStores`, `CreateMarkdownMemoryStoresOptions`, `MarkdownMemoryStores`, `MarkdownReconcileReport` | OKF v0.2 markdown files as the canonical store with a derived, rebuildable SQLite index. Notes are human-readable and greppable under `<tenant>/<resource>/<kind-dir>/` (`facts`, `preferences`, `procedures`, `episodes`); control state lives in `.state.json`; `reconcile()`/`rebuild()` re-derive the index, and `updateResourceFile()` writes a resource-level file such as `project.md` under the store lock. |
+| Markdown (`./fabric`) | `createMarkdownMemoryStores`, `CreateMarkdownMemoryStoresOptions`, `MarkdownIndexWrite`, `MarkdownMemoryStores`, `MarkdownReconcileReport` | OKF v0.2 markdown files as the canonical store with a derived, rebuildable SQLite index. Notes are human-readable and greppable under `<tenant>/<resource>/<kind-dir>/` (`facts`, `preferences`, `procedures`, `episodes`); control state lives in `.state.json`; `reconcile()`/`rebuild()` re-derive the index, and `updateResourceFile()` writes a resource-level file such as `project.md` under the store lock. |
 | Lineage and deletion | `stampLineage`, `recordBlocked`, `listInvalidatedIds`, `revokedIdsAbsent`, `createDeletionPropagator` | Append-only invalidation records, layer ordering, and the deletion propagator over `DeletionPropagationHandler`s. |
 | Repointing | `repointSource`, `applySourceRenames` | Move or rename an indexed source without re-embedding. |
 | Scoring | `resolveRecallScoring`, `rerankRecallHits`, `deriveEntryImportance` | Composite recall scoring (similarity, recency, importance) with the documented tie-break. |
@@ -114,6 +114,21 @@ asks the store for the highest-IDF terms first. A record holding only the terms 
 share of Σ idf, so when the `topK`-th score already beats that share the result is settled; otherwise one more
 `lexicalQuery` call adds the terms that score still allows. A store therefore sees one or two `lexicalQuery` calls
 per query, each with a subset of the terms. A query with `onDeniedSources` is fetched whole, in one call.
+
+**Slim reads decode only what is returned (plan 219.3 Task 9).** A store may also offer `lexicalMatch(query)`: the
+same match, returning each record's `id` and `fields` only. It may include records the full query would hide.
+`queryLexical` scores those rows and walks them by score, reading whole only the records that can reach the top
+`topK`. It reads them by id through `lexicalQuery({ ...query, ids, skipMatch: true })`, which skips the term match
+but still applies the ACL, invalidation and generation filters. A hidden record is skipped and the walk goes on
+until `topK` visible records are held and the next score is lower, so the result equals the full read's, ties
+included. Every bundled store implements it:
+
+- SQLite and the markdown index select the id and the three fields and read no record JSON.
+- Postgres keeps every predicate in SQL and selects four columns.
+- The in-memory store skips building the hit.
+
+A store without `lexicalMatch`, or a query with `onDeniedSources`, is read through `lexicalQuery` as before. The
+measured gain is in `docs/performance.md`.
 
 | Store | Match | Statistics |
 | --- | --- | --- |
@@ -253,7 +268,13 @@ pid is gone) and are queued in-process. A write puts the file first (temp file +
 the index transaction; a delete unlinks the file then the row. `index.md` (OKF §8 root) and `log.md`
 (newest first, ids and verbs only, capped at 2,000 entries with older ones rotated to
 `log-<yyyy>.md`) are rewritten under the lock after each batch; their bytes depend only on the entries, and an
-edit to `log.md` made outside the store is kept. The derived path → entry map is `<root>/.index-files.json` (a
+edit to `log.md` made outside the store is kept. `indexWrite: { coalesceMs }` (default `"each-batch"`) defers the
+`index.md` write: a write first creates `<root>/.index.pending`, and the file is then written at most once per
+interval, on `flush()`, on `close()`, and on `reconcile()`/`rebuild()`, which also remove the marker. The store keeps
+its `.lock` until the deferred write, so no other process writes in between; `coalesceMs` must be below `lock.staleMs`,
+and another writer can wait up to `coalesceMs`. The trade: a reader of `index.md` may see it up to `coalesceMs` behind.
+A crash leaves the marker, and the next open writes the index from the derived map. The bytes are the same in both
+modes; notes, `log.md` and the derived index are written as before. The derived path → entry map is `<root>/.index-files.json` (a
 snapshot) plus `<root>/.index-files.journal.jsonl`, to which each write appends only the entries it changed. Open
 replays the journal onto the snapshot; reconcile, rebuild, and a journal longer than the map fold it back into the
 snapshot. A torn, unparsable or newer-version journal is never trusted: the map is dropped and the open rebuilds the

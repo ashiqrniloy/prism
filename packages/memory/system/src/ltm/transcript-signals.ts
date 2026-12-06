@@ -114,6 +114,34 @@ function outcomeRunIds(entries: readonly SessionEntry[], patterns: readonly stri
   return runs;
 }
 
+/** One outcome command's result: the entry that holds it and whether it passed (no error flag). */
+export interface OutcomeResult {
+  readonly index: number;
+  readonly passed: boolean;
+}
+
+/**
+ * The outcome commands' results after entry `from` (exclusive), in transcript order (plan 220 Task 2): a `tool_result`
+ * whose call matched an outcome pattern, passed when it carries no error flag. Procedure outcomes read it.
+ */
+export function outcomeResults(
+  entries: readonly SessionEntry[],
+  from: number,
+  patterns: readonly string[] = TRANSCRIPT_SIGNAL_PATTERNS.outcomes,
+): readonly OutcomeResult[] {
+  const calls = new Set<string>();
+  const results: OutcomeResult[] = [];
+  for (let index = Math.max(0, from + 1); index < entries.length; index += 1) {
+    const entry = entries[index]!;
+    if (entry.kind !== "message") continue;
+    for (const block of entry.message?.content ?? []) {
+      if (block.type === "tool_call" && matches(`${block.name} ${JSON.stringify(block.arguments)}`, patterns)) calls.add(block.id);
+      else if (block.type === "tool_result" && calls.has(block.toolCallId)) results.push({ index, passed: block.error === undefined });
+    }
+  }
+  return results;
+}
+
 /** The assistant turn a user correction answers: the nearest preceding message entry when it is the assistant's. */
 function precedingAssistant(entries: readonly SessionEntry[], user: SessionEntry): SessionEntry | undefined {
   const index = entries.indexOf(user);

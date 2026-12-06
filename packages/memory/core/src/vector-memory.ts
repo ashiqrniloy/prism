@@ -16,6 +16,7 @@ import { normalizeImportance } from "./scoring.js";
 import type {
   MemoryInvalidationRecord,
   MemoryLexicalCandidate,
+  MemoryLexicalMatch,
   MemoryScope,
   MemoryShareGrant,
   MemoryVectorHit,
@@ -410,7 +411,7 @@ export function createMemoryVectorStore(options: MemoryVectorStoreOptions = {}):
           if (recordBlocked(record, blocked)) continue;
           const fields = fieldsOf(record);
           const present = lexicalFieldTerms(fields);
-          if (!terms.some((term) => present.has(term))) continue;
+          if (!(lexicalQuery.skipMatch && lexicalQuery.ids) && !terms.some((term) => present.has(term))) continue;
           if (!recordAllowed(record, required.tenantId, required.resourceId, required.threadId, authorization, grants)) {
             denied?.note(record);
             continue;
@@ -418,6 +419,25 @@ export function createMemoryVectorStore(options: MemoryVectorStoreOptions = {}):
           matched.push({ ...record, score: 0, fields });
         }
         denied?.flush();
+        return matched;
+      },
+
+      async lexicalMatch(lexicalQuery) {
+        assertNotAborted(lexicalQuery.signal);
+        const required = requireScope(lexicalQuery, true) as Required<MemoryVectorRecord>;
+        const terms = lexicalQueryTerms(lexicalQuery.terms);
+        if (terms.length === 0) return [];
+        // Ids and fields only; `queryLexical` reads the returned records through `lexicalQuery`, which applies visibility.
+        const matched: MemoryLexicalMatch[] = [];
+        for (const record of target.values()) {
+          if (record.tenantId !== required.tenantId || record.resourceId !== required.resourceId || record.threadId !== required.threadId) {
+            continue;
+          }
+          if (!idsAllowed(lexicalQuery.ids, record.id)) continue;
+          const fields = fieldsOf(record);
+          const present = lexicalFieldTerms(fields);
+          if (terms.some((term) => present.has(term))) matched.push({ id: record.id, fields });
+        }
         return matched;
       },
 

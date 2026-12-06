@@ -1,0 +1,66 @@
+{
+  "plan": "219.3",
+  "task": 10,
+  "measuredAt": "2026-12-05T19:58:43.090Z",
+  "runtime": {
+    "bun": "1.4.5",
+    "platform": "linux",
+    "release": "7.3.5-2-cachyos",
+    "cpu": "AMD Ryzen 9 PRO 7940HS w/ Radeon 780M Graphics",
+    "tmpdir": "/tmp"
+  },
+  "coalesceMs": 1000,
+  "results": [
+    {
+      "notes": 5000,
+      "writes": 200,
+      "eachBatch": {
+        "p50Ms": 7.77,
+        "p95Ms": 16.19,
+        "totalMs": 1820.5
+      },
+      "coalesced": {
+        "p50Ms": 5.03,
+        "p95Ms": 11.3,
+        "totalMs": 1203.11,
+        "finalFlushMs": 8.68
+      },
+      "indexBytes": 1442452,
+      "indexMdEqual": true
+    },
+    {
+      "notes": 20000,
+      "writes": 200,
+      "eachBatch": {
+        "p50Ms": 31.43,
+        "p95Ms": 61.24,
+        "totalMs": 6785.53
+      },
+      "coalesced": {
+        "p50Ms": 16.77,
+        "p95Ms": 29.14,
+        "totalMs": 3681.91,
+        "finalFlushMs": 28.84
+      },
+      "indexBytes": 5794452,
+      "indexMdEqual": true
+    },
+    {
+      "notes": 50000,
+      "writes": 200,
+      "eachBatch": {
+        "p50Ms": 77.53,
+        "p95Ms": 127.71,
+        "totalMs": 16668.1
+      },
+      "coalesced": {
+        "p50Ms": 35.6,
+        "p95Ms": 65.89,
+        "totalMs": 7767.41,
+        "finalFlushMs": 14.85
+      },
+      "indexBytes": 14518452,
+      "indexMdEqual": true
+    }
+  ]
+}

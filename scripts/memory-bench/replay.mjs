@@ -22,7 +22,7 @@ import memorySystem, {
   parseMemoryNoteMetadata,
   resolveMemoryFabricConfig,
 } from "@arnilo/prism-memory-system";
-import { createHashEmbedder, analyzeLexical } from "@arnilo/prism-memory-system/core";
+import { analyzeLexical, createHashEmbedder } from "@arnilo/prism-memory-system/core";
 import { createMarkdownMemoryStores } from "@arnilo/prism-memory-system/core/fabric";
 import { parseNoteFile } from "../../packages/memory/core/src/fabric/okf.ts";
 import { scanScopedMemoryContent } from "../../packages/memory/core/src/trust.ts";
@@ -1841,7 +1841,7 @@ export async function replay(question, options, providers, state) {
               }
             }
           if (passiveFabric) {
-            if (config.fabric.inject !== false && !passiveRecallCounted) {
+            if (config.fabric.delivery?.priming?.inject !== false && !passiveRecallCounted) {
               metrics.recallCalls++;
               passiveRecallCounted = true;
             }

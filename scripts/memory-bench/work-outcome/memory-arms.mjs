@@ -10,12 +10,26 @@
  * - `full-r-noprobation`: `full-r` without the probation channel (plan 219 Task 5);
  * - `full-r-nosteps`: `full-r` without exchange step traces (`write.exchange-steps`, the leave-one-out of plan 210);
  * - `full-r-tiered`: `full-r` with Rehearsal on the gate's stronger worker route (`$rehearsal`);
- * - `fold`: plan 218.2 Task 8's observation-masking baseline (context-engineering fold, no memory package).
+ * - `fold`: plan 218.2 Task 8's observation-masking baseline (context-engineering fold, no memory package);
+ * - `full-r-scoped`, `full-r-primed`, `full-r-exemplar` (plan 220 Task 5, gate M-4 row L3): `full-r` with each session's
+ *   task line as the episode scope (`scope.text: "$session"`). `full-r-scoped` turns scope pre-activation off, so the
+ *   pair isolates priming from the scope's other readers (the context cue, procedures); `full-r-exemplar` adds
+ *   exemplar priming.
  *
  * `$worker` and `$rehearsal` are replaced by the job's worker routes. Rehearsal also runs on dispose: work-outcome
  * sessions end by dispose, never by an explicit episode end, so its dispose budget is a live one (5 minutes).
  */
 export const M3_DISPOSE_TIMEOUT_MS = 300_000;
+
+/** Replaced per session by the session's task line (the opening's first line, before any planted fact). */
+export const SESSION_SCOPE = "$session";
+
+/** The episode scope a host would set for one work-outcome session: its task line, never a planted value. */
+export function sessionScopeText(session) {
+  return String(session.opening ?? "")
+    .split("\n")[0]
+    .trim();
+}
 
 const ltmBase = Object.freeze({ preset: "conversational", exchanges: { steps: true } });
 const fullR = Object.freeze({
@@ -38,7 +52,11 @@ export const RT_ABLATIONS = Object.freeze({
   "RT-assoc": Object.freeze(["fabric.retrieval.terms.association=0"]),
   "RT-modes": Object.freeze(["fabric.retrieval.modes=false"]),
   "RT-meta": Object.freeze(["fabric.retrieval.metamemory=false"]),
-  "RT-strength": Object.freeze(["fabric.retrieval.terms.storage=0", "fabric.retrieval.terms.retrieval=0", "fabric.retrieval.terms.decay=0"]),
+  "RT-strength": Object.freeze([
+    "fabric.retrieval.terms.storage=0",
+    "fabric.retrieval.terms.retrieval=0",
+    "fabric.retrieval.terms.decay=0",
+  ]),
   "RT-scope": Object.freeze(["fabric.retrieval.terms.scope=0"]),
 });
 /** The live RT arms (every one but the offline-only `RT-scope`). */
@@ -61,6 +79,43 @@ export function applyRtAblations(arm, ltm = {}) {
   return config;
 }
 
+/**
+ * Plan 220 Task 8 (gate M-4): the non-declarative arms, each `RT` (the plan 219.1 product, `full-r`'s config) plus one
+ * mechanism, and `+all` with all three. Their `delivery` fields merge per field into the preset's (`expandPreset`):
+ * - `+procedural` (row L1): cue-delivered procedures (`delivery.procedures`);
+ * - `+triggers` (row L2): conditioned responses, with sensitization at its default (on); `+triggers-nosens` turns
+ *   sensitization off, so the pair attributes it (owner, 2026-12-06);
+ * - `+priming` (row L3): each session scoped by its task line, with scope pre-activation (default on) and exemplar
+ *   priming; `RT-scoped` is its control: the same scope, pre-activation off (owner, 2026-12-06);
+ * - `+all` (row L4, and the plan 210 transfers): procedures, triggers and priming together.
+ * The plan 210 delivery and working-agent rows are read inside `+all`: `+all-tail` and `+all-rules` leave the passive
+ * tail and the standing rules out (both on by default); rule capture and the lesson nudge are off by default, so their
+ * arms add them to `+all` instead (`+all+capture`, `+all+lessons`).
+ */
+const plusAllLtm = Object.freeze({
+  ...ltmBase,
+  triggers: true,
+  delivery: { procedures: true, priming: { exemplar: true } },
+});
+const plusAll = Object.freeze({ ...fullR, scope: { text: SESSION_SCOPE }, ltm: plusAllLtm });
+const withAllDelivery = (priming) => ({
+  ...plusAllLtm,
+  delivery: { ...plusAllLtm.delivery, priming: { ...plusAllLtm.delivery.priming, ...priming } },
+});
+export const M4_WORK_ARMS = Object.freeze({
+  "RT-scoped": { ...fullR, scope: { text: SESSION_SCOPE }, ltm: { ...ltmBase, delivery: { priming: { scope: false } } } },
+  "+procedural": { ...fullR, ltm: { ...ltmBase, delivery: { procedures: true } } },
+  "+triggers": { ...fullR, ltm: { ...ltmBase, triggers: true } },
+  "+triggers-nosens": { ...fullR, ltm: { ...ltmBase, triggers: true, sensitization: false } },
+  "+priming": { ...fullR, scope: { text: SESSION_SCOPE }, ltm: { ...ltmBase, delivery: { priming: { exemplar: true } } } },
+  "+all": plusAll,
+  "+all-tail": { ...plusAll, ltm: withAllDelivery({ inject: false }) },
+  "+all-rules": { ...plusAll, ltm: withAllDelivery({ rules: false }) },
+  "+all+capture": { ...plusAll, ltm: withAllDelivery({ rules: { capture: "confirm" } }) },
+  "+all+lessons": { ...plusAll, ltm: { ...plusAllLtm, lessons: { nudge: true } } },
+});
+export const M4_WORK_ARM_IDS = Object.freeze(Object.keys(M4_WORK_ARMS));
+
 export const M3_WORK_ARMS = Object.freeze({
   "full-r": fullR,
   session: { enabled: true, stm: { model: "$worker" }, rehearsal: false, ltm: { preset: "conversational", exchanges: false } },
@@ -68,8 +123,13 @@ export const M3_WORK_ARMS = Object.freeze({
   "full-r-nosteps": { ...fullR, ltm: { preset: "conversational", exchanges: {} } },
   "full-r-tiered": { ...fullR, rehearsal: { ...fullR.rehearsal, model: "$rehearsal" } },
   fold: { contextEngineering: { fold: { summarize: "truncate" } } },
+  "full-r-scoped": { ...fullR, scope: { text: SESSION_SCOPE }, ltm: { ...ltmBase, delivery: { priming: { scope: false } } } },
+  "full-r-primed": { ...fullR, scope: { text: SESSION_SCOPE }, ltm: ltmBase },
+  "full-r-exemplar": { ...fullR, scope: { text: SESSION_SCOPE }, ltm: { ...ltmBase, delivery: { priming: { exemplar: true } } } },
   // Plan 219.1 Task 9: `full-r` on the plan 219.1 product, and its leave-one-outs (each an LTM overlay of `full-r`'s).
   ...Object.fromEntries(RT_LIVE_ARM_IDS.map((arm) => [arm, { ...fullR, ltm: applyRtAblations(arm, ltmBase) }])),
+  // Plan 220 Task 8: gate M-4's arms (above).
+  ...M4_WORK_ARMS,
 });
 export const M3_WORK_ARM_IDS = Object.freeze(Object.keys(M3_WORK_ARMS));
 export const isM3WorkArm = (arm) => Object.hasOwn(M3_WORK_ARMS, arm);

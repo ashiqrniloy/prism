@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "kind": "memory-model-owner-gate",
+  "gate": "M-D",
+  "plan": "219.3",
+  "memoryModelCriteriaHash": "85be8fa944de694566c8113733f2819e8a841e071b6659c1c227bbfbb502dbf8",
+  "approved": false,
+  "status": "dropped",
+  "closed": { "by": "owner", "at": "2026-12-05", "decision": "denseLegClosed" },
+  "ownerDecisions": [
+    {
+      "date": "2026-12-05",
+      "decision": "denseLegExplored",
+      "words": "Approved the wording: lexical is the default and the only route a store must provide; an optional dense leg is a derived, disposable index, off by default, and each use of it earns its default through a paired arm. Embedders: bge-small-en-v1.5 and paraphrase-multilingual-MiniLM-L12-v2. Provider for plan 219.3 Task 3: OpenCode Go.",
+      "criteriaAmendment": 22,
+      "criteriaHash": "935c9d67427f3504e2593d55e4f944794e6a8ccfd0761142c47fb02815aad449"
+    },
+    {
+      "date": "2026-12-05",
+      "decision": "denseLegClosed",
+      "words": "Apply the rule: the screen failed, so the dense leg is closed; plan 219.3 Tasks 3-8 and the conditional tasks of plans 220-223 are dropped and the roadmap line is restored.",
+      "criteriaAmendment": 23,
+      "criteriaHash": "85be8fa944de694566c8113733f2819e8a841e071b6659c1c227bbfbb502dbf8"
+    }
+  ],
+  "screen": {
+    "evidence": "docs/_evidence/memory-bench/219.3/screen.json",
+    "evidenceSha256": "f87b5e581dff80aa2961dd39727c6a4cd7f27d6406a5a7016d98d7dc8d53ec32",
+    "sourceRevision": "86ca1fbaf896c89813651a6a66743f8a8b9311b4",
+    "criteriaHash": "935c9d67427f3504e2593d55e4f944794e6a8ccfd0761142c47fb02815aad449",
+    "rule": "memory-model-criteria.json denseLeg.screen",
+    "pass": false,
+    "d7": "not chosen: no fusion passed; the fitted values (en-small map c0 0.482738 c1 0.690469, convex weight 0.7; multi-small map c0 0.031777 c1 0.440082, convex weight 0.9) are recorded in the evidence for a later attempt"
+  }
+}

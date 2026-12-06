@@ -49,6 +49,10 @@
     {
       "feature": "write.exchange-steps",
       "disposition": "kept, undecided: gate M-3's leave-one-out (`full-r-nosteps`, plan 219 Task 7) read within 3 points of full-r on W1-W3 and W6, but on a different route from full-r, so it is not a non-inferiority result; re-measured on one route at the next gate (plan 219.2 Task 14)"
+    },
+    {
+      "feature": "retrieval.decay-per-kind",
+      "disposition": "kept with the shipped values (plan 220 Task 2): the fit (`docs/_evidence/memory-bench/220/decay-fit.json`, `scripts/memory-bench/decay-fit.mjs`) recalled every answerable key of plan 219's 7 multi-session lifecycle stores at each project's scope clock under the shipped table, one shared value (0.4) and a 4x4 episode x procedure grid; all 18 arms tie on all 138 rows (hit@5 1.0), so the fixture fixes no fitted value and shows the single value non-inferior only at saturation. The table also paces archiving and capacity eviction (`lifecycle/archive.ts`, `lifecycle/capacity.ts`), which the fit does not measure, so it stays; collapsing it is an owner call, re-read at gate M-4"
     }
   ],
   "laterGates": [

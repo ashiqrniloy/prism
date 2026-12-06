@@ -1,0 +1,69 @@
+{
+  "kind": "memory-lexical-leg-speed",
+  "plan": "219.3 Task 9",
+  "machine": {
+    "platform": "linux",
+    "release": "7.3.5-2-cachyos",
+    "cpu": "AMD Ryzen 9 PRO 7940HS w/ Radeon 780M Graphics",
+    "cores": 16,
+    "bun": "1.4.5"
+  },
+  "rows": [
+    {
+      "store": "sqlite",
+      "notes": 10000,
+      "queries": 200,
+      "topK": 32,
+      "matchedP50": 815,
+      "matchedP95": 5470,
+      "fullP50Ms": 9.12,
+      "fullP95Ms": 27.52,
+      "slimP50Ms": 6.74,
+      "slimP95Ms": 18.3,
+      "gainP50": 0.26,
+      "gainP95": 0.34
+    },
+    {
+      "store": "postgres",
+      "notes": 10000,
+      "queries": 200,
+      "topK": 32,
+      "matchedP50": 815,
+      "matchedP95": 5470,
+      "fullP50Ms": 21.55,
+      "fullP95Ms": 105.64,
+      "slimP50Ms": 16.3,
+      "slimP95Ms": 103.92,
+      "gainP50": 0.24,
+      "gainP95": 0.02
+    },
+    {
+      "store": "sqlite",
+      "notes": 100000,
+      "queries": 200,
+      "topK": 32,
+      "matchedP50": 8165,
+      "matchedP95": 54273,
+      "fullP50Ms": 61.83,
+      "fullP95Ms": 176.51,
+      "slimP50Ms": 41.44,
+      "slimP95Ms": 109.31,
+      "gainP50": 0.33,
+      "gainP95": 0.38
+    },
+    {
+      "store": "postgres",
+      "notes": 100000,
+      "queries": 200,
+      "topK": 32,
+      "matchedP50": 8165,
+      "matchedP95": 54273,
+      "fullP50Ms": 81.01,
+      "fullP95Ms": 218.6,
+      "slimP50Ms": 41.85,
+      "slimP95Ms": 117.19,
+      "gainP50": 0.48,
+      "gainP95": 0.46
+    }
+  ]
+}

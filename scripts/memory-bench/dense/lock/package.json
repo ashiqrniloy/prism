@@ -1,0 +1,8 @@
+{
+  "name": "memory-bench-dense-embedder",
+  "private": true,
+  "description": "Plan 219.3 Task 2: Transformers.js (Apache-2.0) for the dense leg's offline screen, installed into the bench cache (<bench cache>/219.3/embedder-transformers-4.3.2), never the Prism workspace.",
+  "dependencies": {
+    "@huggingface/transformers": "4.3.2"
+  }
+}

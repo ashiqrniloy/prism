@@ -8,6 +8,8 @@
 
 > **Amended 2026-12-04 (owner request, storage and retrieval evaluation; [plan 219.3](219.3-Phase-11-Part-O20.3-Memory-System-Optional-Dense-Leg-Derived-Vector-Index-One-Relevance-Route-Agreement-And-Store-Speed.md)):** Sleep is where a second, meaning-based route pays most. Its duplicate, conflict and semanticization jobs all need "these notes are about the same thing", term overlap misses a reworded pair without anyone noticing, and Sleep runs offline, so embedding cost is not felt in a turn. If plan 219.3's gate M-D keeps the dense leg, Task 2.1 adds a job that fills the dense index and Task 4.1 lets the three jobs take neighbours by meaning. Rules and the judge still decide; similarity never merges or labels on its own. Task 6 adds probes and Task 7 one paired arm (row D9). If gate M-D drops the leg, Tasks 2.1 and 4.1 and the two amendments are dropped with it.
 
+> **Dropped 2026-12-05 (owner; plan 219.3 Task 2):** the dense leg's offline screen failed its registered rule and the owner closed the leg, so gate M-D never runs. Every item below marked as from plan 219.3 or conditional on gate M-D is dropped. Retrieval stays lexical (`docs/_evidence/memory-bench/219.3/`).
+
 ## Objectives
 
 - Add **Sleep**, the offline consolidation pass (design §5.7).
@@ -147,7 +149,7 @@ The ontology's curator pass is **not** a Sleep job: the ontology belongs to the 
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 2.1: The `embed` job — Sleep fills the dense index (added 2026-12-04, owner request, from plan 219.3; conditional on its gate M-D)
+- [ ] Task 2.1: The `embed` job — Sleep fills the dense index (added 2026-12-04, owner request, from plan 219.3; conditional on its gate M-D) — Dropped by plan 219.3 (2026-12-05): the dense leg failed its offline screen and the owner closed it
   - Acceptance Criteria:
     - Functional: When `ltm.retrieval.dense` is configured, the jobs registry holds an `embed` job. It runs first, so the later jobs see vectors for what changed. It calls plan 219.3 Task 4's fill for the notes and episodes changed since the cursor, plus any the store lists as `missing`, up to `sleep.embed.maxNotes` (2,000) a run.
     - Functional: It makes no chat-model call and does not count against `maxModelCalls`. It stops at `maxMillis` like every job, and the cursor advances only past what was embedded.
@@ -271,7 +273,7 @@ The ontology's curator pass is **not** a Sleep job: the ontology belongs to the 
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 4.1: Neighbours by meaning for duplicates, conflicts and semanticization (added 2026-12-04, owner request, from plan 219.3; conditional on its gate M-D)
+- [ ] Task 4.1: Neighbours by meaning for duplicates, conflicts and semanticization (added 2026-12-04, owner request, from plan 219.3; conditional on its gate M-D) — Dropped by plan 219.3 (2026-12-05): the dense leg failed its offline screen and the owner closed it
   - Why: Task 3 compares a changed note with its lexical neighbours (Dice), and Task 4 clusters lexically. Two notes that state the same fact in different words share few terms, so the pair is never compared: the duplicate is kept, the contradiction is never judged, and a recurring claim never reaches the recurrence count.
   - Acceptance Criteria:
     - Functional: **One neighbour source.** With `ltm.retrieval.dense.sleep: true`, a changed note's neighbours are the union of its lexical neighbours and its nearest `sleep.neighbours.dense` (8) notes in the dense index, within the same scope and kind rules Tasks 3 and 4 already apply. The three jobs read neighbours from one module.

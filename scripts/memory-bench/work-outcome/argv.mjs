@@ -32,5 +32,7 @@ export function screen209WorkArgv(job, { output, maxInput }) {
     ...(job.worker ? ["--worker", job.worker] : []),
     ...(job.rehearsalModel ? ["--rehearsal-model", job.rehearsalModel] : []),
     ...(job.gate ? ["--gate", job.gate] : []),
+    // Plan 220 Task 8: gate M-4's recurring-failure jobs name their persona family.
+    ...(job.workFamily ? ["--family", job.workFamily] : []),
   ];
 }

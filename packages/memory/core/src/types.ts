@@ -222,6 +222,11 @@ export interface VectorLexicalQuery {
   readonly signal?: AbortSignal;
   readonly authorization?: RagAccessConstraint;
   readonly ids?: readonly string[];
+  /**
+   * With `ids`: read those records without matching `terms`, because `lexicalMatch` already matched them (plan 219.3
+   * Task 9). Scope, generation, invalidation and access still apply. Ignored without `ids`; a store may ignore it.
+   */
+  readonly skipMatch?: boolean;
   /** Opt-in store-side denial report; same contract as `VectorQuery.onDeniedSources`. */
   readonly onDeniedSources?: (denials: readonly StoreDenial[]) => void;
 }
@@ -230,6 +235,16 @@ export type LexicalMode = "fts" | "bm25";
 
 /** One lexical match: the record and its analyzed BM25F fields (`lexicalFields`). Unscored: `score` is 0. */
 export interface MemoryLexicalCandidate extends MemoryVectorHit {
+  readonly fields: import("./lexical.js").LexicalFields;
+}
+
+/**
+ * One slim lexical match (plan 219.3 Task 9): the record's id and its analyzed BM25F fields, nothing decoded. A slim
+ * read may hold records the full query would hide (generation, invalidation, access): `queryLexical` scores the slim
+ * rows and reads the records it returns through `lexicalQuery` with `ids`, which applies every visibility check.
+ */
+export interface MemoryLexicalMatch {
+  readonly id: string;
   readonly fields: import("./lexical.js").LexicalFields;
 }
 
@@ -338,6 +353,12 @@ export interface VectorStore {
   /** Lexical retrieval modes this store can execute; absent = no lexical leg. */
   readonly lexicalModes?: readonly LexicalMode[];
   lexicalQuery?(query: VectorLexicalQuery): Promise<readonly MemoryLexicalCandidate[]>;
+  /**
+   * The slim read of `lexicalQuery` (plan 219.3 Task 9): every record of the exact scope that holds any term and is in
+   * `ids` when given, as id and fields, without decoding the record. It may also hold records `lexicalQuery` would hide,
+   * never one outside the scope. Optional: a store without it is read through `lexicalQuery` alone.
+   */
+  lexicalMatch?(query: VectorLexicalQuery): Promise<readonly MemoryLexicalMatch[]>;
   /** BM25F statistics of one exact scope over every record in it; present exactly when `lexicalQuery` is. */
   lexicalStats?(scope: Required<MemoryScope>, terms: readonly string[], options?: { readonly signal?: AbortSignal }): Promise<LexicalStats>;
   /**

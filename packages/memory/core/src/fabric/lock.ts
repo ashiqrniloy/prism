@@ -1,4 +1,4 @@
-import { open, readFile, rm, stat } from "node:fs/promises";
+import { open, readFile, rm, stat, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { MemoryValidationError } from "../errors.js";
 import { LOCK_FILE } from "./layout.js";
@@ -66,6 +66,13 @@ async function acquireFileLock(lockPath: string, timeoutMs: number, staleMs: num
 export interface WriteLock {
   run<T>(fn: () => Promise<T>): Promise<T>;
   drain(): Promise<void>;
+  /**
+   * Called inside `run`: keeps the file lock when the run ends, so the next run reuses it without a round trip and no
+   * other process writes in between. The next run that does not call `hold` releases it. The caller bounds the hold.
+   */
+  hold(): void;
+  /** The age after which a lock file is taken over (`lock.staleMs`). */
+  readonly staleMs: number;
 }
 
 export function createWriteLock(root: string, options: WriteLockOptions = {}): WriteLock {
@@ -79,14 +86,27 @@ export function createWriteLock(root: string, options: WriteLockOptions = {}): W
     if (!Number.isSafeInteger(value) || value < 1) throw new MemoryValidationError(`lock.${name} must be a positive integer`);
   }
   let tail: Promise<unknown> = Promise.resolve();
+  /** The release of a file lock a run kept with `hold`; the next run takes it over. */
+  let held: (() => Promise<void>) | undefined;
+  let keep = false;
   return {
     run<T>(fn: () => Promise<T>): Promise<T> {
       const next = tail.then(async () => {
-        const release = await acquireFileLock(lockPath, timeoutMs, staleMs);
+        let release = held;
+        held = undefined;
+        if (release === undefined) release = await acquireFileLock(lockPath, timeoutMs, staleMs);
+        else {
+          // A held lock is still ours: refresh its age so a waiting process does not take it as stale.
+          const now = new Date();
+          await utimes(lockPath, now, now).catch(() => undefined);
+        }
+        keep = false;
         try {
           return await fn();
         } finally {
-          await release();
+          if (keep) held = release;
+          else await release();
+          keep = false;
         }
       });
       tail = next.then(
@@ -98,5 +118,9 @@ export function createWriteLock(root: string, options: WriteLockOptions = {}): W
     async drain() {
       await tail;
     },
+    hold() {
+      keep = true;
+    },
+    staleMs,
   };
 }

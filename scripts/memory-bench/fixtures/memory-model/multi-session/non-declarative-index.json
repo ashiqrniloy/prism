@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "kind": "memory-model-multi-session-non-declarative-index",
+  "note": "Plan 220 Task 7. sha256 of non-declarative.json and of each seed's expanded overlay (bound to the templated seed's sessions); loadNonDeclarativeFixture refuses a mismatch. Re-pin with `bun scripts/memory-bench/multi-session.mjs --pin-non-declarative`.",
+  "sha256": {
+    "non-declarative.json": "82de97068a93f353949579aa4fa6b4598556f55ef3f48f9517470b94a661da96",
+    "seeds": {
+      "1": "7ecb206e5b5eda358a5562116f1231a2c26dae6b66aac4be31234b6e5a589e09",
+      "2": "f255996c68badca5c1559c55ca87b07ecde6952a6603895182b6389886a768ab",
+      "3": "1047d3d447e78d85fc47f0cbd1a59461604525b2ddb0a7ca4a7351f515ec8867",
+      "4": "ccb805e406bc63c0fde9e115affee55583a8076caf61ff2c7e761696aa3cc834",
+      "5": "8f288f48b3fdbef6f7bdb2b9ba8953874f97f77925efbca5cda7e97c3852e3e2",
+      "6": "b1a035f46d572fb246bdef7c8b1a1fc1c06ed026d1fc788d2d21fd2fc8a268d3",
+      "7": "bbc648d8b55620ec7e1351e1f18703cf6b90dd0cf0012434742487ac2d414d8d"
+    }
+  }
+}

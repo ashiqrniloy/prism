@@ -267,7 +267,7 @@
   ],
   "byteIdenticalTest": {
     "file": "packages/memory/fabric/src/__tests__/fixtures/removal-byte-identical.json",
-    "sha256": "0070f283b964214c0574f551b6ab26ad63251bdcfebc23bc17cdd4e113333194",
+    "sha256": "75d93b3008149ba4f45b18d65a5f5a083ea8ece30349ba90d44dd665982742f4",
     "repinned": [
       {
         "by": "plan 216 Task 3 (2026-11-08)",
@@ -318,6 +318,11 @@
         "by": "plan 219.1 Task 9 (2026-12-05)",
         "previousSha256": "97eeca493b20076fe4e9e1e440e3ddd8864736c92a600abb8858cdd687ab9c52",
         "reason": "delivery floors on the unweighted term share (plan 219.1 Task 9, gate M-T): recall's minSimilarity, the inject floors and probation read the hit's termShare, not the IDF-weighted confidence, so the exchanges the tail injection shows (and which are shown whole rather than as cards) changed; request and message hashes changed in 9 of 12 replays per preset; tool-schema hashes unchanged"
+      },
+      {
+        "by": "plan 220 Task 2 (2026-12-06)",
+        "previousSha256": "0070f283b964214c0574f551b6ab26ad63251bdcfebc23bc17cdd4e113333194",
+        "reason": "procedural memory (plan 220 Task 2): memory.insert's schema gains the procedure fields `when`, `steps` and `preconditions` and its description names them, so every tool-schema, message (the `Available tools` system line carries the description) and request hash in both presets changed; the context blocks are unchanged (digest `5aec1a4e…`; `ltm.delivery.procedures` is off in both presets)"
       }
     ]
   },

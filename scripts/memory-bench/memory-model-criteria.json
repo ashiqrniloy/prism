@@ -91,6 +91,16 @@
       "date": "2026-12-05",
       "decision": "gate M-T gains row T9: the share of the values a returning work-outcome session needs (earlier conventions, facts and the corrected action) that the memory shown at session start already holds, offline, RT against full-r, non-inferior",
       "reason": "Owner, 2026-12-05, after the Haiku leg: RT lost W1 (CI -16.4 to -5.0) because the delivery floors read the IDF-weighted confidence, which sinks in small stores; no offline row measured passive delivery in a small store, so the miss needed a paid run to show. The row reads the offline work-outcome harness (the scripted agent), so it costs nothing and runs with the other offline rows."
+    },
+    "denseLegExplored": {
+      "date": "2026-12-05",
+      "decision": "retrieval is lexical by default and lexical is the only route a store must provide; an optional dense leg is a derived, disposable index (design I18), off by default, and each use of it earns its default through a paired arm. Plan 219.3 adds gate M-D (offline, rows D1-D7), rows D8 (gate M-4), D9 (gate M-5) and D10 (gate A, with its development arm at plan 223 Task 1), and the arms RT+dense, dense-only, +all+dense and full+dense. The offline screen pins two local embedders (denseLeg.embedders); the first shipped provider to embed is OpenCode Go (plan 219.3 Task 3)",
+      "reason": "Owner, 2026-12-05, at plan 219.3 Task 2, approving the wording after the storage and retrieval evaluation of 2026-12-04 (an informal probe: paraphrase hit@5 0.125 lexical against 0.50 dense on one model); this amends the 2026-10-24 and 2026-11-08 decision that retrieval stays lexical with no embeddings (roadmap Phase 11 retrieval; design 5.11, 12). A failed screen restores the earlier wording, and the dense rows and tasks are dropped."
+    },
+    "denseLegClosed": {
+      "date": "2026-12-05",
+      "decision": "the dense leg is closed under denseLeg.screen's registered rule: gate M-D and rows D1-D10 are dropped (their text kept as written), plan 219.3 Tasks 3-8 and the tasks of plans 220-223 conditional on gate M-D are dropped, and retrieval stays lexical with no embeddings",
+      "reason": "Owner, 2026-12-05, choosing to apply the rule after the screen (docs/_evidence/memory-bench/219.3/screen.json, sha256 f87b5e58...): no embedder and fusion passed both halves. Best, en-small convex(0.7): paraphrase hit@5 12.5 -> 43.75 (15 fused-only, 0 RT-only, p 0.00006) but Compact-Bench read-split shown coverage -4.69 and all-required -4.39 points (limit 2), mostly literal file-path atoms displaced from the 1,200-token budget by meaning-near chunks. multi-small: convex(0.9) no significant gain (4/0, p 0.125); max regressed Compact-Bench by 26-37 points."
     }
   },
   "pins": {
@@ -151,7 +161,11 @@
     "+procedural / +triggers / +priming / +all": "plan 220's add-one arms over RT (procedural memory, conditioned triggers, priming) and all three",
     "no-sleep": "plan 221's `full` (plan 220's +all with a sleep every 3 sessions) without Sleep",
     "PRE / claude-code-prompt / codex-prompt / anchor_index": "Compact-Bench references (plan 218.1): the continuation from the full history, the Claude Code and Codex compaction prompts run on the gate's summarizer, and upstream's regex reference; reported beside the arms, never a row's candidate",
-    "memory-off-llm": "no memory package; Prism's LLM compaction (@arnilo/prism-extensions/compaction) with keepRecentTokens at 20% of the input cap (plan 218.3 Task 10): Session-Bench's baseline"
+    "memory-off-llm": "no memory package; Prism's LLM compaction (@arnilo/prism-extensions/compaction) with keepRecentTokens at 20% of the input cap (plan 218.3 Task 10): Session-Bench's baseline",
+    "RT+dense": "plan 219.3: RT with the dense leg on for the use under test (ltm.retrieval.dense.recall, .probation, or both), on one pinned embedder; at the offline screen, a harness-level fusion of RT's lexical window and an exact dense window (denseLeg.screen)",
+    "dense-only": "plan 219.3 diagnostic: the exact dense window alone over the same store and embedder; reported beside the arms, never a row's candidate",
+    "+all+dense": "plan 220's +all with the dense leg on (scope pre-activation and exemplar priming by meaning, plan 220 Task 5.1)",
+    "full+dense": "the gate's full with the dense leg on (at gate M-5, Sleep's embed job and neighbours by meaning, plan 221 Tasks 2.1 and 4.1; at gate A, the dense switches plan 223 Task 1 pairs)"
   },
   "baselines": {
     "record": "docs/_evidence/memory-bench/memory-model/baselines.json",
@@ -183,10 +197,11 @@
     },
     "M-3": { "plan": 219, "component": "Rehearsal", "record": "docs/_evidence/memory-bench/219/gates/owner-gate-m3.json", "rows": ["R1", "R2", "R3", "R4", "R5", "R6"] },
     "M-T": { "plan": "219.1", "component": "Retrieval", "record": "docs/_evidence/memory-bench/219.1/gates/owner-gate-mt.json", "rows": ["T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9"] },
-    "M-4": { "plan": 220, "component": "Non-declarative", "record": "docs/_evidence/memory-bench/220/gates/owner-gate-m4.json", "rows": ["L1", "L2", "L3", "L4"] },
-    "M-5": { "plan": 221, "component": "Sleep", "record": "docs/_evidence/memory-bench/221/gates/owner-gate-m5.json", "rows": ["Z1", "Z2", "Z3", "Z4"] },
+    "M-D": { "plan": "219.3", "component": "Dense leg", "record": "docs/_evidence/memory-bench/219.3/gates/owner-gate-md.json", "rows": ["D1", "D2", "D3", "D4", "D5", "D6", "D7"], "offline": true, "disposition": "dropped (owner, 2026-12-05: the dense leg's offline screen failed its registered rule, plan 219.3 Task 2)", "dispositionDecision": "denseLegClosed" },
+    "M-4": { "plan": 220, "component": "Non-declarative", "record": "docs/_evidence/memory-bench/220/gates/owner-gate-m4.json", "rows": ["L1", "L2", "L3", "L4", "D8"] },
+    "M-5": { "plan": 221, "component": "Sleep", "record": "docs/_evidence/memory-bench/221/gates/owner-gate-m5.json", "rows": ["Z1", "Z2", "Z3", "Z4", "D9"] },
     "K-1": { "plan": 222, "component": "Wiki", "criteria": "three-tier-criteria.json", "record": "docs/_evidence/memory-bench/222/gates/owner-gate-k1.json", "rows": ["O1", "O2", "O3", "O4", "O5", "O6", "O7", "O8"], "report": "acceptance-report.mjs --plan 208 --gate K-1" },
-    "A": { "plan": 223, "component": "Acceptance", "record": "docs/_evidence/memory-bench/223/gates/owner-gate-a.json", "rows": ["S1", "S3", "M1", "M5", "R2", "R5", "R6", "L1", "L2", "L3", "L4", "Z1"] },
+    "A": { "plan": 223, "component": "Acceptance", "record": "docs/_evidence/memory-bench/223/gates/owner-gate-a.json", "rows": ["S1", "S3", "M1", "M5", "R2", "R5", "R6", "L1", "L2", "L3", "L4", "Z1", "D10"] },
     "rule": "Each gate starts only on the owner's word, recorded in the gate's record (gates.<gate>.record) before the first job. A miss is reported as a miss and goes to the owner with per-row evidence; one fix round on development partitions is allowed, with its own amended gate."
   },
   "qaRows": ["R5", "R6", "T7", "L4", "Z1"],
@@ -571,6 +586,120 @@
         { "id": "calls", "metric": "calls", "kind": "withinBudget" },
         { "id": "tokens", "metric": "tokens", "kind": "withinBudget" }
       ]
+    },
+    "D1": {
+      "disposition": "dropped (owner, 2026-12-05: the dense leg's offline screen failed its registered rule, plan 219.3 Task 2)", "dispositionDecision": "denseLegClosed",
+      "gate": "M-D", "component": "Dense leg",
+      "metric": "hit@5 on the paraphrase set; all-required evidence coverage on the paraphrased lifecycle fixture (offline scripted run)", "unit": "points", "direction": "higher",
+      "arms": { "candidate": "RT+dense", "vs": ["RT"] },
+      "scope": { "fixtures": ["paraphrase", "multi-session-lifecycle-paraphrased"], "embedders": ["en-small", "multi-small"] },
+      "tests": [
+        { "id": "paraphrase", "metric": "paraphraseHit5", "vs": "RT", "kind": "gain" },
+        { "id": "lifecycle-paraphrased", "metric": "allRequired", "vs": "RT", "kind": "gain" }
+      ]
+    },
+    "D2": {
+      "disposition": "dropped (owner, 2026-12-05: the dense leg's offline screen failed its registered rule, plan 219.3 Task 2)", "dispositionDecision": "denseLegClosed",
+      "gate": "M-D", "component": "Dense leg",
+      "metric": "T1 and T2 on the original questions: candidate recall@32, shown and all-required evidence coverage (LoCoMo exchange ingest, Compact-Bench atoms, lifecycle snapshots)", "unit": "points", "direction": "higher",
+      "arms": { "candidate": "RT+dense", "vs": ["RT"] },
+      "scope": { "offline": ["locomo-exchange-ingest"], "external": ["compact-bench-retention"], "fixtures": ["full-r-snapshots"], "embedders": ["en-small", "multi-small"] },
+      "tests": [
+        { "id": "candidate-recall", "metric": "candidateRecall32", "vs": "RT", "kind": "nonInferior" },
+        { "id": "shown", "metric": "shownCoverage", "vs": "RT", "kind": "nonInferior" },
+        { "id": "all-required", "metric": "allRequired", "vs": "RT", "kind": "nonInferior" }
+      ]
+    },
+    "D3": {
+      "disposition": "dropped (owner, 2026-12-05: the dense leg's offline screen failed its registered rule, plan 219.3 Task 2)", "dispositionDecision": "denseLegClosed",
+      "gate": "M-D", "component": "Dense leg",
+      "metric": "hit@5 on the non-English set with the multilingual embedder; the cross-language subset reported without a threshold", "unit": "points", "direction": "higher",
+      "arms": { "candidate": "RT+dense", "vs": ["RT"] },
+      "scope": { "fixtures": ["non-english"], "embedders": ["multi-small"] },
+      "tests": [
+        { "id": "non-english", "metric": "nonEnglishHit5", "vs": "RT", "kind": "nonInferior" }
+      ],
+      "reports": ["crossLanguageHit5"]
+    },
+    "D4": {
+      "disposition": "dropped (owner, 2026-12-05: the dense leg's offline screen failed its registered rule, plan 219.3 Task 2)", "dispositionDecision": "denseLegClosed",
+      "gate": "M-D", "component": "Dense leg",
+      "metric": "confidence separates answerable from unanswerable (AUROC) with route agreement; false abstentions on answerable items at the re-fitted thresholds", "unit": "points", "direction": "higher AUROC, no more false abstentions",
+      "arms": { "candidate": "RT+dense", "vs": ["RT"] },
+      "scope": { "fixtures": ["abstention"], "embedders": ["en-small", "multi-small"] },
+      "tests": [
+        { "id": "auroc", "metric": "auroc", "vs": "RT", "kind": "gain" },
+        { "id": "false-abstentions", "metric": "falseAbstentionsMinusRT", "vs": "RT", "kind": "atMost", "value": 0 }
+      ]
+    },
+    "D5": {
+      "disposition": "dropped (owner, 2026-12-05: the dense leg's offline screen failed its registered rule, plan 219.3 Task 2)", "dispositionDecision": "denseLegClosed",
+      "gate": "M-D", "component": "Dense leg",
+      "metric": "I13 violations with the dense leg on; ordered top-32 ids across SQLite, Postgres, markdown index and in-memory from the same vectors; T4 with the dense leg off", "unit": "count / identical", "direction": "exact",
+      "arms": { "candidate": "RT+dense" },
+      "scope": { "fixtures": ["parity"], "embedders": ["en-small"] },
+      "tests": [
+        { "id": "i13", "metric": "i13Violations", "kind": "exact", "value": 0 },
+        { "id": "dense-parity", "metric": "denseParity", "kind": "exact", "value": "identical" },
+        { "id": "t4-dense-off", "metric": "t4DenseOff", "kind": "exact", "value": "identical" }
+      ]
+    },
+    "D6": {
+      "disposition": "dropped (owner, 2026-12-05: the dense leg's offline screen failed its registered rule, plan 219.3 Task 2)", "dispositionDecision": "denseLegClosed",
+      "gate": "M-D", "component": "Dense leg",
+      "metric": "recall p95 at 10k and 100k notes relative to RT, the query embedding reported apart; fill notes per second; index bytes per note", "unit": "ratio", "direction": "lower",
+      "arms": { "candidate": "RT+dense", "vs": ["RT"] },
+      "scope": { "offline": ["growth-10k", "growth-100k"], "embedders": ["en-small"] },
+      "tests": [
+        { "id": "p95-10k", "metric": "p95Ratio10k", "vs": "RT", "kind": "atMost", "value": 1.5 },
+        { "id": "p95-100k", "metric": "p95Ratio100k", "vs": "RT", "kind": "atMost", "value": 1.5 }
+      ],
+      "reports": ["queryEmbedMs", "fillNotesPerSecond", "indexBytesPerNote"]
+    },
+    "D7": {
+      "disposition": "dropped (owner, 2026-12-05: the dense leg's offline screen failed its registered rule, plan 219.3 Task 2)", "dispositionDecision": "denseLegClosed",
+      "gate": "M-D", "component": "Dense leg",
+      "metric": "the fusion rule and similarity map, chosen once from denseLeg.screen's pre-registered candidates on the fit split", "unit": "record", "direction": "exact",
+      "arms": { "candidate": "RT+dense" },
+      "scope": { "offline": ["dense-screen"], "embedders": ["en-small", "multi-small"] },
+      "tests": [
+        { "id": "recorded", "metric": "fusionRecord", "kind": "exact", "value": "recorded with its evidence hash" }
+      ]
+    },
+    "D8": {
+      "disposition": "dropped (owner, 2026-12-05: the dense leg's offline screen failed its registered rule, plan 219.3 Task 2)", "dispositionDecision": "denseLegClosed",
+      "gate": "M-4", "component": "Dense leg",
+      "metric": "W4 orientation cost and W1 with priming by meaning", "unit": "points", "direction": "lower cost, fewer repeats",
+      "arms": { "candidate": "+all+dense", "vs": ["+all"] },
+      "scope": { "live": ["work-outcome"], "conditionalOn": "gate M-D" },
+      "tests": [
+        { "id": "w4", "metric": "W4", "vs": "+all", "kind": "nonInferior" }
+      ],
+      "reports": ["W1"]
+    },
+    "D9": {
+      "disposition": "dropped (owner, 2026-12-05: the dense leg's offline screen failed its registered rule, plan 219.3 Task 2)", "dispositionDecision": "denseLegClosed",
+      "gate": "M-5", "component": "Dense leg",
+      "metric": "paraphrased duplicates and conflicts Sleep finds; wrong merges; Z1", "unit": "share / count / points", "direction": "higher found, no wrong merge",
+      "arms": { "candidate": "full+dense", "vs": ["full"] },
+      "scope": { "offline": ["sleep-fixture"], "live": ["work-outcome", "recurring-failure", "multi-session-lifecycle"], "conditionalOn": "gate M-D" },
+      "tests": [
+        { "id": "wrong-merges", "metric": "wrongMerges", "kind": "exact", "value": 0 },
+        { "id": "z1", "metric": "Z1", "vs": "full", "kind": "nonInferior" }
+      ],
+      "reports": ["foundShare"]
+    },
+    "D10": {
+      "disposition": "dropped (owner, 2026-12-05: the dense leg's offline screen failed its registered rule, plan 219.3 Task 2)", "dispositionDecision": "denseLegClosed",
+      "gate": "A", "component": "Dense leg",
+      "metric": "robustness suites and W1-W6 with the dense switches on (development arm at plan 223 Task 1, side arm of the single held-out read)", "unit": "points", "direction": "higher",
+      "arms": { "candidate": "full+dense", "vs": ["full"] },
+      "scope": { "live": ["robustness", "work-outcome"], "development": "plan 223 Task 1 (A-dev)", "conditionalOn": "gate M-D" },
+      "tests": [
+        { "id": "robustness", "metric": "robustness", "vs": "full", "kind": "nonInferior" },
+        { "id": "work-outcome", "metric": "W1-W6", "vs": "full", "kind": "nonInferior" }
+      ],
+      "reports": ["gainPerAbility"]
     }
   },
   "retrievalSets": {
@@ -630,7 +759,7 @@
       { "id": "long-session-replay", "kind": "offline", "plan": 217, "spec": "offline long-session coding replay, >= 6 tasks and >= 200 entries", "extendedBy": { "218": ["re-plan", "protected items"], "219": ["preference stated once", "superseded fact"], "220": ["repeated benign event", "repeated failure"], "221": ["episode:end"] }, "hash": "50a496470d0a9ac90b77e1f3656b558069cadc28bcd24797b91112fa3a8c06cb", "hashOf": "scripts/memory-bench/fixtures/memory-model/long-session/index.json" },
       { "id": "long-session", "kind": "live", "plan": 217, "spec": "live long-session coding family, added to the work-outcome runner", "hash": "7bf23b02fa517827b9c5cc1765c8e0daad293667f085ad186c676c8a71cd8d1d", "hashOf": "scripts/memory-bench/work-outcome-long-session.json" },
       { "id": "re-plan", "kind": "live", "plan": 218, "spec": "live re-plan family (a mid-episode re-plan), added to the work-outcome runner", "hash": "822f3823b20cb447c7961b7176fb43e2b036a1d5d7f732138b00190e71bf1c51", "hashOf": "scripts/memory-bench/work-outcome-re-plan.json" },
-      { "id": "recurring-failure", "kind": "live", "plan": 220, "spec": "live recurring-failure family (a repeated failure signature), added to the work-outcome runner", "hash": null },
+      { "id": "recurring-failure", "kind": "live", "plan": 220, "spec": "live recurring-failure family (a repeated failure signature), added to the work-outcome runner", "hash": "0615c179b87887f0b537d3f81532f64e957be90307a1704b28c67be44ff69640", "hashOf": "scripts/memory-bench/work-outcome-recurring-failure.json" },
       {
         "id": "multi-session-lifecycle",
         "kind": "offline+live",
@@ -648,6 +777,16 @@
         "reading": "R1 reads its verified share on this variant from the next live gate, with the templated multi-session-lifecycle reported beside it (multi-session-live.mjs --fixture paraphrased)",
         "hash": "12a3c7e0a2ecd2d3213690c62ba0b175f4f810c95b6f6c17d31127cc7ba08748",
         "hashOf": "scripts/memory-bench/fixtures/memory-model/multi-session/paraphrased-index.json"
+      },
+      {
+        "id": "multi-session-non-declarative",
+        "kind": "offline",
+        "plan": 220,
+        "extends": "multi-session-lifecycle",
+        "spec": "the non-declarative overlay on multi-session-lifecycle (plan 220 Task 7, non-declarative.json): per seed, in the first project, the user's trigger statements (a never-without-asking and two whenever statements), a failure signature repeated at sessions 3, 4 and 6, fired-but-harmless calls then a pairing (extinction and revival), a refused call (sensitization), a procedure passing over five sessions and one failing over three uses, a primed fact and an instruction-like tool output; each trigger carries its intended cue as a label the probes read",
+        "reading": "rows L2 (extinction, false-trigger rate) and L3 (prefix) read their offline parts from the non-declarative mechanism probes (mechanism-probes/run.mjs --only non-declarative); the false-trigger rate is measured on long-session-replay's calls, unchanged",
+        "hash": "0eaa794f1002d096bdf5b9737cffefb2647b78318f725dc7a4334e19a16beeea",
+        "hashOf": "scripts/memory-bench/fixtures/memory-model/multi-session/non-declarative-index.json"
       },
       {
         "id": "ama-bench",
@@ -765,6 +904,84 @@
     "models": "the providers of plan 210 gate C-1 (docs/_evidence/memory-bench/210/gates/owner-gate-c1.json scope) unless the owner names others; never openrouter/free"
   },
   "noTextRule": "Evidence and reports carry ids, labels, counts, rates, scores and hashes; never question, gold, note, chunk, claim or corpus text.",
+  "denseLeg": {
+    "plan": "219.3",
+    "task": 2,
+    "decision": "denseLegExplored",
+    "embedders": {
+      "en-small": {
+        "model": "Xenova/bge-small-en-v1.5",
+        "upstream": "BAAI/bge-small-en-v1.5",
+        "license": "MIT",
+        "revision": "ea104dacec62c0de699686887e3f920caeb4f3e3",
+        "pooling": "cls",
+        "dimensions": 384,
+        "files": {
+          "config.json": "fa73f90bf92c8cace1fbcb709626306f2bdbc9ea3e5b5f94b440df9b6aa56350",
+          "tokenizer.json": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
+          "tokenizer_config.json": "9261e7d79b44c8195c1cada2b453e55b00aeb81e907a6664974b4d7776172ab3",
+          "onnx/model.onnx": "828e1496d7fabb79cfa4dcd84fa38625c0d3d21da474a00f08db0f559940cf35"
+        }
+      },
+      "multi-small": {
+        "model": "Xenova/paraphrase-multilingual-MiniLM-L12-v2",
+        "upstream": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+        "license": "Apache-2.0",
+        "revision": "2c4055b12046f11709e9df2c122e59ffbdc2f900",
+        "pooling": "mean",
+        "dimensions": 384,
+        "files": {
+          "config.json": "05b570bff786faa5c4604152aa16f19f77ed6dfc31e47dd0f3dd987078693ac7",
+          "tokenizer.json": "b60b6b43406a48bf3638526314f3d232d97058bc93472ff2de930d43686fa441",
+          "tokenizer_config.json": "3f5961b9ac86288cccdb97f32fb848d6187c78e1603958c53f3ea1f296b7d8a2",
+          "onnx/model.onnx": "185ae63f47e17a7e8d30d0e6a3cde6a6e4b79bc5b81666ecffc279a6856ca113"
+        }
+      },
+      "runtime": "@huggingface/transformers 4.3.2 (Apache-2.0) from scripts/memory-bench/dense/lock, installed into <bench cache>/219.3 by scripts/memory-bench/dense/embedders.mjs --install; fp32 ONNX on CPU, normalised vectors, no role prefix (the product sends no input_type, plan 219.3 Task 1)"
+    },
+    "screen": {
+      "rule": "for at least one embedder and one fusion: the paraphrase set's hit@5 is a paired gain over RT (more fused-only than RT-only discordant items, exact two-sided sign test p < signTestAlpha), and on the read half of each D2 set (LoCoMo exchange ingest, Compact-Bench atoms, lifecycle snapshots) every D2 metric's point estimate is at most nonInferiorPoints below RT. A fail closes the dense leg: plan 219.3 Tasks 3-8 and the tasks of plans 220-223 marked conditional on gate M-D are dropped, and the roadmap's retrieval line is restored",
+      "lexicalWindow": 128,
+      "denseWindow": 128,
+      "rankingDepth": 32,
+      "hitDepth": 5,
+      "budgetTokens": 1200,
+      "convexGrid": [
+        0.1,
+        0.2,
+        0.3,
+        0.4,
+        0.5,
+        0.6,
+        0.7,
+        0.8,
+        0.9
+      ],
+      "mapPercentiles": [
+        0.05,
+        0.95
+      ],
+      "nonInferiorPoints": 2,
+      "signTestAlpha": 0.05,
+      "lexicalCaps": [
+        256,
+        512,
+        1024
+      ],
+      "routes": "lexical: RT's recall window (fabric.recall, kinds all, no floor, topK lexicalWindow) in its own order with each hit's BM25F relevance from the recall's explain; dense: exact cosine of the query vector against every note the arm's scopes hold, top denseWindow, ties by id",
+      "denseText": "a note is embedded from createMemory's embeddingKey: text, keywords, tags and context joined by newlines; the query as given",
+      "similarityMap": "m(c) = clamp((c - c0) / (c1 - c0), 0, 1), with c0 and c1 the mapPercentiles of every dense-window cosine of the fit split's queries, fitted once per embedder",
+      "fusions": {
+        "max": "max(relevance, m(cosine))",
+        "convex": "alpha * relevance + (1 - alpha) * m(cosine), alpha from convexGrid",
+        "order": "fused score, then lexical rank (dense-only candidates after every lexical one), then id; a candidate from one route reads 0 on the other"
+      },
+      "fit": "the original-question sets' rows whose sha256(id) starts with an even hex digit are the fit split, the rest the read split. The similarity map and the convex weight are fitted on the fit split only (highest pooled hit@5, then candidate recall@32, then the larger weight). Read sets: the paraphrase set, the non-English set and the D2 read split; the abstention set and the paraphrased lifecycle fixture are read at gate M-D (plan 219.3 Task 8)",
+      "metrics": "ranking-level, the same for every arm including RT: hit@5 and candidate recall@32 over the ranking, shown and all-required coverage of what a budgetTokens budget shows from its first rankingDepth notes under the recall budget rule (selectWithScopeReserve); RT's tool reading is reported beside it",
+      "lexicalCap": "a reading for the owner, never built: a store-side cap that keeps the N matched records with the most distinct matched query terms (ties by newer sequence, then id) before scoring; the rows whose candidate recall@32 or all-required coverage changes under RT's recall tool, per cap",
+      "statistics": "the screen reads point estimates and the sign test above; gate M-D reads its rows with statistics.method, each pinned embedder in the place of an answer model"
+    }
+  },
   "amendments": [
     {
       "previousHash": "2b50880bdc7ebee4f4a2a6c7dd574b6e2acdbb0bfbd58901d37e66f9d02ef9d5",
@@ -942,6 +1159,34 @@
       "decision": "deliveryRowT9",
       "changesThresholds": false,
       "reason": "ownerDecisions.deliveryRowT9: gate M-T gains row T9 (session-start delivery, offline work-outcome, RT against full-r, nonInferior). It adds a row to gate M-T; no existing row, threshold, test kind, partition, statistic or fixture hash changes."
+    },
+    {
+      "previousHash": "a72ff0b74ad60b13dd38c06528b65dde7fe5b9d479dea57a0f0c09a9571a6f2a",
+      "date": "2026-12-05",
+      "plan": "219.3",
+      "task": 2,
+      "kind": "owner-decision",
+      "decision": "denseLegExplored",
+      "changesThresholds": false,
+      "reason": "ownerDecisions.denseLegExplored: gate M-D (rows D1-D7, offline), rows D8 (gate M-4), D9 (gate M-5) and D10 (gate A), the arms RT+dense, dense-only, +all+dense and full+dense, and denseLeg (the two pinned embedders and the offline screen's rule, frozen before any reading). No existing row, threshold, test kind, partition, statistic or fixture hash changes."
+    },
+    {
+      "previousHash": "935c9d67427f3504e2593d55e4f944794e6a8ccfd0761142c47fb02815aad449",
+      "date": "2026-12-05",
+      "plan": "219.3",
+      "task": 2,
+      "kind": "owner-decision",
+      "decision": "denseLegClosed",
+      "changesThresholds": false,
+      "reason": "ownerDecisions.denseLegClosed: the offline screen failed its registered rule (denseLeg.screen), so gate M-D and rows D1-D10 carry a dropped disposition; their text, the arms and denseLeg stay as written. No other row, threshold, test kind, partition, statistic or fixture hash changes."
+    },
+    {
+      "previousHash": "85be8fa944de694566c8113733f2819e8a841e071b6659c1c227bbfbb502dbf8",
+      "date": "2026-12-06",
+      "plan": "220",
+      "task": 7,
+      "changesThresholds": false,
+      "reason": "fixtures.rule: plan 220 Task 7 freezes the recurring-failure family's partition file (work-outcome-recurring-failure.json; the index entry's hash was null) and adds the multi-session-non-declarative overlay (the sha256 of non-declarative-index.json, which pins non-declarative.json and every seed's expansion) before gate M-4 reads them. No row, threshold, test kind, comparator, partition rule or statistic changes; every other fixture keeps its hash."
     }
   ]
 }

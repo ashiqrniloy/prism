@@ -180,6 +180,7 @@ const STABLE_VALUES = [
   "MAX_LTM_PAGE",
   "MAX_LTM_READ_IDS",
   "MEMORY_LTM_SERVICE",
+  "MEMORY_SKILL_ACCEPT_SERVICE",
   "SCOPE_CLOCK_COUNTER",
   "createMemory",
   "createMemoryLtmPort",

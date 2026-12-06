@@ -6,6 +6,8 @@
 
 > **Amended 2026-12-04 (owner request, storage and retrieval evaluation; [plan 219.3](219.3-Phase-11-Part-O20.3-Memory-System-Optional-Dense-Leg-Derived-Vector-Index-One-Relevance-Route-Agreement-And-Store-Speed.md)):** reviewed against plan 219.3's optional dense leg. The wiki needs no dense work of its own: it reads long-term memory through the read-only port, so it sees whatever `memory.recall` returns, and its own subject binding and claim lint stay lexical and deterministic. Two checks are added: Task 1 proves a merge that Sleep proposed by meaning reaches claims like any other merge, and Task 3 states which dense setting gate K-1's arms run with.
 
+> **Dropped 2026-12-05 (owner; plan 219.3 Task 2):** the dense leg's offline screen failed its registered rule and the owner closed the leg, so gate M-D never runs. Every item below marked as from plan 219.3 or conditional on gate M-D is dropped. Retrieval stays lexical (`docs/_evidence/memory-bench/219.3/`).
+
 ## Objectives
 
 - Finish the wiki as a knowledge package outside memory (owner, 2026-11-08: "It should be part of the wiki and not memory"). Plan 216 Task 3 moved the ontology out of the fabric. This plan settles the wiki on the *final* long-term memory:

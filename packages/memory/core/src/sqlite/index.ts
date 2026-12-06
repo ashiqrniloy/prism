@@ -20,6 +20,7 @@ import type {
   LexicalStats,
   MemoryInvalidationRecord,
   MemoryLexicalCandidate,
+  MemoryLexicalMatch,
   MemoryScope,
   MemoryShareGrant,
   MemoryVectorHit,
@@ -332,6 +333,25 @@ export async function createSqliteMemoryStores(options: SqliteMemoryStoresOption
     hits.sort((a, b) => b.score - a.score || a.sequence - b.sequence || a.id.localeCompare(b.id));
     return hits.slice(0, query.topK);
   }
+  /**
+   * Rows of the exact scope matching any analyzed term, in `query.ids` when given (bounded, applied in SQL). With `ids`
+   * and `skipMatch` the ids are read by key and the full-text match is skipped: it would scan every posting of each term.
+   */
+  function lexicalRows<Row>(columns: string, query: VectorLexicalQuery, terms: readonly string[]): Row[] {
+    if (query.ids && query.ids.length > HARD_LINEAGE_EDGES) throw new MemoryValidationError("query ids exceed hard cap");
+    const ids = query.ids ? ` AND m.id IN (${query.ids.map(() => "?").join(",")})` : "";
+    if (query.ids && query.skipMatch)
+      return database
+        .query<Row, string[]>(`SELECT ${columns} FROM semantic_memory m WHERE m.tenant_id=? AND m.resource_id=? AND m.thread_id=?${ids}`)
+        .all(...scopeArgs(query), ...query.ids);
+    // Analyzed terms, each quoted: they are letters, marks and digits only, never FTS operators.
+    const match = terms.map((term) => `"${term}"`).join(" OR ");
+    return database
+      .query<Row, string[]>(
+        `SELECT ${columns} FROM semantic_memory_fts JOIN semantic_memory m ON m.rowid=semantic_memory_fts.rowid WHERE semantic_memory_fts MATCH ? AND m.tenant_id=? AND m.resource_id=? AND m.thread_id=?${ids}`,
+      )
+      .all(match, ...scopeArgs(query), ...(query.ids ?? []));
+  }
   /** The predicates every leg shares: ids, generation, invalidation and ACL (with the opt-in denial report). */
   function visible<T extends MemoryVectorHit>(query: VectorQuery | VectorLexicalQuery, candidates: T[]): T[] {
     assertNotAborted(query.signal);
@@ -427,21 +447,30 @@ export async function createSqliteMemoryStores(options: SqliteMemoryStoresOption
       scopeArgs(query);
       const terms = lexicalQueryTerms(query.terms);
       if (terms.length === 0) return [];
-      // Analyzed terms, each quoted: they are letters, marks and digits only, never FTS operators.
-      const match = terms.map((term) => `"${term}"`).join(" OR ");
-      const matches = database
-        .query<{ record: string; lex_text: string; lex_keys: string; lex_cues: string }, [string, string, string, string]>(
-          "SELECT m.record, m.lex_text, m.lex_keys, m.lex_cues FROM semantic_memory_fts JOIN semantic_memory m ON m.rowid=semantic_memory_fts.rowid WHERE semantic_memory_fts MATCH ? AND m.tenant_id=? AND m.resource_id=? AND m.thread_id=?",
-        )
-        .all(match, ...scopeArgs(query))
-        .map(
-          (row): MemoryLexicalCandidate => ({
-            ...decode<MemoryVectorRecord>(row.record),
-            score: 0,
-            fields: { body: row.lex_text, keys: row.lex_keys, cues: row.lex_cues },
-          }),
-        );
+      const matches = lexicalRows<{ record: string; lex_text: string; lex_keys: string; lex_cues: string }>(
+        "m.record, m.lex_text, m.lex_keys, m.lex_cues",
+        query,
+        terms,
+      ).map(
+        (row): MemoryLexicalCandidate => ({
+          ...decode<MemoryVectorRecord>(row.record),
+          score: 0,
+          fields: { body: row.lex_text, keys: row.lex_keys, cues: row.lex_cues },
+        }),
+      );
       return visible(query, matches);
+    },
+    async lexicalMatch(query) {
+      assertNotAborted(query.signal);
+      scopeArgs(query);
+      const terms = lexicalQueryTerms(query.terms);
+      if (terms.length === 0) return [];
+      // No record JSON is read: visibility is applied by the by-id read of the hits (`queryLexical`).
+      return lexicalRows<{ id: string; lex_text: string; lex_keys: string; lex_cues: string }>(
+        "m.id, m.lex_text, m.lex_keys, m.lex_cues",
+        query,
+        terms,
+      ).map((row): MemoryLexicalMatch => ({ id: row.id, fields: { body: row.lex_text, keys: row.lex_keys, cues: row.lex_cues } }));
     },
     async lexicalStats(scope, terms, options = {}) {
       assertNotAborted(options.signal);

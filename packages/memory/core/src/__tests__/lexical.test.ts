@@ -15,6 +15,7 @@ import {
   type VectorStore,
 } from "../index.js";
 import { analyzeLexicalTokens, lexicalCues, lexicalKeys } from "../lexical.js";
+import { createMarkdownMemoryStores } from "../fabric/index.js";
 import { createSqliteMemoryStores } from "../sqlite/index.js";
 
 test("lexical_terms_stem_and_drop_stopwords", () => {
@@ -212,10 +213,20 @@ test("lexical_leg_returns_the_top_of_every_matching_record_while_fetching_fewer"
   const { matchAll, statsOf } = lexicalLegOf(inner);
   await inner.upsert(seededNotes(7, 600));
   let fetched = 0;
-  const store = {
+  // The full read (no `lexicalMatch`) and the slim read count what they fetch to score.
+  const full = {
     ...inner,
+    lexicalMatch: undefined,
     lexicalQuery: async (query: VectorLexicalQuery) => {
       const rows = await matchAll(query);
+      fetched += rows.length;
+      return rows;
+    },
+  };
+  const slim = {
+    ...inner,
+    lexicalMatch: async (query: VectorLexicalQuery) => {
+      const rows = await inner.lexicalMatch!(query);
       fetched += rows.length;
       return rows;
     },
@@ -232,15 +243,17 @@ test("lexical_leg_returns_the_top_of_every_matching_record_while_fetching_fewer"
     const topK = [1, 5, 32, 700][trial % 4] ?? 32;
     const all = await matchAll({ ...scope, terms });
     const expected = scoreLexical(all, terms, await statsOf(scope, terms)).slice(0, topK);
-    fetched = 0;
-    const hits = await queryLexical(store, { ...scope, terms, topK });
-    expect(hits).toEqual(expected);
-    fetchedByLeg += fetched;
+    for (const store of [full, slim]) {
+      fetched = 0;
+      const hits = await queryLexical(store, { ...scope, terms, topK });
+      expect(hits).toEqual(expected);
+      fetchedByLeg += fetched / 2;
+    }
     matching += all.length;
   }
   // The property above is the contract; this only shows the fetch is narrower on a skewed vocabulary.
   expect(fetchedByLeg).toBeLessThan(matching);
-});
+}, 30_000);
 
 test("lexical_leg_fetches_only_the_rare_term_when_its_matches_settle_the_top", async () => {
   const scope = { tenantId: "t", resourceId: "r", threadId: "a" };
@@ -262,6 +275,7 @@ test("lexical_leg_fetches_only_the_rare_term_when_its_matches_settle_the_top", a
   const asked: string[][] = [];
   const store = {
     ...inner,
+    lexicalMatch: undefined,
     lexicalQuery: (query: VectorLexicalQuery) => {
       asked.push([...query.terms]);
       return matchAll(query);
@@ -316,4 +330,210 @@ test("ascii_text_skips_word_segmentation_with_identical_tokens", () => {
     const segmented = analyzeLexicalTokens(`${text} été`).slice(0, -1);
     expect(fast).toEqual(segmented);
   }
+});
+
+// --- plan 219.3 Task 9: the slim read decodes only what it returns ---------------------------------------------------
+
+const slimScope = { tenantId: "t", resourceId: "r", threadId: "a" };
+const viewer = { tenantId: "t", principalId: "alice" };
+
+/** Seeded notes with hidden ones mixed in: an invalidated note, a note derived from it, an old generation and a denied source. */
+function seededHidden(seed: number, count: number): MemoryVectorRecord[] {
+  return seededNotes(seed, count).map((record, index) => {
+    const metadata: Record<string, unknown> = { ...(record.metadata ?? {}) };
+    metadata._rag = { sourceId: index % 7 === 0 ? "secret" : "open" };
+    if (index % 11 === 0) metadata._lineage = { v: 1, sourceIds: ["n1"] };
+    return {
+      ...record,
+      metadata,
+      ...(index % 13 === 0 ? { generation: 1 } : index % 17 === 0 ? { generation: 2 } : {}),
+    } as MemoryVectorRecord;
+  });
+}
+
+/** Every store with a lexical leg, filled with the same hidden-heavy notes. */
+async function slimStores(seed: number, count: number): Promise<{ stores: [string, VectorStore][]; close(): void }> {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const dir = mkdtempSync(`${tmpdir()}/prism-slim-`);
+  const sqlite = await createSqliteMemoryStores({ path: `${dir}/m.sqlite` });
+  const markdown = await createMarkdownMemoryStores({ root: `${dir}/md` });
+  const stores: [string, VectorStore][] = [
+    ["memory", createMemoryVectorStore()],
+    ["sqlite", sqlite.vectorStore],
+    ["markdown", markdown.vectorStore],
+  ];
+  const notes = seededHidden(seed, count);
+  for (const [, store] of stores) {
+    await store.upsert(notes);
+    await store.setCurrentGeneration!(slimScope, 2);
+    await store.invalidate!(slimScope, [{ id: "n1", reason: "revoked", at: "2026-12-06T00:00:00Z" }]);
+    await store.setSourceAccess!(slimScope, [
+      { sourceId: "open", principalIds: ["alice"], accessVersion: 1 },
+      { sourceId: "secret", principalIds: ["bob"], accessVersion: 1 },
+    ]);
+  }
+  return {
+    stores,
+    close() {
+      sqlite.close();
+      markdown.close();
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+test("slim_candidates_score_to_the_same_top_k_on_every_store", async () => {
+  const { stores, close } = await slimStores(5, 400);
+  try {
+    let state = 41;
+    const next = () => {
+      state = (state * 1664525 + 1013904223) >>> 0;
+      return state / 2 ** 32;
+    };
+    for (let trial = 0; trial < 120; trial += 1) {
+      const terms = [...new Set(Array.from({ length: 1 + Math.floor(next() * 5) }, () => `w${Math.floor(60 * next() ** 2)}`))];
+      const topK = [1, 5, 32, 500][trial % 4] ?? 32;
+      const query = { ...slimScope, terms, topK, ...(trial % 2 === 0 ? { authorization: viewer } : {}) };
+      const expected = await queryLexical({ ...stores[0]![1], lexicalMatch: undefined }, query);
+      for (const [name, store] of stores) {
+        expect(store.lexicalMatch, name).toBeDefined();
+        expect(await queryLexical(store, query), `${name} slim`).toEqual(expected);
+        expect(await queryLexical({ ...store, lexicalMatch: undefined }, query), `${name} full`).toEqual(expected);
+      }
+    }
+  } finally {
+    close();
+  }
+}, 30_000);
+
+test("slim_query_decodes_no_record_json", async () => {
+  const { stores, close } = await slimStores(9, 60);
+  try {
+    for (const [name, store] of stores) {
+      const rows = await store.lexicalMatch!({ ...slimScope, terms: ["w0", "w1", "w2"] });
+      expect(rows.length, name).toBeGreaterThan(0);
+      // Id and the three analyzed fields only: no text, metadata, sequence or embedding reaches the scorer.
+      for (const row of rows) {
+        expect(Object.keys(row).sort(), name).toEqual(["fields", "id"]);
+        expect(Object.keys(row.fields).sort(), name).toEqual(["body", "cues", "keys"]);
+      }
+      // The by-id read: with `ids` and `skipMatch` the ids are read by key, terms unmatched, and still hidden when hidden.
+      expect(
+        (await store.lexicalQuery!({ ...slimScope, terms: ["zzz"], ids: ["n2"] })).map((row) => row.id),
+        name,
+      ).toEqual([]);
+      expect(
+        (await store.lexicalQuery!({ ...slimScope, terms: ["zzz"], ids: ["n2"], skipMatch: true })).map((row) => row.id),
+        name,
+      ).toEqual(["n2"]);
+      expect(await store.lexicalQuery!({ ...slimScope, terms: ["zzz"], ids: ["n13", "n1"], skipMatch: true }), name).toEqual([]);
+      expect(await store.lexicalQuery!({ ...slimScope, terms: ["zzz"], skipMatch: true }), name).toEqual([]);
+      // `ids` narrows the slim read like the full one.
+      expect(
+        (await store.lexicalMatch!({ ...slimScope, terms: ["w0"], ids: ["n2", "nope"] })).map((row) => row.id),
+        name,
+      ).toEqual((await store.lexicalQuery!({ ...slimScope, terms: ["w0"], ids: ["n2", "nope"] })).map((row) => row.id));
+    }
+  } finally {
+    close();
+  }
+});
+
+test("slim_query_applies_generation_blocking_and_acl_before_scoring", async () => {
+  const { stores, close } = await slimStores(5, 300);
+  try {
+    const terms = ["w0", "w1", "w3", "w5"];
+    for (const [name, store] of stores) {
+      const hits = await queryLexical(store, { ...slimScope, terms, topK: 40, authorization: viewer });
+      expect(hits.length, name).toBe(40);
+      for (const hit of hits) {
+        const index = Number(hit.id.slice(1));
+        // No denied source, no invalidated or derived-from-invalidated note, no old generation.
+        expect(index % 7, name).not.toBe(0);
+        expect(index % 11, name).not.toBe(0);
+        expect(hit.id, name).not.toBe("n1");
+        expect(index % 13, name).not.toBe(0);
+      }
+      // Hidden records never shorten the top: it equals the full read's.
+      expect(hits, name).toEqual(
+        await queryLexical({ ...store, lexicalMatch: undefined }, { ...slimScope, terms, topK: 40, authorization: viewer }),
+      );
+    }
+  } finally {
+    close();
+  }
+});
+
+test("denied_record_is_not_returned_by_the_by_id_read", async () => {
+  const { stores, close } = await slimStores(5, 120);
+  try {
+    for (const [name, store] of stores) {
+      // n0 is a denied source (index % 7 === 0) that the slim read still lists.
+      const slim = await store.lexicalMatch!({ ...slimScope, terms: ["w0", "w1", "w2", "w3"], ids: ["n0"] });
+      expect(slim.length, name).toBeLessThanOrEqual(1);
+      const reads: (readonly string[] | undefined)[] = [];
+      const spied = {
+        ...store,
+        lexicalQuery: (query: VectorLexicalQuery) => {
+          expect(query.skipMatch).toBe(true);
+          reads.push(query.ids);
+          return store.lexicalQuery!(query);
+        },
+      };
+      const hits = await queryLexical(spied, { ...slimScope, terms: ["w0", "w1", "w2", "w3"], topK: 200, authorization: viewer });
+      expect(
+        hits.some((hit) => hit.id === "n0"),
+        name,
+      ).toBe(false);
+      // Every record read whole is read by id, with the caller's authorization applied by the store.
+      expect(reads.length, name).toBeGreaterThan(0);
+      expect(
+        reads.every((ids) => ids !== undefined && ids.length > 0),
+        name,
+      ).toBe(true);
+      expect(
+        await store.lexicalQuery!({ ...slimScope, terms: ["w0", "w1", "w2", "w3"], ids: ["n0"], authorization: viewer }),
+        name,
+      ).toEqual([]);
+      expect(await store.lexicalQuery!({ ...slimScope, terms: ["w0"], ids: ["n0"], skipMatch: true, authorization: viewer }), name).toEqual(
+        [],
+      );
+    }
+  } finally {
+    close();
+  }
+});
+
+test("store_without_the_option_is_queried_as_before", async () => {
+  const inner = createMemoryVectorStore();
+  await inner.upsert(seededNotes(3, 200));
+  const asked: { terms: string[]; ids: readonly string[] | undefined }[] = [];
+  const { lexicalMatch: _slim, ...rest } = inner;
+  const store: VectorStore = {
+    ...rest,
+    lexicalQuery: (query: VectorLexicalQuery) => {
+      asked.push({ terms: [...query.terms], ids: query.ids });
+      return inner.lexicalQuery!(query);
+    },
+  };
+  const terms = ["w0", "w7", "w31", "w55"];
+  const hits = await queryLexical(store, { ...slimScope, terms, topK: 3 });
+  expect(hits).toEqual(await queryLexical(inner, { ...slimScope, terms, topK: 3 }));
+  // Matched by terms, never read by id: today's calls.
+  expect(asked.length).toBeGreaterThan(0);
+  expect(asked.every((call) => call.ids === undefined)).toBe(true);
+  // A denial report reads whole even when the store has the slim read.
+  asked.length = 0;
+  let slimCalls = 0;
+  const both: VectorStore = {
+    ...store,
+    lexicalMatch: (query) => {
+      slimCalls += 1;
+      return inner.lexicalMatch!(query);
+    },
+  };
+  await queryLexical(both, { ...slimScope, terms, topK: 3, authorization: viewer, onDeniedSources: () => {} });
+  expect(slimCalls).toBe(0);
+  expect(asked).toEqual([{ terms, ids: undefined }]);
 });

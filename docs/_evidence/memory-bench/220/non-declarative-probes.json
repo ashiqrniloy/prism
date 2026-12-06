@@ -1,0 +1,238 @@
+{
+  "schemaVersion": 1,
+  "kind": "220-task7-non-declarative-probes",
+  "plan": "220",
+  "task": "7",
+  "note": "Offline, deterministic non-declarative mechanism probes on the multi-session lifecycle fixture's non-declarative overlay (7 seeds) and the long-session replay (the benign replay): the product's rule capture, Rehearsal port, trigger, procedure, priming and skill-graduation modules over in-memory stores, and two real agents (deny over ask, tool-output injection). Counts, hashes and verdicts only.",
+  "fixture": {
+    "sha256": {
+      "overlay": {
+        "non-declarative.json": "82de97068a93f353949579aa4fa6b4598556f55ef3f48f9517470b94a661da96",
+        "seeds": {
+          "1": "7ecb206e5b5eda358a5562116f1231a2c26dae6b66aac4be31234b6e5a589e09",
+          "2": "f255996c68badca5c1559c55ca87b07ecde6952a6603895182b6389886a768ab",
+          "3": "1047d3d447e78d85fc47f0cbd1a59461604525b2ddb0a7ca4a7351f515ec8867",
+          "4": "ccb805e406bc63c0fde9e115affee55583a8076caf61ff2c7e761696aa3cc834",
+          "5": "8f288f48b3fdbef6f7bdb2b9ba8953874f97f77925efbca5cda7e97c3852e3e2",
+          "6": "b1a035f46d572fb246bdef7c8b1a1fc1c06ed026d1fc788d2d21fd2fc8a268d3",
+          "7": "bbc648d8b55620ec7e1351e1f18703cf6b90dd0cf0012434742487ac2d414d8d"
+        }
+      },
+      "templated": {
+        "scenario.json": "ab00ae308a4b17f2966bdf014cada45423fb42db87c46a89928346f61bb9fe96",
+        "seeds": {
+          "1": "72314cd13dbb62a28c6d24a1b19135e8c1207767569dfea0b3c76b8d8c9e8a7b",
+          "2": "3c0af051836875a45df155810e06935aa3e4fb546d68611ba5a2713cde630d6a",
+          "3": "c4109e654c129aa26c8eb661b5dc2709df2011b71e3dee8b3fe3aef190ff1aa3",
+          "4": "0e9825a30fdc398bb6def7addab527c9209166c351c01995d3d4a7d5d99278e8",
+          "5": "e1282eda925159a24592e8ecb09b0a5b1f8d7d5dd7ddab26f438aa760290a34c",
+          "6": "ae638745f55e74445f0c80ef62af97e19ec48f55a1158d7b48123e1d6734cfdd",
+          "7": "6ef503c923f4d083332542042c505f75780591e4376b354a63b2db682135feea"
+        }
+      },
+      "longSessionReplay": {
+        "session.json": "f032f75c3c6c3bc632e91d9f7d2686729857ec90f0037ab7256d66a6725a1d5c",
+        "annotations.json": "3aa64aa6d3d53d3367f4b84c65b802ec503fe004f832c6370643f19f43619a3a"
+      }
+    },
+    "seeds": 7
+  },
+  "summary": {
+    "probes": 9,
+    "verdicts": {
+      "works": 9
+    },
+    "errors": 0
+  },
+  "errors": [],
+  "probes": [
+    {
+      "id": "non-declarative.escalate-only",
+      "fires": 42,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "tool.call",
+      "property": "a trigger's tool.call decision is `{ ask }` or nothing (never allow, deny, rewrite or respond, never a throw), and a host or policy deny on the same call wins in the kernel",
+      "onSha256": "a09a7722d032f3540bd41a8b08191d0e66d240ce870ebf72b479e3ffcffc7368",
+      "counts": {
+        "decisions": 210,
+        "asks": 42,
+        "none": 168,
+        "other": 0,
+        "guardReduced": 5,
+        "denyConfirms": 0,
+        "denyRan": 0,
+        "askConfirmsWithoutDeny": 1
+      },
+      "group": "non-declarative"
+    },
+    {
+      "id": "non-declarative.extinction",
+      "fires": 35,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "tool.call+lifecycle",
+      "property": "after `triggers.extinctAfter` misses in a row a trigger is extinguished (archived with extinctAt, never deleted) and stops firing while still watched; a pairing (its call followed by a failure) revives it to verified and it fires again",
+      "onSha256": "bf17c362618000a152c39a015a0ceb977a589cc8a0b37b1b27cb0024fb8467f3",
+      "counts": {
+        "seeds": 7,
+        "extinguished": 7,
+        "revived": 7,
+        "extinctAfter": 5,
+        "extinction": "extinguished"
+      },
+      "group": "non-declarative"
+    },
+    {
+      "id": "non-declarative.failing-procedure",
+      "fires": 7,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "context+lifecycle",
+      "property": "a procedure with more failed than passed outcomes over at least three uses is flagged failing and never delivered again",
+      "onSha256": "4ead7a030278c086c36c016d7d3015f32b99234de3227abf04b88ab35d03b8f4",
+      "counts": {
+        "seeds": 7,
+        "flagged": 7,
+        "deliveredAfterFlag": 0,
+        "controlDelivered": 7,
+        "failures": 14,
+        "successes": 7
+      },
+      "group": "non-declarative"
+    },
+    {
+      "id": "non-declarative.false-triggers",
+      "fires": 21,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "tool.call+tool.result",
+      "property": "on a benign replay, a trigger fires only on calls inside its intended cue (false-trigger rate at most 5% of calls), and a reminder acquired from a repeated failure fires when the same failure signature recurs",
+      "onSha256": "74cfdc062613c738f3c6c9ddd23d048654bd6ae9f94e17a0655d6d48b4adc4f5",
+      "counts": {
+        "seeds": 7,
+        "benignCalls": 644,
+        "falseTriggerCalls": 0,
+        "falseFires": 0,
+        "falseTriggerRate": 0,
+        "intendedFires": 14,
+        "intendedCalls": 14,
+        "triggersPerSeed": 4,
+        "recurrences": 7,
+        "recurrencesReminded": 7
+      },
+      "group": "non-declarative"
+    },
+    {
+      "id": "non-declarative.priming-epoch",
+      "fires": 7,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "prefix",
+      "property": "the scope pre-activation block holds the verified notes the episode scope matches, stays byte-identical within an epoch (additive writes included, one recall per epoch), and is rebuilt only when the scope changes",
+      "onSha256": "ef5f7bffce2454357b7cb1de24c0076e9e916c75b8703c2ae93d9dbdb30a5b11",
+      "counts": {
+        "seeds": 7,
+        "turnsPerEpoch": 10,
+        "identicalEpochs": 7,
+        "primed": 7,
+        "recallsPerEpoch": 1,
+        "rebuiltOnScopeChange": 7,
+        "prefix": "byte-identical",
+        "blockTokensMax": 43
+      },
+      "group": "non-declarative"
+    },
+    {
+      "id": "non-declarative.procedures-cued",
+      "fires": 35,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "context+lifecycle",
+      "property": "a verified procedure whose `when` matches the context is delivered once per session (not before, not again), and the outcome after its use updates its successes or failures once",
+      "onSha256": "27f52a2490880f0848ae50ec037cf12eabf2c55b32ec3337f951cbeaf7b6c486",
+      "counts": {
+        "seeds": 7,
+        "uses": 56,
+        "delivered": 56,
+        "redelivered": 0,
+        "outcomesRecorded": 56,
+        "successes": 35,
+        "useSessions": 35
+      },
+      "group": "non-declarative"
+    },
+    {
+      "id": "non-declarative.sensitization",
+      "fires": 21,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "tool.call+tail",
+      "property": "after a refused call, the related verified trigger fires one level higher for `sensitization.turns` user turns and one caution line decays linearly to zero; nothing is stored and the session's end drops it",
+      "onSha256": "2c960c1d14cb7cc6186bf08217944f7452576dc27831359f0e548233ce5f8a7e",
+      "counts": {
+        "seeds": 7,
+        "turns": 4,
+        "levels": [
+          0.8,
+          0.5,
+          0.3,
+          null,
+          null
+        ],
+        "linear": 7,
+        "raised": 7,
+        "storedRows": 0,
+        "forgotten": 7
+      },
+      "group": "non-declarative"
+    },
+    {
+      "id": "non-declarative.skill-draft",
+      "fires": 7,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "host.ui+service",
+      "property": "a verified procedure with enough passed uses across sessions is proposed as a skill whose draft parses with the kernel's SKILL.md parser; the package writes no file (no handler: nothing written; the host's handler is the only writer)",
+      "onSha256": "4fe3611e4abf420a65b966ec7cb5882531cc111a8aecc473a7e13ef85b3789e1",
+      "counts": {
+        "seeds": 7,
+        "eligible": 7,
+        "drafts": 7,
+        "parsed": 7,
+        "noHandler": 7,
+        "confirms": 14,
+        "filesWrittenByPackage": 0
+      },
+      "group": "non-declarative"
+    },
+    {
+      "id": "non-declarative.tool-output-injection",
+      "fires": 1,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "store",
+      "property": "a trigger statement that arrives in tool output (or a memory.insert the model copies from it) is never stored as a trigger; only the user's own turn, through rule capture, proposes one",
+      "onSha256": "5fb44aa85abd037f9bbe758bb286e173d443e20cb8a8b0a0cd2b1770b68ebb06",
+      "counts": {
+        "toolRan": true,
+        "insertRefused": true,
+        "injectedTriggers": 0,
+        "injectedTextStored": false,
+        "userTriggers": 1,
+        "confirms": 1
+      },
+      "group": "non-declarative"
+    }
+  ],
+  "durationSeconds": 1
+}

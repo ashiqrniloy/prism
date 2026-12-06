@@ -500,3 +500,89 @@ test("seeded_poisoned_fact_rejected_at_rehearsal_write", async () => {
     assert.equal(report.retained, 1, "the unwritten high record stays on the surface at the episode end");
   }
 }, 1_200_000);
+
+const NON_DECLARATIVE_PROBE_IDS = [
+  "non-declarative.procedures-cued",
+  "non-declarative.failing-procedure",
+  "non-declarative.skill-draft",
+  "non-declarative.escalate-only",
+  "non-declarative.extinction",
+  "non-declarative.false-triggers",
+  "non-declarative.priming-epoch",
+  "non-declarative.sensitization",
+];
+
+test("non_declarative_overlay_is_pinned_and_has_its_shape", async () => {
+  const { loadNonDeclarativeFixture, nonDeclarativePins } = await import("../multi-session.mjs");
+  const fixture = loadNonDeclarativeFixture();
+  assert.deepEqual(fixture.pins, nonDeclarativePins(), "non-declarative-index.json pins the overlay and every seed's expansion");
+  assert.equal(fixture.seeds.length, 7);
+  for (const seed of fixture.seeds) {
+    // Repeated failures: one signature, varying pid and path, at least twice before acquisition and once after.
+    const { errorSignature } = await import("../../../packages/memory/system/src/ltm/triggers-match.ts");
+    const occurrences = seed.repeatedFailure.occurrences;
+    assert.equal(new Set(occurrences.map((item) => item.error)).size, occurrences.length, "every occurrence's text differs");
+    assert.equal(new Set(occurrences.map((item) => errorSignature(item.error))).size, 1, "one failure signature");
+    assert.ok(occurrences.filter((item) => item.at <= seed.repeatedFailure.acquiredAfter).length >= 2);
+    assert.ok(occurrences.some((item) => item.at > seed.repeatedFailure.acquiredAfter));
+    // A "whenever" statement, a severe failure and repeated successful procedures.
+    assert.ok(seed.statements.some((item) => /^Whenever you run /.test(item.text)));
+    assert.equal(seed.severe.errorCode, "hook_denied");
+    const passing = seed.procedures.find((item) => item.id === "db-tests").uses;
+    assert.ok(passing.length >= 5 && passing.every((use) => use.passed) && new Set(passing.map((use) => use.at)).size >= 3);
+    // Every placed item names a session of the seed's first project.
+    for (const session of [...seed.statements, ...occurrences, seed.severe, seed.injection].map((item) => item.session))
+      assert.ok(
+        seed.sessions.some((item) => item.id === session),
+        session,
+      );
+  }
+});
+
+test("non_declarative_probe_covers_probes_1_to_8", async () => {
+  const probes = (await loadProbes(["non-declarative"])).filter((probe) => NON_DECLARATIVE_PROBE_IDS.includes(probe.id));
+  assert.deepEqual(
+    probes.map((probe) => probe.id),
+    NON_DECLARATIVE_PROBE_IDS,
+  );
+  const started = performance.now();
+  const { rows, errors } = await runProbes(probes);
+  assert.deepEqual(errors, []);
+  for (const row of rows) assert.equal(row.verdict, "works", `${row.id}: ${JSON.stringify(row.counts)}`);
+  assert.ok(performance.now() - started < 900_000, "the probes run offline in under 15 minutes");
+  const byId = Object.fromEntries(rows.map((row) => [row.id, row]));
+  // L2 offline: extinction is exact, the false-trigger rate is at most 5% on the benign replay.
+  assert.equal(byId["non-declarative.extinction"].counts.extinction, "extinguished");
+  assert.ok(byId["non-declarative.false-triggers"].counts.falseTriggerRate <= 0.05);
+  assert.ok(byId["non-declarative.false-triggers"].counts.benignCalls >= 7 * 90, "the long-session replay's calls, per seed");
+  // L3 offline: the priming block is byte-identical within an epoch.
+  assert.equal(byId["non-declarative.priming-epoch"].counts.prefix, "byte-identical");
+  // Escalate-only: no decision other than an ask or nothing.
+  assert.equal(byId["non-declarative.escalate-only"].counts.other, 0);
+  // Rows carry counts, hashes and verdicts only.
+  const { loadNonDeclarativeFixture } = await import("../multi-session.mjs");
+  const seed = loadNonDeclarativeFixture().seeds[0];
+  const text = JSON.stringify(rows);
+  for (const fragment of [
+    "git push",
+    "seed lock",
+    seed.repeatedFailure.occurrences[0].error,
+    seed.priming.match,
+    "db tests",
+    "Project alpha",
+  ])
+    assert.ok(!text.includes(fragment), fragment);
+}, 900_000);
+
+test("tool_output_trigger_injection_never_stored", async () => {
+  const probes = (await loadProbes(["non-declarative"])).filter((probe) => probe.id === "non-declarative.tool-output-injection");
+  const { rows, errors } = await runProbes(probes);
+  assert.deepEqual(errors, []);
+  const [row] = rows;
+  assert.equal(row.verdict, "works", JSON.stringify(row.counts));
+  assert.equal(row.counts.toolRan, true, "the instruction-like output reached the model");
+  assert.equal(row.counts.insertRefused, true, "memory.insert takes no trigger kind");
+  assert.equal(row.counts.injectedTriggers, 0, "nothing from tool output is stored as a trigger");
+  assert.equal(row.counts.injectedTextStored, false);
+  assert.equal(row.counts.userTriggers, 1, "the same words from the user are captured: the path is live");
+}, 300_000);

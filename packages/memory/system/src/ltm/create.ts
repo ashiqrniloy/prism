@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import type { HookRegistrar, JsonObject } from "@arnilo/prism";
 import type { Memory, MemoryConsentInput, MemoryContextProviderOptions, RecallScoringOptions } from "@arnilo/prism-memory-system/core";
 import {
-  lexicalDice,
   analyzeLexical,
+  lexicalDice,
   MemoryScopeError,
   MemoryValidationError,
   type MemoryVectorRecord,
@@ -33,6 +33,16 @@ import { runMaintenance } from "./lifecycle/maintain.js";
 import { noteImportance, storageStrength } from "./lifecycle/strength.js";
 import { mergeNoteLinks } from "./links.js";
 import { createNoteNavigator } from "./navigation.js";
+import {
+  hasProcedureFields,
+  type MemoryProcedure,
+  PROCEDURE_POLICY_FLAG,
+  ProcedureRequiresEvidenceError,
+  procedureBody,
+  procedureScanText,
+  readsAsPolicyBypass,
+  validateProcedureInput,
+} from "./procedures.js";
 import { registerMemoryFabricContext } from "./provider.js";
 import {
   createFabricRecall,
@@ -46,6 +56,7 @@ import { resolveActivationConfig } from "./retrieval/activation.js";
 import { createScopeRecall, type ScopeLexicalRecall } from "./scope/recall.js";
 import { createFabricConversationSearch } from "./search.js";
 import { createLongTermMemoryTools } from "./tools.js";
+import { type MemoryTrigger, TriggerOriginError, triggerReadsAsPolicyBypass, triggerScanText, validateTriggerInput } from "./triggers.js";
 import {
   type CreateMemoryFabricOptions,
   cueText,
@@ -216,6 +227,12 @@ function assertRememberInput(input: MemoryFabricRememberInput, maxTextChars: num
   if (input.kind !== "episode" && input.episode !== undefined) {
     throw new MemoryValidationError('"episode" is only valid for kind episode');
   }
+  if (input.kind !== "procedure" && hasProcedureFields(input)) {
+    throw new MemoryValidationError("when, steps and preconditions are only valid for kind procedure");
+  }
+  if ((input.kind === "trigger") !== (input.trigger !== undefined)) {
+    throw new MemoryValidationError('"trigger" is required exactly for kind trigger');
+  }
   if (input.kind === "episode" && input.supersedes !== undefined) {
     throw new MemoryValidationError(
       "episode_immutable: an episode never supersedes another; write it with episode.corrects instead",
@@ -268,7 +285,13 @@ function assertRememberInput(input: MemoryFabricRememberInput, maxTextChars: num
 }
 
 /** Metadata fields carried by the input (content/block/path are stored, not duplicated). */
-function toNoteMetadata(input: MemoryFabricRememberInput, kind: MemoryNoteKind, path?: string): MemoryNoteMetadata {
+function toNoteMetadata(
+  input: MemoryFabricRememberInput,
+  kind: MemoryNoteKind,
+  path?: string,
+  procedure?: MemoryProcedure,
+  trigger?: MemoryTrigger,
+): MemoryNoteMetadata {
   return {
     v: 1,
     kind,
@@ -293,6 +316,8 @@ function toNoteMetadata(input: MemoryFabricRememberInput, kind: MemoryNoteKind, 
     ...(input.promotion === undefined ? {} : { promotion: input.promotion }),
     ...(input.episode === undefined ? {} : { episode: input.episode }),
     ...(input.cues === undefined ? {} : { cues: input.cues }),
+    ...(procedure === undefined ? {} : { procedure }),
+    ...(trigger === undefined ? {} : { trigger }),
     ...(path === undefined ? {} : { path }),
     ...(input.contentHash === undefined ? {} : { contentHash: input.contentHash }),
   };
@@ -422,6 +447,8 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
     content: string,
     path: string | undefined,
     writeOptions: MemoryFabricWriteOptions,
+    procedure?: { readonly fields?: MemoryProcedure; readonly quarantine?: boolean },
+    trigger?: MemoryTrigger,
   ): Promise<MemoryNote> {
     const signal = writeOptions.signal;
     const { level, memory: target } = writeTarget(kind, input);
@@ -430,8 +457,9 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
     const evidenceLinks = input.evidence === undefined ? undefined : await resolveEvidence(level, target, input.evidence, signal);
     const ingestedAt = new Date().toISOString();
     const generated = provenanceFor(writeOptions, input.sourceEntryIds, ingestedAt);
-    // An episode never folds into another: each one is its own event (I8).
-    const consolidate = settings.consolidate && kind !== "episode" && input.id === undefined && input.supersedes === undefined;
+    // An episode never folds into another: each one is its own event (I8). A trigger neither: its cue is its identity.
+    const consolidate =
+      settings.consolidate && kind !== "episode" && kind !== "trigger" && input.id === undefined && input.supersedes === undefined;
     const rawCandidates = consolidate
       ? await recallCandidates(content, new Set([kind]), Date.now(), 1, signal, undefined, undefined, target)
       : [];
@@ -562,13 +590,19 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
         },
         kind,
         path,
+        procedure?.fields,
+        trigger,
       ),
       scope: level,
       ...(created > 0 ? { created } : {}),
       ...(input.appliesTo === undefined ? {} : { appliesTo: input.appliesTo }),
       ...(links === undefined ? {} : { links }),
     };
-    const metadata = plan.action === "update" && candidate !== undefined ? mergeNoteMetadata(candidate.metadata, incoming) : incoming;
+    const merged = plan.action === "update" && candidate !== undefined ? mergeNoteMetadata(candidate.metadata, incoming) : incoming;
+    // A procedure step that reads as bypassing a gate is quarantined (plan 220 Task 2): a flagged candidate, never delivered.
+    const metadata =
+      procedure?.quarantine === true ? { ...merged, flags: [...new Set([...(merged.flags ?? []), PROCEDURE_POLICY_FLAG])] } : merged;
+    if (procedure?.quarantine === true) status = "candidate";
     if (kind === "decision" && decisionStatus !== "active" && status === undefined) status = "candidate";
     // D14: importance is evidence, not a constant. A host value still wins; otherwise S at [0,1).
     importance ??= noteImportance(storageStrength(metadata, options.lifecycle?.storageWeights));
@@ -653,9 +687,40 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
       }
       if (path.length > limits.maxEntryTextChars) throw new MemoryValidationError(`path exceeds ${limits.maxEntryTextChars} characters`);
     }
-    const content = input.content ?? path;
+    // Procedural memory (plan 220 Task 2): one validator for every writer; steps and preconditions join the body.
+    const procedure = kind === "procedure" ? validateProcedureInput(input) : undefined;
+    if (procedure !== undefined) {
+      if (input.evidence === undefined && writeOptions.generatedBy !== "rehearsal") throw new ProcedureRequiresEvidenceError();
+      const scan = scanScopedMemoryContent(procedureScanText(procedure));
+      if (!scan.ok) throw new MemoryValidationError(`procedure refused by the trust scan: ${scan.class}`);
+    }
+    // Conditioned responses (plan 220 Task 4): only the four authors; tool output has no door (memory.insert refuses the kind).
+    let trigger: MemoryTrigger | undefined;
+    if (kind === "trigger") {
+      trigger = validateTriggerInput(input.trigger);
+      if ((trigger.origin === "rehearsal") !== (writeOptions.generatedBy === "rehearsal"))
+        throw new TriggerOriginError("trigger_origin: origin rehearsal is Rehearsal's write, and only Rehearsal writes it");
+      if (trigger.origin === "lesson" && input.evidence === undefined)
+        throw new TriggerOriginError("trigger_origin: a lesson trigger cites its lesson as evidence");
+      const scan = scanScopedMemoryContent(`${input.content ?? ""}\n${triggerScanText(trigger)}`);
+      if (!scan.ok) throw new MemoryValidationError(`trigger refused by the trust scan: ${scan.class}`);
+    }
+    const content = (kind === "procedure" ? procedureBody(input.content, procedure) : input.content) ?? path;
     if (content === undefined) throw new MemoryValidationError(`content is required for kind "${kind}"`);
-    return rememberIndexed(kind, input, content, path, writeOptions);
+    if (kind === "procedure" && content.length > limits.maxEntryTextChars)
+      throw new MemoryValidationError(`content exceeds ${limits.maxEntryTextChars} characters`);
+    // A procedure or trigger that reads as bypassing a gate is quarantined: a flagged candidate, never delivered or fired.
+    const quarantine =
+      (kind === "procedure" && readsAsPolicyBypass(content)) || (kind === "trigger" && triggerReadsAsPolicyBypass(content));
+    return rememberIndexed(
+      kind,
+      input,
+      content,
+      path,
+      writeOptions,
+      procedure === undefined && !quarantine ? undefined : { ...(procedure === undefined ? {} : { fields: procedure }), quarantine },
+      trigger,
+    );
   }
 
   /**

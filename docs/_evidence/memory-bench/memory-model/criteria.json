@@ -4,7 +4,7 @@
   "task": 2,
   "file": "scripts/memory-bench/memory-model-criteria.json",
   "frozen": "2026-11-08",
-  "memoryModelCriteriaHash": "a72ff0b74ad60b13dd38c06528b65dde7fe5b9d479dea57a0f0c09a9571a6f2a",
+  "memoryModelCriteriaHash": "28e184cbca4bacc4357c3c8c0e51be13583b7297ad48b17250ea504539a08f98",
   "pins": {
     "robustness-criteria.json": "dd1add49cd1d4f023c8ecf027145ac69d10d764137db87cb015166bd80e80ea7",
     "three-tier-criteria.json": "3d5a5c10fddda0931d00003aad8f2fccf5bdef2a829fa0b09bfac004b2bd263f",
@@ -191,6 +191,30 @@
       "task": 9,
       "date": "2026-12-05",
       "reason": "owner decision deliveryRowT9: gate M-T gains row T9 (session-start delivery, offline work-outcome, RT against full-r, nonInferior); no other row changes"
+    },
+    {
+      "previousHash": "a72ff0b74ad60b13dd38c06528b65dde7fe5b9d479dea57a0f0c09a9571a6f2a",
+      "hash": "935c9d67427f3504e2593d55e4f944794e6a8ccfd0761142c47fb02815aad449",
+      "plan": "219.3",
+      "task": 2,
+      "date": "2026-12-05",
+      "reason": "owner decision denseLegExplored: gate M-D (D1-D7), rows D8-D10 at gates M-4, M-5 and A, the dense arms, and denseLeg (pinned embedders, the offline screen's rule) frozen before any reading; no existing row changes"
+    },
+    {
+      "previousHash": "935c9d67427f3504e2593d55e4f944794e6a8ccfd0761142c47fb02815aad449",
+      "hash": "85be8fa944de694566c8113733f2819e8a841e071b6659c1c227bbfbb502dbf8",
+      "plan": "219.3",
+      "task": 2,
+      "date": "2026-12-05",
+      "reason": "owner decision denseLegClosed: the offline screen failed its registered rule; gate M-D and rows D1-D10 carry a dropped disposition, their text kept; no other row changes"
+    },
+    {
+      "previousHash": "85be8fa944de694566c8113733f2819e8a841e071b6659c1c227bbfbb502dbf8",
+      "hash": "28e184cbca4bacc4357c3c8c0e51be13583b7297ad48b17250ea504539a08f98",
+      "plan": "220",
+      "task": 7,
+      "date": "2026-12-06",
+      "reason": "fixtures.rule: the recurring-failure family's frozen partition file and the multi-session-non-declarative overlay are hashed before gate M-4; no row, threshold or partition changes"
     }
   ],
   "rule": "An amendment adds an `amendments` entry with `previousHash` to the criteria file, then replaces memoryModelCriteriaHash here and appends {previousHash, hash, plan, task, date} to `amendments`. Amendments add hashes or fitted values and change no row, except by a recorded owner decision (`kind` owner-decision, `decision`), as amendment 6 does."

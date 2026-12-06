@@ -18,6 +18,7 @@ import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import {
+  type HookContext,
   type JsonObject,
   type JsonSchema,
   type Message,
@@ -41,9 +42,12 @@ import { createFabricCitationTracker, createFabricContext, readFabricDeliverySta
 import { createLongTermMemory } from "./create.js";
 import { createFabricDecisions } from "./decisions.js";
 import { createFabricCues } from "./delivery/cues.js";
+import { createFabricPriming } from "./delivery/priming.js";
 import { createFabricProbation } from "./delivery/probation.js";
+import { createFabricProcedures } from "./delivery/procedures.js";
 import { captureAndConfirmRule, createFabricRules, type FabricRules, reconcileRulesFile } from "./delivery/rules.js";
 import { createFabricTeam, type FabricTeam, type FabricTeamApproval } from "./delivery/team.js";
+import { createFabricTriggers, decideTriggerToolCall } from "./delivery/triggers.js";
 import { createFabricDirectory } from "./directory.js";
 import { reviewEpisodeEdit } from "./episodes.js";
 import {
@@ -69,6 +73,12 @@ import { reconcileFabricFiles } from "./reconcile.js";
 import { createLtmRehearsalPort, type LtmRehearsalPort } from "./rehearsal-write.js";
 import { renderProjectFile } from "./scope/identity.js";
 import { createTouchedPathTracker, type TouchedPathTracker } from "./scope/touched-paths.js";
+import {
+  createMemorySkillsProposeCommand,
+  createSkillGraduation,
+  MEMORY_SKILL_ACCEPT_SERVICE,
+  type MemorySkillAcceptHandler,
+} from "./skills.js";
 import { createLongTermMemoryTools } from "./tools.js";
 import { TRANSCRIPT_SIGNAL_PATTERNS } from "./transcript-signals.js";
 import { type CreateMemoryFabricOptions, type MemoryFabric, parseMemoryNoteMetadata, unreadableNoteReason } from "./types.js";
@@ -76,6 +86,7 @@ import { type CreateMemoryFabricOptions, type MemoryFabric, parseMemoryNoteMetad
 const FABRIC_ENABLED_KEY = "fabric.enabled";
 const TOUCHED_PATHS_KEY = "fabric.touchedPaths";
 const CUES_STATE_KEY = "fabric.cues";
+const PROCEDURES_STATE_KEY = "fabric.procedures";
 const EXCHANGE_STATE_KEY = "fabric.exchanges";
 const SCOPE_CLOCK_KEY = "fabric.clock";
 const DELIVERY_STATE_KEY = "fabric.delivery";
@@ -281,20 +292,25 @@ export async function setupLongTermMemory(
     cueTurns: 0,
     reason: "start",
   });
-  // Confirmed rule capture is a config field (`rules.capture`); the coding preset turns it on.
-  const ruleCapture = config.rules !== false && config.rules.capture === "confirm";
+  // Every priming mechanism under one section (plan 220 Task 5): directory, rules, cues, the passive tail, scope.
+  const priming = config.delivery.priming;
+  // Confirmed rule capture is a config field (`delivery.priming.rules.capture`); the coding preset turns it on.
+  const ruleCapture = priming.rules !== false && priming.rules.capture === "confirm";
   // Capture reads the archived user turn, so without the exchange archive it can never fire (plan 210 Task 2).
   if (ruleCapture && !config.exchanges.enabled)
-    prism.status.note("warn", "memory-fabric: rules.capture needs the exchange archive (exchanges); no rule will be captured");
+    prism.status.note(
+      "warn",
+      "memory-fabric: delivery.priming.rules.capture needs the exchange archive (exchanges); no rule will be captured",
+    );
   // The directory is recomputed only after a write bumped the memory's version; the startup reconcile
   // writes through the store directly, so it invalidates by hand.
-  const directory = config.directory
+  const directory = priming.directory
     ? {
-        options: config.directory,
+        options: priming.directory,
         source: createFabricDirectory({
           memory,
           memories,
-          stopWords: config.directory.stopWords,
+          stopWords: priming.directory.stopWords,
           ...(config.tools.root
             ? {
                 files: createFabricFileJail(config.tools.root, {
@@ -311,9 +327,9 @@ export async function setupLongTermMemory(
   // Standing rules: the always-loaded block, in the prefix and stable between rebuilds, and the
   // editable `rules.md` per scope. They need the store's metadata scan; without one they are off.
   const rules: FabricRules | undefined =
-    config.rules && vectorStore.scanMetadata !== undefined
+    priming.rules && vectorStore.scanMetadata !== undefined
       ? createFabricRules({
-          options: config.rules,
+          options: priming.rules,
           scanMetadata: vectorStore.scanMetadata.bind(vectorStore),
           scopes: memories.filter(
             (binding): binding is { readonly level: "user" | "project"; readonly memory: Memory } =>
@@ -326,7 +342,7 @@ export async function setupLongTermMemory(
           notify: (message) => prism.status.note("warn", message),
         })
       : undefined;
-  if (config.rules && vectorStore.scanMetadata === undefined) {
+  if (priming.rules && vectorStore.scanMetadata === undefined) {
     prism.status.note("info", "memory-fabric: the store has no scanMetadata; standing rules are off");
   }
 
@@ -336,10 +352,10 @@ export async function setupLongTermMemory(
   const cueState = prism.state.session<JsonObject>(CUES_STATE_KEY, { injected: [] });
   const projectMemory = memories.find((binding) => binding.level === "project")?.memory;
   const cues =
-    config.cues && config.semantic && vectorStore.scanMetadata !== undefined && projectMemory !== undefined
+    priming.cues && config.semantic && vectorStore.scanMetadata !== undefined && projectMemory !== undefined
       ? createFabricCues({
           memory: projectMemory,
-          options: config.cues,
+          options: priming.cues,
           scanMetadata: vectorStore.scanMetadata.bind(vectorStore),
           state: {
             get: (session) => cueState.get(session),
@@ -350,6 +366,65 @@ export async function setupLongTermMemory(
           clock: () => sessionClock,
         })
       : undefined;
+
+  // Probation (plan 219 Task 5): unverified candidates once per session; candidate-procedure pointers share its allowance.
+  const probationChannel =
+    config.delivery.probation === false ? undefined : createFabricProbation(fabric.recall, config.delivery.probation);
+  // Procedures by cue (plan 220 Task 2): off by default; the project and user scopes, one metadata scan per write version.
+  const procedureState = prism.state.session<JsonObject>(PROCEDURES_STATE_KEY, { delivered: [], pending: [] });
+  const sessionTools = new Map<string, Set<string>>();
+  const procedures =
+    config.delivery.procedures && config.semantic && vectorStore.scanMetadata !== undefined
+      ? createFabricProcedures({
+          scopes: memories.filter((binding) => binding.level === "project" || binding.level === "user"),
+          options: config.delivery.procedures,
+          scanMetadata: vectorStore.scanMetadata.bind(vectorStore),
+          state: {
+            get: (session) => procedureState.get(session),
+            set: (session, value) =>
+              procedureState.set(session, {
+                delivered: [...value.delivered],
+                pending: value.pending.map((use) => ({ id: use.id, after: use.after, read: use.read })),
+              }),
+          },
+          ...(probationChannel === undefined
+            ? {}
+            : {
+                probation: (sessionId: string) => probationChannel.allowance(sessionId),
+                onPointer: (sessionId: string, tokens: number) => probationChannel.spend(sessionId, tokens),
+              }),
+          storageWeights: config.lifecycle.storageWeights,
+        })
+      : undefined;
+
+  // Conditioned responses (plan 220 Task 4): off by default; the project and user scopes, one scan per write version.
+  const triggers =
+    config.triggers && config.semantic && vectorStore.scanMetadata !== undefined
+      ? createFabricTriggers({
+          scopes: memories.filter((binding) => binding.level === "project" || binding.level === "user"),
+          options: config.triggers,
+          scanMetadata: vectorStore.scanMetadata.bind(vectorStore),
+          // Sensitization (plan 220 Task 6) raises these triggers for a few turns after a severe failure.
+          sensitization: config.sensitization,
+          root: config.scopes.project?.root ?? config.tools.root ?? process.cwd(),
+        })
+      : undefined;
+  if (config.triggers && triggers === undefined)
+    prism.status.note("info", "memory-fabric: conditioned responses need indexed notes and a store with scanMetadata; triggers are off");
+  // A stated trigger is captured from the archived user turn, as a rule is; lessons and Rehearsal still write them.
+  if (triggers !== undefined && !config.exchanges.enabled)
+    prism.status.note("info", "memory-fabric: triggers are not captured from user statements without the exchange archive (exchanges)");
+  // The arguments of each started call, by call id, so a completed lesson insert can be read (bounded per session).
+  const startedCalls = new Map<string, Map<string, { readonly name: string; readonly args: unknown }>>();
+  let warnedTrigger = false;
+  const triggerFault = (error: unknown): void => {
+    if (warnedTrigger) return;
+    warnedTrigger = true;
+    prism.status.note(
+      "warn",
+      `memory-fabric: a trigger check failed and abstained (${error instanceof Error ? error.message : String(error)})`,
+    );
+  };
 
   // Defer until every package has provided its services; disposal drains the pass before closing stores.
   let reconcile: Promise<void> | undefined;
@@ -477,6 +552,8 @@ export async function setupLongTermMemory(
       pin: (id, pinned, signal) => fabric.pin(id, pinned, signal === undefined ? {} : { signal }),
     },
     touchedPaths: touchedPathsFor,
+    // The epoch's primed notes (plan 220 Task 5), read when the tool runs: the projection is built after the tools.
+    primed: (sessionId: string) => projection.primed(sessionId),
     cues: { time: config.retrieval.time, context: config.retrieval.context },
     ...(sessionRecall === undefined ? {} : { session: sessionRecall, ltmActive: (context: SessionContext) => enabled.get(context) }),
   })(config.tools);
@@ -492,7 +569,7 @@ export async function setupLongTermMemory(
   const projection = createFabricContext(
     memory,
     recall,
-    config.semantic ? config.inject : false,
+    config.semantic ? priming.inject : false,
     {},
     directory,
     tracker,
@@ -504,15 +581,30 @@ export async function setupLongTermMemory(
     decisions,
     lessonNudges,
     config.recall.window,
-    config.delivery.probation === false
+    probationChannel === undefined
       ? undefined
       : {
-          channel: createFabricProbation(recall, config.delivery.probation),
+          channel: probationChannel,
           ...(sessionRecall?.recordNotes === undefined
             ? {}
             : { delivered: (session: SessionContext, ids: readonly string[]) => sessionRecall.recordNotes!(session, "probation", ids) }),
         },
     config.retrieval.time,
+    procedures === undefined
+      ? undefined
+      : {
+          delivery: procedures,
+          tools: (sessionId: string) => [...(sessionTools.get(sessionId) ?? [])],
+          ...(sessionRecall?.scope === undefined ? {} : { scope: (session: SessionContext) => sessionRecall.scope!(session) }),
+        },
+    triggers === undefined ? undefined : { delivery: triggers, fault: triggerFault },
+    // Scope pre-activation (plan 220 Task 5): needs the session tier's episode scope and indexed notes.
+    priming.scope !== false && config.semantic && sessionRecall?.scope !== undefined
+      ? {
+          delivery: createFabricPriming({ recall, options: priming.scope, exemplar: priming.exemplar }),
+          scope: (session: SessionContext) => sessionRecall.scope!(session),
+        }
+      : undefined,
   );
   // A person's edit of `rules.md` is folded into notes once per session, before the first block is built.
   const rulesReconciled = new Set<string>();
@@ -524,12 +616,12 @@ export async function setupLongTermMemory(
       for (const binding of memories) {
         if (binding.level !== "user" && binding.level !== "project") continue;
         const level = binding.level;
-        if (!config.rules) continue;
-        if (!config.rules.scopes.includes(level)) continue;
+        if (!priming.rules) continue;
+        if (!priming.rules.scopes.includes(level)) continue;
         const lifecycleForScope = createFabricLifecycle(binding.memory);
         const report = await reconcileRulesFile({
           binding: { level, memory: binding.memory },
-          kinds: config.rules.kinds,
+          kinds: priming.rules.kinds,
           read: (scope) => stores.readDerivedFile!(scope, "rules.md"),
           redact: (text) => rules.redact(text),
           remember: (input, options) =>
@@ -570,6 +662,23 @@ export async function setupLongTermMemory(
     const session = context.session;
     if (!session || !enabled.get(session)) return;
     touchedFor(session).record({ name: event.call.name, arguments: event.call.arguments });
+    if (triggers !== undefined) {
+      const calls = startedCalls.get(session.id) ?? new Map<string, { readonly name: string; readonly args: unknown }>();
+      calls.set(event.call.id, { name: event.call.name, args: event.call.arguments });
+      const oldest = calls.size > 64 ? calls.keys().next().value : undefined;
+      if (oldest !== undefined) calls.delete(oldest);
+      startedCalls.set(session.id, calls);
+      try {
+        await triggers.onPaths(session.id, touchedPathsFor(session.id), context.signal);
+      } catch (error) {
+        triggerFault(error);
+      }
+    }
+    if (procedures !== undefined) {
+      const seen = sessionTools.get(session.id) ?? new Set<string>();
+      seen.add(event.call.name);
+      sessionTools.set(session.id, seen);
+    }
     // Observed tool use is the only signal; no model-catalog tier is available (R10).
     if (event.call.name.startsWith("memory.")) await resetFabricDeliveryState(deliveryState, session);
   });
@@ -625,7 +734,7 @@ export async function setupLongTermMemory(
           `memory-fabric: ${report.refused.trust + report.refused.secret} exchange(s) refused by the trust scan or redactor; not archived`,
         );
       }
-      if (report.archived > 0 && ruleCapture) {
+      if (report.archived > 0 && (ruleCapture || triggers !== undefined)) {
         const turnText = messageText(pair.user.message);
         const lifecycleFor = (level: "user" | "project") => {
           const binding = memories.find((entry) => entry.level === level);
@@ -649,6 +758,8 @@ export async function setupLongTermMemory(
               return false;
             },
             activeRules: async (level) => rules?.activeRules(level, signal) ?? [],
+            triggers: triggers !== undefined,
+            rules: ruleCapture,
             signal,
           });
         } catch (error) {
@@ -670,8 +781,114 @@ export async function setupLongTermMemory(
     rulesReconciled.delete(context.sessionId);
     helpedNotes.delete(context.sessionId);
     cues?.forget(context.sessionId);
+    sessionTools.delete(context.sessionId);
+    triggers?.forget(context.sessionId);
+    startedCalls.delete(context.sessionId);
     tracker.clear?.(context.sessionId);
   });
+  // Conditioned responses (plan 220 Task 4). Escalate-only (I10): the decision is `{ ask }` or nothing, never allow,
+  // deny, rewrite or respond, and never a throw (the kernel reads a throwing tool.call handler as a deny).
+  if (triggers !== undefined) {
+    const settleTriggers = (session: SessionContext): void => {
+      const outcomes = triggers.takeOutcomes(session.id);
+      if (outcomes.length === 0) return;
+      session.background("fabric.triggers", (signal) =>
+        lifecycleWrites(async () => {
+          for (const scope of scopeLifecycles) {
+            for (const outcome of outcomes) {
+              const result = await scope.lifecycle.recordTriggerOutcome(outcome.id, outcome.paired, {
+                extinctAfter: config.triggers ? config.triggers.extinctAfter : 5,
+                signal,
+              });
+              if (result.extinguished || result.revived) {
+                triggers.invalidate();
+                prism.status.note(
+                  "info",
+                  `memory-fabric: trigger ${outcome.id} ${result.extinguished ? "extinguished after repeated misses" : "revived by a pairing"}`,
+                );
+              }
+            }
+          }
+        }),
+      );
+    };
+    prism.hooks.on("tool.call", (payload, context) =>
+      decideTriggerToolCall(async () => {
+        if (context.session !== undefined && !enabled.get(context.session)) return undefined;
+        return triggers.onToolCall(payload.sessionId, { callId: payload.callId, tool: payload.name, args: payload.args }, context.signal);
+      }, triggerFault),
+    );
+    prism.hooks.on("run.started", (event) => triggers.runStarted(event.sessionId));
+    const endRun = (_event: unknown, context: HookContext): void => {
+      triggers.runEnded(context.sessionId);
+      if (context.session !== undefined) settleTriggers(context.session);
+    };
+    prism.hooks.on("run.completed", endRun);
+    prism.hooks.on("run.failed", endRun);
+    prism.hooks.on("run.suspended", endRun);
+    prism.hooks.on("tool.completed", async (event, context) => {
+      const session = context.session;
+      if (!session || !enabled.get(session)) return;
+      const callId = event.toolCallId ?? event.result.toolCallId;
+      const tool = event.name ?? event.result.name;
+      const failed = event.status === "error" || event.result.error !== undefined;
+      try {
+        await triggers.onToolCompleted(
+          session.id,
+          {
+            callId,
+            tool,
+            status: event.status,
+            failed,
+            ...(typeof event.result.error?.code === "string" ? { errorCode: event.result.error.code } : {}),
+            ...(event.reason === undefined ? {} : { reason: event.reason }),
+            ...(failed ? { errorText: event.error?.message ?? event.result.error?.message ?? resultText(event.result) } : {}),
+          },
+          context.signal,
+        );
+      } catch (error) {
+        triggerFault(error);
+      }
+      settleTriggers(session);
+      // A lesson written right after a failure becomes a candidate trigger on that failure's signature.
+      const started = startedCalls.get(session.id)?.get(callId);
+      startedCalls.get(session.id)?.delete(callId);
+      if (started === undefined || tool !== "memory.insert" || event.status !== "finished" || failed) return;
+      const lesson = lessonInsert(started.args, event.result.value);
+      const failure = triggers.recentFailure(session.id);
+      if (lesson === undefined || failure === undefined) return;
+      session.background("fabric.lesson-trigger", async (signal) => {
+        try {
+          await fabric.remember(
+            {
+              kind: "trigger",
+              content: lesson.content,
+              trigger: {
+                cue: {
+                  on: "tool.result",
+                  match: { ...(failure.tool === undefined ? {} : { tool: failure.tool }), signature: failure.signature },
+                },
+                response: "remind",
+                origin: "lesson",
+                guards: failure.signature,
+              },
+              evidence: [lesson.id],
+              scope: "project",
+              session: session.id,
+            },
+            { sessionId: session.id, status: "candidate", signal },
+          );
+          triggers.invalidate();
+        } catch (error) {
+          if (signal.aborted) throw error;
+          prism.status.note(
+            "warn",
+            `memory-fabric: a lesson trigger was not written (${error instanceof Error ? error.message : String(error)})`,
+          );
+        }
+      });
+    });
+  }
   prism.hooks.on("turn.completed", async (_event, context) => {
     const session = context.session;
     if (!session || !enabled.get(session)) return;
@@ -700,6 +917,8 @@ export async function setupLongTermMemory(
       helped,
     });
     const coRead = tracker.takeCoRead(session.id);
+    // Procedure outcomes (plan 220 Task 2): the first outcome command after a delivered (or read) procedure.
+    const outcomes = procedures === undefined ? [] : await procedures.settle(session, entries);
     for (const id of evidence.helpful) helped.add(id);
     if (evidence.cursor !== undefined) evidenceCursor.set(session.id, evidence.cursor);
     session.background("fabric.lifecycle", (signal) =>
@@ -716,6 +935,21 @@ export async function setupLongTermMemory(
           if (coRead !== undefined) await scope.lifecycle.recordCoReads([coRead], { clock, signal });
           await scope.lifecycle.recordRetrievals(retrievals, { signal });
           await scope.lifecycle.recordEvidence(evidence, { signal });
+          for (const outcome of outcomes) {
+            const result = await scope.lifecycle.recordProcedureOutcome(outcome.id, outcome.passed, { signal });
+            if (!result.recorded) continue;
+            // A pass is a use: a candidate procedure read after its pointer and followed by a pass starts verifying.
+            if (outcome.passed)
+              await scope.lifecycle.recordUses(session.id, [outcome.id], {
+                clock,
+                verifyAfterSessions: config.lifecycle.verifyAfterSessions,
+                signal,
+              });
+            if (result.flagged) {
+              procedures?.invalidate();
+              prism.status.note("warn", `memory-fabric: procedure ${outcome.id} failed more often than it passed; flagged for review`);
+            }
+          }
         }
       }),
     );
@@ -740,6 +974,21 @@ export async function setupLongTermMemory(
   );
   prism.commands.register(createMemoryArchiveCommand(exchangeArchive, exchangeState, (message) => prism.status.note("warn", message)));
   prism.commands.register(createMemoryMaintainCommand(fabric));
+  // Skill graduation (plan 220 Task 3): propose, a person confirms through host.ui, the host's service writes.
+  prism.commands.register(
+    createMemorySkillsProposeCommand(
+      createSkillGraduation({
+        scopes: scopeLifecycles,
+        options: config.skills,
+        ...(vectorStore.scanMetadata === undefined ? {} : { scanMetadata: vectorStore.scanMetadata.bind(vectorStore) }),
+        host: () => prism.host.ui,
+        handler: () => prism.services.consume<MemorySkillAcceptHandler>(MEMORY_SKILL_ACCEPT_SERVICE),
+        skill: (name) => prism.skills.get(name),
+        onGraduated: () => procedures?.invalidate(),
+        writes: lifecycleWrites,
+      }),
+    ),
+  );
   prism.commands.register(
     createMemoryReindexCommand(
       stores.reindex &&
@@ -876,6 +1125,7 @@ async function resolveStore(prism: PackageAPI<unknown>, config: ResolvedMemoryFa
       classifyNote: (record) => unreadableNoteReason(record.metadata),
       reviewEdit: reviewEpisodeEdit,
       associations,
+      ...(config.store.markdown.indexWrite === undefined ? {} : { indexWrite: config.store.markdown.indexWrite }),
     });
     return {
       vectorStore: stores.vectorStore,
@@ -1333,4 +1583,25 @@ function createMemoryCommand(enabled: SessionState<boolean>): PackageCommand {
       return { ok: true, enabled: next, text: `Fabric memory ${next ? "on" : "off"} for this session.` };
     },
   };
+}
+
+/** The text of a tool result, for an error signature when the result carries no error message. */
+function resultText(result: {
+  readonly content?: readonly { readonly type: string; readonly text?: string }[];
+  readonly value?: unknown;
+}): string {
+  const text = (result.content ?? [])
+    .flatMap((block) => (block.type === "text" && typeof block.text === "string" ? [block.text] : []))
+    .join("\n");
+  return text.length > 0 ? text : typeof result.value === "string" ? result.value : "";
+}
+
+/** A `memory.insert` that wrote a lesson: its id and text, or `undefined`. */
+function lessonInsert(args: unknown, value: unknown): { readonly id: string; readonly content: string } | undefined {
+  if (args === null || typeof args !== "object" || value === null || typeof value !== "object") return undefined;
+  const input = args as Record<string, unknown>;
+  const written = value as Record<string, unknown>;
+  if (!Array.isArray(input.tags) || !input.tags.includes("lesson")) return undefined;
+  if (written.found !== true || typeof written.id !== "string" || typeof written.content !== "string") return undefined;
+  return { id: written.id, content: written.content };
 }

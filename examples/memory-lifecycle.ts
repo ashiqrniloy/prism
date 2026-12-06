@@ -257,7 +257,7 @@ const deliveryAgent = await createAgent({
         tools: { root: deliveryRoot },
         scopes: { project: { root: deliveryProject } },
         team: { dir: ".prism/memory" },
-        rules: { scopes: ["user"] },
+        delivery: { priming: { rules: { scopes: ["user"] } } },
       },
     }),
   ],

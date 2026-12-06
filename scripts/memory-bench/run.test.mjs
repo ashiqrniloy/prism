@@ -2456,7 +2456,7 @@ test("offline_smoke_covers_new_configs", async () => {
   assert.equal(report.results.length, 1);
   assert.equal(report.ingestion, "product-per-session");
   assert.equal(report.memoryConfig.fabric.exchanges.enabled, true, "fabric-x archives exchanges");
-  assert.deepEqual(report.memoryConfig.fabric.inject.kinds, ["exchange"]);
+  assert.deepEqual(report.memoryConfig.fabric.delivery.priming.inject.kinds, ["exchange"]);
   // Plan 219 Task 3: the `fabric-xc` arms ran session consolidation and fail closed by name.
   for (const config of ["fabric-xc", "fabric-xc-agentic", "fabric-xc-tools"])
     await assert.rejects(
@@ -2699,7 +2699,10 @@ async function multiSessionFixture({ instances = false } = {}) {
   const questionRoot = join(dir, encodeURIComponent(question.id));
   const stores = await createMarkdownMemoryStores({ root: join(questionRoot, "notes") });
   const memory = createMemory({ ...BENCH_SCOPE, vectorStore: stores.vectorStore });
-  const config = resolveMemoryFabricConfig({ retrieval: "lexical", inject: { query: "task", kinds: ["fact", "exchange"] } });
+  const config = resolveMemoryFabricConfig({
+    retrieval: "lexical",
+    delivery: { priming: { inject: { query: "task", kinds: ["fact", "exchange"] } } },
+  });
   const { scopes: _scopes, tools: _tools, store: _store, ...fabricOptions } = config;
   const fabric = createLongTermMemory({ memory, vectorStore: stores.vectorStore, ...fabricOptions });
   const exchangeRounds = {};
@@ -2744,10 +2747,10 @@ test("fabric_x_tools_keeps_memory_tools_and_injection", async () => {
   // Plan 188.11 Task 3: the arm is the conversational preset; the resolved values are the 188.10 arm's.
   assert.equal(x.fabric.preset, "conversational");
   const resolvedX = resolvedMemoryConfigs(x).fabric;
-  assert.deepEqual(resolvedX.inject, { query: "task", kinds: ["exchange"] });
+  assert.deepEqual(resolvedX.delivery.priming.inject, { query: "task", kinds: ["exchange"] });
   assert.equal(resolvedX.exchanges.enabled, true);
   // The agentic arm is unchanged: tools only, no passive injection.
-  assert.equal(memoryConfigs({ config: "fabric-agentic" }).fabric.inject, false);
+  assert.equal(memoryConfigs({ config: "fabric-agentic" }).fabric.delivery.priming.inject, false);
   // The solver protocol is unchanged.
   const { BENCH_MAX_TURNS } = await import("./replay.mjs");
   assert.deepEqual(BENCH_MAX_TURNS, { standard: 8, coding: 250 });
@@ -2920,7 +2923,7 @@ test("defaults_match_pre_registered_grid_choice", async () => {
   });
   assert.deepEqual(chosen, { budgetTokens: 4000, topK: 12, minSimilarity: 0.2 });
   // The schema's declared defaults are the same cell, so a caller reading the schema sees the truth.
-  const inject = memoryFabricConfigSchema.properties.inject.anyOf[1].properties;
+  const inject = memoryFabricConfigSchema.properties.delivery.properties.priming.anyOf[1].properties.inject.anyOf[1].properties;
   assert.deepEqual(
     {
       budgetTokens: inject.budgetTokens.default,

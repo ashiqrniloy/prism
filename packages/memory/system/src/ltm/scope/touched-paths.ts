@@ -27,7 +27,8 @@ export interface TouchedPathTracker {
   flush(): Promise<void>;
 }
 
-function normalize(root: string, path: string): string | undefined {
+/** `path` relative to `root` with `/` separators, or `undefined` when it lies outside `root`. */
+export function projectRelativePath(root: string, path: string): string | undefined {
   const absolute = isAbsolute(path) ? resolve(path) : resolve(root, path);
   const relativePath = relative(root, absolute).split(sep).join("/");
   if (relativePath.length === 0 || relativePath === ".." || relativePath.startsWith("../") || isAbsolute(relativePath)) return undefined;
@@ -63,7 +64,7 @@ export function createTouchedPathTracker(options: {
       if (!FILE_TOOLS.has(call.name)) return false;
       const value = call.arguments.path;
       if (typeof value !== "string" || value.length === 0) return false;
-      const path = normalize(root, value);
+      const path = projectRelativePath(root, value);
       if (path === undefined) return false;
       load();
       const previous = paths.indexOf(path);

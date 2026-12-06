@@ -28,11 +28,11 @@
     "unmeasuredPolicy": "Every candidate that wave 1 did not measure is recorded `unmeasured`: not removed, and not moved to the experimental tier by this plan. Opt-in variants stay opt-in at their current defaults and default-on features stay on, as the plan's amendment of 2026-11-08 already says for the cancelled-wave rows. Plan 223 Task 3 lists them with no claim."
   },
   "totals": {
-    "ledgerRows": 116,
+    "ledgerRows": 121,
     "measured": 9,
     "inertRemoval": 11,
     "transferred": 40,
-    "unmeasured": 38,
+    "unmeasured": 43,
     "accepted": 18
   },
   "removals": [
@@ -523,7 +523,8 @@
       "section": "transferred",
       "verdict": "transferred",
       "plan": 220,
-      "reason": "non-declarative long-term memory and priming"
+      "reason": "non-declarative long-term memory and priming",
+      "disposition": "kept with the shipped values (plan 220 Task 2): the fit (`docs/_evidence/memory-bench/220/decay-fit.json`, `scripts/memory-bench/decay-fit.mjs`) recalled every answerable key of plan 219's 7 multi-session lifecycle stores at each project's scope clock under the shipped table, one shared value (0.4) and a 4x4 episode x procedure grid; all 18 arms tie on all 138 rows (hit@5 1.0), so the fixture fixes no fitted value and shows the single value non-inferior only at saturation. The table also paces archiving and capacity eviction (`lifecycle/archive.ts`, `lifecycle/capacity.ts`), which the fit does not measure, so it stays; collapsing it is an owner call, re-read at gate M-4"
     },
     {
       "feature": "retrieval.similar-links",
@@ -1596,6 +1597,61 @@
     },
     {
       "feature": "delivery.probation",
+      "group": "delivery",
+      "ledgerStatus": "unmeasured",
+      "candidate": true,
+      "section": "unmeasured",
+      "verdict": "unmeasured",
+      "reason": "unmeasured: no wave-1 arm exercises it",
+      "unmeasuredKind": "no-arm",
+      "stays": "at its current default"
+    },
+    {
+      "feature": "delivery.procedures",
+      "group": "delivery",
+      "ledgerStatus": "unmeasured",
+      "candidate": true,
+      "section": "unmeasured",
+      "verdict": "unmeasured",
+      "reason": "unmeasured: no wave-1 arm exercises it",
+      "unmeasuredKind": "no-arm",
+      "stays": "at its current default"
+    },
+    {
+      "feature": "lifecycle.skill-graduation",
+      "group": "lifecycle",
+      "ledgerStatus": "unmeasured",
+      "candidate": true,
+      "section": "unmeasured",
+      "verdict": "unmeasured",
+      "reason": "unmeasured: no wave-1 arm exercises it",
+      "unmeasuredKind": "no-arm",
+      "stays": "at its current default"
+    },
+    {
+      "feature": "delivery.priming",
+      "group": "delivery",
+      "ledgerStatus": "unmeasured",
+      "candidate": true,
+      "section": "unmeasured",
+      "verdict": "unmeasured",
+      "reason": "unmeasured: no wave-1 arm exercises it",
+      "unmeasuredKind": "no-arm",
+      "stays": "at its current default"
+    },
+    {
+      "feature": "delivery.triggers",
+      "group": "delivery",
+      "ledgerStatus": "unmeasured",
+      "candidate": true,
+      "section": "unmeasured",
+      "verdict": "unmeasured",
+      "reason": "unmeasured: no wave-1 arm exercises it",
+      "unmeasuredKind": "no-arm",
+      "stays": "at its current default"
+    },
+    {
+      "feature": "delivery.sensitization",
       "group": "delivery",
       "ledgerStatus": "unmeasured",
       "candidate": true,

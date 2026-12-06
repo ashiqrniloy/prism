@@ -43,6 +43,7 @@ export {
   importMemoryOkf,
   type MemoryOkfStores,
 } from "./okf-bundle.js";
+export type { MemoryProcedure, MemoryProcedureInput, MemoryProcedureSkill, MemoryProcedureWhen } from "./procedures.js";
 export type {
   Activation,
   ActivationConfig,
@@ -59,7 +60,6 @@ export type {
   RecallConfidence,
   RouteAgreement,
 } from "./retrieval/confidence.js";
-export type { GatherConfig, RecallMode, RecallModesConfig, RecallModesConfigInput } from "./retrieval/modes.js";
 export type {
   AppliedTimeCue,
   ContextCueConfig,
@@ -69,6 +69,21 @@ export type {
   TimeCueConfigInput,
   TimeInterval,
 } from "./retrieval/cues.js";
+export type { GatherConfig, RecallMode, RecallModesConfig, RecallModesConfigInput } from "./retrieval/modes.js";
+export {
+  MEMORY_SKILL_ACCEPT_SERVICE,
+  type MemorySkillAcceptHandler,
+  type MemorySkillAcceptResult,
+  type MemorySkillDraft,
+  type MemorySkillProposal,
+} from "./skills.js";
+export type {
+  MemoryTrigger,
+  MemoryTriggerCue,
+  MemoryTriggerInput,
+  MemoryTriggerOrigin,
+  MemoryTriggerResponse,
+} from "./triggers.js";
 export {
   type CreateMemoryFabricOptions,
   encodeMemoryNoteMetadata,

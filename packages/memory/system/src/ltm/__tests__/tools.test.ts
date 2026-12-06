@@ -78,7 +78,7 @@ describe("memory fabric tools", () => {
     const { fabric, tools } = attached(createMemory({ ...scope, vectorStore: store }));
     await fabric.remember({ kind: "fact", content: "Canary deploy" });
     const recall = find(tools, "memory.recall");
-    const search = spyOn(store, "lexicalQuery");
+    const search = spyOn(store, "lexicalMatch");
     try {
       const [first, repeat] = await Promise.all([
         recall.execute({ query: "canary deploys", kinds: ["fact"] }, { ...context(), toolCallId: "first" }),
@@ -112,7 +112,7 @@ describe("memory fabric tools", () => {
     const { fabric, tools } = attached(createMemory({ ...scope, vectorStore: store }));
     await fabric.remember({ kind: "fact", content: "Canary deploy" });
     const recall = find(tools, "memory.recall");
-    const search = spyOn(store, "lexicalQuery");
+    const search = spyOn(store, "lexicalMatch");
     const lookup = async (query: string, toolContext = context()) => text(await recall.execute({ query, kinds: ["fact"] }, toolContext));
     try {
       assert.match(await lookup("orchid"), /^mode=lookup \(inferred\)\nconfidence=none\nno matching memory/);

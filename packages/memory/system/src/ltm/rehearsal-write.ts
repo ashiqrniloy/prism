@@ -10,11 +10,13 @@
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { type ContextBlock, redactSecrets } from "@arnilo/prism";
-import { lexicalCoverage, analyzeLexical, type Memory, MemoryError, scanScopedMemoryContent } from "@arnilo/prism-memory-system/core";
+import { analyzeLexical, lexicalCoverage, type Memory, MemoryError, scanScopedMemoryContent } from "@arnilo/prism-memory-system/core";
 import { isMemoryId } from "../session/types.js";
 import { noteScopeKey, recallIndexedCandidates } from "./create.js";
 import { createFabricFileJail } from "./files.js";
+import { hasProcedureFields, type MemoryProcedureWhen, procedureBody, procedureScanText, validateProcedureInput } from "./procedures.js";
 import { SCOPE_DEPTH } from "./scope/recall.js";
+import { type MemoryTriggerInput, type MemoryTriggerResponse, validateTriggerInput } from "./triggers.js";
 import {
   cueText,
   encodeMemoryNoteMetadata,
@@ -89,7 +91,10 @@ export async function loadDerivableSources(
 }
 
 /** The kinds Rehearsal writes. `agent` scope is never a target (the widening rule stands). */
-export type RehearsalNoteKind = "fact" | "preference" | "decision" | "procedure" | "episode";
+export type RehearsalNoteKind = "fact" | "preference" | "decision" | "procedure" | "episode" | "trigger";
+
+/** Identical failure events a Rehearsal trigger must cite (plan 220 Task 4). */
+export const REHEARSAL_TRIGGER_MIN_FAILURES = 2;
 export type RehearsalWriteScope = "user" | "project" | "path";
 
 /**
@@ -119,6 +124,13 @@ export interface RehearsalWriteInput {
   /** The STM record ids and session entry ids the note rests on. */
   readonly sourceIds: readonly string[];
   readonly cues?: MemoryNoteCues;
+  /** `kind: "procedure"` only (plan 220 Task 2): the shared procedure validator checks these in the write gate. */
+  readonly when?: MemoryProcedureWhen;
+  readonly steps?: readonly string[];
+  readonly preconditions?: readonly string[];
+  /** `kind: "trigger"` only (plan 220 Task 4): the cue and the response; the shared trigger validator checks them. */
+  readonly cue?: MemoryTriggerInput["cue"];
+  readonly response?: MemoryTriggerResponse;
   readonly key?: string;
   /** Why the new claim and the remaining same-subject notes can both stand. */
   readonly coexistReason?: string;
@@ -183,6 +195,11 @@ export interface RehearsalWriteContext {
   readonly session: string;
   /** Descriptions of the STM records cited by this write, resolved by the worker. */
   readonly sourceTexts: readonly string[];
+  /**
+   * The most identical failure (`error`) events among the cited records, repeats included (plan 220 Task 4). A trigger
+   * needs at least {@link REHEARSAL_TRIGGER_MIN_FAILURES}.
+   */
+  readonly failureRepeats?: number;
   readonly secrets?: readonly (string | undefined)[];
   readonly signal?: AbortSignal;
 }
@@ -325,8 +342,38 @@ export function createLtmRehearsalPort(options: CreateLtmRehearsalPortOptions): 
       try {
         let cues = input.cues === undefined ? undefined : validateCuesInput(input.cues);
         invalidCause = "remember";
+        // Procedural memory (plan 220 Task 2): the one validator every writer shares; a non-procedure refuses the fields.
+        if (input.kind !== "procedure" && hasProcedureFields(input))
+          return {
+            ok: false,
+            reason: "invalid",
+            invalidCause: "remember",
+            text: "when, steps and preconditions go with kind procedure only",
+          };
+        const procedure = input.kind === "procedure" ? validateProcedureInput(input) : undefined;
+        // Conditioned responses (plan 220 Task 4): only from repeated identical failures, through the shared validator.
+        if (input.kind !== "trigger" && (input.cue !== undefined || input.response !== undefined))
+          return { ok: false, reason: "invalid", invalidCause: "remember", text: "cue and response go with kind trigger only" };
+        let trigger: MemoryTriggerInput | undefined;
+        if (input.kind === "trigger") {
+          if ((context.failureRepeats ?? 0) < REHEARSAL_TRIGGER_MIN_FAILURES)
+            return refuse(
+              "ungrounded",
+              `a trigger cites at least ${REHEARSAL_TRIGGER_MIN_FAILURES} identical failure events; these records hold ${context.failureRepeats ?? 0}`,
+            );
+          const validated = validateTriggerInput({ cue: input.cue, response: input.response, origin: "rehearsal" });
+          trigger = {
+            ...validated,
+            ...(validated.cue.on === "tool.result" ? { guards: validated.cue.match.signature } : {}),
+          };
+        }
+        // The body the note stores: the steps and preconditions are content, so they are scanned and grounded with it.
+        const body = input.kind === "procedure" ? (procedureBody(input.text, procedure) ?? input.text) : input.text;
+        // Grounding reads the writer's words (text, steps, preconditions), not the body's numbering or `Before:` label.
+        const grounded = [input.text, ...(procedure?.preconditions ?? []), ...(procedure?.steps ?? [])].join("\n");
         const scanned = [
-          input.text,
+          body,
+          procedureScanText(procedure),
           cueText(cues),
           input.key ?? "",
           input.episode?.title ?? "",
@@ -345,7 +392,7 @@ export function createLtmRehearsalPort(options: CreateLtmRehearsalPortOptions): 
         }
         const overridden = input.overrides === undefined ? undefined : await wider(input.overrides, input.scope);
         if (typeof overridden === "string") return refuse("exception", overridden);
-        if (input.kind !== "episode" && lexicalCoverage(groundingTerms(input.text), groundingTerms(context.sourceTexts.join("\n"))) !== 1)
+        if (input.kind !== "episode" && lexicalCoverage(groundingTerms(grounded), groundingTerms(context.sourceTexts.join("\n"))) !== 1)
           return refuse("ungrounded", "every content term must appear in the cited STM records; narrow the claim or cite its evidence");
         const target = memories.get(level);
         const now = Date.now();
@@ -428,6 +475,10 @@ export function createLtmRehearsalPort(options: CreateLtmRehearsalPortOptions): 
             ...(input.appliesTo === undefined ? {} : { appliesTo: input.appliesTo }),
             ...(input.importance === undefined ? {} : { importance: input.importance }),
             ...(cues === undefined ? {} : { cues }),
+            ...(procedure?.when === undefined ? {} : { when: procedure.when }),
+            ...(procedure?.steps === undefined ? {} : { steps: procedure.steps }),
+            ...(procedure?.preconditions === undefined ? {} : { preconditions: procedure.preconditions }),
+            ...(trigger === undefined ? {} : { trigger }),
             ...(input.episode === undefined ? {} : { episode: input.episode }),
             ...(key === undefined ? {} : { key }),
             ...(overridden === undefined ? {} : { overrides: overridden.id }),

@@ -740,6 +740,65 @@ describeIntegration("createPostgresVectorStore integration", () => {
 
   // --- plan 219.1 Task 3: the analyzed lexical index -----------------------------------------------------------------
 
+  // Plan 219.3 Task 9: the slim read (ids and fields only) ranks to the full read's top, and hides what it hides.
+  it("postgres_slim_candidates_score_to_the_same_top_k", async () => {
+    const pool = createPool();
+    if (!(await pgvectorAvailable(pool))) return;
+    const schema = `prism_vec_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+    const store = await createPostgresVectorStore({ pool, schema });
+    try {
+      const scope = { tenantId: "t1", resourceId: "r1", threadId: "th1" };
+      let state = 5;
+      const next = () => {
+        state = (state * 1664525 + 1013904223) >>> 0;
+        return state / 2 ** 32;
+      };
+      const word = () => `w${Math.floor(40 * next() ** 3)}`;
+      await store.upsert(
+        Array.from({ length: 300 }, (_, index) =>
+          baseRecord({
+            id: `n${index}`,
+            embedding: [],
+            text: Array.from({ length: 3 + Math.floor(next() * 10) }, word).join(" "),
+            sequence: Math.floor(index / 3),
+            metadata: {
+              _rag: { sourceId: index % 7 === 0 ? "secret" : "open" },
+              ...(index % 11 === 0 ? { _lineage: { v: 1, sourceIds: ["n1"] } } : {}),
+            },
+            ...(index % 13 === 0 ? { generation: 1 } : index % 17 === 0 ? { generation: 2 } : {}),
+          }),
+        ),
+      );
+      await store.setCurrentGeneration!(scope, 2);
+      await store.invalidate!(scope, [{ id: "n1", reason: "revoked", at: "2026-12-06T00:00:00Z" }]);
+      await store.setSourceAccess!(scope, [
+        { sourceId: "open", principalIds: ["alice"], accessVersion: 1 },
+        { sourceId: "secret", principalIds: ["bob"], accessVersion: 1 },
+      ]);
+      const alice = { tenantId: "t1", principalId: "alice" };
+      const [row] = await store.lexicalMatch!({ ...scope, terms: ["w0"] });
+      assert.deepEqual(Object.keys(row ?? {}).sort(), ["fields", "id"]);
+      for (let trial = 0; trial < 40; trial += 1) {
+        const terms = [...new Set(Array.from({ length: 1 + Math.floor(next() * 4) }, word))];
+        const query = { ...scope, terms, topK: [1, 5, 32, 400][trial % 4] ?? 5, ...(trial % 2 === 0 ? { authorization: alice } : {}) };
+        const full = await queryLexical({ ...store, lexicalMatch: undefined }, query);
+        assert.deepEqual(await queryLexical(store, query), full, terms.join(" "));
+        if (query.authorization) assert.ok(full.every((hit) => Number(hit.id.slice(1)) % 7 !== 0));
+      }
+      assert.deepEqual(await store.lexicalQuery!({ ...scope, terms: ["w0", "w1"], ids: ["n0"], authorization: alice }), []);
+      // The by-id read skips the term match, never the access, invalidation or generation checks.
+      for (const id of ["n0", "n1", "n11", "n13"])
+        assert.deepEqual(await store.lexicalQuery!({ ...scope, terms: ["zzz"], ids: [id], skipMatch: true, authorization: alice }), [], id);
+      assert.deepEqual(
+        (await store.lexicalQuery!({ ...scope, terms: ["zzz"], ids: ["n2"], skipMatch: true, authorization: alice })).map((hit) => hit.id),
+        ["n2"],
+      );
+    } finally {
+      await store.close();
+      await pool.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+    }
+  });
+
   it("postgres_indexes_keys_and_cues_fields", async () => {
     const pool = createPool();
     if (!(await pgvectorAvailable(pool))) return;

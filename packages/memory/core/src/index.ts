@@ -125,6 +125,7 @@ export type {
   MemoryInvalidationReason,
   MemoryInvalidationRecord,
   MemoryLexicalCandidate,
+  MemoryLexicalMatch,
   MemoryRecallExplanation,
   MemoryRetentionPolicy,
   MemoryRetentionResult,

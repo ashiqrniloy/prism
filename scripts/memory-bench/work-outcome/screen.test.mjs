@@ -136,7 +136,8 @@ test("no_harm_pw_arm_resolves_to_the_work_outcome_settings", () => {
   const { fabric } = memoryConfigs({ config: "fabric-x-tools", suite: "locomo", ablate: [...SCREEN209_PW_ABLATE] });
   assert.equal(fabric.preset, "conversational");
   assert.deepEqual(fabric.exchanges, { steps: true });
-  assert.deepEqual(fabric.rules, { capture: "confirm" });
+  // The bench path `fabric.rules.capture` is the product's `delivery.priming.rules.capture` (plan 220 Task 5).
+  assert.deepEqual(fabric.delivery.priming.rules, { capture: "confirm" });
   assert.deepEqual(fabric.lessons, { nudge: true });
 });
 

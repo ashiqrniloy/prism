@@ -3,9 +3,9 @@ import { existsSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { lexicalMatches, analyzeLexical } from "@arnilo/prism-memory-system/core";
+import { createLongTermMemory, createMemory, parseMemoryNoteMetadata, resolveMemoryFabricConfig } from "@arnilo/prism-memory-system";
+import { analyzeLexical, lexicalMatches } from "@arnilo/prism-memory-system/core";
 import { createMarkdownMemoryStores } from "@arnilo/prism-memory-system/core/fabric";
-import { createMemory, createLongTermMemory, parseMemoryNoteMetadata, resolveMemoryFabricConfig } from "@arnilo/prism-memory-system";
 import { parseTimeCue } from "../../packages/memory/system/src/ltm/retrieval/cues.ts";
 
 /**
@@ -16,6 +16,7 @@ function recallPeriod(text, date) {
   const parsed = parseTimeCue(text, date);
   return { text: parsed.text, options: parsed.cue === undefined ? {} : { time: parsed.cue } };
 }
+
 import { fitInjection } from "../../packages/memory/system/src/ltm/excerpt.ts";
 import { BENCH_SCOPE } from "./bench-scope.mjs";
 import { DATASETS, loadDataset, MemoryBenchDatasetError, normalizeDataset, selectQuestions } from "./datasets.mjs";
@@ -254,7 +255,7 @@ async function openProductStore(questionId, storeFrom, root, options) {
   const exchangeRounds = existsSync(indexFile) ? new Map(Object.entries(JSON.parse(await readFile(indexFile, "utf8")))) : new Map();
   const stores = await createMarkdownMemoryStores({ root: join(root, "notes") });
   const kinds = ["fact", "exchange"];
-  const config = resolveMemoryFabricConfig({ retrieval: "lexical", inject: { query: "task", kinds } });
+  const config = resolveMemoryFabricConfig({ retrieval: "lexical", delivery: { priming: { inject: { query: "task", kinds } } } });
   const { scopes: _scopes, tools: _tools, store: _store, ...fabricOptions } = config;
   const memory = createMemory({ ...BENCH_SCOPE, vectorStore: stores.vectorStore });
   const fabric = createLongTermMemory({ memory, vectorStore: stores.vectorStore, ...fabricOptions });
@@ -306,7 +307,7 @@ export async function diagnoseRetrieval(options) {
       if (product === null) await ingestHaystackRounds(rounds, stores, null);
       const memory = createMemory({ ...BENCH_SCOPE, vectorStore: stores.vectorStore });
       const kinds = product?.kinds ?? ["episode", "fact", "file"];
-      const config = resolveMemoryFabricConfig({ retrieval: "lexical", inject: { query: "task", kinds } });
+      const config = resolveMemoryFabricConfig({ retrieval: "lexical", delivery: { priming: { inject: { query: "task", kinds } } } });
       const { scopes: _scopes, tools: _tools, store: _store, ...fabricOptions } = config;
       const fabric = product?.fabric ?? createLongTermMemory({ memory, vectorStore: stores.vectorStore, ...fabricOptions });
       const recallOptions = {
@@ -766,7 +767,10 @@ export async function ceilingScan(options) {
       const stores = await createMarkdownMemoryStores({ root: join(root, "notes") });
       await ingestHaystackRounds(rounds, stores, null);
       const memory = createMemory({ ...BENCH_SCOPE, vectorStore: stores.vectorStore });
-      const config = resolveMemoryFabricConfig({ retrieval: "lexical", inject: { query: "task", kinds: ["episode", "fact", "file"] } });
+      const config = resolveMemoryFabricConfig({
+        retrieval: "lexical",
+        delivery: { priming: { inject: { query: "task", kinds: ["episode", "fact", "file"] } } },
+      });
       const { scopes: _scopes, tools: _tools, store: _store, ...fabricOptions } = config;
       const fabric = createLongTermMemory({ memory, vectorStore: stores.vectorStore, ...fabricOptions });
       const recallOptions = { kinds: ["episode", "fact", "file"], topK: CANDIDATE_TOP_K, archiveSearch: false };

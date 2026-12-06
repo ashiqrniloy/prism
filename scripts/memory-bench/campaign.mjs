@@ -364,7 +364,7 @@ const gateM2Dropped = () => new GateM2Dropped();
 
 /** Per-mode evidence, journal, manifest and gate rules. 188.8 reuses 188.7's journal machinery. */
 /** The owner-gated development screens: free routes plus named paid models, re-run from checkpoint on transient faults. */
-const SCREEN_MODES = new Set(["screen208", "screen209", "campaign210", "gateM1", "gateM2", "gateM3", "gateMT"]);
+const SCREEN_MODES = new Set(["screen208", "screen209", "campaign210", "gateM1", "gateM2", "gateM3", "gateMT", "gateM4"]);
 
 function runSpec(mode) {
   // Plan 218 Task 6: gate M-2 (WM against STM-only and the pinned pre-redesign observer) was dropped with working memory
@@ -429,6 +429,38 @@ function runSpec(mode) {
         await mkdir(MT_RUNS, { recursive: true });
         await writeFile(
           built.executionManifestPath ?? MT_EXECUTION_MANIFEST,
+          `${JSON.stringify({ generatedAt: new Date().toISOString(), ...built, results: [] }, null, 2)}\n`,
+        );
+      },
+    };
+  }
+  // Plan 220 Task 8: gate M-4 (non-declarative), gpt-6.1-terra on the ChatGPT subscription on the owner's word (2026-12-06).
+  if (mode === "gateM4") {
+    let built;
+    const m4 = () => import("./non-declarative-gate.mjs");
+    const smoke = process.env.PRISM_MEMORY_BENCH_220_SMOKE === "1";
+    return {
+      evidence: "docs/_evidence/memory-bench/220/runs",
+      logs: ".cache/memory-bench/220/logs",
+      outputPrefix: smoke ? "smoke-220-m4" : "run-220-m4",
+      summaryPath: "docs/_evidence/memory-bench/220/runs/execution-run.json",
+      journalPath: ".cache/memory-bench/220/journal.json",
+      summaryKind: "220-m4-run",
+      timeout: "172800s",
+      maxAttempts: 3,
+      freeRouteRetries: true,
+      haltOnQuotaWindow: true,
+      haltOnRouteUnavailable: true,
+      build: async () => {
+        built = await (await m4()).buildExecutableM4Manifest();
+        return built;
+      },
+      preflight: async (manifest) => (await m4()).preflightM4(manifest),
+      write: async () => {
+        const { M4_EXECUTION_MANIFEST, M4_RUNS } = await m4();
+        await mkdir(M4_RUNS, { recursive: true });
+        await writeFile(
+          built.executionManifestPath ?? M4_EXECUTION_MANIFEST,
           `${JSON.stringify({ generatedAt: new Date().toISOString(), ...built, results: [] }, null, 2)}\n`,
         );
       },
@@ -1204,7 +1236,10 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
     const productHashFor = (cwd) => {
       const root = resolve(cwd ?? ".");
       if (!productHashes.has(root))
-        productHashes.set(root, !cwd && (mode === "gateM3" || mode === "gateMT") ? manifest.productHash : memoryProductHash(root, null));
+        productHashes.set(
+          root,
+          !cwd && (mode === "gateM3" || mode === "gateMT" || mode === "gateM4") ? manifest.productHash : memoryProductHash(root, null),
+        );
       return productHashes.get(root);
     };
     const jobArgv = (job, attempt, maxInput) => {
@@ -1452,7 +1487,7 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
       const attemptNumber = journal.attempts.filter((item) => item.jobId === job.id).length;
       let output = resolve(spec.evidence, `${stem}${attemptNumber > 0 ? `-${attemptNumber + 1}` : ""}.json`);
       // A new journal restarts attempt numbering. Preserve the earlier report and its billing evidence.
-      if (mode === "gateM3" || mode === "gateMT" || existsSync(output))
+      if (mode === "gateM3" || mode === "gateMT" || mode === "gateM4" || existsSync(output))
         output = resolve(spec.evidence, `${stem}-${BigInt(`0x${randomBytes(8).toString("hex")}`)}.json`);
       const variants = historicalVariants(job.ablate ?? []);
       await variantProvenance(variants);
@@ -1694,19 +1729,21 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
 if (import.meta.main) {
   const planArg = process.argv.includes("--plan") ? process.argv[process.argv.indexOf("--plan") + 1] : undefined;
   const gateArg = process.argv.includes("--gate") ? process.argv[process.argv.indexOf("--gate") + 1] : undefined;
-  if (planArg === "memory-model" && !["M-1", "M-2", "M-3", "M-T"].includes(gateArg)) {
-    console.error(`MemoryBenchArguments: --plan memory-model supports --gate M-1, M-2, M-3 or M-T (got ${gateArg ?? "none"})`);
+  if (planArg === "memory-model" && !["M-1", "M-2", "M-3", "M-T", "M-4"].includes(gateArg)) {
+    console.error(`MemoryBenchArguments: --plan memory-model supports --gate M-1, M-2, M-3, M-T or M-4 (got ${gateArg ?? "none"})`);
     process.exit(1);
   }
   const mode =
     planArg === "memory-model"
-      ? gateArg === "M-T"
-        ? "gateMT"
-        : gateArg === "M-3"
-          ? "gateM3"
-          : gateArg === "M-2"
-            ? "gateM2"
-            : "gateM1"
+      ? gateArg === "M-4"
+        ? "gateM4"
+        : gateArg === "M-T"
+          ? "gateMT"
+          : gateArg === "M-3"
+            ? "gateM3"
+            : gateArg === "M-2"
+              ? "gateM2"
+              : "gateM1"
       : planArg === "210"
         ? "campaign210"
         : planArg === "208"
@@ -1827,6 +1864,20 @@ if (import.meta.main) {
       const { writeMTManifest, MT_MANIFEST } = await import("./retrieval-gate.mjs");
       const manifest = await writeMTManifest();
       console.log(`manifest ${manifest.manifestHash}; ${manifest.jobs.length} jobs; ${MT_MANIFEST}`);
+      process.exit(0);
+    }
+  }
+  if (mode === "gateM4") {
+    // Plan 220 Task 8: gate M-4 reads the development partition only.
+    const partition = process.argv.includes("--partition") ? process.argv[process.argv.indexOf("--partition") + 1] : undefined;
+    if (partition !== "dev") {
+      console.error(`M4Partition: gate M-4 reads the dev partition only, not ${partition ?? "(none)"}`);
+      process.exit(1);
+    }
+    if (process.argv.includes("--manifest")) {
+      const { writeM4Manifest, M4_MANIFEST } = await import("./non-declarative-gate.mjs");
+      const manifest = await writeM4Manifest();
+      console.log(`manifest ${manifest.manifestHash}; ${manifest.jobs.length} jobs; ${M4_MANIFEST}`);
       process.exit(0);
     }
   }

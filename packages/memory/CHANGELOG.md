@@ -2,6 +2,43 @@
 
 ## [Unreleased]
 
+- **Sensitization (plan 220 Task 6; experimental).**
+  - New config `ltm.sensitization` (default on; `turns` 10, `operations` and `tests` argument-glob lists; type `MemorySensitizationConfig`). It acts only through conditioned responses, so it does nothing while `ltm.triggers` is off; `false` turns it off.
+  - Severe failures, from kernel events with no model call: a call blocked by a `tool.call` deny or a refused ask (`tool.completed` `blocked` with code `hook_denied`: a refused kernel confirm, a dismissed approval-package prompt, a policy deny), except a block caused by a memory trigger's own ask; a failed call matching `operations` (destructive git and file operations); a failed call matching `tests` after an `edit` or `write` succeeded in the same run; a user turn that corrects the last answer with a negative cue.
+  - For `turns` user turns, a verified trigger whose cue matches the failed call or its paths fires one response level higher (`remind` → `suggest` → `require-approval`, the last only for a `tool.call` cue), capped by `ltm.triggers.allow`; candidates still only remind. One tail line per open window (at most 4) names the failure by event id, with a caution that falls linearly to zero. Windows live in memory per session: nothing is stored, and they end with the session.
+- **Conditioned responses (plan 220 Task 4; experimental).**
+  - New note kind `trigger` (`MEMORY_NOTE_KINDS` gains it; `MemoryNote`, `MemoryNoteMetadata` gain `trigger`, `MemoryFabricRememberInput` gains `trigger`; types `MemoryTrigger`, `MemoryTriggerCue`, `MemoryTriggerInput`, `MemoryTriggerOrigin`, `MemoryTriggerResponse`). Its cue is literal: a tool name and/or a bounded glob over the call's string arguments (`*` and `?` only, at most 200 characters and 8 `*`, 3 literal characters), a failed result's error signature, a user-turn phrase, or path globs. Never a regular expression, never similarity.
+  - New config `ltm.triggers` (default off; `maxPerTurn` 2, `allow` all three responses, `extinctAfter` 5, `window` 3; type `MemoryFabricTriggersConfig`). On, the package registers a `tool.call` hook that returns `{ ask }` (text `memory trigger [<id>]: …`) for a verified `require-approval` trigger, or nothing; it never returns allow, deny, rewrite or respond, and a fault abstains. Every fire adds a line to the next request's tail (`fabric-triggers`, untrusted envelope). A candidate only reminds; `allow` steps a capped response down.
+  - Writers: a user statement (`never X without asking`, `ask me before X`, `whenever you run X, Y`) through rule capture's confirmation, which now runs whenever triggers are on; a `memory.insert` lesson right after a failed call (a candidate on that signature); Rehearsal's `write_note { kind: "trigger", cue, response }` citing at least two identical failure events; Sleep. `memory.insert` refuses the kind, and any other origin fails with `trigger_origin` (`TriggerOriginError`).
+  - Pairing and extinction: a failure within `window` tool calls after a fire is a pairing, a closed window a miss; `extinctAfter` misses in a row archive the trigger (`trigger-extinguished`), and a later pairing revives it (`trigger-revived`).
+  - Cost: no model call and no store query per tool call; one scan per write version; about 0.1 ms per call with 256 triggers indexed.
+  - `DEFAULT_DECAY` gains `trigger: 0.4` (ranking only).
+
+- **Skill graduation (plan 220 Task 3; experimental).**
+  - New command `memory:skills:propose` (`{ id?, list? }`): a verified, unflagged procedure with at least `ltm.skills.minSuccesses` (5) successes, used in `ltm.skills.minSessions` (3) sessions, failing at most one use in five, is rendered as a `SKILL.md` draft (no model call) and shown through `host.ui` `confirm`. New config `ltm.skills` (type `MemoryFabricSkillsConfig`).
+  - The package never writes a skill. On accept it calls the host's handler, provided as the `memory.system.onSkillAccepted` service (`MEMORY_SKILL_ACCEPT_SERVICE`; types `MemorySkillAcceptHandler`, `MemorySkillAcceptResult`, `MemorySkillDraft`, `MemorySkillProposal`). A written skill marks the procedure `graduated` (new `MemoryProcedure.skill`, type `MemoryProcedureSkill`) and takes it out of cue delivery; anything else records `proposed` with the reason. A name an effective skill already has is refused before anyone is asked.
+  - Forgetting a graduated procedure does not delete its skill.
+
+- **Procedural memory (plan 220 Task 2; experimental).**
+  - `kind: "procedure"` notes can carry `when` (`task`, `paths`, `tool`, `scope`), `steps` (1–12) and `preconditions` (up to 8) beside their text; the system keeps `successes`, `failures` and `lastUsedAt`. New types `MemoryProcedure`, `MemoryProcedureInput`, `MemoryProcedureWhen` and fields on `MemoryNote`, `MemoryNoteMetadata` and `MemoryFabricRememberInput`. The text form is unchanged; a malformed field makes the note unreadable (fail closed).
+  - `memory.insert`, lessons and Rehearsal's `write_note` share one validator. A structured procedure needs 1–8 `evidence` ids (Rehearsal cites its records); the body passes the trust scan, and a policy-bypass step (`--no-verify`, skipping approval or hooks) is quarantined as a flagged candidate. The `memory.insert` schema grew (provider-visible bytes).
+  - New `ltm.delivery.procedures` (default off; `maxPerTurn` 1, `budgetTokens` 300; type `MemoryFabricProceduresConfig`): a verified procedure whose `when` matches the turn is shown once per session in the tail, inside the untrusted envelope; a matching candidate is offered once as a `memory.read` pointer inside the probation allowance.
+  - Outcomes: the turn's first outcome command after a delivered procedure (or a read pointer) counts a success or a failure; the counts are `S`'s helpful and harmful terms, and a procedure with `failures > successes` after 3 or more uses is flagged `procedure-failing` and not delivered.
+  - The per-kind decay table is kept with its shipped values: a fit over plan 219's lifecycle stores tied every arm (`docs/_evidence/memory-bench/220/decay-fit.json`).
+
+- **Opt-in coalesced `index.md` write in the markdown store (plan 219.3 Task 10).**
+  - New store option `indexWrite: "each-batch" | { coalesceMs }` (type `MarkdownIndexWrite`); default `"each-batch"`, today's behaviour. With `coalesceMs`, `index.md` is written at most once per interval, and always on the new `MarkdownMemoryStores.flush()`, on `close()`, and on reconcile or rebuild. The bytes are the same in both modes.
+  - The store keeps its cross-process lock until the deferred write, so another writer can wait up to `coalesceMs`. `coalesceMs` must be below `lock.staleMs`, or the store fails to open.
+  - A marker `<root>/.index.pending` exists while a write is deferred. A crash leaves it, and the next open rewrites `index.md`.
+  - `ltm.store.markdown.indexWrite` passes the option through (experimental).
+  - A single-note write at 50,000 notes: p50 77.5 → 35.6 ms (`scripts/memory-bench/index-write-speed.mjs`, `docs/performance.md`).
+- **The lexical leg decodes only what it returns (plan 219.3 Task 9).**
+  - New optional `VectorStore.lexicalMatch`: the match as `{ id, fields }` rows (type `MemoryLexicalMatch`), with no record decoded.
+  - New field `VectorLexicalQuery.skipMatch`: with `ids`, the store reads those records by key without matching terms, and its access, invalidation and generation checks still apply.
+  - `queryLexical` scores the slim rows and reads only the records that can reach the top `topK`. Results are identical on every store.
+  - The SQLite, markdown, Postgres and in-memory stores implement both. SQLite's lexical query now applies `ids` in SQL.
+  - Custom stores need no change: without `lexicalMatch` they are read as before.
+  - Measured in `docs/performance.md` (`scripts/memory-bench/lexical-leg-speed.mjs`).
 - **Scored hits carry `termShare` (plan 219.1 Task 9).** `MemoryVectorHit.termShare` is the unweighted share of query terms a hit matches, beside the IDF-weighted `coverage`; `RecallOptions.minSimilarity` reads it on lexical stores, so floors stay on one scale whatever the store's size.
 - **Faster analysis of ASCII text (plan 219.1 Task 9).** The lexical analyzer skips word segmentation on ASCII-only text; it yields the same tokens.
 
