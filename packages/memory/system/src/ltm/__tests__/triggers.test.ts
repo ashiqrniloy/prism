@@ -5,7 +5,8 @@
  */
 import { describe, expect, it } from "bun:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -51,7 +52,14 @@ import {
   TriggerOriginError,
   triggerStrength,
 } from "../triggers.js";
-import { boundedGlobMatches, boundedGlobProblem, errorSignature, validateTriggerCue } from "../triggers-match.js";
+import {
+  boundedGlobMatches,
+  boundedGlobProblem,
+  errorSignature,
+  type MemoryTriggerCue,
+  triggerCueMatches,
+  validateTriggerCue,
+} from "../triggers-match.js";
 import { parseMemoryNoteMetadata } from "../types.js";
 
 function harness(options: Parameters<typeof resolveFabricTriggersOptions>[0] = true) {
@@ -483,7 +491,8 @@ describe("conditioned responses (plan 220 Task 4)", () => {
       trigger: { cue: { on: "tool.call", match: { args: "*bun*test*" } }, response: "remind" },
     });
     expect(captureTrigger("Please never forget the changelog.")).toBeUndefined();
-    // Captured through the rule confirmation: candidate first, verified only on a yes; a no leaves it proposed.
+    // Captured through the rule confirmation: written (candidate, then verified) only on a yes; a no stores nothing
+    // (plan 220.1 Task 4).
     for (const answer of [true, false]) {
       const verified: string[] = [];
       const written: JsonObject[] = [];
@@ -508,7 +517,8 @@ describe("conditioned responses (plan 220 Task 4)", () => {
         rules: false,
       });
       expect(outcome).toEqual({ proposed: true, activated: answer });
-      expect(written[0]).toMatchObject({ kind: "trigger", trigger: { response: "require-approval", origin: "user" } });
+      if (answer) expect(written[0]).toMatchObject({ kind: "trigger", trigger: { response: "require-approval", origin: "user" } });
+      else expect(written).toEqual([]);
       expect(verified).toEqual(answer ? ["aaaaaaaaaaaa"] : []);
     }
     // Rehearsal: only from at least two identical failure events, through the shared validator.
@@ -593,6 +603,81 @@ describe("conditioned responses (plan 220 Task 4)", () => {
       await agent.dispose();
       await rm(root, { recursive: true, force: true });
     }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------
+// Plan 220.1 Task 4: capture coverage and matching cost
+// ---------------------------------------------------------------------------------------------------------
+
+const CORPUS_URL = new URL("../../../../../../scripts/memory-bench/fixtures/memory-model/capture-phrasings.json", import.meta.url);
+/** The corpus is pinned: a changed phrasing re-measures the rate on purpose, not by accident. */
+const CORPUS_SHA256 = "5082f72b6bce87127e0f5b77a63960063b0f0beb6a60629eaf8eb5424cff0edc";
+/** The measured capture rate (plan 220.1 Task 4): 19 of 30. The 11 misses name the action in prose (see the plan). */
+const CORPUS_CAPTURED = 19;
+
+describe("capture coverage and matching cost (plan 220.1 Task 4)", () => {
+  it("capture_covers_phrasing_corpus", async () => {
+    const raw = await readFile(CORPUS_URL, "utf8");
+    expect(createHash("sha256").update(raw).digest("hex")).toBe(CORPUS_SHA256);
+    const corpus = JSON.parse(raw) as {
+      phrasings: { id: string; text: string; response: MemoryTriggerResponse; call: string; notCall?: string }[];
+      negatives: string[];
+    };
+    expect(corpus.phrasings).toHaveLength(30);
+    const fires = (cue: MemoryTriggerInput["cue"], command: string) =>
+      triggerCueMatches(cue as MemoryTriggerCue, { on: "tool.call", tool: "bash", args: { command } });
+    const captured = corpus.phrasings.filter((phrasing) => {
+      const found = captureTrigger(phrasing.text);
+      return (
+        found !== undefined &&
+        found.trigger.response === phrasing.response &&
+        fires(found.trigger.cue, phrasing.call) &&
+        (phrasing.notCall === undefined || !fires(found.trigger.cue, phrasing.notCall))
+      );
+    });
+    expect(captured.length).toBeGreaterThanOrEqual(CORPUS_CAPTURED);
+    // Every form of the capture table reads at least one phrasing.
+    expect(new Set(captured.map((phrasing) => captureTrigger(phrasing.text)!.form))).toEqual(
+      new Set(["never-without-asking", "ask-before", "before-ask", "needs-approval", "whenever", "use-not"]),
+    );
+    for (const text of corpus.negatives) expect(captureTrigger(text)).toBeUndefined();
+    // Every proposed cue passes the shared validator, and capture stays fast on a long adversarial turn.
+    for (const phrasing of corpus.phrasings) {
+      const found = captureTrigger(phrasing.text);
+      if (found !== undefined) expect(() => validateTriggerCue(found.trigger.cue)).not.toThrow();
+    }
+    const started = performance.now();
+    captureTrigger(`never ${"a ".repeat(5_000)}\n`.repeat(100));
+    captureTrigger(`use ${"x".repeat(10_000)} not ${"y ".repeat(5_000)}`);
+    expect(performance.now() - started).toBeLessThan(250);
+  });
+
+  it("trigger_matching_under_1ms_p95_at_200_triggers", async () => {
+    const h = harness({ maxPerTurn: 2 });
+    for (let index = 0; index < 200; index += 1)
+      await h.fabric.remember(
+        {
+          kind: "trigger",
+          content: `Check step ${index} first`,
+          trigger: { cue: { on: "tool.call", match: { args: `*deploy*stage-${index}*` } }, response: "remind", origin: "user" },
+        },
+        { status: "candidate" },
+      );
+    h.triggers.invalidate();
+    expect(await h.triggers.size()).toBe(200);
+    const command = `deploy --target stage-7 ${"--flag ".repeat(200)}`;
+    const timings: number[] = [];
+    for (let index = 0; index < 400; index += 1) {
+      const started = performance.now();
+      await h.triggers.onToolCall("perf", { callId: `c${index}`, tool: "bash", args: { command } });
+      timings.push(performance.now() - started);
+    }
+    timings.sort((left, right) => left - right);
+    const p95 = timings[Math.floor(timings.length * 0.95)]!;
+    // Reported in the plan's Task 4 notes; the ceiling is the acceptance criterion (1 ms).
+    console.info(`trigger matching p95 at 200 triggers: ${p95.toFixed(3)} ms`);
+    expect(p95).toBeLessThan(1);
   });
 });
 

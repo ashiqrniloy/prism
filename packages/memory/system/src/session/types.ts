@@ -134,7 +134,36 @@ export interface MemoryObservation {
    * said in passing cannot be summarised away. `supersedes` never removes one.
    */
   readonly verbatim?: true;
+  /**
+   * A failed tool call (plan 220.1 Task 2): written by code from the `tool_result`'s `error`, never by the model, on a
+   * `kind: "error"` record only. `signature` is the 12-hex {@link errorSignature} of the error message (the trigger
+   * matcher's); the message itself is not kept here.
+   */
+  readonly failure?: MemoryObservationFailure;
   readonly tokenCount: number;
+}
+
+/** The structured failure of a deterministic STM `error` record (plan 220.1 Task 2). */
+export interface MemoryObservationFailure {
+  readonly tool: string;
+  /** The error's `code` (or `name`), at most 64 characters. */
+  readonly code?: string;
+  readonly signature: string;
+}
+
+const FAILURE_TOOL = /^[\w.:-]{1,64}$/;
+
+/** Whether `value` is a well-formed {@link MemoryObservationFailure}. */
+export function isMemoryObservationFailure(value: unknown): value is MemoryObservationFailure {
+  if (!isRecord(value)) return false;
+  return (
+    Object.keys(value).every((key) => key === "tool" || key === "code" || key === "signature") &&
+    typeof value.tool === "string" &&
+    FAILURE_TOOL.test(value.tool) &&
+    (value.code === undefined || (typeof value.code === "string" && value.code.length > 0 && value.code.length <= 64)) &&
+    typeof value.signature === "string" &&
+    /^[a-f0-9]{12}$/.test(value.signature)
+  );
 }
 
 export const memoryObservationFallbackValues = ["output_cap", "worker_error"] as const;
@@ -169,6 +198,8 @@ export interface ObservationsRecordedData {
   readonly type: typeof OBSERVATIONS_RECORDED;
   readonly observations: readonly unknown[];
   readonly coversUpToId?: string;
+  /** Failed tool calls of the batch STM could not record as a failure (plan 220.1 Task 2): skipped and counted. */
+  readonly failuresSkipped?: number;
 }
 
 /**
@@ -420,7 +451,8 @@ function isEventSignals(value: Record<string, unknown>): boolean {
     (value.durable === undefined || (memoryDurableValues as readonly unknown[]).includes(value.durable)) &&
     (value.resolves === undefined || (isStringArray(value.resolves) && value.resolves.every(isMemoryId))) &&
     (value.fallback === undefined || (memoryObservationFallbackValues as readonly unknown[]).includes(value.fallback)) &&
-    (value.verbatim === undefined || value.verbatim === true)
+    (value.verbatim === undefined || value.verbatim === true) &&
+    (value.failure === undefined || (value.kind === "error" && isMemoryObservationFailure(value.failure)))
   );
 }
 

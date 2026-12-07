@@ -7,7 +7,8 @@
  *     `decision.resolved` deny), an approval-package prompt that was dismissed, and a policy deny. A block caused by a
  *     memory trigger's own ask (`memory trigger [<id>]: …` in the reason) is the trigger working and does not count;
  *   - a failed call whose arguments match the host's `operations` list (destructive git or file operations);
- *   - a failed call whose arguments match the host's `tests` list after an `edit` or `write` succeeded in the same run;
+ *   - a failed call whose arguments match the host's `tests` list after a file edit succeeded in the same run (a tool
+ *     declaring `kind: "edit"`, or named `edit`/`write` when it declares none; plan 220.1 Task 4);
  *   - a user turn that corrects the last answer (rule capture's correction patterns) with a negative cue.
  * - **Response.** For `turns` (10) user turns, a verified trigger whose cue matches the failure's call or path (the one
  *   trigger matcher) fires one response level higher (`remind` → `suggest` → `require-approval`, which only a
@@ -30,8 +31,8 @@ export interface MemorySensitizationConfig {
    */
   readonly operations?: readonly string[];
   /**
-   * Argument globs of test-suite commands: a failed call that matches one after an `edit` or `write` succeeded in the
-   * same run is severe. Default {@link DEFAULT_SENSITIZATION_TESTS}.
+   * Argument globs of test-suite commands: a failed call that matches one after a file edit succeeded in the same run
+   * is severe. Default {@link DEFAULT_SENSITIZATION_TESTS}.
    */
   readonly tests?: readonly string[];
 }
@@ -119,7 +120,7 @@ export interface SensitizationCompletion {
   readonly errorCode?: string;
   /** The block reason, for a blocked call. */
   readonly reason?: string;
-  /** An `edit` or `write` succeeded earlier in this run. */
+  /** A file edit (an edit-class tool) succeeded earlier in this run. */
   readonly editedThisRun: boolean;
 }
 

@@ -193,7 +193,8 @@ export interface FabricLifecycle {
   reconsolidating(options?: { readonly signal?: AbortSignal }): Promise<readonly MemoryVectorRecord[]>;
 }
 
-async function* exportedRecords(memory: Memory, signal?: AbortSignal): AsyncGenerator<MemoryVectorRecord> {
+/** Every record of `memory`'s scope, page by page (at most `MAX_EXPORT_PAGES`). */
+export async function* exportedRecords(memory: Memory, signal?: AbortSignal): AsyncGenerator<MemoryVectorRecord> {
   const threadId = memory.scope.threadId;
   if (!threadId) throw new MemoryValidationError("threadId");
   const identity = { tenantId: memory.scope.tenantId, resourceId: memory.scope.resourceId, threadId };

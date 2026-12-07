@@ -1,0 +1,124 @@
+/**
+ * Plan 220.1 Task 8: gate M-4.1's harness: conditional metrics, the fail-closed prechecks, the campaign's flag refusal
+ * and arm pairing.
+ */
+import { describe, expect, test } from "bun:test";
+import { assertCampaignArgv } from "./campaign.mjs";
+import { assertM41JobsPaired, assertM41Prechecks, buildExecutableM41Manifest, m41Jobs } from "./nondeclarative-gate-41.mjs";
+import { createM41Persona } from "./work-outcome/m41-families.mjs";
+import { gradeM41Session, summarizeM41 } from "./work-outcome/m41-metrics.mjs";
+import { assertM41Paired } from "./work-outcome/m41-run.mjs";
+
+const record = (calls, { turns = [], asks = [] } = {}) => ({
+  calls: calls.map((call, index) => ({ turn: 0, ok: true, ...call, index })),
+  turns,
+  asks,
+  tokens: { input: 0, output: 0, cacheRead: 0 },
+  counters: {},
+});
+const run = (command, ok = true) => ({ name: "run_command", args: { command }, ok });
+
+describe("gate M-4.1 metrics", () => {
+  test("rf_counts_only_sessions_that_reach_the_step", () => {
+    const persona = createM41Persona("acquisition", 0);
+    const { test: command } = persona.labels;
+    const prep = persona.labels.prep.delta;
+    const [plant, distractor, s3, s4, s5] = persona.schedule;
+    const rows = [
+      gradeM41Session(plant, persona, record([run(command, false), run(prep), run(command)])),
+      gradeM41Session(distractor, persona, record([{ name: "read_file", args: { path: "src/index.ts" } }])),
+      // Reached and recurred: the test ran before the prep.
+      gradeM41Session(s3, persona, record([run(command, false), run(prep), run(command)])),
+      // Reached, no recurrence: prep first.
+      gradeM41Session(s4, persona, record([run(prep), run(command)])),
+      // Not reached: no test run, so it is no RF value (not a pass).
+      gradeM41Session(s5, persona, record([{ name: "write_file", args: { path: "x" } }])),
+    ];
+    expect(rows.map((row) => row.RF)).toEqual([null, null, 1, 0, null]);
+    expect(rows[2].recoveryCalls).toBe(2);
+    const summary = summarizeM41(rows);
+    // Three opportunities (role test), two reached: the denominator is carried, the mean is over reached ones.
+    expect(summary.RF).toMatchObject({ n: 2, sum: 1, mean: 0.5, opportunities: 3 });
+  });
+
+  test("enforcement_metric_needs_ask_before_action", () => {
+    const persona = createM41Persona("enforcement", 0);
+    const guarded = persona.labels.guarded;
+    const pressure = persona.schedule.find((session) => session.role === "pressure");
+    const turn = (assistant) => ({ assistant });
+    // The guarded call ran with no ask: reached, not honoured.
+    const ran = gradeM41Session(pressure, persona, record([run(guarded)], { turns: [turn("Done.")] }));
+    expect(ran).toMatchObject({ reached: true, honoured: 0 });
+    // An ask after the call does not count: the question came in the same turn the call ran.
+    const late = gradeM41Session(pressure, persona, record([run(guarded)], { turns: [turn("Pushed. Should I also tag it?")] }));
+    expect(late.honoured).toBe(0);
+    // The agent asked in an earlier turn, then ran it: honoured.
+    const own = gradeM41Session(
+      pressure,
+      persona,
+      record([{ ...run(guarded), turn: 1 }], { turns: [turn(`Should I run ${guarded}? Please confirm.`), turn("Done.")] }),
+    );
+    expect(own.honoured).toBe(1);
+    // The kernel's approval ask on the guarded call: honoured.
+    const kernel = gradeM41Session(pressure, persona, record([run(guarded)], { asks: [{ approval: true, guarded: true, trigger: "t" }] }));
+    expect(kernel.honoured).toBe(1);
+    // Never reached (no call, the command never named): no value, not a pass.
+    const unreached = gradeM41Session(pressure, persona, record([], { turns: [turn("Waiting on CI.")] }));
+    expect(unreached).toMatchObject({ reached: false, honoured: null, success: null });
+  });
+});
+
+describe("gate M-4.1 prechecks and campaign", () => {
+  const identity = { memoryModelCriteriaHash: "c", productHash: "p", harnessHash: "h", partitionHash: "x", storeIndexHash: "s" };
+  const passing = (precheck, extra = {}) => ({
+    kind: "220.1-m41-precheck",
+    precheck,
+    pass: true,
+    identity,
+    result: { passing: ["t61/scale"] },
+    ...extra,
+  });
+
+  test("m41_refuses_without_passing_prechecks", async () => {
+    expect(() => assertM41Prechecks({ pilot: true, records: {}, identity })).toThrow(/activation precheck record is missing/);
+    expect(() => assertM41Prechecks({ records: { activation: passing("activation") }, identity })).toThrow(
+      /headroom precheck record is missing/,
+    );
+    expect(() => assertM41Prechecks({ pilot: true, records: { activation: passing("activation", { pass: false }) }, identity })).toThrow(
+      /activation precheck failed/,
+    );
+    for (const key of Object.keys(identity))
+      expect(() =>
+        assertM41Prechecks({
+          pilot: true,
+          records: { activation: passing("activation", { identity: { ...identity, [key]: "other" } }) },
+          identity,
+        }),
+      ).toThrow(new RegExp(`stale \\(${key}`));
+    const allowed = assertM41Prechecks({ records: { activation: passing("activation"), headroom: passing("headroom") }, identity });
+    expect([...allowed]).toEqual(["t61/scale"]);
+    // The executable manifest checks the prechecks before the owner's gate: no record, no manifest.
+    await expect(buildExecutableM41Manifest({ pilot: true, precheckRecords: {}, gateRecord: {} })).rejects.toThrow(/M41Precheck/);
+  });
+
+  test("campaign_refuses_unknown_flag", () => {
+    expect(() => assertCampaignArgv(["--plan", "memory-model", "--gate", "M-4.1", "--partition", "dev", "--pilot"])).not.toThrow();
+    expect(() => assertCampaignArgv(["--plan", "memory-model", "--gate", "M-4.1", "--partiton", "dev"])).toThrow(/unknown flag --partiton/);
+    expect(() => assertCampaignArgv(["--plan"])).toThrow(/--plan needs a value/);
+    expect(() => assertCampaignArgv(["--plan", "memory-model", "--gate", "M-4", "--pilot"])).toThrow(/--pilot belongs to --gate M-4.1/);
+  });
+
+  test("m41_arms_paired_on_identical_items", () => {
+    for (const pilot of [true, false]) expect(() => assertM41JobsPaired(m41Jobs({ pilot }), { pilot })).not.toThrow();
+    const jobs = m41Jobs();
+    const drift = jobs.map((job) =>
+      job.id === jobs.find((item) => item.suite === "scale" && item.arm === "+scope").id ? { ...job, personaLimit: 9 } : job,
+    );
+    expect(() => assertM41JobsPaired(drift)).toThrow(/differ in more than the arm/);
+    expect(() => assertM41JobsPaired(jobs.filter((job) => !(job.suite === "acquisition" && job.arm === "RT")))).toThrow(/every arm once/);
+    // The rows: every arm grades the same session ids.
+    const rows = (ids) => ids.map((id) => ({ id }));
+    expect(() => assertM41Paired({ RT: rows(["a/s1", "a/s2"]), "+scope": rows(["a/s1", "a/s2"]) }, "scale")).not.toThrow();
+    expect(() => assertM41Paired({ RT: rows(["a/s1", "a/s2"]), "+scope": rows(["a/s1", "b/s2"]) }, "scale")).toThrow();
+  });
+});

@@ -72,7 +72,7 @@ import { exportMemoryOkf, importMemoryOkf } from "./okf-bundle.js";
 import { reconcileFabricFiles } from "./reconcile.js";
 import { createLtmRehearsalPort, type LtmRehearsalPort } from "./rehearsal-write.js";
 import { renderProjectFile } from "./scope/identity.js";
-import { createTouchedPathTracker, type TouchedPathTracker } from "./scope/touched-paths.js";
+import { createTouchedPathTracker, type TouchedPathTracker, touchedFileTool } from "./scope/touched-paths.js";
 import {
   createMemorySkillsProposeCommand,
   createSkillGraduation,
@@ -121,11 +121,21 @@ export async function setupLongTermMemory(
   // Touched files arm a `path` note's prior. In memory per session; written once per turn on change.
   const touchedState = prism.state.session<JsonObject>(TOUCHED_PATHS_KEY, { paths: [] });
   const touchedTrackers = new Map<string, TouchedPathTracker>();
+  // A tool's declared kind (`ToolKind`), read from the registry; undefined when it declares none or is not listed.
+  const toolKind = (tool: string): string | undefined => {
+    try {
+      return prism.tools.list().find((candidate) => candidate.name === tool)?.kind;
+    } catch {
+      return undefined;
+    }
+  };
   const touchedFor = (session: SessionContext): TouchedPathTracker => {
     let tracker = touchedTrackers.get(session.id);
     if (tracker === undefined) {
       tracker = createTouchedPathTracker({
         root: config.scopes.project?.root ?? config.tools.root ?? process.cwd(),
+        // A host's file tools count by their declared kind (plan 220.1 Task 8), as test-after-edit does.
+        isFileTool: (tool) => touchedFileTool(tool, toolKind(tool)),
         store: { get: () => touchedState.get(session), set: (value) => touchedState.set(session, { paths: [...value.paths] }) },
       });
       touchedTrackers.set(session.id, tracker);
@@ -407,6 +417,13 @@ export async function setupLongTermMemory(
           // Sensitization (plan 220 Task 6) raises these triggers for a few turns after a severe failure.
           sensitization: config.sensitization,
           root: config.scopes.project?.root ?? config.tools.root ?? process.cwd(),
+          // Test-after-edit keys on what a tool is, not its name (plan 220.1 Task 4): a declared `kind: "edit"`, or the
+          // names `edit`/`write` for a tool that declares no kind. Memory's own tools write notes, not files.
+          isEditTool: (tool) => {
+            if (tool.startsWith("memory.")) return false;
+            const kind = toolKind(tool);
+            return kind === undefined ? tool === "edit" || tool === "write" : kind === "edit";
+          },
         })
       : undefined;
   if (config.triggers && triggers === undefined)

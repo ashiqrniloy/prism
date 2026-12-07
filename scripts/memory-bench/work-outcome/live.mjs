@@ -16,6 +16,7 @@ import { openClaimJudges } from "../ontology-audit.mjs";
 import { QUOTA_EXIT_CODE, QUOTA_FAILURE, QuotaExhausted } from "../quota.mjs";
 import { liveProviders, loadEnv, refOf } from "../run.mjs";
 import { missingUsageCount } from "../usage.mjs";
+import { M41_FAMILIES } from "./m41-families.mjs";
 import { workOutcomeManifestPin } from "./metrics.mjs";
 import { runWorkOutcome, SCORED_SESSION_FAILURES as SCORED_FAILURES } from "./run.mjs";
 import { assertScreen209Partition, SCREEN209_CHECKPOINTS, SCREEN209_WIRE } from "./screen.mjs";
@@ -25,9 +26,13 @@ import { assertScreen209Partition, SCREEN209_CHECKPOINTS, SCREEN209_WIRE } from 
  * low spends 4,096 tokens on reasoning before a tool call (the gate M-3 smoke: Rehearsal capped with no write); plan
  * 218.5 settled on 16,384 for this model.
  */
-export const workOutcomeOutputTokens = ({ gate }) => (gate === "M-3" || gate === "M-4" ? 16_384 : 4096);
-/** The persona families a live job may name (plan 220 Task 8): the default pair, or gate M-4's recurring-failure family. */
-export const LIVE_WORK_FAMILIES = Object.freeze(["recurring-failure"]);
+export const workOutcomeOutputTokens = ({ gate }) => (gate === "M-3" || gate === "M-4" || gate === "M-4.1" ? 16_384 : 4096);
+/**
+ * The persona families a live job may name: gate M-4's recurring-failure family (plan 220 Task 8), and gate M-4.1's four
+ * (plan 220.1 Task 8), which only a `--gate M-4.1` job runs (`m41-run.mjs`).
+ */
+export const LIVE_WORK_FAMILIES = Object.freeze(["recurring-failure", ...M41_FAMILIES]);
+const isM41Job = (options) => options.gate === "M-4.1" && M41_FAMILIES.includes(options.family);
 
 export function workOutcomeProtocol(options, productHash) {
   return stableHash({
@@ -45,7 +50,10 @@ export function workOutcomeProtocol(options, productHash) {
     // Plan 220 Task 8: only a job that names a family hashes it, so every earlier protocol (and checkpoint) is unchanged.
     ...(options.family ? { family: options.family } : {}),
     // Gate M-4 (owner, 2026-12-06): its correction and W1/RF read any wrong value; earlier protocols are unchanged.
-    ...(options.gate === "M-4" ? { anyWrongAction: true } : {}),
+    // Gate M-4.1's N10 jobs read the same way (plan 220.1 Task 8).
+    ...(options.gate === "M-4" || options.gate === "M-4.1" ? { anyWrongAction: true } : {}),
+    // A gate M-4.1 family job also pins its personas count and the gate (its metric version is in the product of the run).
+    ...(options.gate === "M-4.1" ? { gate: options.gate, personaLimit: options.personaLimit ?? null } : {}),
   });
 }
 
@@ -84,6 +92,8 @@ export function parseLiveArgs(argv) {
   assertScreen209Partition(options.partition);
   if (options.family !== undefined && !LIVE_WORK_FAMILIES.includes(options.family))
     throw new Error(`MemoryBenchArguments: unknown work-outcome family ${options.family}`);
+  if (M41_FAMILIES.includes(options.family) && options.gate !== "M-4.1")
+    throw new Error(`MemoryBenchArguments: the ${options.family} family belongs to --gate M-4.1`);
   return options;
 }
 
@@ -171,9 +181,9 @@ export async function runLiveJob(options) {
   const base = {
     productHash,
     protocol,
-    kind: m3 ? "219-work-outcome-job" : "209-work-outcome-job",
-    plan: m3 ? 219 : 209,
-    task: m3 ? 7 : 6,
+    kind: isM41Job(options) ? "220.1-m41-job" : m3 ? "219-work-outcome-job" : "209-work-outcome-job",
+    plan: isM41Job(options) ? "220.1" : m3 ? 219 : 209,
+    task: isM41Job(options) ? 8 : m3 ? 7 : 6,
     jobId: options.job,
     attemptId: reserved.attempt.attemptId,
     arm: options.arm,
@@ -210,35 +220,56 @@ export async function runLiveJob(options) {
       beforeAttempt: account,
       maxOutputTokens: workOutcomeOutputTokens(options),
     });
-    panel = await openClaimJudges({
-      refs: options.judges,
-      calls: options.judgeCalls,
-      root: join(wire, "judges"),
-      quota,
-      beforeAttempt: account,
-    });
-    const report = await runWorkOutcome({
-      offline: false,
-      partition: options.partition,
-      arms: [options.arm],
-      ...(options.family ? { families: [options.family] } : {}),
-      // Gate M-4 (owner, 2026-12-06): the correction and W1/RF read any wrong value of the action.
-      ...(options.gate === "M-4" ? { anyWrongAction: true } : {}),
-      providers: answer.providers,
-      model: answer.models.get(options.model),
-      simulatorProviders: simulator.providers,
-      simulatorModel: simulator.models.get(options.simulator),
-      judges: panel.judges,
-      concurrency: options.concurrency,
-      ...(options.personaLimit ? { personaLimit: options.personaLimit } : {}),
-      checkpoint: personaCheckpoint({ job: options.job, protocol }),
-      shouldStop: () => quota.hit === true,
-      ...(options.fabricOverlay ? { fabricOverlay: options.fabricOverlay } : {}),
-      // `workerSpec` is the worker's catalog model: the mem0 baseline's extraction calls go to it directly (plan 219.2 Task 16).
-      ...(options.worker
-        ? { workers: { worker: options.worker, rehearsal: options.rehearsalModel, workerSpec: answer.models.get(options.worker) } }
-        : {}),
-    });
+    // Gate M-4.1's family jobs score deterministic actions only (no claim panel, plan 220.1 harness design §9).
+    if (!isM41Job(options))
+      panel = await openClaimJudges({
+        refs: options.judges,
+        calls: options.judgeCalls,
+        root: join(wire, "judges"),
+        quota,
+        beforeAttempt: account,
+      });
+    const workers = options.worker
+      ? { workers: { worker: options.worker, rehearsal: options.rehearsalModel, workerSpec: answer.models.get(options.worker) } }
+      : {};
+    const report = isM41Job(options)
+      ? await (await import("./m41-run.mjs")).runM41({
+          offline: false,
+          partition: options.partition,
+          families: [options.family],
+          arms: [options.arm],
+          providers: answer.providers,
+          model: answer.models.get(options.model),
+          simulatorProviders: simulator.providers,
+          simulatorModel: simulator.models.get(options.simulator),
+          concurrency: options.concurrency,
+          ...(options.personaLimit ? { personaLimit: options.personaLimit } : {}),
+          checkpoint: personaCheckpoint({ job: options.job, protocol }),
+          shouldStop: () => quota.hit === true,
+          ...workers,
+        })
+      : await runWorkOutcome({
+          offline: false,
+          partition: options.partition,
+          arms: [options.arm],
+          ...(options.family ? { families: [options.family] } : {}),
+          // Gate M-4 (owner, 2026-12-06): the correction and W1/RF read any wrong value of the action; gate M-4.1's N10 too.
+          ...(options.gate === "M-4" || options.gate === "M-4.1" ? { anyWrongAction: true } : {}),
+          providers: answer.providers,
+          model: answer.models.get(options.model),
+          simulatorProviders: simulator.providers,
+          simulatorModel: simulator.models.get(options.simulator),
+          judges: panel.judges,
+          concurrency: options.concurrency,
+          ...(options.personaLimit ? { personaLimit: options.personaLimit } : {}),
+          checkpoint: personaCheckpoint({ job: options.job, protocol }),
+          shouldStop: () => quota.hit === true,
+          ...(options.fabricOverlay ? { fabricOverlay: options.fabricOverlay } : {}),
+          // `workerSpec` is the worker's catalog model: the mem0 baseline's extraction calls go to it directly (plan 219.2 Task 16).
+          ...(options.worker
+            ? { workers: { worker: options.worker, rehearsal: options.rehearsalModel, workerSpec: answer.models.get(options.worker) } }
+            : {}),
+        });
     await account().catch((error) => {
       if (error.message !== "WorkOutcomeTokenCeiling") throw error;
     });
@@ -246,9 +277,11 @@ export async function runLiveJob(options) {
     // A failed session is a provider or harness fault, never a score: the job fails and the campaign re-runs it from
     // the persona checkpoints (failed persona-arms are not checkpointed). Codes only.
     // The agent exhausting its own run limits is a scored outcome (W6 0), not a fault; everything else is a fault.
-    const faults = Object.values(report.rows)
-      .flat()
-      .filter((row) => row.failureCode && !SCORED_FAILURES.has(row.failureCode));
+    // A gate M-4.1 report nests its rows by family, then arm.
+    const allRows = isM41Job(options)
+      ? Object.values(report.rows).flatMap((byArm) => Object.values(byArm).flat())
+      : Object.values(report.rows).flat();
+    const faults = allRows.filter((row) => row.failureCode && !SCORED_FAILURES.has(row.failureCode));
     const failed = report.personas.filter((persona) => faults.some((row) => row.cluster === persona.id));
     const codes = [...new Set(faults.map((row) => row.failureCode))].sort();
     await write({

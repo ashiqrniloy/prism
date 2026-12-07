@@ -214,6 +214,9 @@ function prismTools(state, meter) {
   return WORKSPACE_TOOL_NAMES.map((name) => ({
     name,
     ...WORKSPACE_TOOL_SCHEMAS[name],
+    // Plan 220.1 Task 8: a file write is an edit, so sensitization's test-after-edit window reads it. Declared here, not
+    // in env/workspace.mjs, whose bytes are Session-Bench's templateHash (G1).
+    ...(name === "write_file" ? { kind: "edit" } : {}),
     execute(args, context) {
       if (state.deferred?.has(context.toolCallId)) {
         meter.deferredToolCalls++;

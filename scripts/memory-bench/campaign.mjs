@@ -364,7 +364,7 @@ const gateM2Dropped = () => new GateM2Dropped();
 
 /** Per-mode evidence, journal, manifest and gate rules. 188.8 reuses 188.7's journal machinery. */
 /** The owner-gated development screens: free routes plus named paid models, re-run from checkpoint on transient faults. */
-const SCREEN_MODES = new Set(["screen208", "screen209", "campaign210", "gateM1", "gateM2", "gateM3", "gateMT", "gateM4"]);
+const SCREEN_MODES = new Set(["screen208", "screen209", "campaign210", "gateM1", "gateM2", "gateM3", "gateMT", "gateM4", "gateM41"]);
 
 function runSpec(mode) {
   // Plan 218 Task 6: gate M-2 (WM against STM-only and the pinned pre-redesign observer) was dropped with working memory
@@ -461,6 +461,40 @@ function runSpec(mode) {
         await mkdir(M4_RUNS, { recursive: true });
         await writeFile(
           built.executionManifestPath ?? M4_EXECUTION_MANIFEST,
+          `${JSON.stringify({ generatedAt: new Date().toISOString(), ...built, results: [] }, null, 2)}\n`,
+        );
+      },
+    };
+  }
+  // Plan 220.1 Task 8: gate M-4.1 (non-declarative, measurable harness). The pilot (`--pilot`, Task 9) needs the
+  // activation precheck record; the gate (Task 12) needs activation and headroom. Both fail closed in `build`.
+  if (mode === "gateM41") {
+    let built;
+    const m41 = () => import("./nondeclarative-gate-41.mjs");
+    const pilot = process.env.PRISM_MEMORY_BENCH_2201_PHASE === "pilot";
+    const phase = pilot ? "pilot" : "gate";
+    return {
+      evidence: "docs/_evidence/memory-bench/220.1/runs",
+      logs: ".cache/memory-bench/220.1/logs",
+      outputPrefix: pilot ? "pilot-220.1-m41" : "run-220.1-m41",
+      summaryPath: `docs/_evidence/memory-bench/220.1/runs/execution-${phase}.json`,
+      journalPath: `.cache/memory-bench/220.1/journal-${phase}.json`,
+      summaryKind: "220.1-m41-run",
+      timeout: "172800s",
+      maxAttempts: 3,
+      freeRouteRetries: true,
+      haltOnQuotaWindow: true,
+      haltOnRouteUnavailable: true,
+      build: async () => {
+        built = await (await m41()).buildExecutableM41Manifest({ pilot });
+        return built;
+      },
+      preflight: async (manifest) => (await m41()).preflightM41(manifest),
+      write: async () => {
+        const { M41_RUNS } = await m41();
+        await mkdir(M41_RUNS, { recursive: true });
+        await writeFile(
+          built.executionManifestPath,
           `${JSON.stringify({ generatedAt: new Date().toISOString(), ...built, results: [] }, null, 2)}\n`,
         );
       },
@@ -1238,7 +1272,9 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
       if (!productHashes.has(root))
         productHashes.set(
           root,
-          !cwd && (mode === "gateM3" || mode === "gateMT" || mode === "gateM4") ? manifest.productHash : memoryProductHash(root, null),
+          !cwd && (mode === "gateM3" || mode === "gateMT" || mode === "gateM4" || mode === "gateM41")
+            ? manifest.productHash
+            : memoryProductHash(root, null),
         );
       return productHashes.get(root);
     };
@@ -1487,7 +1523,7 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
       const attemptNumber = journal.attempts.filter((item) => item.jobId === job.id).length;
       let output = resolve(spec.evidence, `${stem}${attemptNumber > 0 ? `-${attemptNumber + 1}` : ""}.json`);
       // A new journal restarts attempt numbering. Preserve the earlier report and its billing evidence.
-      if (mode === "gateM3" || mode === "gateMT" || mode === "gateM4" || existsSync(output))
+      if (mode === "gateM3" || mode === "gateMT" || mode === "gateM4" || mode === "gateM41" || existsSync(output))
         output = resolve(spec.evidence, `${stem}-${BigInt(`0x${randomBytes(8).toString("hex")}`)}.json`);
       const variants = historicalVariants(job.ablate ?? []);
       await variantProvenance(variants);
@@ -1726,24 +1762,67 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
   }
 }
 
+/**
+ * Plan 220.1 Task 8: the flags this entry reads, and the ones that take a value. Anything else is refused before any
+ * manifest is read or job reserved (`campaign_refuses_unknown_flag`): a misspelt flag never silently runs the default.
+ */
+export const CAMPAIGN_FLAGS = Object.freeze({
+  valued: Object.freeze(["--plan", "--gate", "--partition", "--parallel-arms"]),
+  switches: Object.freeze([
+    "--manifest",
+    "--pilot",
+    "--screen",
+    "--baseline-202",
+    "--task5",
+    "--task5-smoke",
+    "--acceptance",
+    "--acceptance-188.8",
+    "--acceptance-188.9",
+    "--acceptance-188.9-probe",
+    "--acceptance-188.9-screen",
+    "--acceptance-188.10",
+    "--acceptance-188.10-screen-a",
+  ]),
+});
+export function assertCampaignArgv(argv) {
+  for (let index = 0; index < argv.length; index++) {
+    const arg = argv[index];
+    if (CAMPAIGN_FLAGS.valued.includes(arg)) {
+      if (argv[index + 1] === undefined || argv[index + 1].startsWith("--")) throw new Error(`MemoryBenchArguments: ${arg} needs a value`);
+      index += 1;
+    } else if (!CAMPAIGN_FLAGS.switches.includes(arg)) throw new Error(`MemoryBenchArguments: unknown flag ${arg}`);
+  }
+  if (argv.includes("--pilot") && !(argv.includes("--gate") && argv[argv.indexOf("--gate") + 1] === "M-4.1"))
+    throw new Error("MemoryBenchArguments: --pilot belongs to --gate M-4.1");
+  return argv;
+}
+
 if (import.meta.main) {
+  try {
+    assertCampaignArgv(process.argv.slice(2));
+  } catch (error) {
+    console.error(`${error.name}: ${error.message}`);
+    process.exit(1);
+  }
   const planArg = process.argv.includes("--plan") ? process.argv[process.argv.indexOf("--plan") + 1] : undefined;
   const gateArg = process.argv.includes("--gate") ? process.argv[process.argv.indexOf("--gate") + 1] : undefined;
-  if (planArg === "memory-model" && !["M-1", "M-2", "M-3", "M-T", "M-4"].includes(gateArg)) {
-    console.error(`MemoryBenchArguments: --plan memory-model supports --gate M-1, M-2, M-3, M-T or M-4 (got ${gateArg ?? "none"})`);
+  if (planArg === "memory-model" && !["M-1", "M-2", "M-3", "M-T", "M-4", "M-4.1"].includes(gateArg)) {
+    console.error(`MemoryBenchArguments: --plan memory-model supports --gate M-1, M-2, M-3, M-T, M-4 or M-4.1 (got ${gateArg ?? "none"})`);
     process.exit(1);
   }
   const mode =
     planArg === "memory-model"
-      ? gateArg === "M-4"
-        ? "gateM4"
-        : gateArg === "M-T"
-          ? "gateMT"
-          : gateArg === "M-3"
-            ? "gateM3"
-            : gateArg === "M-2"
-              ? "gateM2"
-              : "gateM1"
+      ? gateArg === "M-4.1"
+        ? "gateM41"
+        : gateArg === "M-4"
+          ? "gateM4"
+          : gateArg === "M-T"
+            ? "gateMT"
+            : gateArg === "M-3"
+              ? "gateM3"
+              : gateArg === "M-2"
+                ? "gateM2"
+                : "gateM1"
       : planArg === "210"
         ? "campaign210"
         : planArg === "208"
@@ -1878,6 +1957,22 @@ if (import.meta.main) {
       const { writeM4Manifest, M4_MANIFEST } = await import("./non-declarative-gate.mjs");
       const manifest = await writeM4Manifest();
       console.log(`manifest ${manifest.manifestHash}; ${manifest.jobs.length} jobs; ${M4_MANIFEST}`);
+      process.exit(0);
+    }
+  }
+  if (mode === "gateM41") {
+    // Plan 220.1 Task 8: gate M-4.1 reads the development partition only; `--pilot` runs Task 9's pilot phase.
+    const partition = process.argv.includes("--partition") ? process.argv[process.argv.indexOf("--partition") + 1] : undefined;
+    if (partition !== "dev") {
+      console.error(`M41Partition: gate M-4.1 reads the dev partition only, not ${partition ?? "(none)"}`);
+      process.exit(1);
+    }
+    const pilot = process.argv.includes("--pilot");
+    if (pilot) process.env.PRISM_MEMORY_BENCH_2201_PHASE = "pilot";
+    if (process.argv.includes("--manifest")) {
+      const { writeM41Manifest } = await import("./nondeclarative-gate-41.mjs");
+      const { manifest, path } = await writeM41Manifest({ pilot });
+      console.log(`manifest ${manifest.manifestHash}; ${manifest.jobs.length} jobs; ${path}`);
       process.exit(0);
     }
   }

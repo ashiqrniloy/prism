@@ -56,8 +56,12 @@ const HEADER = "Conditioned reminders (learned from past outcomes; cite [id] if 
 const CAUTION_HEADER = "Caution after a recent failure in this session (it fades over the next turns):";
 /** Calls whose arguments one session keeps for a later `tool.completed`, oldest dropped first. */
 const RECENT_CALLS = 64;
-/** File tools whose success marks the run as edited, for the test-after-edit cause. */
+/**
+ * Tool names whose success marks the run as edited, for the test-after-edit cause, when the host gives no
+ * `isEditTool` (the package passes one that reads each tool's declared `kind`).
+ */
 const EDIT_TOOLS: ReadonlySet<string> = new Set(["edit", "write"]);
+const editByName = (tool: string): boolean => EDIT_TOOLS.has(tool);
 /** Failed results kept per session for a lesson's failure signature. */
 const RECENT_ERRORS = 8;
 
@@ -94,6 +98,8 @@ interface SessionTriggers {
   lines: string[];
   ids: string[];
   fires: number;
+  /** Fires a sensitization window raised this turn. */
+  raised: number;
   readonly asked: Map<string, { readonly ask: string | undefined }>;
   watches: Watch[];
   readonly paths: Set<string>;
@@ -103,7 +109,7 @@ interface SessionTriggers {
   turn: number;
   /** The arguments of recent calls by id, from the `tool.call` gate (a blocked call never starts). */
   readonly calls: Map<string, { readonly tool: string; readonly args: unknown }>;
-  /** An `edit` or `write` succeeded in this run. */
+  /** A file edit (an edit-class tool) succeeded in this run. */
   edited: boolean;
   /** Open sensitization windows, oldest first. */
   windows: SensitizationWindow[];
@@ -128,6 +134,12 @@ export interface FabricTriggerBlock {
   readonly lines: readonly string[];
   readonly itemIds: readonly string[];
   readonly tokens: number;
+  /** Trigger lines this turn: the fires. */
+  readonly fired: number;
+  /** Fires a sensitization window raised one level. */
+  readonly raised: number;
+  /** Caution lines (open sensitization windows); a block with fires 0 and caution > 0 raised no trigger. */
+  readonly caution: number;
 }
 
 export interface FabricTriggers {
@@ -171,6 +183,11 @@ export interface CreateFabricTriggersOptions {
   readonly sensitization?: false | ResolvedSensitizationOptions;
   /** The project root failed-call paths are made relative to (default the working directory). */
   readonly root?: string;
+  /**
+   * Whether a tool edits files, so its success opens the test-after-edit cause (plan 220.1 Task 4). Default: the names
+   * `edit` and `write`. The package reads the tool's declared `kind: "edit"`, so a host's `write_file` counts too.
+   */
+  readonly isEditTool?: (tool: string) => boolean;
 }
 
 /**
@@ -224,6 +241,7 @@ export function createFabricTriggers(input: CreateFabricTriggersOptions): Fabric
   const { maxPerTurn, allow, window } = input.options;
   const sensitization = input.sensitization === undefined ? false : input.sensitization;
   const root = input.root ?? process.cwd();
+  const isEditTool = input.isEditTool ?? editByName;
   const sessions = new Map<string, SessionTriggers>();
   let forced = 0;
   let cached: { readonly key: string; readonly index: TriggerIndex } | undefined;
@@ -311,6 +329,7 @@ export function createFabricTriggers(input: CreateFabricTriggersOptions): Fabric
         lines: [],
         ids: [],
         fires: 0,
+        raised: 0,
         asked: new Map(),
         watches: [],
         paths: new Set(),
@@ -371,6 +390,7 @@ export function createFabricTriggers(input: CreateFabricTriggersOptions): Fabric
       state.fires += 1;
       if (response === "require-approval") asks.push(`${ASK_PREFIX} [${entry.id}]: ${entry.text}`);
       const sensitized = raised.get(entry.id)! > 0 ? ", raised by a recent failure" : "";
+      if (sensitized !== "") state.raised += 1;
       state.lines.push(`- [${entry.id}] ${RESPONSE_LABEL[response]} (${cueLabel(entry.trigger)}${sensitized}): ${entry.text}`);
       if (!state.ids.includes(entry.id)) state.ids.push(entry.id);
       if (!watching)
@@ -469,7 +489,7 @@ export function createFabricTriggers(input: CreateFabricTriggersOptions): Fabric
         });
         if (cause !== undefined && completion.callId !== undefined)
           openWindow(state, completion.callId, cause, tool === undefined ? undefined : { tool, args: call?.args });
-        if (completion.status === "finished" && !completion.failed && tool !== undefined && EDIT_TOOLS.has(tool)) state.edited = true;
+        if (completion.status === "finished" && !completion.failed && tool !== undefined && isEditTool(tool)) state.edited = true;
         if (completion.callId !== undefined) state.calls.delete(completion.callId);
       }
       if (signature === undefined) return;
@@ -500,6 +520,7 @@ export function createFabricTriggers(input: CreateFabricTriggersOptions): Fabric
         state.lines = [];
         state.ids = [];
         state.fires = 0;
+        state.raised = 0;
         const index = await indexFor(signal);
         if (turn.text !== undefined && index.phrases.length > 0) {
           const text = turn.text;
@@ -513,7 +534,14 @@ export function createFabricTriggers(input: CreateFabricTriggersOptions): Fabric
         ...(state.lines.length === 0 ? [] : [HEADER, ...state.lines]),
         ...(caution.length === 0 ? [] : [CAUTION_HEADER, ...caution]),
       ];
-      return { lines, itemIds: [...state.ids], tokens: Math.ceil(lines.join("\n").length / 4) };
+      return {
+        lines,
+        itemIds: [...state.ids],
+        tokens: Math.ceil(lines.join("\n").length / 4),
+        fired: state.lines.length,
+        raised: state.raised,
+        caution: caution.length,
+      };
     },
     runStarted(sessionId) {
       const state = sessionFor(sessionId);

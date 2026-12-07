@@ -59,8 +59,27 @@ const DENSE_ROWS = ["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10"]
 const DENSE_ARMS = ["RT+dense", "dense-only", "+all+dense", "full+dense"];
 /** Amendment 24 (plan 220 Task 7) undone: the recurring-failure hash back to null, the non-declarative overlay out. */
 const NON_DECLARATIVE_FIXTURE = "multi-session-non-declarative";
+/** The rows, arms and gate amendment 26 adds (plan 220.1 Task 7, owner decision m41Harness). */
+const M41_ROWS = ["N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "N9", "N10"];
+const M41_ARMS = ["RT-scoped / +scope", "+enforce / +enforce-nosens", "+acquire", "+lessons / +graduate", "+all-41"];
+const M41_FIXTURES = ["m41-families", "m41-store"];
+/** Amendment 27 (plan 220.1 Task 8) undone: gate M-4.1's partition file and seeded-store index out of fixtures.index. */
+const beforeTwentySeventh = (c) => {
+  c.amendments = c.amendments.slice(0, 26);
+  c.fixtures.index = c.fixtures.index.filter((entry) => !M41_FIXTURES.includes(entry.id));
+};
+/** Amendment 26 (plan 220.1 Task 7, owner decision m41Harness) undone: gate M-4.1, rows N1-N10 and their arms out. */
+const beforeTwentySixth = (c) => {
+  beforeTwentySeventh(c);
+  c.amendments = c.amendments.slice(0, 25);
+  for (const id of M41_ROWS) delete c.rows[id];
+  for (const arm of M41_ARMS) delete c.arms[arm];
+  delete c.gates["M-4.1"];
+  delete c.ownerDecisions.m41Harness;
+};
 /** Amendment 25 (plan 220 Task 8, owner decision m4AnyWrongAction) undone: rows L1 and L2 read the literal default. */
 const beforeTwentyFifth = (c) => {
+  beforeTwentySixth(c);
   c.amendments = c.amendments.slice(0, 24);
   for (const id of ["L1", "L2"]) delete c.rows[id].actionReading;
   delete c.ownerDecisions.m4AnyWrongAction;
@@ -328,8 +347,8 @@ test("memory_model_criteria_hash_pinned_and_frozen", () => {
 
 test("every_row_names_metric_direction_arms_threshold_and_gate", () => {
   assert.deepEqual(Object.keys(MEMORY_MODEL_CRITERIA.rows).sort(), [...MEMORY_MODEL_ROW_IDS].sort());
-  // 34 rows through plan 219.1, plus D1-D10 (plan 219.3 Task 2, amendment 22).
-  assert.equal(MEMORY_MODEL_ROW_IDS.length, 44);
+  // 34 rows through plan 219.1, plus D1-D10 (plan 219.3 Task 2, amendment 22) and N1-N10 (plan 220.1 Task 7, amendment 26).
+  assert.equal(MEMORY_MODEL_ROW_IDS.length, 54);
   for (const [id, row] of Object.entries(MEMORY_MODEL_CRITERIA.rows)) {
     for (const field of ["gate", "metric", "unit", "direction"]) assert.ok(row[field], `${id} ${field}`);
     assert.ok(row.arms.candidate, `${id} candidate`);
@@ -1378,9 +1397,11 @@ test("criteria_amendment_25_reads_m4_actions_by_owner_decision", () => {
   assert.deepEqual([amendment.plan, amendment.task, amendment.changesThresholds], ["220", 8, false]);
   const atTwentyFourth = edited(beforeTwentyFifth);
   assert.equal(memoryModelCriteriaHash(atTwentyFourth), amendment.previousHash);
+  // The file amendment 25 left (amendment 26, plan 220.1 Task 7, adds gate M-4.1, rows N1-N10 and their arms).
+  const atTwentyFifth = edited(beforeTwentySixth);
   for (const key of Object.keys(atTwentyFourth).filter((key) => !["amendments", "rows", "ownerDecisions"].includes(key)))
-    assert.deepEqual(MEMORY_MODEL_CRITERIA[key], atTwentyFourth[key], key);
-  for (const [id, row] of Object.entries(MEMORY_MODEL_CRITERIA.rows)) {
+    assert.deepEqual(atTwentyFifth[key], atTwentyFourth[key], key);
+  for (const [id, row] of Object.entries(atTwentyFifth.rows)) {
     const { actionReading, ...rest } = row;
     assert.deepEqual(rest, atTwentyFourth.rows[id], id);
     assert.deepEqual(actionReading, ["L1", "L2"].includes(id) ? { value: "anyWrongValue", decision: "m4AnyWrongAction" } : undefined, id);
@@ -1393,9 +1414,113 @@ test("criteria_amendment_25_reads_m4_actions_by_owner_decision", () => {
   const record = repoJson(RECORD);
   assert.deepEqual(
     [record.amendments[24].previousHash, record.amendments[24].hash, record.amendments[24].decision],
-    [amendment.previousHash, memoryModelCriteriaHash(), "m4AnyWrongAction"],
+    [amendment.previousHash, memoryModelCriteriaHash(atTwentyFifth), "m4AnyWrongAction"],
   );
   assert.equal(record.memoryModelCriteriaHash, memoryModelCriteriaHash());
   assert.equal(repoJson("docs/_evidence/memory-bench/memory-model/baselines.json").memoryModelCriteriaHash, memoryModelCriteriaHash());
   verifyMemoryModelCriteria();
+});
+
+test("criteria_amendment_adds_gate_m4_1_rows_by_owner_decision", () => {
+  // Plan 220.1 Task 7 (owner, 2026-12-07): gate M-4.1, rows N1-N10 and their arms, registered before any data.
+  const amendment = MEMORY_MODEL_CRITERIA.amendments[25];
+  assert.deepEqual(
+    [amendment.plan, amendment.task, amendment.kind, amendment.decision, amendment.changesThresholds],
+    ["220.1", 7, "owner-decision", "m41Harness", false],
+  );
+  const atTwentyFifth = edited(beforeTwentySixth);
+  assert.equal(memoryModelCriteriaHash(atTwentyFifth), amendment.previousHash);
+  // Nothing outside the amendment moved: every earlier row, gate, arm and decision is byte-equal.
+  // (Compared with the file amendment 26 left: amendment 27 adds fixtures after it.)
+  const atTwentySixth = edited(beforeTwentySeventh);
+  const added = ["amendments", "rows", "gates", "arms", "ownerDecisions"];
+  for (const key of Object.keys(atTwentyFifth).filter((key) => !added.includes(key)))
+    assert.deepEqual(atTwentySixth[key], atTwentyFifth[key], key);
+  for (const [id, row] of Object.entries(atTwentyFifth.rows)) assert.deepEqual(MEMORY_MODEL_CRITERIA.rows[id], row, id);
+  for (const [gate, entry] of Object.entries(atTwentyFifth.gates)) assert.deepEqual(MEMORY_MODEL_CRITERIA.gates[gate], entry, gate);
+  for (const [arm, text] of Object.entries(atTwentyFifth.arms)) assert.equal(MEMORY_MODEL_CRITERIA.arms[arm], text, arm);
+  for (const [name, decision] of Object.entries(atTwentyFifth.ownerDecisions))
+    assert.deepEqual(MEMORY_MODEL_CRITERIA.ownerDecisions[name], decision, name);
+  // Gate M-4.1 reads exactly N1-N10 behind both prechecks, on its own owner-gate record and the registered design.
+  const gate = MEMORY_MODEL_CRITERIA.gates["M-4.1"];
+  assert.deepEqual(gate.rows, M41_ROWS);
+  assert.deepEqual(gate.prechecks, ["activation", "headroom"]);
+  assert.equal(gate.record, "docs/_evidence/memory-bench/220.1/gates/owner-gate-m41.json");
+  assert.ok(existsSync(new URL(gate.design, REPO)), gate.design);
+  for (const id of M41_ROWS) {
+    const row = MEMORY_MODEL_CRITERIA.rows[id];
+    assert.equal(row.gate, "M-4.1", id);
+    assert.ok(MEMORY_MODEL_ROW_IDS.includes(id), id);
+    assert.ok(row.removalRule?.trim(), `${id} registers a removal rule`);
+    for (const arm of [row.arms.candidate, ...(row.arms.vs ?? [])])
+      assert.ok(
+        Object.keys(MEMORY_MODEL_CRITERIA.arms).some((name) => name.split(" / ").includes(arm)),
+        `${id} arm ${arm} is declared`,
+      );
+    // A comparison against RT (or its scoped control) reads only reached opportunities and needs both prechecks.
+    if (row.tests.some((test) => test.kind === "gain"))
+      assert.deepEqual([row.scope.conditionalOn, row.scope.prechecks], ["reach", ["activation", "headroom"]], id);
+  }
+  // Exemplar priming is left out (owner, V-1): no M-4.1 arm turns it on.
+  for (const arm of M41_ARMS) assert.doesNotMatch(MEMORY_MODEL_CRITERIA.arms[arm], /exemplar priming on/, arm);
+  assert.match(MEMORY_MODEL_CRITERIA.ownerDecisions.m41Harness.decision, /Claude Haiku 5\.5/);
+  assert.throws(() => verifyMemoryModelCriteria(edited((c) => (c.rows.N4.gate = "M-4"))), /names gate M-4, which does not list it/);
+  assert.throws(() => verifyMemoryModelCriteria(edited((c) => delete c.rows.N10)), /rows must be exactly/);
+  // The chain: the record logs amendment 26 at the file amendment 27 started from.
+  const record = repoJson(RECORD);
+  assert.deepEqual(
+    [record.amendments[25].previousHash, record.amendments[25].hash, record.amendments[25].decision],
+    [amendment.previousHash, memoryModelCriteriaHash(edited(beforeTwentySeventh)), "m41Harness"],
+  );
+  assert.equal(record.amendments.length, MEMORY_MODEL_CRITERIA.amendments.length);
+  assert.equal(record.memoryModelCriteriaHash, memoryModelCriteriaHash());
+  assert.equal(repoJson("docs/_evidence/memory-bench/memory-model/baselines.json").memoryModelCriteriaHash, memoryModelCriteriaHash());
+  verifyMemoryModelCriteria();
+});
+
+test("criteria_amendment_pins_gate_m4_1_fixtures", () => {
+  // Plan 220.1 Task 8: the families' partition file and the seeded-store index, hashed before any gate M-4.1 run.
+  const amendment = MEMORY_MODEL_CRITERIA.amendments[26];
+  assert.deepEqual([amendment.plan, amendment.task, amendment.changesThresholds], ["220.1", 8, false]);
+  const atTwentySixth = edited(beforeTwentySeventh);
+  assert.equal(memoryModelCriteriaHash(atTwentySixth), amendment.previousHash);
+  // Only fixtures.index grew: every other key, and every earlier fixture entry, is byte-equal.
+  for (const key of Object.keys(atTwentySixth).filter((key) => !["amendments", "fixtures"].includes(key)))
+    assert.deepEqual(MEMORY_MODEL_CRITERIA[key], atTwentySixth[key], key);
+  assert.deepEqual(
+    MEMORY_MODEL_CRITERIA.fixtures.index.filter((entry) => !M41_FIXTURES.includes(entry.id)),
+    atTwentySixth.fixtures.index,
+  );
+  const pinned = MEMORY_MODEL_CRITERIA.fixtures.index.filter((entry) => M41_FIXTURES.includes(entry.id));
+  assert.deepEqual(
+    pinned.map((entry) => entry.hashOf),
+    ["scripts/memory-bench/work-outcome-m41.json", "scripts/memory-bench/fixtures/memory-model/m41-store-index.json"],
+  );
+  for (const entry of pinned) assertMemoryModelFixture(entry.id);
+  const record = repoJson(RECORD);
+  assert.deepEqual(
+    [record.amendments[26].previousHash, record.amendments[26].hash, record.amendments[26].task],
+    [amendment.previousHash, memoryModelCriteriaHash(), 8],
+  );
+  assert.equal(record.amendments.length, MEMORY_MODEL_CRITERIA.amendments.length);
+  assert.equal(record.memoryModelCriteriaHash, memoryModelCriteriaHash());
+  assert.equal(repoJson("docs/_evidence/memory-bench/memory-model/baselines.json").memoryModelCriteriaHash, memoryModelCriteriaHash());
+});
+
+test("m4_frozen_record_keeps_its_hash", () => {
+  // Gate M-4 closed on amendment 25's hash; amendment 26 leaves rows L1-L4 and gate M-4 as that record read them.
+  const closed = repoJson("docs/_evidence/memory-bench/220/gates/owner-gate-m4.json");
+  const M4_HASH = "08aa24656d183ea98958e1536ddac8cf63a1df1c246e3f847d70efa025f18a18";
+  assert.equal(closed.status, "closed");
+  assert.equal(closed.memoryModelCriteriaHash, M4_HASH);
+  assert.equal(closedGateCriteriaHash(closed), M4_HASH);
+  assert.equal(memoryModelCriteriaHash(edited(beforeTwentySixth)), M4_HASH);
+  assert.notEqual(memoryModelCriteriaHash(), M4_HASH);
+  assert.ok(memoryModelCriteriaHashes().includes(M4_HASH));
+  const atM4 = edited(beforeTwentySixth);
+  assert.deepEqual(MEMORY_MODEL_CRITERIA.gates["M-4"], atM4.gates["M-4"]);
+  for (const id of ["L1", "L2", "L3", "L4"]) assert.deepEqual(MEMORY_MODEL_CRITERIA.rows[id], atM4.rows[id], id);
+  // The M-4 evidence stays pinned to the closed hash.
+  for (const file of ["manifest", "evidence", "verdicts"])
+    assert.equal(repoJson(`docs/_evidence/memory-bench/memory-model/M-4/${file}.json`).memoryModelCriteriaHash, M4_HASH, file);
 });

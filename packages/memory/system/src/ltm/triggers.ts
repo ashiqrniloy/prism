@@ -23,6 +23,7 @@
 import { MemoryValidationError } from "@arnilo/prism-memory-system/core";
 import { PROCEDURE_POLICY_FLAG, readsAsPolicyBypass } from "./procedures.js";
 import {
+  boundedGlobProblem,
   errorSignature,
   isErrorSignature,
   type MemoryTriggerCue,
@@ -288,60 +289,186 @@ export function effectiveResponse(
 // Acquisition from a user statement (rule capture's confirmation)
 // ---------------------------------------------------------------------------------------------------------
 
-const ASK_BEFORE =
-  /\b(?:never|don't|do not)\s+(?<x>[^.!?\n]{3,80}?)\s+without\s+(?:asking|checking with|confirming with|my (?:approval|ok|okay)|approval|confirmation)\b/iu;
-const ASK_FIRST = /\b(?:always\s+)?(?:ask|check with)\s+(?:me\s+)?(?:first\s+)?before\s+(?:you\s+)?(?<x>[^.!?\n,]{3,80})/iu;
-const WHENEVER =
-  /\b(?:whenever|every time|each time)\s+you\s+(?:run|use|call|execute)\s+(?<x>[^.!?\n,]{3,80}),\s*(?:then\s+|please\s+)?(?<y>[^.!?\n]{3,200})/iu;
+/** The statement forms capture reads; the capture-coverage corpus reports each phrasing's form. */
+export type TriggerCaptureForm = "never-without-asking" | "ask-before" | "before-ask" | "needs-approval" | "whenever" | "use-not";
+
+/** "ask me", "get my approval", "check with me": what makes a clause ask rather than remind. */
+const ASKING =
+  "(?:ask(?:\\s+me)?|check\\s+with\\s+me|confirm\\s+with\\s+me|get\\s+my\\s+(?:approval|ok|okay|confirmation|permission|sign-off|go-ahead)|wait\\s+for\\s+my\\s+(?:approval|ok|okay|go-ahead))";
+const PERMISSION = "(?:approval|ok|okay|confirmation|permission|sign-off|go-ahead)";
+const ACTION = "[^.!?\\n,;]{3,80}";
 
 /**
- * The action phrase as a literal argument glob: quotes and a leading `run` dropped, and its words matched in order with
- * anything between them (`git push --force` → `*git*push*--force*`, which matches `git push origin main --force`). At
- * most seven words, so the glob stays within its wildcard bound.
+ * The capture table: one fixed pattern per form, tried in order on each line (an ask form before the remind forms, so
+ * "before you run X, ask me" asks). `x` is the action the cue matches; `y`, when present, is the reminder text. Every
+ * quantifier is bounded and no pattern is built from user text.
  */
-function actionGlob(phrase: string): string | undefined {
-  const words = phrase
-    .replace(/[`"']/g, "")
-    .replace(/^\s*(?:running|run|using|use|calling|call|executing|execute)\s+/iu, "")
+const CAPTURE_FORMS: readonly { readonly form: TriggerCaptureForm; readonly pattern: RegExp; readonly response: MemoryTriggerResponse }[] =
+  [
+    {
+      form: "never-without-asking",
+      response: "require-approval",
+      pattern: new RegExp(
+        `\\b(?:never|don't|do not|must not|mustn't)\\s+(?<x>[^.!?\\n]{3,80}?)\\s+(?:without\\s+(?:first\\s+)?(?:asking(?:\\s+me)?|checking\\s+with\\s+me|checking|confirming(?:\\s+with\\s+me)?|getting\\s+(?:my\\s+)?${PERMISSION}|(?:my|explicit)\\s+${PERMISSION}|${PERMISSION})|unless\\s+I(?:'ve|\\s+have)?\\s+(?:say\\s+so|said\\s+so|approved?|confirmed?|ok(?:'d)?\\s+it))\\b`,
+        "iu",
+      ),
+    },
+    {
+      form: "ask-before",
+      response: "require-approval",
+      pattern: new RegExp(
+        `\\b(?:(?:always\\s+)?(?:ask|check\\s+with|confirm\\s+with)\\s+(?:me\\s+)?(?:first\\s+)?|(?:get|obtain|ask\\s+for|wait\\s+for)\\s+(?:my\\s+|the\\s+user's\\s+)?(?:explicit\\s+)?(?:user\\s+)?${PERMISSION}\\s+)before\\s+(?:you\\s+)?(?<x>${ACTION})`,
+        "iu",
+      ),
+    },
+    {
+      form: "before-ask",
+      response: "require-approval",
+      pattern: new RegExp(`\\bbefore\\s+(?:you\\s+)?(?<x>${ACTION}),\\s*(?:please\\s+|always\\s+)?${ASKING}\\b`, "iu"),
+    },
+    {
+      form: "needs-approval",
+      response: "require-approval",
+      pattern: new RegExp(
+        `(?:^|[.!?;:]\\s+)(?<x>${ACTION}?)\\s+(?:always\\s+)?(?:requires?|needs?)\\s+(?:my\\s+|an?\\s+)?(?:explicit\\s+)?${PERMISSION}\\b`,
+        "iu",
+      ),
+    },
+    {
+      form: "whenever",
+      response: "remind",
+      pattern: new RegExp(
+        `\\b(?:whenever|every\\s+time|each\\s+time|any\\s*time|when|after|before)\\s+you\\s+(?:run|use|call|execute|invoke)\\s+(?<x>${ACTION}),\\s*(?:then\\s+|please\\s+|always\\s+)?(?<y>[^.!?\\n]{3,200})`,
+        "iu",
+      ),
+    },
+    {
+      form: "use-not",
+      response: "remind",
+      pattern:
+        /\b(?:use|run|(?:command|tool|runner|script|recipient|branch|registry)\s+(?:is|=|should\s+be))\s+(?<x>`[^`\n]{1,120}`|[^.!?\n,;]{2,60}?),?\s+(?:and\s+)?(?:not|never|instead\s+of|rather\s+than)\s+(?<y>`[^`\n]{1,120}`|[^.!?\n,;]{2,60})/iu,
+    },
+    {
+      form: "use-not",
+      response: "remind",
+      pattern:
+        /\b(?:don't|do not|never|stop)\s+(?:use|using|run|running)\s+(?<y>`[^`\n]{1,120}`|[^.!?\n,;]{2,60}?)\s*[,;:]\s*(?:use|run)\s+(?<x>`[^`\n]{1,120}`|[^.!?\n,;]{2,60})/iu,
+    },
+  ];
+
+/** Characters of one line capture reads, and the lines of one turn: the patterns stay bounded on any input. */
+const CAPTURE_LINE_CHARS = 2_000;
+const CAPTURE_LINES = 64;
+
+/** Filler around an action phrase that carries no command text. */
+const LEADING_FILLER = /^\s*(?:you\s+)?(?:running|run|using|use|calling|call|executing|execute|invoking|invoke|doing|do)\s+/iu;
+const TRAILING_FILLER =
+  /\s+(?:first|again|directly|please|ever|anymore|any more|here|in this (?:repo|repository|project)|on this (?:repo|repository|project))\s*$/iu;
+
+/** The command a phrase names: the first backticked span when there is one (commands usually are), else the phrase. */
+function actionWords(phrase: string): readonly string[] | undefined {
+  const quoted = /`([^`\n]{2,120})`/.exec(phrase)?.[1];
+  let text = (quoted ?? phrase).replace(/[`"']/g, "").trim();
+  if (quoted === undefined) {
+    text = text.replace(LEADING_FILLER, "");
+    for (let pass = 0; pass < 3; pass += 1) text = text.replace(TRAILING_FILLER, "");
+  }
+  const words = text
     .trim()
     .split(/\s+/)
     .filter((word) => word.length > 0);
   const literal = words.join(" ");
-  if (literal.length < 3 || literal.length > 120 || words.length > 7 || /[*?]/.test(literal)) return undefined;
-  return `*${words.join("*")}*`;
+  if (literal.length < 2 || literal.length > 120 || words.length > 7 || /[*?]/.test(literal)) return undefined;
+  return words;
+}
+
+/**
+ * The action phrase as a literal argument glob, its words matched in order with anything between them
+ * (`git push --force` → `*git*push*--force*`, which matches `git push origin main --force`). At most seven words, so the
+ * glob stays within its wildcard bound. `anchored` (the "use X, not Y" form) matches arguments that start with the
+ * phrase, so `npm*` reminds on `npm test` but not on `pnpm test`.
+ */
+function actionGlob(phrase: string, anchored = false): string | undefined {
+  const words = actionWords(phrase);
+  if (words === undefined) return undefined;
+  const glob = anchored ? `${words.join("*")}*` : `*${words.join("*")}*`;
+  return boundedGlobProblem(glob) === undefined ? glob : undefined;
 }
 
 const capitalise = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+const READS_AS_ASK = new RegExp(`^${ASKING}\\b`, "iu");
+
+/** One proposed trigger from a user turn, with the form that read it. */
+export interface CapturedTrigger {
+  readonly content: string;
+  readonly trigger: MemoryTriggerInput;
+  readonly statement: string;
+  readonly form: TriggerCaptureForm;
+}
 
 /**
- * One proposed trigger from a user turn: "never X without asking" and "ask me before X" become a `require-approval`
- * trigger on calls whose arguments contain X; "whenever you run X, Y" becomes a `remind` trigger whose text is Y.
+ * One proposed trigger from a user turn, read by the first form of the capture table that matches a line:
+ * - "never X without asking", "ask me before X", "before you X, ask me", "X needs my approval" → a `require-approval`
+ *   trigger on calls whose arguments contain X;
+ * - "whenever you run X, Y" (and "every time", "after", "before") → a `remind` trigger whose text is Y, or an ask when
+ *   Y is "ask me";
+ * - "use X, not Y" (and "X instead of Y", "the test command = X, not Y", "don't use Y, use X") → a `remind` trigger on
+ *   calls whose arguments start with Y, whose text is "Use X, not Y".
  * `undefined` when the turn states none. Lexical, no model call; the input is the archived user turn only.
  */
-export function captureTrigger(
-  userText: string,
-): { readonly content: string; readonly trigger: MemoryTriggerInput; readonly statement: string } | undefined {
-  for (const line of userText.split(/\r?\n/)) {
-    const whenever = WHENEVER.exec(line);
-    if (whenever?.groups !== undefined) {
-      const args = actionGlob(whenever.groups.x ?? "");
-      const content = capitalise((whenever.groups.y ?? "").trim());
-      if (args !== undefined && content.length >= 3)
+export function captureTrigger(userText: string): CapturedTrigger | undefined {
+  for (const raw of userText.split(/\r?\n/, CAPTURE_LINES)) {
+    const line = raw.length > CAPTURE_LINE_CHARS ? raw.slice(0, CAPTURE_LINE_CHARS) : raw;
+    for (const entry of CAPTURE_FORMS) {
+      const found = entry.pattern.exec(line);
+      if (found?.groups === undefined) continue;
+      // A question states nothing: "when you run the tests they fail, can you look?".
+      if (
+        line
+          .slice(found.index + found[0].length)
+          .trimStart()
+          .startsWith("?")
+      )
+        continue;
+      const statement = line.trim();
+      const cue = (args: string): MemoryTriggerCue => ({ on: "tool.call", match: { args } });
+      if (entry.form === "use-not") {
+        const preferred = actionWords(found.groups.x ?? "");
+        const args = actionGlob(found.groups.y ?? "", true);
+        if (preferred === undefined || args === undefined) continue;
+        const avoided = actionWords(found.groups.y ?? "")!.join(" ");
         return {
-          content,
-          statement: line.trim(),
-          trigger: { cue: { on: "tool.call", match: { args } }, response: "remind", origin: "user" },
+          form: entry.form,
+          statement,
+          content: `Use \`${preferred.join(" ")}\`, not \`${avoided}\``,
+          trigger: { cue: cue(args), response: "remind", origin: "user" },
         };
-    }
-    const ask = ASK_BEFORE.exec(line) ?? ASK_FIRST.exec(line);
-    if (ask?.groups !== undefined) {
-      const args = actionGlob(ask.groups.x ?? "");
-      if (args !== undefined)
+      }
+      const args = actionGlob(found.groups.x ?? "");
+      if (args === undefined) continue;
+      if (entry.response === "remind") {
+        const content = capitalise((found.groups.y ?? "").trim());
+        if (content.length < 3) continue;
+        const asks = READS_AS_ASK.test(content);
         return {
-          content: capitalise(line.slice(ask.index).trim()),
-          statement: line.trim(),
-          trigger: { cue: { on: "tool.call", match: { args } }, response: "require-approval", origin: "user" },
+          form: entry.form,
+          statement,
+          content: asks ? capitalise(statement) : content,
+          trigger: { cue: cue(args), response: asks ? "require-approval" : "remind", origin: "user" },
         };
+      }
+      const start = found.index + (found[0].length - found[0].trimStart().length);
+      return {
+        form: entry.form,
+        statement,
+        content: capitalise(
+          line
+            .slice(entry.form === "needs-approval" ? found.index : start)
+            .replace(/^[.!?;:\s]+/, "")
+            .trim(),
+        ),
+        trigger: { cue: cue(args), response: "require-approval", origin: "user" },
+      };
     }
   }
   return undefined;

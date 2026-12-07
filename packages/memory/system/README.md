@@ -558,6 +558,18 @@ Session-Bench screen (rule a1c6df8d), every STM D2 miss and every STM D4 miss on
 model left out or folded into a task line, while the old value stayed a constraint. Cost: the user messages' own
 tokens on the surface, once, and no model call.
 
+**Failed tool calls as `error` records (plan 220.1 Task 2).** Before the model reads a batch, each failed tool call of
+it (a `tool_result` with an `error`) is recorded as one `error` record, written by code, not the model:
+`<tool> failed (<code>): <first line of the error>` (the line at most 200 characters, secrets redacted and
+credential shapes masked), citing the tool result's entry, with `failure { tool, code, signature }`. The signature is
+the 12-hex hash of the normalised error message, the same one a trigger's `tool.result` cue and the exchange step trace
+use; the message itself is not kept in it. A failed call with no tool name or an empty error message is skipped and
+counted (`failuresSkipped` on the `observations.recorded` record), never guessed. A result body that reads as an error
+is not a failure. The prompt names these records, so the model need not record the failure again, and an outcome may
+name them in `resolves`. The model may still fold the story into one outcome. Why: the STM instruction folds a failure
+inside a finished task into its outcome, so Rehearsal never saw two failures to count (plan 220.1 Task 1, Q1). Cost:
+at most one record per failed call, no model call. A batch recorded without the model keeps them the same way.
+
 | `kind` | Records |
 | --- | --- |
 | `request`, `statement` | what the user asked; what the user stated (preferences, constraints, assertions) |
@@ -797,8 +809,13 @@ pass. It still records the episode end.
 | Dispose | once, for each session with turns since its last episode end, when the agent is disposed. A disposed session has ended, so the pass is that session's episode end: STM covers the unscanned tail, Rehearsal judges with the episode-end rules (high and critical records protected, `write_episode` offered), and `memory.session.episode.ended` is recorded. A session that never reached `stm.triggerTokens` still reaches Rehearsal. The pass is bounded by `rehearsal.disposeTimeoutMs` (20,000 ms). A timeout or failure records a report with `skipped: "timeout" \| "error"` | the scope and the project |
 
 **Input.** The episode scope (`<episode_scope>`), the standing rules and directory summary long-term memory already
-built for the session (`<project_memory>`, no extra query), the current task state, and every active STM record with
-its signal fields (`kind`, relevance, attribution, `durable`, `corrects`, `status`) and token size. Durable records and
+built for the session (`<project_memory>`, no extra query), then, in the same block under `## Saved by the agent this
+session`, the current notes the agent wrote this session with `memory.insert` (one line each, `[id] kind (scope):
+text` cut at 160 characters, at most 16; one metadata scan per pass, plan 220.1 Task 3: the session's prefix is frozen,
+so without them Rehearsal wrote twins of what the agent had already saved), the current task state, and every active STM record with
+its signal fields (`kind`, relevance, attribution, `durable`, `corrects`, `status`) and token size. A failed-call record
+also shows `failure=<signature> · failed N×` (with `(K in earlier sessions)` when earlier sessions saw it; see
+[acquisition](#acquisition-from-repeated-failures)). Durable records and
 corrections come first, then the remaining records in descending relevance. Source numbers stay the same. Both blocks are
 delimited data under a system rule; they cannot change the worker's tools.
 
@@ -808,6 +825,7 @@ delimited data under a system rule; they cannot change the worker's tools.
 | --- | --- |
 | `write_note { kind, text, scope, appliesTo?, relevance, sources, cues? }` | One `fact`, `preference`, `decision` or `procedure` note in `user`, `project` or `path` scope (never `agent`), through LTM's write gates |
 | `write_episode { title, narrative, outcome, files?, sources, excerpts?, cues? }` | Episode end only, at most once, and only with `rehearsal.episodes: true` (else `episodes_off`). Each excerpt `{ n, text }` must be word for word in an entry record `n` cites (else `excerpt_not_verbatim`); the episode keeps it within `ltm.episodes.maxExcerptBytes` ([Episodic memory](#episodic-memory)) |
+| `write_note { kind: "trigger", …, cue, response }` | A candidate trigger, only when its cited failures were seen at least twice ([acquisition](#acquisition-from-repeated-failures)); a `tool.result` cue names the failure's `signature` |
 | `skip { n, reason }` | Record why a `durable` record was left unwritten. Use `one_off` for a value explicitly limited to the task or moment, `already_stored` for the same claim in LTM, `superseded` for a replaced claim, or `unsafe` when it should not be persisted. |
 | `judge { retain, release }` | Every verdict in one call: `retain: [n]` keeps records on the surface, `release: [{ n, reason }]` lets them leave (`written`, `done`, `superseded`, `duplicate`, `irrelevant`) |
 
@@ -1531,7 +1549,7 @@ assistant: Noted; I will treat Monday as the launch date.
 
   ```markdown
   ## Steps
-  - bash `bun test packages/memory` → error: ENOENT: no such file '.prism-memory.sqlite' (entry 01JD…)
+  - bash `bun test packages/memory` → error: ENOENT: no such file '.prism-memory.sqlite' (entry 01JD…, failure 3f2a9c01d4e7)
   - edit `packages/memory/system/src/ltm/config.ts` → ok (entry 01JE…)
   - bash `bun test packages/memory` → ok (entry 01JF…)
   ```
@@ -1539,7 +1557,8 @@ assistant: Noted; I will treat Monday as the launch date.
   A line is the tool name, an argument summary (≤ 120 characters: `command`, `cmd`, `path`,
   `file_path`, `file`, `query`, `pattern` or `url`, whichever the tool's declared `parameters`
   include, otherwise the first scalar argument), `ok` or `error`, for an error the first line of its
-  message (≤ 200 characters), and the **session entry id of the tool result**, so `memory.read
+  message (≤ 200 characters) and its signature (plan 220.1 Task 2; each failed step also tags the exchange
+  `failure:<signature>`), and the **session entry id of the tool result**, so `memory.read
   { around }` or the host can reach the full output. Result bodies and the other arguments are never
   stored. Step text is indexed with the exchange, so "the migration failed with ENOENT" finds the turn
   where it happened. Steps are untrusted tool input and output: each passes the trust scan and the
@@ -2635,9 +2654,16 @@ form stays valid: a procedure with only `text` is stored and recalled as before.
   `- [id] procedure (<match>): <body>`; at most `maxPerTurn` (1) per turn and `budgetTokens` (300) per block. A
   matching candidate is offered once as a pointer, `- [id] unverified procedure: <title> — memory.read id`, inside the
   probation allowance (`delivery.probation`), never with its body. A rebuild of the same turn returns the same bytes.
+  A verified procedure is a standing rule too (`procedure` is a rules kind), so the standing-rules block usually shows
+  it from the session's start. The cue lane then adds no second copy, but still tracks the use when the cue matches,
+  so its outcome counts (plan 220.1 Task 3). Without that, a verified procedure shown as a rule never collected an
+  outcome and could never be flagged.
 - **Outcomes.** After a delivered procedure (or a pointer the agent then read with `memory.read`), the turn's first
-  outcome command (a test run, a build, a commit; the [transcript signals](#transcript-signals)) decides the use: a
-  result with no error counts a success, an error a failure, and a pass is also a use toward verification. The
+  outcome command decides the use: a result with no error counts a success, an error a failure, and a pass is also a
+  use toward verification. An outcome command is a [transcript-signal](#transcript-signals) outcome (a test run, a
+  build, a commit) or the procedure's own final step command (plan 220.1 Task 3): the last step's backticked command,
+  or the text after a leading "run", matched literally against what the agent ran (never tool output). So following a
+  procedure through counts even when its last step is not a test command (`npm run e2e`). The
   counts feed storage strength `S` as its helpful and harmful terms. A procedure with `failures > successes` after 3 or
   more uses gets the `procedure-failing` flag and is not delivered again; a flagged note stays recallable.
 - **Cost.** No model call. With delivery on, one metadata scan of the project and user scopes per memory write
@@ -2671,8 +2697,9 @@ every one; the package never writes a skill file.
   } });
   ```
 - **After graduation.** A handler that answered `written: true` marks the procedure `graduated` (its `procedure.skill`
-  field, audit verb `skill-graduated`) and takes it out of cue delivery: the skill replaces it. Its evidence and
-  counters stay. **Forgetting the procedure does not delete the skill**; remove the skill's directory yourself.
+  field, audit verb `skill-graduated`) and takes it out of delivery: the cue lane, the standing-rules block and
+  priming all leave it out (the last two since plan 220.1 Task 3); the skill replaces it, and recall still finds it.
+  Its evidence and counters stay. **Forgetting the procedure does not delete the skill**; remove the skill's directory yourself.
 - **Nothing written.** No UI (`unavailable`), a denial, a dismissal, a throwing UI, no handler (`no_handler`), a
   throwing handler (`handler_failed`), a handler that refused, or a name an effective skill already has
   (`skill_conflict`, refused before anyone is asked) leaves the procedure as it is and records `proposed` with the
@@ -2714,15 +2741,27 @@ A trigger note (`kind: "trigger"`) is a learned cue → response that fires with
   the person is asked twice: once by the approval package, then by the kernel with the trigger text.
 - **Who may write one.** `origin` is one of four, and no tool can write a trigger (`memory.insert` refuses the kind), so
   tool output cannot author one:
-  - `user`: a statement in the user's turn (`never X without asking`, `ask me before X` → `require-approval`;
-    `whenever you run X, Y` → `remind` with the text Y) is proposed through rule capture's `host.ui` confirmation (it
-    runs whenever triggers are on, and reads the archived turn, so it needs `ltm.exchanges`), as a candidate that only
-    a yes verifies. The stated words match in order
-    (`git push --force` → `*git*push*--force*`);
+  - `user`: a statement in the user's turn is proposed through rule capture's `host.ui` confirmation (it runs
+    whenever triggers are on, and reads the archived turn, so it needs `ltm.exchanges`). One table of fixed patterns
+    reads it (plan 220.1 Task 4):
+    - `never X without asking` (or `… unless I say so`), `ask me before X`, `get my approval before X`,
+      `before you X, ask me`, `X needs my approval` → `require-approval` on calls whose arguments hold X's words in
+      order (`git push --force` → `*git*push*--force*`);
+    - `whenever you run X, Y` (also `every time`, `each time`, `when`, `after`, `before`) → `remind` with the text Y,
+      or `require-approval` when Y is "ask me";
+    - `use X, not Y`, `use X instead of Y`, `the test command = X, not Y`, `don't use Y, use X` → `remind` ("Use X,
+      not Y") on calls whose arguments **start** with Y (`npm*test*`, so `pnpm test` does not match).
+
+    A backticked span is taken as the command. The trigger is written only after a yes: a no, a dismissal or
+    `unavailable` stores nothing. A statement that is also a rule ("from now on use X, not Y") is proposed as both, in
+    one confirm: the rule is advice in the prefix, and the trigger acts at the call even when the model ignores the
+    rule. On a 30-phrasing corpus (`scripts/memory-bench/fixtures/memory-model/capture-phrasings.json`) capture reads
+    19; the 11 misses name the action in prose ("push to production", "drop any table", the τ-bench policies), which
+    no literal cue can match;
   - `lesson`: a `memory.insert` lesson written right after a failed tool call becomes a candidate `remind` trigger on
     that failure's signature, citing the lesson;
   - `rehearsal`: Rehearsal's `write_note { kind: "trigger", cue, response }`, only when its cited records hold at least
-    two identical failure events;
+    two identical failure events (see [acquisition](#acquisition-from-repeated-failures));
   - `sleep`: plan 221's Sleep, through the same validator and matcher.
 
   **A candidate only reminds** until it is verified. The text passes the trust scan, and text that reads as bypassing a
@@ -2737,7 +2776,37 @@ A trigger note (`kind: "trigger"`) is a learned cue → response that fires with
 - **Cost.** No model call and no store query per tool call: one metadata scan and one text read of the project and user
   scopes per memory write version build an index bucketed by tool and error signature (at most 256 triggers). Measured
   with 256 triggers indexed and 128 on the called tool: about 0.07 ms per call for a short command and under 0.1 ms for
-  a 4,000-character one; about 14 ms per index build. Tokens: one tail line per fire. Off, nothing runs.
+  a 4,000-character one; about 14 ms per index build; p95 0.33 ms per call at 200 indexed triggers (plan 220.1 Task 4).
+  Tokens: one tail line per fire. Off, nothing runs.
+
+### Acquisition from repeated failures
+
+Plan 220.1 Task 2. A failed tool call reaches Rehearsal as a code-written STM `error` record with a failure signature
+([Short-term memory](#short-term-memory)). Rehearsal counts a cited failure record's signature over:
+
+- every STM record of the session with that signature, released ones included, so failures in two Rehearsal windows of
+  one episode meet;
+- earlier sessions of the project (the owner's call, 2026-12-07): a current note of the project scope from another
+  session, written by the exchange archive or by Rehearsal (an exchange whose step trace, or an episode whose failures,
+  carry the tag `failure:<signature>`), counts once per session, at most 4. An agent `memory.insert` carrying the tag
+  does not count. An episode Rehearsal writes is tagged with the signatures of its episode's failures by code.
+
+Two counted failures meet `REHEARSAL_TRIGGER_MIN_FAILURES` (2, unchanged): one failure alone, in one session or across
+sessions, still writes no trigger. A trigger or procedure written on that count cites the records and the earlier notes
+(`sourceEntryIds`). A trigger's `tool.result` cue must name a cited signature counted twice, or the write is refused
+`ungrounded`; its text is still grounded in the cited records, and it stays a candidate that only reminds. Cost: a
+metadata scan of the project scope per Rehearsal pass that has a failure record, and about 8 prompt tokens per failure
+record. Exchanges carry the tag only with `exchanges.steps`; episodes only with `rehearsal.episodes`.
+
+Rehearsal's instruction asks for both writes (plan 220.1 Task 6.1): when error records show the same
+`failure=<signature>` at least twice (the `failed N×` count), a `trigger` citing them (cue `tool.result` on that
+signature, response `remind`, text naming what to do instead); when a failure was followed by a fix that passed, a
+`procedure` whose steps are the fix, citing the failures and the passed outcome. It asks for them even when the error
+message names its own fix, so a later session does not repeat the failure. The rule is static text in the system
+prompt (481 characters), so the pass's system bytes are the same with or without failure records. The gates above are
+unchanged. Why: on gpt-6.1-terra, with the trigger kind described only in the `write_note` schema, Rehearsal wrote only
+the episode in 2 of 2 runs; with the rule it wrote both in 1 of 1, and the next session showed the procedure and fired
+the trigger.
 
 ### Sensitization
 
@@ -2751,7 +2820,8 @@ responses, so it needs `ltm.triggers` on; `ltm.sensitization` is on by default (
   - a failed call whose arguments match `operations` (default: `git reset --hard`, `git push --force`, `git clean -f`,
     `git checkout --`, `git branch -D`, `git stash drop`, `rm -rf`);
   - a failed call whose arguments match `tests` (default: `bun`, `npm`, `pnpm`, `yarn`, `cargo` and `go` test runs, and
-    `pytest`) after an `edit` or `write` succeeded in the same run;
+    `pytest`) after a file edit succeeded in the same run. A file edit is a tool that declares `kind: "edit"` (a host's
+    `write_file` counts), or one named `edit` or `write` when it declares no kind; memory's own tools never count;
   - a user turn that corrects the last answer (the correction patterns) with a negative cue ("wrong", "broke",
     "you deleted", "undo", …).
 
@@ -2762,6 +2832,9 @@ responses, so it needs `ltm.triggers` on; `ltm.sensitization` is on by default (
   One tail line per open window (at most 4) names the failure by event id (the tool call id, or the correcting turn's
   entry id), e.g. `- [call_7] caution 0.7: a tool call was refused (bash); check before similar actions.` The caution
   falls linearly from 1 to 0 over the turns and orders raised triggers within `maxPerTurn`.
+- **Reported.** The `fabric-triggers` tail block carries counts: `fired` (trigger lines), `raised` (fires a window
+  raised) and `caution` (window lines). With triggers on and no trigger stored, a severe failure still renders its
+  caution line: a block with `fired: 0` and `caution` above 0. With triggers off, nothing is watched and nothing renders.
 - **Bounds.** Escalate-only: it never lowers a response or removes friction. Nothing is stored: the windows live in
   memory per session, so a restore or the session's end drops them, and lasting caution is a trigger (acquired with
   evidence) instead. Cost: event matching only, no model call and no store query; one line per open window.
@@ -2807,7 +2880,10 @@ with no alias: `ltm.directory`, `ltm.rules`, `ltm.cues` and `ltm.inject` fail wi
   rebuild it (`prefix-stability.test.ts` pins both).
 - **Exemplar priming** (`exemplar: true`). The same recall also asks for episodes; the best-ranked verified episode with
   outcome `done` is one pointer line, `[id] episode <title> — memory.read <id>`. Its body is never inlined. Episodes
-  Rehearsal writes are candidates until used, so an exemplar appears once one has been verified.
+  Rehearsal writes are candidates until used, so an exemplar appears once one has been verified. No delivery lane
+  shows an episode, so in normal use none is cited and none is verified. Until that changes, exemplar priming fires
+  only on an episode a host or a person verified (plan 220.1 Task 5; whether a `done` outcome should verify an episode
+  is an open owner question).
 - **Priming as activation.** The block's notes and the exemplar are the session's primed notes. Every later recall in
   the session — `memory.recall` and the passive tail — gives them the `priming` activation term (weight 1), so recall
   favours what the episode primed with no extra query. The term is one share of the bounded prior: a primed note is
@@ -2815,6 +2891,23 @@ with no alias: `ltm.directory`, `ltm.rules`, `ltm.cues` and `ltm.inject` fail wi
   caller passes the ids as `recall(query, { primed })`.
 - **Cost.** One recall query per epoch and no model call; at most 400 prefix tokens, cached after the first request of
   the epoch. Nothing runs without a scope, and `scope: false` runs no query.
+- **What it adds (measured, plan 220.1 Task 5).** Scope pre-activation shows the same kinds and statuses as the rules
+  block and skips what that block shows. Below the rules block's 600 tokens (about 30 verified notes per scope) it
+  therefore adds nothing. `scripts/memory-bench/mechanism-probes/priming-scale.mjs` measures it on generated stores,
+  with every session-start lane on and a scope that names the task's component. Results are in
+  `docs/_evidence/memory-bench/220.1/priming-scale.json`:
+
+  | Store (notes) | Rules block | Sessions where priming adds a note (default lanes) | Needed note reached by priming alone, turn shares no term |
+  | --- | --- | --- | --- |
+  | 20 | 60% full | 0% | 0% (the rules block shows it) |
+  | 50 | full | 100% | 17% |
+  | 500 | full | 100% | 92% |
+  | 5,000 | full | 100% | 100% |
+
+  The task-text tail (off by default) reaches the needed note too when the user's turn names it. Priming keeps a
+  byte-identical prefix and uses at most 1 recall per epoch and 350 tokens. On gpt-6.1-terra the needed note reached
+  the model only through the priming block, and the model acted on it. With priming off, nothing delivered the note
+  (`activation.json`, row `priming`).
 
 ## Compatibility (the contract from graduation)
 

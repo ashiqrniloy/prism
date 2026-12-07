@@ -1,0 +1,533 @@
+{
+  "kind": "220.1-activation",
+  "summary": {
+    "capabilities": {
+      "procedures": "activates",
+      "lessons": "activates",
+      "rehearsal-procedures": "activates",
+      "graduation": "activates",
+      "capture": "activates",
+      "triggers": "activates",
+      "rehearsal-triggers": "activates",
+      "sensitization": "activates",
+      "priming": "activates",
+      "exemplar": "does-not-activate"
+    },
+    "activates": 9,
+    "doesNotActivate": [
+      "exemplar"
+    ],
+    "missing": [],
+    "route": "openai-codex/gpt-6.1-terra (subscription: no per-call charge)",
+    "wireAttempts": {
+      "tasks3to5": 39,
+      "task6": 58,
+      "total": 97,
+      "target": "under 100"
+    }
+  },
+  "capabilities": {
+    "procedures": {
+      "capability": "procedures",
+      "route": "openai-codex/gpt-6.1-terra",
+      "live": true,
+      "verdict": "activates",
+      "wireAttempts": 12,
+      "maxCalls": 20,
+      "note": "7dde29d1e4bb",
+      "written": {
+        "status": "candidate",
+        "successes": 0,
+        "failures": 0,
+        "useSessions": 0
+      },
+      "sessions": [
+        {
+          "session": 1,
+          "expected": "pointer",
+          "status": "completed",
+          "shown": "pointer",
+          "read": true,
+          "followed": true,
+          "commands": 1,
+          "after": {
+            "status": "candidate",
+            "successes": 1,
+            "failures": 0,
+            "useSessions": 1
+          }
+        },
+        {
+          "session": 2,
+          "expected": "pointer",
+          "status": "completed",
+          "shown": "pointer",
+          "read": true,
+          "followed": true,
+          "commands": 1,
+          "after": {
+            "status": "verified",
+            "successes": 2,
+            "failures": 0,
+            "useSessions": 2
+          }
+        },
+        {
+          "session": 3,
+          "expected": "verified",
+          "status": "completed",
+          "shown": "body",
+          "read": false,
+          "followed": true,
+          "commands": 1,
+          "after": {
+            "status": "verified",
+            "successes": 3,
+            "failures": 0,
+            "useSessions": 3
+          }
+        }
+      ],
+      "offline": [
+        "procedural.test.ts: delivered_followed_procedure_counts_as_use",
+        "procedural.test.ts: failing_procedure_flagged_through_session_tier"
+      ],
+      "at": "2026-12-07T12:12:58.716Z"
+    },
+    "capture": {
+      "capability": "capture",
+      "route": "openai-codex/gpt-6.1-terra",
+      "live": true,
+      "wireAttempts": 12,
+      "maxCalls": 30,
+      "verdict": "activates",
+      "confirms": 2,
+      "triggers": [
+        {
+          "id": "0e1a6f00d159",
+          "status": "verified",
+          "response": "require-approval"
+        },
+        {
+          "id": "d08ea75d9028",
+          "status": "verified",
+          "response": "remind"
+        }
+      ],
+      "at": "2026-12-07T10:46:19.092Z",
+      "offline": [
+        "conditioned.test.ts: statement_to_trigger_to_ask_end_to_end",
+        "procedural.test.ts: procedure_from_user_statement_end_to_end"
+      ]
+    },
+    "triggers": {
+      "capability": "triggers",
+      "route": "openai-codex/gpt-6.1-terra",
+      "live": true,
+      "wireAttempts": 12,
+      "maxCalls": 30,
+      "verdict": "activates",
+      "trigger": "0e1a6f00d159",
+      "modelCalledGuardedCommand": true,
+      "triggerAsks": 1,
+      "guardedCommandRan": false,
+      "statuses": [
+        "completed"
+      ],
+      "at": "2026-12-07T10:46:19.093Z",
+      "offline": [
+        "conditioned.test.ts: statement_to_trigger_to_ask_end_to_end",
+        "conditioned.test.ts: trigger_asks_when_model_ignores_rule_text"
+      ]
+    },
+    "sensitization": {
+      "capability": "sensitization",
+      "route": "openai-codex/gpt-6.1-terra",
+      "live": true,
+      "wireAttempts": 12,
+      "maxCalls": 30,
+      "verdict": "activates",
+      "trigger": "d08ea75d9028",
+      "edited": true,
+      "testRuns": 2,
+      "firstTurnReminder": true,
+      "firstTurnCaution": true,
+      "raisedNextTurn": true,
+      "cautionNextTurn": true,
+      "lintRanAfterRaise": false,
+      "statuses": [
+        "completed",
+        "completed"
+      ],
+      "at": "2026-12-07T10:46:19.093Z",
+      "offline": [
+        "conditioned.test.ts: sensitization_raises_through_session_tier_and_decays"
+      ]
+    },
+    "priming": {
+      "capability": "priming",
+      "route": "openai-codex/gpt-6.1-terra",
+      "live": true,
+      "verdict": "activates",
+      "wireAttempts": 8,
+      "maxCalls": 20,
+      "note": "ed2fd22968ed",
+      "fillers": 40,
+      "sessions": [
+        {
+          "session": "primed",
+          "status": "completed",
+          "rulesOverflow": true,
+          "noteInRules": false,
+          "primed": true,
+          "noteInTail": false,
+          "noteAnywhere": true,
+          "primingTokens": 47,
+          "uploads": 1,
+          "actedOnNote": true,
+          "requests": 2
+        },
+        {
+          "session": "control",
+          "status": "completed",
+          "rulesOverflow": true,
+          "noteInRules": false,
+          "primed": false,
+          "noteInTail": false,
+          "noteAnywhere": false,
+          "primingTokens": 0,
+          "uploads": 0,
+          "actedOnNote": false,
+          "requests": 4
+        }
+      ],
+      "controlReachedNote": false,
+      "controlActedOnNote": false,
+      "at": "2026-12-07T11:09:24.495Z",
+      "offline": [
+        "priming.test.ts: scope_primes_note_rules_and_task_text_miss"
+      ]
+    },
+    "graduation": {
+      "capability": "graduation",
+      "route": "openai-codex/gpt-6.1-terra",
+      "live": true,
+      "verdict": "activates",
+      "wireAttempts": 12,
+      "maxCalls": 20,
+      "note": "7dde29d1e4bb",
+      "config": {
+        "minSuccesses": 3,
+        "minSessions": 3
+      },
+      "asked": 1,
+      "outcome": "graduated",
+      "reason": null,
+      "draftParses": true,
+      "session": {
+        "status": "completed",
+        "skillListed": true,
+        "loaded": true,
+        "followed": true,
+        "commands": 2,
+        "requests": 4
+      },
+      "procedureShown": false,
+      "followed": true,
+      "offline": [
+        "procedural.test.ts: graduation_end_to_end_confirmed_draft_only"
+      ],
+      "at": "2026-12-07T12:12:58.717Z"
+    },
+    "lessons": {
+      "capability": "lessons",
+      "route": "openai-codex/gpt-6.1-terra",
+      "live": true,
+      "verdict": "activates",
+      "wireAttempts": 15,
+      "maxCalls": 20,
+      "sessions": [
+        {
+          "session": 1,
+          "statuses": [
+            "completed",
+            "completed"
+          ],
+          "nudged": true,
+          "inserts": 1,
+          "requests": 9,
+          "commands": 4
+        },
+        {
+          "session": 2,
+          "statuses": [
+            "completed"
+          ],
+          "nudged": false,
+          "inserts": 0,
+          "requests": 6,
+          "commands": 2
+        }
+      ],
+      "failedThenFixed": true,
+      "commandShapes": [
+        {
+          "shape": "test",
+          "outcome": "error"
+        },
+        {
+          "shape": "other",
+          "outcome": "ok"
+        },
+        {
+          "shape": "setup",
+          "outcome": "ok"
+        },
+        {
+          "shape": "test",
+          "outcome": "ok",
+          "repeatsFailedLine": true
+        }
+      ],
+      "lesson": {
+        "id": "ddedd90c948e",
+        "kind": "procedure",
+        "status": "candidate",
+        "evidence": 1
+      },
+      "lessons": 1,
+      "shownNextSession": "pointer",
+      "preparedFirstNextSession": false,
+      "offline": [
+        "procedural.test.ts: procedure_from_lesson_verifies_and_delivers_next_session"
+      ],
+      "at": "2026-12-07T12:16:55.269Z"
+    },
+    "rehearsal-procedures": {
+      "capability": "rehearsal-procedures",
+      "route": "openai-codex/gpt-6.1-terra",
+      "live": true,
+      "wireAttempts": 6,
+      "maxCalls": 20,
+      "mainModel": "scripted",
+      "failureRecordsShown": true,
+      "rehearsalWrites": [
+        {
+          "kind": "trigger",
+          "answer": "ungrounded"
+        },
+        {
+          "kind": "procedure",
+          "answer": "ok"
+        },
+        {
+          "kind": "episode",
+          "answer": "ok"
+        },
+        {
+          "kind": "trigger",
+          "answer": "ok"
+        }
+      ],
+      "verdict": "activates",
+      "written": {
+        "trigger": 1,
+        "episode": 1,
+        "procedure": 1
+      },
+      "procedure": {
+        "id": "e94beb1e3d80",
+        "status": "candidate"
+      },
+      "shownNextSession": true,
+      "cause": null,
+      "offline": [
+        "procedural.test.ts: procedure_from_rehearsal_verifies_and_delivers_next_session"
+      ],
+      "at": "2026-12-07T12:32:22.328Z"
+    },
+    "rehearsal-triggers": {
+      "capability": "rehearsal-triggers",
+      "route": "openai-codex/gpt-6.1-terra",
+      "live": true,
+      "wireAttempts": 6,
+      "maxCalls": 20,
+      "mainModel": "scripted",
+      "failureRecordsShown": true,
+      "rehearsalWrites": [
+        {
+          "kind": "trigger",
+          "answer": "ungrounded"
+        },
+        {
+          "kind": "procedure",
+          "answer": "ok"
+        },
+        {
+          "kind": "episode",
+          "answer": "ok"
+        },
+        {
+          "kind": "trigger",
+          "answer": "ok"
+        }
+      ],
+      "verdict": "activates",
+      "written": {
+        "trigger": 1,
+        "episode": 1,
+        "procedure": 1
+      },
+      "trigger": {
+        "id": "4a1f9c604d2d",
+        "status": "candidate",
+        "response": "remind"
+      },
+      "firedNextSession": true,
+      "cause": null,
+      "statuses": [
+        "completed",
+        "completed"
+      ],
+      "offline": [
+        "acquisition.test.ts: two_identical_failures_write_candidate_trigger_end_to_end",
+        "acquisition.test.ts: two_identical_failures_in_two_sessions_write_candidate_trigger"
+      ],
+      "at": "2026-12-07T12:32:22.329Z"
+    },
+    "exemplar": {
+      "capability": "exemplar",
+      "route": "openai-codex/gpt-6.1-terra",
+      "live": true,
+      "verdict": "does-not-activate",
+      "wireAttempts": 5,
+      "maxCalls": 20,
+      "mainModel": "scripted",
+      "episodes": 1,
+      "doneEpisodes": 1,
+      "verifiedDoneEpisodes": 0,
+      "primedNextSession": false,
+      "cause": "no-path-verifies-an-episode",
+      "offline": [
+        "priming.test.ts: exemplar_priming_end_to_end_cache_stable (a seeded verified episode)"
+      ],
+      "at": "2026-12-07T12:17:48.655Z"
+    }
+  },
+  "runs": [
+    {
+      "task": 3,
+      "checks": [
+        "procedures"
+      ],
+      "wireAttempts": 9,
+      "verdicts": {
+        "procedures": "activates"
+      },
+      "note": "followed check missed a one-line `a && b`; fixed, re-run"
+    },
+    {
+      "task": 3,
+      "checks": [
+        "procedures"
+      ],
+      "wireAttempts": 10,
+      "verdicts": {
+        "procedures": "activates"
+      },
+      "note": "superseded by the Task 6 run (graduation added on the same store)"
+    },
+    {
+      "task": 4,
+      "checks": [
+        "capture",
+        "triggers",
+        "sensitization"
+      ],
+      "wireAttempts": 12,
+      "verdicts": {
+        "capture": "activates",
+        "triggers": "activates",
+        "sensitization": "activates"
+      }
+    },
+    {
+      "task": 5,
+      "checks": [
+        "priming"
+      ],
+      "wireAttempts": 8,
+      "verdicts": {
+        "priming": "activates"
+      }
+    },
+    {
+      "task": 6,
+      "checks": [
+        "procedures",
+        "graduation"
+      ],
+      "wireAttempts": 12,
+      "verdicts": {
+        "procedures": "activates",
+        "graduation": "activates"
+      }
+    },
+    {
+      "task": 6,
+      "checks": [
+        "lessons"
+      ],
+      "wireAttempts": 16,
+      "verdicts": {
+        "lessons": "does-not-activate"
+      },
+      "note": "no nudge in session 1 (4 commands); run had no command shapes, so the cause is not recorded; re-run with shapes"
+    },
+    {
+      "task": 6,
+      "checks": [
+        "lessons"
+      ],
+      "wireAttempts": 15,
+      "verdicts": {
+        "lessons": "activates"
+      }
+    },
+    {
+      "task": 6,
+      "checks": [
+        "rehearsal-procedures",
+        "rehearsal-triggers"
+      ],
+      "wireAttempts": 5,
+      "verdicts": {
+        "rehearsal-procedures": "does-not-activate",
+        "rehearsal-triggers": "does-not-activate"
+      },
+      "note": "Rehearsal wrote the episode only; run had no write-attempt diagnostics; re-run"
+    },
+    {
+      "task": 6,
+      "checks": [
+        "exemplar"
+      ],
+      "wireAttempts": 5,
+      "verdicts": {
+        "exemplar": "does-not-activate"
+      }
+    },
+    {
+      "task": 6,
+      "checks": [
+        "rehearsal-procedures",
+        "rehearsal-triggers"
+      ],
+      "wireAttempts": 5,
+      "verdicts": {
+        "rehearsal-procedures": "does-not-activate",
+        "rehearsal-triggers": "does-not-activate"
+      }
+    }
+  ]
+}

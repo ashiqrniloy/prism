@@ -40,7 +40,13 @@ import {
   type RehearsalTrigger,
   TASK_STATE_RECORDED,
 } from "./types.js";
-import { MAX_RECONSOLIDATING_NOTES, MAX_REHEARSAL_NOTES, offerRehearsalNotes, runRehearsal } from "./workers/rehearsal.js";
+import {
+  MAX_RECONSOLIDATING_NOTES,
+  MAX_REHEARSAL_NOTES,
+  offerRehearsalNotes,
+  type RehearsalFailureEvidence,
+  runRehearsal,
+} from "./workers/rehearsal.js";
 import { fallbackObservations, runStm } from "./workers/stm.js";
 
 export type ObservationalWorkerKind = "observer" | "rehearsal";
@@ -232,6 +238,35 @@ function sumFlushResults(a: ObservationalFlushResult, b: ObservationalFlushResul
 const signalOf = (signal: AbortSignal | undefined): { signal?: AbortSignal } => (signal === undefined ? {} : { signal });
 
 /**
+ * Plan 220.1 Task 2: the failure evidence a pass counts, by signature: every STM `error` record of this session with a
+ * `failure` (released ones included, so windows of one episode meet), and the earlier sessions' notes of this project
+ * that recorded the same signature (the owner's 2026-12-07 call: one earlier failure and one now are two).
+ */
+async function failureEvidence(
+  observations: readonly MemoryObservation[],
+  episodeEndedAt: string | undefined,
+  writer: LtmRehearsalPort | undefined,
+  sessionId: string,
+  signal: AbortSignal | undefined,
+): Promise<Map<string, RehearsalFailureEvidence>> {
+  const local = new Map<string, { records: string[]; count: number; inEpisode: boolean }>();
+  for (const record of observations) {
+    if (record.kind !== "error" || record.failure === undefined) continue;
+    const item = local.get(record.failure.signature) ?? { records: [], count: 0, inEpisode: false };
+    item.records.push(record.id);
+    item.count += record.count ?? 1;
+    const at = Date.parse(record.lastAt ?? record.observedAt ?? record.timestamp);
+    if (episodeEndedAt === undefined || !(at <= Date.parse(episodeEndedAt))) item.inEpisode = true;
+    local.set(record.failure.signature, item);
+  }
+  const prior =
+    local.size > 0 && writer?.priorFailures !== undefined
+      ? await writer.priorFailures([...local.keys()], { session: sessionId, ...signalOf(signal) })
+      : new Map<string, readonly string[]>();
+  return new Map([...local].map(([signature, item]) => [signature, { ...item, prior: prior.get(signature) ?? [] }]));
+}
+
+/**
  * One Rehearsal pass over the active STM surface: the worker judges every record, the releases are appended as
  * `observations.dropped` records (one per reason, `by: "rehearsal"`), then the report. The only release writer.
  */
@@ -256,7 +291,14 @@ async function rehearsalPass(
   const writer = deps.writer?.();
   const secrets = deps.secretsFor?.(session) ?? [];
   const scope = deps.scopeFor?.(session);
-  const projectContext = writer?.projectContext(session.id);
+  // Plan 220.1 Task 3: the frozen project block, plus what the agent saved earlier this session, so no twin is written.
+  const inserted = empty || writer?.sessionNotes === undefined ? "" : await writer.sessionNotes(session.id, signalOf(signal));
+  const projectContext = [
+    writer?.projectContext(session.id) ?? "",
+    ...(inserted ? [`## Saved by the agent this session\n${inserted}`] : []),
+  ]
+    .filter((part) => part.trim().length > 0)
+    .join("\n\n");
   // Long-term notes this session used, and (at an episode end) notes marked for reconsolidation (plan 219 Task 5).
   const decided = ledger.noteDecisions ?? {};
   const pending = (ledger.recalledNotes ?? []).filter((note) => decided[note.id] === undefined).map((note) => note.id);
@@ -276,8 +318,10 @@ async function rehearsalPass(
           entries,
           decided,
         });
+  const failures = empty ? undefined : await failureEvidence(ledger.observations, endedAt, writer, session.id, signal);
   const { releases, report, noteVerdicts } = await runRehearsal({
     records: active,
+    ...(failures?.size ? { failures } : {}),
     trigger,
     episodeEnd,
     empty,
@@ -383,7 +427,11 @@ async function pass(
         );
         for (const [index, batch] of batches.entries()) {
           const records: ObservationalMemoryRecord[] = [];
+          let failuresSkipped = 0;
           const read = runStm({
+            onFailureSkipped: (count) => {
+              failuresSkipped += count;
+            },
             onRecord: (record) => {
               records.push(record);
             },
@@ -413,7 +461,10 @@ async function pass(
                   return fallbackObservations(batch.entries, secrets, "worker_error", config.stm.verbatimUserChars);
                 });
           const coversUpToId = index === batches.length - 1 ? lastScannedId : batch.entries.at(-1)!.id;
-          await deps.log.append(session, asJson({ type: OBSERVATIONS_RECORDED, observations: recorded, coversUpToId }));
+          await deps.log.append(
+            session,
+            asJson({ type: OBSERVATIONS_RECORDED, observations: recorded, coversUpToId, ...(failuresSkipped ? { failuresSkipped } : {}) }),
+          );
           for (const record of records) await deps.log.append(session, asJson(record));
           observations += recorded.length;
           // Outcome and task-state boundaries come from what STM recorded: free, no extra call.

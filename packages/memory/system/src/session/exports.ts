@@ -54,6 +54,7 @@ export type {
   MemoryEventStatus,
   MemoryId,
   MemoryObservation,
+  MemoryObservationFailure,
   MemoryObservationFallback,
   MemoryReleaseReason,
   MemoryRelevance,

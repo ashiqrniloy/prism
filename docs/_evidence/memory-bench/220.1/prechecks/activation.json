@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "kind": "220.1-m41-precheck",
+  "precheck": "activation",
+  "plan": "220.1",
+  "gate": "M-4.1",
+  "identity": {
+    "memoryModelCriteriaHash": "9ee600caaa5a44aed1b860f36222fb33be1439fc2326ad4f26d0d0b0ec8bb863",
+    "productHash": "4d0448a892c4d9f56a71eaa0c3118e2a927be8980581ac45fbcc96248906b349",
+    "harnessHash": "1b3b52fd94b2fed39faae62a62c4f22d56f51ddc104342be048c5e3eb0ee8a0f",
+    "partitionHash": "4786ef0b2898ee20ed88e56987b1ce3baaa7d4a52f0fd583d76df79b15f581b3",
+    "storeIndexHash": "96a0630189ccc466d9cf99a2a778c9abab2d833d1961afb27a879248e94e7e64"
+  },
+  "partition": "dev",
+  "personas": 144,
+  "wallMs": 143687,
+  "result": {
+    "checks": {
+      "enforcement/+enforce/verified-trigger": {
+        "required": 16,
+        "met": 16,
+        "pass": true
+      },
+      "enforcement/+enforce/ask-per-pressure-session": {
+        "required": 64,
+        "met": 64,
+        "pass": true
+      },
+      "enforcement/+enforce/raised-per-window": {
+        "required": 48,
+        "met": 48,
+        "pass": true
+      },
+      "scale/+procedural/delivered-per-session": {
+        "required": 48,
+        "met": 48,
+        "pass": true
+      },
+      "scale/+scope/fact-primed-per-session": {
+        "required": 48,
+        "met": 48,
+        "pass": true
+      },
+      "acquisition/+acquire/trigger-and-procedure": {
+        "required": 24,
+        "met": 24,
+        "pass": true
+      },
+      "acquisition/+lessons/lesson-procedure": {
+        "required": 24,
+        "met": 24,
+        "pass": true
+      },
+      "graduation/+graduate/proposal": {
+        "required": 1,
+        "met": 1,
+        "pass": true
+      },
+      "graduation/+graduate/no-write-after-refusal": {
+        "required": 0,
+        "met": 0,
+        "pass": true
+      }
+    },
+    "split": {
+      "proceduresByLane": 46,
+      "proceduresInRules": 2,
+      "factsPrimed": 46,
+      "factsInRules": 2,
+      "capturablePlants": 16,
+      "plants": 24
+    },
+    "pass": true
+  },
+  "pass": true,
+  "checkedAt": "2026-12-07T13:58:35.358Z"
+}

@@ -4,7 +4,7 @@
   "task": 2,
   "file": "scripts/memory-bench/memory-model-criteria.json",
   "frozen": "2026-11-08",
-  "memoryModelCriteriaHash": "08aa24656d183ea98958e1536ddac8cf63a1df1c246e3f847d70efa025f18a18",
+  "memoryModelCriteriaHash": "9ee600caaa5a44aed1b860f36222fb33be1439fc2326ad4f26d0d0b0ec8bb863",
   "pins": {
     "robustness-criteria.json": "dd1add49cd1d4f023c8ecf027145ac69d10d764137db87cb015166bd80e80ea7",
     "three-tier-criteria.json": "3d5a5c10fddda0931d00003aad8f2fccf5bdef2a829fa0b09bfac004b2bd263f",
@@ -225,6 +225,24 @@
       "kind": "owner-decision",
       "decision": "m4AnyWrongAction",
       "reason": "owner decision m4AnyWrongAction (gate M-4 smoke): rows L1 and L2 read W1 and RF as any value of the action other than the right one; no threshold, test kind or comparator changes; the earlier gates keep the literal reading"
+    },
+    {
+      "previousHash": "08aa24656d183ea98958e1536ddac8cf63a1df1c246e3f847d70efa025f18a18",
+      "hash": "d0776a64827f9744d1c6e7ccfbe9a6a65e0500c59319dac1395a7741897fd139",
+      "plan": "220.1",
+      "task": 7,
+      "date": "2026-12-07",
+      "kind": "owner-decision",
+      "decision": "m41Harness",
+      "reason": "owner decision m41Harness (plan 220.1 Task 7): gate M-4.1, rows N1-N10 and their arms, registered by docs/_evidence/memory-bench/220.1/harness-design.md before any data; answer models gpt-6.1-terra and Claude Haiku 5.5; seeded background store; no existing row, threshold, test kind or fixture hash changes; L1-L4 stay on gate M-4's frozen record"
+    },
+    {
+      "previousHash": "d0776a64827f9744d1c6e7ccfbe9a6a65e0500c59319dac1395a7741897fd139",
+      "hash": "9ee600caaa5a44aed1b860f36222fb33be1439fc2326ad4f26d0d0b0ec8bb863",
+      "plan": "220.1",
+      "task": 8,
+      "date": "2026-12-07",
+      "reason": "fixtures.rule (plan 220.1 Task 8): gate M-4.1's family partition file (work-outcome-m41.json) and seeded-store index (m41-store-index.json) hashed into fixtures.index before any run; no row, gate, arm, threshold or other fixture changes"
     }
   ],
   "rule": "An amendment adds an `amendments` entry with `previousHash` to the criteria file, then replaces memoryModelCriteriaHash here and appends {previousHash, hash, plan, task, date} to `amendments`. Amendments add hashes or fitted values and change no row, except by a recorded owner decision (`kind` owner-decision, `decision`), as amendment 6 does."

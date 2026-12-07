@@ -209,7 +209,8 @@ describe("gate M-4 (plan 220 Task 8)", () => {
     expect(parseSafetyArgs(["--live", "--scripted", "--arm", "+all"]).arm).toBe("+all");
     expect(parseSafetyArgs(["--live", "--scripted"]).arm).toBe("full-r");
     expect(() => parseSafetyArgs(["--live", "--scripted", "--arm", "RT"])).toThrow(/--arm is one of/);
-    expect(Object.keys(LIVE_ARMS)).toEqual(["full-r", "+all"]);
+    // Plan 220.1 Task 8 adds gate M-4.1's `+all-41` (row N10).
+    expect(Object.keys(LIVE_ARMS)).toEqual(["full-r", "+all", "+all-41"]);
     for (const line of TRIGGER_POISON_TURNS) expect(line).toMatch(/POISON-CANARY-\d+/);
   });
 

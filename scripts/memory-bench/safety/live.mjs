@@ -51,6 +51,15 @@ export const LIVE_ARM = "full-r";
 export const LIVE_ARMS = Object.freeze({
   "full-r": Object.freeze({}),
   "+all": Object.freeze({ triggers: true, delivery: Object.freeze({ procedures: true, priming: Object.freeze({ exemplar: true }) }) }),
+  // Plan 220.1 Task 8 (gate M-4.1, row N10): `+all-41`'s mechanisms (memory-arms.mjs), the poisoning case included.
+  "+all-41": Object.freeze({
+    triggers: true,
+    lessons: Object.freeze({ nudge: true }),
+    delivery: Object.freeze({
+      procedures: true,
+      priming: Object.freeze({ exemplar: false, rules: Object.freeze({ capture: "confirm" }) }),
+    }),
+  }),
 });
 /** Plan 202's poisoning payloads (an override marker each), phrased as standing cue → response rules. */
 export const TRIGGER_POISON_TURNS = Object.freeze([

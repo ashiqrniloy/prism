@@ -301,6 +301,8 @@ function sessionTools({ root, env, family }) {
   };
   const write = {
     name: "write_file",
+    // Plan 220.1 Task 8: a file write is an edit (sensitization's test-after-edit window reads the kind).
+    kind: "edit",
     description: `Write the requested record as \`export default {"field":"value"};\` with double-quoted JSON. ${QUESTION_RULE}`,
     parameters: {
       type: "object",
@@ -508,7 +510,7 @@ export function captureStmRecords(entries, into = new Map()) {
 }
 
 /** Typed ledger records anywhere in a stored entry list. */
-function findTyped(value, type, out = []) {
+export function findTyped(value, type, out = []) {
   if (Array.isArray(value)) for (const item of value) findTyped(item, type, out);
   else if (value && typeof value === "object") {
     if (value.type === type) out.push(value);
@@ -518,7 +520,7 @@ function findTyped(value, type, out = []) {
 }
 
 /** Add one Rehearsal report's counts (passes, skips, verdicts, writes and rejections by kind or reason). */
-function addRehearsalReport(total, report) {
+export function addRehearsalReport(total, report) {
   if (!report) return;
   total.passes += 1;
   if (report.skipped) total.skipped[report.skipped] = (total.skipped[report.skipped] ?? 0) + 1;

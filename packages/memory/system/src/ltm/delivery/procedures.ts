@@ -5,11 +5,14 @@
  * (the touched-path tracker), the first call of a tool, a task phrase in the user turn, or a scope phrase in the
  * episode scope. At most `maxPerTurn` (1) per turn, within `budgetTokens` (300). A candidate procedure that matches is
  * shown once as a pointer line (`[id] unverified procedure: <title> — memory.read id`), never its body, inside the
- * probation channel's allowance (plan 219 Task 5). A flagged procedure (trust, policy bypass, or failing outcomes) is
+ * probation channel's allowance (plan 219 Task 5). A matching procedure another block already shows this request (a
+ * verified procedure is a standing rule too) gets no line of its own, but its use is tracked (plan 220.1 Task 3). A flagged procedure (trust, policy bypass, or failing outcomes) is
  * never shown, and neither is one that graduated into a skill (plan 220 Task 3).
  *
  * Outcome evidence (operant): the first outcome command after a delivery (for a pointer, after the agent read the
- * note) counts a success when it passed and a failure when it did not; the lifecycle writes the counters.
+ * note) counts a success when it passed and a failure when it did not; the lifecycle writes the counters. An outcome
+ * command is a default outcome pattern (`npm test`, `bun test`, …) or the procedure's own final step command (plan
+ * 220.1 Task 3): following the procedure through is its outcome, even when no test command runs.
  *
  * No model call. The index is one metadata scan per write version, bucketed like path cues; a build with nothing new
  * (no new touched path, tool, turn or scope) does no matching and no read.
@@ -24,8 +27,8 @@ import {
 } from "@arnilo/prism-memory-system/core";
 import { memoryWriteVersion } from "../directory.js";
 import { isActiveNote, normalizeNoteStatus, type StorageWeights, storageStrength } from "../lifecycle/index.js";
-import { isProcedureFailing, type MemoryProcedureWhen, procedureMatch } from "../procedures.js";
-import { outcomeResults } from "../transcript-signals.js";
+import { isGraduatedProcedure, isProcedureFailing, type MemoryProcedureWhen, procedureMatch } from "../procedures.js";
+import { outcomeResults, TRANSCRIPT_SIGNAL_PATTERNS } from "../transcript-signals.js";
 import { isMemoryNoteValidAt, parseMemoryNoteMetadata } from "../types.js";
 
 export interface MemoryFabricProceduresConfig {
@@ -129,6 +132,8 @@ interface ProcedureEntry {
   readonly id: string;
   readonly memory: Memory;
   readonly when: MemoryProcedureWhen;
+  /** Outcome patterns of the procedure's final step command (see {@link stepOutcomePatterns}). */
+  readonly outcomes: readonly string[];
   readonly status: "verified" | "candidate";
   readonly storage: number;
 }
@@ -158,6 +163,24 @@ function readState(value: unknown): { delivered: string[]; pending: ProcedureUse
       })
     : [];
   return { delivered, pending };
+}
+
+const STEP_COMMAND_MIN_CHARS = 3;
+const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * The outcome patterns a procedure's own steps add (plan 220.1 Task 3): the command of its last step that names one.
+ * A command is a backticked span (`` `npm run e2e` ``), else the text after a leading "run". Matched literally,
+ * case-folded, against a later tool call's name and arguments (what the agent ran, never tool output).
+ */
+export function stepOutcomePatterns(steps: readonly string[] | undefined): readonly string[] {
+  for (const step of [...(steps ?? [])].reverse()) {
+    const ticked = [...step.matchAll(/`([^`]+)`/g)].map((match) => match[1]!.trim());
+    const commands = ticked.length > 0 ? ticked : [/^\s*run\s+(.+?)[.;:]?\s*$/i.exec(step)?.[1]?.trim() ?? ""];
+    const found = commands.filter((command) => command.length >= STEP_COMMAND_MIN_CHARS);
+    if (found.length > 0) return found.map(escapeRegExp);
+  }
+  return [];
 }
 
 /** The entry index of a `memory.read` call naming `id` after index `from`, or -1. */
@@ -199,12 +222,19 @@ export function createFabricProcedures(input: CreateFabricProceduresOptions): Fa
           // Flagged (trust scan, policy bypass, failing outcomes), retired, archived or invalid: never delivered.
           if ((metadata.flags?.length ?? 0) > 0 || isProcedureFailing(metadata.procedure)) continue;
           // Graduated into a skill (plan 220 Task 3): the skill replaces it.
-          if (metadata.procedure?.skill?.state === "graduated") continue;
+          if (isGraduatedProcedure(metadata.procedure)) continue;
           if (!isMemoryNoteValidAt(metadata, now)) continue;
           const status = normalizeNoteStatus(row.metadata.status as string | undefined, "verified");
           if (status !== "verified" && status !== "candidate") continue;
           if (!isActiveNote(metadata, status === "candidate" ? { allowCandidate: true } : {})) continue;
-          entries.push({ id: row.id, memory: scope.memory, when, status, storage: storageStrength(metadata, input.storageWeights) });
+          entries.push({
+            id: row.id,
+            memory: scope.memory,
+            when,
+            outcomes: stepOutcomePatterns(metadata.procedure?.steps),
+            status,
+            storage: storageStrength(metadata, input.storageWeights),
+          });
         }
         cursor = page.nextCursor;
         if (cursor === undefined) break;
@@ -283,11 +313,26 @@ export function createFabricProcedures(input: CreateFabricProceduresOptions): Fa
         ...(context.turn === undefined ? {} : { turn: context.turn }),
         ...(state.scope === undefined ? {} : { scope: state.scope }),
       };
+      // Plan 220.1 Task 3: a matching procedure already visible this request (a verified procedure is also a standing
+      // rule) gets no second line, but its use is tracked the same way, so its outcome still counts.
+      const visible: ProcedureUse[] = [];
       const matched = index.flatMap((entry) => {
-        if (delivered.has(entry.id) || excluded?.has(entry.id) === true) return [];
+        if (delivered.has(entry.id)) return [];
         const reason = procedureMatch(entry.when, match);
-        return reason === undefined ? [] : [{ entry, reason }];
+        if (reason === undefined) return [];
+        if (excluded?.has(entry.id) === true) {
+          visible.push({ id: entry.id, after: context.turnKey, read: false });
+          return [];
+        }
+        return [{ entry, reason }];
       });
+      if (visible.length > 0 && matched.length === 0) {
+        await input.state.set(session, {
+          delivered: [...persisted.delivered, ...visible.map((use) => use.id)].slice(-MAX_DELIVERED),
+          pending: [...persisted.pending, ...visible].slice(-MAX_PENDING),
+        });
+        return block(state);
+      }
       if (matched.length === 0) return block(state);
       // One read per scope for the matched notes; a revoked or unreadable note has no text and never shows.
       const text = new Map<string, string>();
@@ -327,10 +372,10 @@ export function createFabricProcedures(input: CreateFabricProceduresOptions): Fa
         added.push(entry.id);
         pending.push({ id: entry.id, after: context.turnKey, read: entry.status === "candidate" });
       }
-      if (added.length > 0)
+      if (added.length > 0 || visible.length > 0)
         await input.state.set(session, {
-          delivered: [...persisted.delivered, ...added].slice(-MAX_DELIVERED),
-          pending: [...persisted.pending, ...pending].slice(-MAX_PENDING),
+          delivered: [...persisted.delivered, ...visible.map((use) => use.id), ...added].slice(-MAX_DELIVERED),
+          pending: [...persisted.pending, ...visible, ...pending].slice(-MAX_PENDING),
         });
       return block(state, added);
     },
@@ -338,6 +383,7 @@ export function createFabricProcedures(input: CreateFabricProceduresOptions): Fa
       const persisted = readState(input.state.get(session));
       if (persisted.pending.length === 0) return [];
       const positions = new Map(entries.map((entry, index) => [entry.id, index]));
+      const steps = new Map((await indexFor(undefined)).map((entry) => [entry.id, entry.outcomes]));
       const decided: { id: string; passed: boolean }[] = [];
       const left: ProcedureUse[] = [];
       for (const use of persisted.pending) {
@@ -348,7 +394,9 @@ export function createFabricProcedures(input: CreateFabricProceduresOptions): Fa
         }
         // A pointer is a use only once the agent read the note; the outcome must follow the read.
         const from = use.read ? readIndex(entries, after, use.id, readTool) : after;
-        const outcome = from < 0 ? undefined : outcomeResults(entries, from)[0];
+        const own = steps.get(use.id) ?? [];
+        const patterns = own.length === 0 ? TRANSCRIPT_SIGNAL_PATTERNS.outcomes : [...TRANSCRIPT_SIGNAL_PATTERNS.outcomes, ...own];
+        const outcome = from < 0 ? undefined : outcomeResults(entries, from, patterns)[0];
         if (outcome === undefined) left.push(use);
         else decided.push({ id: use.id, passed: outcome.passed });
       }

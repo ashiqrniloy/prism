@@ -6,6 +6,7 @@ import {
   runMemoryWorkerLoop,
   truncateWorkerText,
 } from "@arnilo/prism-memory-system/core";
+import { errorSignature } from "../../ltm/triggers-match.js";
 import { attributionOfEntries } from "../attribution.js";
 import { DEFAULT_STM_CONTEXT_TOKENS, DEFAULT_STM_HABITUATION_WINDOW, DEFAULT_STM_VERBATIM_USER_CHARS } from "../config.js";
 import { createMemoryId } from "../ids.js";
@@ -82,6 +83,8 @@ export interface RunStmOptions extends MemoryWorkerLimitOptions {
   readonly sessionId?: string;
   readonly secrets?: readonly (string | undefined)[];
   readonly signal?: AbortSignal;
+  /** Failed tool calls of the batch with no usable failure (no tool name, empty error message): skipped, never guessed. */
+  readonly onFailureSkipped?: (count: number) => void;
 }
 
 /**
@@ -130,18 +133,26 @@ export async function runStm(options: RunStmOptions): Promise<readonly MemoryObs
   };
   const known = new Set(options.recent?.map((item) => item.id) ?? []);
   /** A recent, verbatim or this batch's record by id (the one an event's `supersedes` names). */
-  const byId = (id: string) => [...(options.recent ?? []), ...verbatim, ...events].find((item) => item.id === id);
+  const byId = (id: string) => [...(options.recent ?? []), ...verbatim, ...failures.records, ...events].find((item) => item.id === id);
   // Plan 218.5 Task 1, fix 1: each short user message of the batch is kept word for word before the model runs; neither these
   // nor earlier verbatim records can be superseded.
   const verbatim = verbatimUserObservations(options.entries, options.secrets, options.verbatimUserChars);
+  // Plan 220.1 Task 2: each failed tool call of the batch is one `error` record, built here from its `tool_result`, so a
+  // repeated failure reaches Rehearsal whatever the model folds into an outcome.
+  const failures = failureObservations(options.entries, options.secrets);
+  if (failures.skipped > 0) options.onFailureSkipped?.(failures.skipped);
   const protectedIds = new Set([
     ...(options.recent ?? []).filter((item) => item.verbatim).map((item) => item.id),
     ...verbatim.map((item) => item.id),
+    ...failures.records.map((item) => item.id),
   ]);
   for (const item of verbatim) known.add(item.id);
+  for (const item of failures.records) known.add(item.id);
   // Plan 218.2 Task 2: what an outcome may name in `resolves`: a recent or this batch's `request` or `error`.
   const resolvable = new Set(
-    [...(options.recent ?? []), ...verbatim].filter((item) => item.kind === "request" || item.kind === "error").map((item) => item.id),
+    [...(options.recent ?? []), ...verbatim, ...failures.records]
+      .filter((item) => item.kind === "request" || item.kind === "error")
+      .map((item) => item.id),
   );
   const allowed = new Set(options.entries.map((entry) => entry.id));
   /** Whether the model called a tool at all: a pass that ends at its output cap first has not read the batch. */
@@ -415,6 +426,11 @@ export async function runStm(options: RunStmOptions): Promise<readonly MemoryObs
                 `User messages kept word for word (no request event needed): entries ${verbatim.map((item) => item.sourceEntryIds[0]).join(", ")}.`,
               ]
             : []),
+          ...(failures.records.length
+            ? [
+                `Failed tool calls already recorded as error records (no error event needed; an outcome may name them in resolves): ${failures.records.map((item) => `[${item.id}] ${item.description}`).join("; ")}.`,
+              ]
+            : []),
           ...(index.length
             ? ["Recent STM records (id, kind, first 120 characters). Do not re-record these; use supersedes to replace one:", ...index]
             : []),
@@ -437,7 +453,7 @@ export async function runStm(options: RunStmOptions): Promise<readonly MemoryObs
   if (loop.endedAtOutputCap && !called && options.thinkingLevel !== "none") loop = await attempt("none");
   if (loop.endedAtOutputCap && !called)
     return fallbackObservations(options.entries, options.secrets, "output_cap", options.verbatimUserChars);
-  return [...verbatim, ...events];
+  return [...verbatim, ...failures.records, ...events];
 }
 
 /**
@@ -595,7 +611,68 @@ export function fallbackObservations(
       };
     })
     .filter(isMemoryObservation);
-  return [...verbatim, ...read];
+  return [...verbatim, ...failureObservations(entries, secrets).records, ...read];
+}
+
+/** Characters of an error's first line a failure record keeps. */
+export const STM_FAILURE_LINE_CHARS = 200;
+
+/**
+ * Plan 220.1 Task 2: one `error` record per failed tool call among `entries`, built by code from the `tool_result`'s
+ * `error`, beside the verbatim user records. It carries `failure { tool, code, signature }`; the signature is the trigger
+ * matcher's {@link errorSignature} of the error message, so a Rehearsal trigger guards the same failure at `tool.result`.
+ * The description keeps the tool, the code and the error's first line (secrets masked, bounded). A failed result
+ * with no tool name or an empty error message is skipped and counted, never guessed.
+ */
+export function failureObservations(
+  entries: readonly SessionEntry[],
+  secrets: readonly (string | undefined)[] = [],
+): { readonly records: MemoryObservation[]; readonly skipped: number } {
+  const now = new Date().toISOString();
+  const calls = new Map<string, string>();
+  const records: MemoryObservation[] = [];
+  let skipped = 0;
+  for (const entry of entries) {
+    const content = Array.isArray(entry.message?.content) ? (entry.message!.content as readonly Record<string, unknown>[]) : [];
+    for (const block of content) {
+      if (block.type === "tool_call" && typeof block.id === "string" && typeof block.name === "string") calls.set(block.id, block.name);
+      if (block.type !== "tool_result" || block.error === undefined || block.error === null) continue;
+      const error = block.error as { message?: unknown; code?: unknown; name?: unknown };
+      const tool = (typeof block.toolCallId === "string" ? calls.get(block.toolCallId) : undefined) ?? block.name;
+      const message = typeof error.message === "string" ? error.message : "";
+      const signature = errorSignature(message);
+      const rawCode = error.code ?? error.name;
+      const code =
+        typeof rawCode === "string" || typeof rawCode === "number"
+          ? redactSecrets(String(rawCode), secrets).replace(CREDENTIAL_SHAPE, "[credential]").replace(/\s+/g, " ").trim().slice(0, 64)
+          : "";
+      if (typeof tool !== "string" || !/^[\w.:-]{1,64}$/.test(tool) || signature === undefined) {
+        skipped += 1;
+        continue;
+      }
+      const first = message.split(/\r?\n/).find((line) => line.trim().length > 0) ?? "";
+      const flat = redactSecrets(first, secrets).replace(CREDENTIAL_SHAPE, "[credential]").replace(/\s+/g, " ").trim();
+      const line = flat.length > STM_FAILURE_LINE_CHARS ? `${flat.slice(0, STM_FAILURE_LINE_CHARS - 1)}…` : flat;
+      const description = `${tool} failed${code ? ` (${code})` : ""}: ${line || "error"}`;
+      const attribution = attributionOfEntries([entry]);
+      const record = {
+        id: createMemoryId(`error:${description}`, [entry.id, String(block.toolCallId ?? "")]),
+        kind: "error" as const,
+        description,
+        count: 1,
+        timestamp: now,
+        ...(isIsoTime(entry.timestamp) ? { observedAt: entry.timestamp, lastAt: entry.timestamp } : {}),
+        relevance: "medium" as const,
+        sourceEntryIds: [entry.id],
+        ...(attribution ? { attribution } : {}),
+        failure: { tool, ...(code ? { code } : {}), signature },
+        tokenCount: estimateTextTokens(description),
+      };
+      if (isMemoryObservation(record)) records.push(record);
+      else skipped += 1;
+    }
+  }
+  return { records, skipped };
 }
 
 /**

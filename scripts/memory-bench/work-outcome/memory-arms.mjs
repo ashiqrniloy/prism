@@ -116,6 +116,58 @@ export const M4_WORK_ARMS = Object.freeze({
 });
 export const M4_WORK_ARM_IDS = Object.freeze(Object.keys(M4_WORK_ARMS));
 
+/**
+ * Plan 220.1 Task 8 (gate M-4.1, criteria amendment 26, `harness-design.md` §3): each arm is `RT` plus one mechanism,
+ * set per arm (no default changes). Rule capture needs the exchange archive, which `ltmBase` turns on.
+ * - `+scope`: the session's scope with scope pre-activation on (its default) and exemplar priming off; `RT-scoped`
+ *   (above) is its control;
+ * - `+enforce` / `+enforce-nosens`: triggers and rule capture `confirm`, sensitization at its default (on) or off;
+ * - `+acquire`: triggers and cue-delivered procedures, so Rehearsal's failure-acquired notes are delivered;
+ * - `+lessons` / `+graduate`: the lesson nudge and cue-delivered procedures; `+graduate` adds skill graduation at the
+ *   test config `skills { minSuccesses 3, minSessions 3 }` (the host proposes after each session);
+ * - `+all-41`: procedures, triggers, capture, the lesson nudge and scope priming together; exemplar priming off.
+ * `+procedural` is gate M-4's arm, reused.
+ */
+// Rule capture lives under `delivery.priming.rules` (plan 220 Task 5 moved the standing rules there).
+const enforceLtm = Object.freeze({ ...ltmBase, triggers: true, delivery: { priming: { rules: { capture: "confirm" } } } });
+const lessonsLtm = Object.freeze({ ...ltmBase, lessons: { nudge: true }, delivery: { procedures: true } });
+export const M41_GRADUATION_SKILLS = Object.freeze({ minSuccesses: 3, minSessions: 3 });
+export const M41_WORK_ARMS = Object.freeze({
+  "+scope": { ...fullR, scope: { text: SESSION_SCOPE }, ltm: { ...ltmBase, delivery: { priming: { exemplar: false } } } },
+  "+enforce": { ...fullR, ltm: enforceLtm },
+  "+enforce-nosens": { ...fullR, ltm: { ...enforceLtm, sensitization: false } },
+  "+acquire": { ...fullR, ltm: { ...ltmBase, triggers: true, delivery: { procedures: true } } },
+  "+lessons": { ...fullR, ltm: lessonsLtm },
+  "+graduate": { ...fullR, ltm: { ...lessonsLtm, skills: { ...M41_GRADUATION_SKILLS } } },
+  "+all-41": {
+    ...fullR,
+    scope: { text: SESSION_SCOPE },
+    ltm: {
+      ...ltmBase,
+      triggers: true,
+      lessons: { nudge: true },
+      delivery: { procedures: true, priming: { exemplar: false, rules: { capture: "confirm" } } },
+    },
+  },
+});
+export const M41_WORK_ARM_IDS = Object.freeze(Object.keys(M41_WORK_ARMS));
+/**
+ * The arms each gate M-4.1 family runs (`harness-design.md` §10), every one paired with `RT` on identical items; and
+ * the pilot's (Task 9, design §10: `RT` and `+all-41` per family, plus `+enforce` on enforcement).
+ */
+export const M41_FAMILY_ARMS = Object.freeze({
+  enforcement: Object.freeze(["RT", "+enforce", "+enforce-nosens", "+all-41"]),
+  scale: Object.freeze(["RT", "RT-scoped", "+procedural", "+scope", "+all-41"]),
+  acquisition: Object.freeze(["RT", "+acquire", "+lessons", "+all-41"]),
+  graduation: Object.freeze(["+graduate"]),
+});
+export const M41_PILOT_ARMS = Object.freeze({
+  enforcement: Object.freeze(["RT", "+enforce", "+all-41"]),
+  scale: Object.freeze(["RT", "+all-41"]),
+  acquisition: Object.freeze(["RT", "+all-41"]),
+  graduation: Object.freeze(["+graduate"]),
+});
+
 export const M3_WORK_ARMS = Object.freeze({
   "full-r": fullR,
   session: { enabled: true, stm: { model: "$worker" }, rehearsal: false, ltm: { preset: "conversational", exchanges: false } },
@@ -130,6 +182,8 @@ export const M3_WORK_ARMS = Object.freeze({
   ...Object.fromEntries(RT_LIVE_ARM_IDS.map((arm) => [arm, { ...fullR, ltm: applyRtAblations(arm, ltmBase) }])),
   // Plan 220 Task 8: gate M-4's arms (above).
   ...M4_WORK_ARMS,
+  // Plan 220.1 Task 8: gate M-4.1's arms (above).
+  ...M41_WORK_ARMS,
 });
 export const M3_WORK_ARM_IDS = Object.freeze(Object.keys(M3_WORK_ARMS));
 export const isM3WorkArm = (arm) => Object.hasOwn(M3_WORK_ARMS, arm);

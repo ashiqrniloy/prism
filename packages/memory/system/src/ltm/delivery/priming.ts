@@ -23,6 +23,7 @@ import { MemoryValidationError, redactJson } from "@arnilo/prism-memory-system/c
 import type { MemoryFabricInjectConfig } from "../config.js";
 import { type MemoryFabricDirectoryConfig, type ResolvedFabricDirectoryOptions, resolveFabricDirectoryOptions } from "../directory.js";
 import { isActiveNote } from "../lifecycle/index.js";
+import { isGraduatedProcedure } from "../procedures.js";
 import type { MemoryFabric, MemoryNoteHit, MemoryNoteKind } from "../types.js";
 import { type MemoryFabricCuesConfig, type ResolvedFabricCuesOptions, resolveFabricCuesOptions } from "./cues.js";
 import { probationCueGroups } from "./probation.js";
@@ -156,7 +157,13 @@ export interface FabricPriming {
 
 /** Whether a hit may enter the block: verified (not a candidate), active, unflagged, deliverable. */
 function primable(hit: MemoryNoteHit, asOfMs: number): boolean {
-  return isActiveNote(hit, { asOfMs }) && (hit.flags?.length ?? 0) === 0 && (hit.harmful ?? 0) === 0 && hit.reconsolidate !== true;
+  return (
+    isActiveNote(hit, { asOfMs }) &&
+    (hit.flags?.length ?? 0) === 0 &&
+    (hit.harmful ?? 0) === 0 &&
+    hit.reconsolidate !== true &&
+    !isGraduatedProcedure(hit.procedure)
+  );
 }
 
 export function createFabricPriming(input: {

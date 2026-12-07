@@ -142,7 +142,9 @@ test("fixed_request_tokens_match_the_runner", async () => {
   // Plan 219 Task 4 merged the recall tool into `memory.recall` (ids, query, tier, cursor, entry): 90 tokens more
   // declarations and 19 more in the tool list message, so both net cuts are negative: the runner's fixed part is now
   // 109 tokens over the design's frozen parts (the long bench ran before this change, on the parts it froze).
-  const cut = { toolDeclarations: 20 - 90, toolList: 12 - 19 };
+  // Plan 220.1 Task 8: `write_file` declares `kind: "edit"` (sensitization reads it), 4 more tokens in the request's tool
+  // declarations as this test counts them.
+  const cut = { toolDeclarations: 20 - 90 - 4, toolList: 12 - 19 };
   assert.equal(requestTokens(first) - windowTokens(first.messages), FIXED_REQUEST_PARTS.toolDeclarations - cut.toolDeclarations);
   // The mock declares no tool support, so the kernel adds the tool list message; the live model gets the declarations only.
   assert.deepEqual(

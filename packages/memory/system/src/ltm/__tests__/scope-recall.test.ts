@@ -9,7 +9,7 @@ import { createLongTermMemory, createMemory, type MemoryFabricScopeBinding } fro
 import { createFabricContext } from "../context.js";
 import { createFabricDirectory, renderFabricDirectory } from "../directory.js";
 import { createFabricLifecycle } from "../lifecycle/index.js";
-import { createTouchedPathTracker } from "../scope/touched-paths.js";
+import { createTouchedPathTracker, touchedFileTool } from "../scope/touched-paths.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -255,5 +255,19 @@ describe("fabric union recall (plan 188.2 Task 4)", () => {
     assert.equal(saved[0]?.paths.length, 256);
     await tracker.flush();
     assert.equal(saved.length, 1, "flush once per turn, only when changed");
+  });
+
+  // Plan 220.1 Task 8: a host's file tools count by their declared kind, not only the first-party names.
+  it("touched_paths_read_a_declared_file_kind", () => {
+    const root = mkdtempSync(join(tmpdir(), "fabric-touched-kind-"));
+    dirs.push(root);
+    const kinds: Record<string, string | undefined> = { read_file: "read", write_file: "edit", run_command: "execute", read: undefined };
+    const tracker = createTouchedPathTracker({ root, isFileTool: (name) => touchedFileTool(name, kinds[name]) });
+    assert.equal(tracker.record({ name: "read_file", arguments: { path: "deploy/a/release.yml" } }), true, "kind read");
+    assert.equal(tracker.record({ name: "write_file", arguments: { path: "src/b.ts" } }), true, "kind edit");
+    assert.equal(tracker.record({ name: "run_command", arguments: { path: "src/c.ts" } }), false, "kind execute is not a file tool");
+    assert.equal(tracker.record({ name: "read", arguments: { path: "src/d.ts" } }), true, "no declared kind: the first-party name");
+    assert.equal(touchedFileTool("memory.read", "read"), false, "memory's own tools read notes, not files");
+    assert.deepEqual(tracker.paths(), ["src/d.ts", "src/b.ts", "deploy/a/release.yml"]);
   });
 });

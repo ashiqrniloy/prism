@@ -14,6 +14,7 @@ import { analyzeLexical, lexicalCoverage, type Memory, MemoryError, scanScopedMe
 import { isMemoryId } from "../session/types.js";
 import { noteScopeKey, recallIndexedCandidates } from "./create.js";
 import { createFabricFileJail } from "./files.js";
+import { exportedRecords } from "./lifecycle/index.js";
 import { hasProcedureFields, type MemoryProcedureWhen, procedureBody, procedureScanText, validateProcedureInput } from "./procedures.js";
 import { SCOPE_DEPTH } from "./scope/recall.js";
 import { type MemoryTriggerInput, type MemoryTriggerResponse, validateTriggerInput } from "./triggers.js";
@@ -95,6 +96,15 @@ export type RehearsalNoteKind = "fact" | "preference" | "decision" | "procedure"
 
 /** Identical failure events a Rehearsal trigger must cite (plan 220 Task 4). */
 export const REHEARSAL_TRIGGER_MIN_FAILURES = 2;
+/** The tag a note recording a failed call carries, one per signature (plan 220.1 Task 2): `failure:<12-hex signature>`. */
+export const FAILURE_TAG_PREFIX = "failure:";
+/** Earlier sessions' notes one signature counts at most (plan 220.1 Task 2). */
+export const MAX_PRIOR_FAILURE_NOTES = 4;
+/** The most of this session's agent notes Rehearsal is shown (plan 220.1 Task 3). */
+export const MAX_SESSION_NOTES = 16;
+/** Characters of one session note's text Rehearsal is shown. */
+const SESSION_NOTE_CHARS = 160;
+const SIGNATURE = /^[a-f0-9]{12}$/;
 export type RehearsalWriteScope = "user" | "project" | "path";
 
 /**
@@ -146,6 +156,11 @@ export interface RehearsalWriteInput {
   readonly overrides?: string;
   /** The note this write corrects (plan 219 Task 5): a superseding note with lineage, in the corrected note's scope. */
   readonly supersedes?: string;
+  /**
+   * `kind: "episode"` only (plan 220.1 Task 2): the signatures of the episode's failed calls, set by the worker (not the
+   * model). Stored as `failure:<signature>` tags, so a later session's Rehearsal finds the recurrence.
+   */
+  readonly failures?: readonly string[];
 }
 
 /** A long-term note as Rehearsal sees it (plan 219 Task 5): its text and the fields the judgment and the pairing read. */
@@ -200,6 +215,12 @@ export interface RehearsalWriteContext {
    * needs at least {@link REHEARSAL_TRIGGER_MIN_FAILURES}.
    */
   readonly failureRepeats?: number;
+  /**
+   * Per failure signature of the cited records (plan 220.1 Task 2), this session's and earlier sessions' failures
+   * included. A trigger's `tool.result` cue must name a signature counted here at least
+   * {@link REHEARSAL_TRIGGER_MIN_FAILURES} times.
+   */
+  readonly failureCounts?: Readonly<Record<string, number>>;
   readonly secrets?: readonly (string | undefined)[];
   readonly signal?: AbortSignal;
 }
@@ -219,6 +240,21 @@ export interface LtmRehearsalPort {
   ): Promise<{ readonly notes: readonly RehearsalNoteView[]; readonly reconsolidating: readonly RehearsalNoteView[] }>;
   /** The lifecycle calls behind `strengthen`, `flag` and `correct`. Absent: those tools answer `ltm_off`. */
   readonly lifecycle?: RehearsalLifecycle;
+  /**
+   * Plan 220.1 Task 2: for each signature, the current notes of this project from sessions other than `session` that
+   * recorded it (an exchange's step trace or an episode, written by the host or Rehearsal): one id per session, at most
+   * {@link MAX_PRIOR_FAILURE_NOTES}. Absent signatures found nothing.
+   */
+  priorFailures?(
+    signatures: readonly string[],
+    options: { readonly session: string; readonly signal?: AbortSignal },
+  ): Promise<ReadonlyMap<string, readonly string[]>>;
+  /**
+   * Plan 220.1 Task 3: the current notes the agent wrote in `session` (`memory.insert`), one line each, newest last, at
+   * most {@link MAX_SESSION_NOTES}. The project block is the frozen session prefix, so without these Rehearsal wrote
+   * twins of what the agent had already saved. Empty when there are none.
+   */
+  sessionNotes?(session: string, options?: { readonly signal?: AbortSignal }): Promise<string>;
 }
 
 export interface CreateLtmRehearsalPortOptions {
@@ -307,6 +343,51 @@ export function createLtmRehearsalPort(options: CreateLtmRehearsalPortOptions): 
   };
   return {
     ...(options.lifecycle === undefined ? {} : { lifecycle: options.lifecycle }),
+    async priorFailures(signatures, { session, signal }) {
+      const wanted = new Set(signatures.filter((value) => SIGNATURE.test(value)));
+      const found = new Map<string, Map<string, string>>();
+      const memory = memories.get("project");
+      if (wanted.size === 0 || memory === undefined) return new Map();
+      for await (const record of exportedRecords(memory, signal)) {
+        const metadata = parseMemoryNoteMetadata(record.metadata);
+        if (metadata === undefined || (metadata.kind !== "exchange" && metadata.kind !== "episode")) continue;
+        // Only what code wrote counts: the exchange archive (host) and Rehearsal's episodes; an agent insert cannot.
+        const by = metadata.generated?.by;
+        if (by !== "host" && by !== "rehearsal") continue;
+        const status = record.metadata?.status;
+        if (status === "archived" || status === "retired" || metadata.validTo !== undefined) continue;
+        const from = metadata.session ?? metadata.generated?.session;
+        if (from === undefined || from === session) continue;
+        for (const tag of metadata.tags ?? []) {
+          if (!tag.startsWith(FAILURE_TAG_PREFIX)) continue;
+          const signature = tag.slice(FAILURE_TAG_PREFIX.length);
+          if (!wanted.has(signature)) continue;
+          const bySession = found.get(signature) ?? new Map<string, string>();
+          if (!bySession.has(from) && bySession.size < MAX_PRIOR_FAILURE_NOTES) bySession.set(from, record.id);
+          found.set(signature, bySession);
+        }
+      }
+      return new Map([...found].map(([signature, bySession]) => [signature, [...bySession.values()]]));
+    },
+    async sessionNotes(session, { signal } = {}) {
+      const lines: { readonly at: string; readonly line: string }[] = [];
+      for (const [level, memory] of memories) {
+        for await (const record of exportedRecords(memory, signal)) {
+          const metadata = parseMemoryNoteMetadata(record.metadata);
+          if (metadata === undefined || metadata.generated?.by !== "agent" || metadata.generated.session !== session) continue;
+          const status = record.metadata?.status;
+          if (status === "archived" || status === "retired" || metadata.validTo !== undefined) continue;
+          const text = record.text.replace(/\s+/g, " ").trim();
+          const clipped = text.length > SESSION_NOTE_CHARS ? `${text.slice(0, SESSION_NOTE_CHARS - 1)}…` : text;
+          lines.push({ at: metadata.generated.at, line: `- [${record.id}] ${metadata.kind} (${metadata.scope ?? level}): ${clipped}` });
+        }
+      }
+      return lines
+        .sort((left, right) => (left.at < right.at ? -1 : left.at > right.at ? 1 : 0))
+        .slice(-MAX_SESSION_NOTES)
+        .map((item) => item.line)
+        .join("\n");
+    },
     async notes(ids, { reconsolidating, signal }) {
       const notes: RehearsalNoteView[] = [];
       for (const id of new Set(ids)) {
@@ -362,6 +443,15 @@ export function createLtmRehearsalPort(options: CreateLtmRehearsalPortOptions): 
               `a trigger cites at least ${REHEARSAL_TRIGGER_MIN_FAILURES} identical failure events; these records hold ${context.failureRepeats ?? 0}`,
             );
           const validated = validateTriggerInput({ cue: input.cue, response: input.response, origin: "rehearsal" });
+          // Plan 220.1 Task 2: when the cited records carry failure signatures, a tool.result cue guards one of them.
+          if (validated.cue.on === "tool.result" && context.failureCounts !== undefined) {
+            const counted = context.failureCounts[validated.cue.match.signature] ?? 0;
+            if (counted < REHEARSAL_TRIGGER_MIN_FAILURES)
+              return refuse(
+                "ungrounded",
+                `the cue's signature must be a cited failure's (failure=… on the record) seen at least ${REHEARSAL_TRIGGER_MIN_FAILURES} times; it was seen ${counted}`,
+              );
+          }
           trigger = {
             ...validated,
             ...(validated.cue.on === "tool.result" ? { guards: validated.cue.match.signature } : {}),
@@ -390,6 +480,8 @@ export function createLtmRehearsalPort(options: CreateLtmRehearsalPortOptions): 
           if (terms.size > 0 && (await derivableSources()).some((source) => lexicalCoverage(terms, source.terms) >= DERIVABLE_COVERAGE))
             return refuse("derivable", "the repository's own documents already say this");
         }
+        if (input.failures !== undefined && (input.kind !== "episode" || !input.failures.every((value) => SIGNATURE.test(value))))
+          return { ok: false, reason: "invalid", invalidCause: "remember", text: "failures are an episode's 12-hex signatures" };
         const overridden = input.overrides === undefined ? undefined : await wider(input.overrides, input.scope);
         if (typeof overridden === "string") return refuse("exception", overridden);
         if (input.kind !== "episode" && lexicalCoverage(groundingTerms(grounded), groundingTerms(context.sourceTexts.join("\n"))) !== 1)
@@ -483,6 +575,7 @@ export function createLtmRehearsalPort(options: CreateLtmRehearsalPortOptions): 
             ...(key === undefined ? {} : { key }),
             ...(overridden === undefined ? {} : { overrides: overridden.id }),
             ...(input.supersedes === undefined ? {} : { supersedes: input.supersedes }),
+            ...(input.failures?.length ? { tags: [...new Set(input.failures)].map((value) => `${FAILURE_TAG_PREFIX}${value}`) } : {}),
           },
           {
             sessionId: context.session,

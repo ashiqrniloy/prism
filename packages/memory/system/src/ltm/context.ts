@@ -566,7 +566,16 @@ export function createFabricContext(
               tailBlocks.push({
                 title: "Conditioned responses",
                 content: fired.lines.join("\n"),
-                metadata: { source: "fabric-triggers", itemIds: fired.itemIds, tokens: fired.tokens, ...UNTRUSTED_ENVELOPE },
+                metadata: {
+                  source: "fabric-triggers",
+                  itemIds: fired.itemIds,
+                  tokens: fired.tokens,
+                  // Counts only (plan 220.1 Task 4): a caution-only block raised no trigger, and says so.
+                  fired: fired.fired,
+                  raised: fired.raised,
+                  caution: fired.caution,
+                  ...UNTRUSTED_ENVELOPE,
+                },
               });
             }
           }

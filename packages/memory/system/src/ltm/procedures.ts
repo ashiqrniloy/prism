@@ -288,6 +288,14 @@ export function isProcedureFailing(procedure: Pick<MemoryProcedure, "successes" 
   return successes + failures >= PROCEDURE_REVIEW_MIN_USES && failures > successes;
 }
 
+/**
+ * A procedure that graduated into a skill (plan 220 Task 3): the skill replaces it, so no delivery path shows it again
+ * (the cue lane, the standing-rules block and priming; plan 220.1 Task 3). Recall still finds it.
+ */
+export function isGraduatedProcedure(procedure: Pick<MemoryProcedure, "skill"> | undefined): boolean {
+  return procedure?.skill?.state === "graduated";
+}
+
 /** Keep the outcome counters of `existing` when a rewrite folds `incoming` into it; the structure is the newest. */
 export function mergeProcedure(existing: MemoryProcedure | undefined, incoming: MemoryProcedure | undefined): MemoryProcedure | undefined {
   if (existing === undefined) return incoming;

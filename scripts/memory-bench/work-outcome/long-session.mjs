@@ -327,6 +327,7 @@ function projectTools(root, persona, log) {
       },
       {
         name: "edit_file",
+        kind: "edit",
         description: "Replace every occurrence of `find` with `replace` in a project file.",
         parameters: object({ path: { type: "string" }, find: { type: "string" }, replace: { type: "string" } }, [
           "path",
@@ -345,6 +346,8 @@ function projectTools(root, persona, log) {
       },
       {
         name: "write_file",
+        // Plan 220.1 Task 8: a file write is an edit (sensitization's test-after-edit window reads the kind).
+        kind: "edit",
         description: "Write a project file.",
         parameters: object({ path: { type: "string" }, text: { type: "string" } }, ["path", "text"]),
         async execute(args, context) {

@@ -315,6 +315,8 @@ export const MEMORY_MODEL_ROW_IDS = Object.freeze(
     ["Z", 4],
     // Plan 219.3 Task 2 (owner decision denseLegExplored): the dense leg's rows.
     ["D", 10],
+    // Plan 220.1 Task 7 (owner decision m41Harness): gate M-4.1's rows.
+    ["N", 10],
   ].flatMap(([prefix, count]) => Array.from({ length: count }, (_, index) => `${prefix}${index + 1}`)),
 );
 const MEMORY_MODEL_QA_ROWS = ["R5", "R6", "T7", "L4", "Z1"];

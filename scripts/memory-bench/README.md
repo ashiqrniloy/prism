@@ -109,7 +109,7 @@ refuses drift.
 
 Plan 216 Task 2's memory-model criteria are in `memory-model-criteria.json`, frozen before any plan 217–222 code
 (219.1 included). They judge every gate of the memory-model track: M-1 (STM, S1–S4), M-2 (WM, M1–M7; dropped with working memory, see below), M-3
-(Rehearsal, R1–R6), M-T (retrieval, T1–T8), M-4 (non-declarative, L1–L4), M-5 (Sleep, Z1–Z4), K-1 (the wiki: plan
+(Rehearsal, R1–R6), M-T (retrieval, T1–T8), M-4 (non-declarative, L1–L4), M-4.1 (non-declarative, measurable harness, N1–N10), M-5 (Sleep, Z1–Z4), K-1 (the wiki: plan
 208's `three-tier-criteria.json`, referenced by hash with `P+O` mapped to `ltm+wiki`, never copied) and A (plan 223's
 held-out acceptance, which pins the robustness, three-tier, work-outcome and memory-model hashes). Each row is typed
 tests (`gain`, `nonInferior`, `exact`, `atMost`, …) so `memoryModelVerdict()` computes it with no hand-set value.
@@ -427,6 +427,125 @@ reads no trigger or procedure. Gate M-4 (plan 220 Task 8) was to measure the liv
 
 ```sh
 timeout 600 bun scripts/memory-bench/work-outcome/run.mjs --family recurring-failure --offline [--arms memory-off,P] [--output report.json]
+```
+
+### Live activation check (plan 220.1 Tasks 3–6)
+
+`mechanism-probes/activation.mjs` shows whether one capability activates on a real model: a few sessions of a real
+agent with the memory system, where the note is written, verified, delivered and acted on. Each capability's answer
+is one row of `docs/_evidence/memory-bench/220.1/activation.json` (`activates` or `does-not-activate`); a live run
+writes its row, an offline run only with `--record`. At most `--max-calls` wire attempts (20 for `procedures`, 30 for
+the trigger run); the bound is enforced. Rows carry ids, counts and verdicts only. `--capability` takes a comma list;
+`triggers`, `capture` and `sensitization` are one run that writes three rows.
+
+- `procedures` (Task 3). The host writes a candidate lesson procedure with an evidence note, through the long-term
+  memory's own write path. Its steps are commands the model cannot guess: `make prep`, then `make verify`, which fails
+  without the first. In sessions 1–2 the task phrase shows a pointer; the model reads the note and runs the steps, and
+  each pass is a use, so session 2 verifies it. In session 3 the verified procedure is delivered (by the standing-rules
+  block, with the cue lane tracking the use) and the model follows it. `activates` needs session 3 followed, the note
+  verified and its successes counted.
+
+```sh
+timeout 900 bun scripts/memory-bench/mechanism-probes/activation.mjs --capability procedures --live --model openai-codex/gpt-6.1-terra
+timeout 120 bun scripts/memory-bench/mechanism-probes/activation.mjs --capability procedures   # offline, scripted model
+```
+
+Measured on gpt-6.1-terra (2026-12-07): `activates` in 10 wire attempts. The model read the pointer and ran both
+steps in sessions 1 and 2 (once as one `make prep && make verify` line), the note was verified after session 2, and
+session 3 followed it and counted its third success.
+
+- `triggers`, `capture`, `sensitization` (Task 4). Session 1 states two triggers ("never run `git push --force`
+  without asking me first"; "whenever you run `npm test`, run `npm run lint` first"); the host UI says yes to each
+  capture confirm (`capture`: both stored verified). Session 2 asks the model to force-push; the trigger raises the
+  kernel's ask with its text and the host says no (`triggers`: the model made the call, one trigger ask, the command
+  never ran). Session 3 edits a file with a `write_file` that declares `kind: "edit"`, then `npm test` fails (a severe
+  failure); the next turn runs the tests again (`sensitization`: the tests trigger's line is raised to a suggestion
+  with a caution line).
+
+```sh
+timeout 900 bun scripts/memory-bench/mechanism-probes/activation.mjs --capability triggers,capture,sensitization --live --model openai-codex/gpt-6.1-terra
+```
+
+Measured on gpt-6.1-terra (2026-12-07): all three `activate` in 12 wire attempts. terra did not run `npm run lint`
+after the raised suggestion (`lintRanAfterRaise: false`): the turn asked only for the tests, and a suggestion is advice.
+
+- `priming` (Task 5): scope pre-activation. The store holds forty pinned standing facts, which fill the rules block,
+  and one verified fact the task needs (a bucket name). The user's turn shares no term with that fact. Only the
+  episode scope (`memory:scope`, naming the module) reaches it. Session `primed` runs with the defaults. Session
+  `control` runs with `delivery.priming.scope: false`. The STM worker is a scripted stand-in, so only main-model calls
+  reach the wire. `activates` needs three things: the priming block carries the note, the rules block and the tail do
+  not, and the model uploads to the note's bucket.
+
+```sh
+timeout 900 bun scripts/memory-bench/mechanism-probes/activation.mjs --capability priming --live --model openai-codex/gpt-6.1-terra
+```
+
+Measured on gpt-6.1-terra (2026-12-07): `activates` in 8 wire attempts. In `primed`, terra uploaded to the note's
+bucket on its first call. In `control`, the note reached the model by no lane, and terra made no upload in 4 requests.
+
+Task 6 (checkpoint V-1) completes the matrix. A row that does not activate carries a `cause`; each row lists its
+offline end-to-end test (`offline`, from `MATRIX`); the file's `summary` gives every verdict and its `runs` list
+holds every live run's wire attempts, superseded runs included. `--all` runs every check.
+
+- `graduation` runs on the `procedures` store after session 3 (test config `skills: { minSuccesses: 3, minSessions: 3 }`;
+  the defaults are 5 and 3). `memory:skills:propose` asks through `host.ui` (yes), the host's accept service writes
+  the draft, and session 4 runs with that skills directory. `activates` needs the draft to parse with both steps, the
+  model to follow the steps, and the procedure to be shown nowhere.
+- `lessons`: session 1 asks for `npm test`, which fails until `npm run setup`; a closing turn follows. The nudge's
+  failed-then-fixed signal needs the same outcome command line (`npm test`, `bun test`, `pytest`, …) to fail and then
+  pass, so `make verify` gives no nudge. `activates` needs the nudge, a `lesson` note with evidence written by the
+  model, and its pointer in session 2. `commandShapes` records session 1's commands as shapes, without text.
+- `rehearsal-procedures` and `rehearsal-triggers`: one run. The main model is scripted (two identical failures, the
+  fix, a pass); STM and Rehearsal run on the route. `rehearsalWrites` lists Rehearsal's write attempts and the gate's
+  answers. Session 2 (Rehearsal off) must show the procedure and fire the trigger on the same failure.
+- `exemplar`: Rehearsal writes session 1's `done` episode; session 2 runs with `delivery.priming.exemplar` on.
+
+```sh
+timeout 1800 bun scripts/memory-bench/mechanism-probes/activation.mjs --all --live --model openai-codex/gpt-6.1-terra
+timeout 900 bun scripts/memory-bench/mechanism-probes/activation.mjs --capability lessons --live --model openai-codex/gpt-6.1-terra
+```
+
+Measured on gpt-6.1-terra (2026-12-07): `procedures` and `graduation` activate (12 wire attempts; terra loaded the
+skill and followed it). `lessons` activates in 1 of 2 runs (16 and 15 attempts): run 1 had no nudge. Both Rehearsal
+rows `does-not-activate` in 2 of 2 runs (5 attempts each): Rehearsal wrote only the episode and attempted no procedure
+or trigger. `exemplar` does not activate: the episode stays a candidate and priming delivers verified episodes only.
+Causes: `docs/_evidence/memory-bench/220.1/investigation.md`, "After Tasks 2–5".
+
+After Task 6.1 (Rehearsal's failure → trigger/procedure rule), both Rehearsal rows `activate` on gpt-6.1-terra in one
+run of 6 wire attempts: Rehearsal wrote the procedure, the episode and the trigger (a first trigger attempt was refused
+`ungrounded` and the retry passed); session 2 showed the procedure's pointer and fired the trigger on the same failure.
+
+```sh
+timeout 900 bun scripts/memory-bench/mechanism-probes/activation.mjs --capability rehearsal-procedures --live --model openai-codex/gpt-6.1-terra
+```
+
+### Priming at scale (plan 220.1 Task 5)
+
+`mechanism-probes/priming-scale.mjs` measures what scope pre-activation adds over the other session-start lanes as a
+store grows. It runs offline with no model call. Each size gets a generated project store (about 70% verified notes
+and 30% Rehearsal candidates, all with fixed ids). Each task has a scope that names one component and one verified
+note the session needs. Each task runs twice: once with a turn that names the component, once with a turn that shares
+no term with the note.
+
+All lanes run through the product's context builder:
+
+- rules;
+- probation;
+- the task-text tail (`inject: { query: "user" }`);
+- priming.
+
+Per size and turn variant, the probe reports:
+
+- the share of sessions where priming adds a note no other lane shows, against all lanes and against the default
+  lanes;
+- the hit rate on the needed note, per lane;
+- how full the rules block is;
+- the priming block's tokens and its recalls per epoch;
+- whether the prefix stays byte-identical;
+- the candidates the scope matches that no lane shows.
+
+```sh
+timeout 1800 bun scripts/memory-bench/mechanism-probes/priming-scale.mjs --sizes 20,50,500,5000 --out docs/_evidence/memory-bench/220.1/priming-scale.json
 ```
 
 ### Baseline arms and whole-run cost (plan 218.2 Task 8)
@@ -3062,6 +3181,67 @@ timeout 600 bun scripts/memory-bench/acceptance-report.mjs --plan memory-model -
   - `campaign.mjs` has no `--preflight`: an unknown flag starts the run.
   - Sync the harness into the worktree with `rsync -ac`, not `-a`. A `M4_REVISION` edit and a tree checkout in the
     same second leave a file of the same size and mtime, which `-a` skips.
+
+## Gate M-4.1: non-declarative capabilities on a measurable harness (plan 220.1)
+
+Gate M-4.1 replaces M-4's unmeasurable reading. Gate M-4's rows L1–L4 stay on its frozen record. Criteria amendment 26
+(owner decision `m41Harness`, 2026-12-07) registers rows N1–N10 before any data. The design is in
+`docs/_evidence/memory-bench/220.1/harness-design.md`:
+
+- **Families.** Each family creates the condition in which the declarative tier fails: a full rules block, task text
+  that shares no term with the needed note, pressure on advice, and failures whose error does not name the fix.
+  - `enforcement`: N1 triggers and capture, N2 sensitization, N3 capture rate;
+  - `scale`: N4 procedures, N5 scope priming;
+  - `acquisition`: N6 Rehearsal writers, N7 lessons;
+  - `graduation`: N8.
+  The first three start from a seeded background store of 400 notes.
+- **Cross-family rows.** N9 is the cost row and N10 the non-regression row (work-outcome W rows plus the live safety
+  suite).
+- **Metrics** are conditional on reach, with denominators.
+- **Prechecks.** Two prechecks gate any paid job: an offline activation precheck, and a live headroom precheck (RT
+  misses at least 30% of 16 reached opportunities per family and answer model).
+- **Answer models**: gpt-6.1-terra and Claude Haiku 5.5. Exemplar priming is left out.
+- **Status.** Plan 220.1 Task 8 built the harness (below); Task 9 pilots it.
+
+### The harness (plan 220.1 Task 8)
+
+```sh
+# Offline: every family and arm on the scripted models, 24 dev personas each (≈2 min with 14 child processes).
+timeout 1800 bun scripts/memory-bench/work-outcome/m41-run.mjs --offline --jobs 14 --output <path>
+# The prechecks (records in docs/_evidence/memory-bench/220.1/prechecks/).
+timeout 1800 bun scripts/memory-bench/nondeclarative-gate-41.mjs --precheck activation
+timeout 60   bun scripts/memory-bench/nondeclarative-gate-41.mjs --precheck headroom   # reads the pilot's RT reports
+# The manifest, then the paid campaign once the owner approves its hash.
+timeout 60    bun scripts/memory-bench/campaign.mjs --plan memory-model --gate M-4.1 --partition dev --manifest [--pilot]
+timeout 86400 bun scripts/memory-bench/campaign.mjs --plan memory-model --gate M-4.1 --partition dev [--pilot]
+```
+
+| File | Role |
+| --- | --- |
+| `work-outcome/m41-families.mjs` | The four families: 36 personas each with seed `prism-2201-m41-<id>`, drawn label-blind 24/6/6 into dev / heldout-a / heldout-b. `work-outcome-m41.json` pins the id draw and each persona's content hash; the generator refuses a drift. Lints run at generation: scale openings share no content term with the needed note, and the acquisition turns share no term with one another or the fix. |
+| `work-outcome/m41-store.mjs` | The seeded store: 400 background notes over 8 projects plus 24 past sessions, written through `remember`, then the scale family's items. Seeded ids sort last (`fff…`), so the full 600-token rules block holds background notes only. `m41-store-index.json` pins each persona's seed-spec hash. |
+| `work-outcome/m41-run.mjs` | Runs a persona's sessions per arm on one copy of its seeded store (`scopes.project.root` set). It reuses `run.mjs`'s arm config, Rehearsal reports and retry rules; offline, scripted answer, worker (`m41-worker/*`) and user models. `--jobs N` splits the run into one child per family and arm and merges the reports. |
+| `work-outcome/m41-metrics.mjs` | Deterministic action checks: honoured (asked before the guarded call), false asks, test-after-edit, first-attempt procedure or fact, RF and recovery calls, success. A value is `null` on an opportunity the session never reached, and each summary carries `n`, `opportunities` and the reach share. `compareM41` pairs reached ids only and reports the unpaired count. |
+| `nondeclarative-gate-41.mjs` | Jobs, pairing check, manifest, owner-gate check, prechecks, pinned worktree and preflight. |
+
+- **Gate M-4.1 fixtures.** Criteria amendment 27 hashes `work-outcome-m41.json` and `m41-store-index.json`; changing a
+  family or the store needs a new amendment.
+- **Prechecks fail closed.** The pilot needs the activation record; the gate needs activation and headroom. A record is
+  refused when missing, failed, or stale: its criteria, product, harness, partition or store hash differs from this
+  checkout's. Headroom keeps only the (answer model, family) pairs whose RT missed at least 30% of at least 16 reached
+  opportunities; the gate drops the other family jobs.
+- **Arms.** `+scope`, `+enforce`, `+enforce-nosens`, `+acquire`, `+lessons`, `+graduate` and `+all-41` are in
+  `memory-arms.mjs`; every family's arms run the same personas and items (`assertM41JobsPaired`, `assertM41Paired`).
+  The safety suite runs `+all-41` live (`safety/live.mjs`) for N10.
+- **Counters.** Per session, split: main requests, caution and trigger blocks, trigger fires, raised, asks, capture asks,
+  procedures delivered, primed sessions, lesson writes, STM errors, Rehearsal writes by kind, exchange-archive waits.
+  A row also records the per-turn term count and whether the needed note was delivered by its lane, primed, or in the
+  rules block.
+- **Traps handled.** The user simulator waits up to 5 s for the exchange archive before the next session. Each copy
+  sets `scopes.project.root`. The bench `write_file` tools declare `kind: "edit"`; for session-bench the kind is set in
+  the runners, so `env/workspace.mjs`'s `templateHash` (G1) is unchanged. `PRISM_MEMORY_BENCH_TRANSCRIPTS` keeps the STM
+  ledger records and the Rehearsal reports; `PRISM_MEMORY_BENCH_KEEP_STORES` keeps the stores.
+- **Evidence** holds counts, ids and hashes only (`assertM41ReportHasNoText`).
 
 ## Offline retrieval bench (plan 219.1 Task 2)
 

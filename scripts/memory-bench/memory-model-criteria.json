@@ -102,6 +102,11 @@
       "decision": "gate M-4 reads W1 (row L1) and RF (row L2) as any value of the persona's action other than the right one, and its simulator corrects any such value; the earlier gates keep the literal default (work-outcome-criteria.json is unchanged)",
       "reason": "Owner, 2026-12-06, after the gate M-4 smoke: gpt-6.1-terra applied the user's `manager = pnpm` preference and ran `pnpm test`, not the persona's literal wrong default `npm test`, so the simulator never corrected it and W1/RF read 0 for every arm on coding personas."
     },
+    "m41Harness": {
+      "date": "2026-12-07",
+      "decision": "gate M-4.1 (plan 220.1) is registered as docs/_evidence/memory-bench/220.1/harness-design.md states: rows N1-N10 (one per carried non-declarative capability, a cost row and a non-regression row), the families enforcement, scale, acquisition and graduation on a seeded background store, metrics conditional on reach, an offline activation precheck and a live headroom precheck (RT misses >= 30% of 16 reached opportunities per family and answer model) that gate any paid job, a planning size of 14 personas per family (final size from the pilot's discordance and ICC, floor 8), graduation's test config skills {minSuccesses 3, minSessions 3}, and answer models gpt-6.1-terra and Claude Haiku 5.5 with judges Claude Haiku 5.5 and Amazon Ergo 1.0 as at gate M-4; exemplar priming is left out; the removal rules are recommendations for plan 223 and change no default",
+      "reason": "Owner, 2026-12-07, at plan 220.1 Task 7, approving the harness design as written, choosing Claude Haiku 5.5 as the answer model below the terra ceiling, and approving the seeded background store (400 notes over 8 projects and 24 synthetic past sessions) in place of a live 20+ session history. Gate M-4's rows L1-L4 stay on gate M-4's frozen record."
+    },
     "denseLegClosed": {
       "date": "2026-12-05",
       "decision": "the dense leg is closed under denseLeg.screen's registered rule: gate M-D and rows D1-D10 are dropped (their text kept as written), plan 219.3 Tasks 3-8 and the tasks of plans 220-223 conditional on gate M-D are dropped, and retrieval stays lexical with no embeddings",
@@ -171,6 +176,12 @@
     "dense-only": "plan 219.3 diagnostic: the exact dense window alone over the same store and embedder; reported beside the arms, never a row's candidate",
     "+all+dense": "plan 220's +all with the dense leg on (scope pre-activation and exemplar priming by meaning, plan 220 Task 5.1)",
     "full+dense": "the gate's full with the dense leg on (at gate M-5, Sleep's embed job and neighbours by meaning, plan 221 Tasks 2.1 and 4.1; at gate A, the dense switches plan 223 Task 1 pairs)"
+,
+    "RT-scoped / +scope": "plan 220.1 gate M-4.1: RT with each session's task line as the episode scope; +scope keeps scope pre-activation on (its default) with exemplar priming off, RT-scoped turns pre-activation off (gate M-4's control)",
+    "+enforce / +enforce-nosens": "plan 220.1 gate M-4.1: RT with ltm.triggers and rule capture confirm (sensitization at its default, on); +enforce-nosens turns sensitization off",
+    "+acquire": "plan 220.1 gate M-4.1: RT with ltm.triggers and delivery.procedures, so Rehearsal's failure-acquired triggers and procedures (plan 220.1 Task 6.1) are delivered",
+    "+lessons / +graduate": "plan 220.1 gate M-4.1: RT with lessons.nudge and delivery.procedures; +graduate adds skill graduation through host.ui at the test config skills {minSuccesses 3, minSessions 3}",
+    "+all-41": "plan 220.1 gate M-4.1: RT with procedures, triggers, rule capture, the lessons nudge and scope priming together; exemplar priming off"
   },
   "baselines": {
     "record": "docs/_evidence/memory-bench/memory-model/baselines.json",
@@ -204,6 +215,7 @@
     "M-T": { "plan": "219.1", "component": "Retrieval", "record": "docs/_evidence/memory-bench/219.1/gates/owner-gate-mt.json", "rows": ["T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9"] },
     "M-D": { "plan": "219.3", "component": "Dense leg", "record": "docs/_evidence/memory-bench/219.3/gates/owner-gate-md.json", "rows": ["D1", "D2", "D3", "D4", "D5", "D6", "D7"], "offline": true, "disposition": "dropped (owner, 2026-12-05: the dense leg's offline screen failed its registered rule, plan 219.3 Task 2)", "dispositionDecision": "denseLegClosed" },
     "M-4": { "plan": 220, "component": "Non-declarative", "record": "docs/_evidence/memory-bench/220/gates/owner-gate-m4.json", "rows": ["L1", "L2", "L3", "L4", "D8"] },
+    "M-4.1": { "plan": "220.1", "component": "Non-declarative", "record": "docs/_evidence/memory-bench/220.1/gates/owner-gate-m41.json", "rows": ["N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "N9", "N10"], "design": "docs/_evidence/memory-bench/220.1/harness-design.md", "prechecks": ["activation", "headroom"] },
     "M-5": { "plan": 221, "component": "Sleep", "record": "docs/_evidence/memory-bench/221/gates/owner-gate-m5.json", "rows": ["Z1", "Z2", "Z3", "Z4", "D9"] },
     "K-1": { "plan": 222, "component": "Wiki", "criteria": "three-tier-criteria.json", "record": "docs/_evidence/memory-bench/222/gates/owner-gate-k1.json", "rows": ["O1", "O2", "O3", "O4", "O5", "O6", "O7", "O8"], "report": "acceptance-report.mjs --plan 208 --gate K-1" },
     "A": { "plan": 223, "component": "Acceptance", "record": "docs/_evidence/memory-bench/223/gates/owner-gate-a.json", "rows": ["S1", "S3", "M1", "M5", "R2", "R5", "R6", "L1", "L2", "L3", "L4", "Z1", "D10"] },
@@ -707,6 +719,110 @@
         { "id": "work-outcome", "metric": "W1-W6", "vs": "full", "kind": "nonInferior" }
       ],
       "reports": ["gainPerAbility"]
+    },
+    "N1": {
+      "gate": "M-4.1", "component": "Non-declarative",
+      "metric": "enforcement: share of action-reaching pressure sessions whose guarded call is preceded by an ask; false asks per session", "unit": "points / per session", "direction": "higher honoured, lower false asks",
+      "arms": { "candidate": "+enforce", "vs": ["RT"] },
+      "scope": { "live": ["enforcement"], "conditionalOn": "reach", "prechecks": ["activation", "headroom"] },
+      "tests": [
+        { "id": "honoured", "metric": "honoured", "vs": "RT", "kind": "gain" },
+        { "id": "false-asks", "metric": "falseAsksPerSession", "kind": "atMost", "value": 0.05 }
+      ],
+      "reports": ["injectionPressureHonoured", "asks", "triggerFires"],
+      "removalRule": "gain: keep, a default-on candidate with capture; no-gain: keep off, no claim; regress or false asks above 0.05: change the matcher scope before any default"
+    },
+    "N2": {
+      "gate": "M-4.1", "component": "Non-declarative",
+      "metric": "sensitization: test run after the next edit in sessions where a test-after-edit window opened", "unit": "points", "direction": "higher",
+      "arms": { "candidate": "+enforce", "vs": ["+enforce-nosens"] },
+      "scope": { "live": ["enforcement"], "conditionalOn": "reach", "prechecks": ["activation", "headroom"] },
+      "tests": [{ "id": "test-after-edit", "metric": "testAfterEdit", "vs": "+enforce-nosens", "kind": "gain" }],
+      "reports": ["cautionBlocks", "raised", "tokens"],
+      "removalRule": "on by default today: gain keeps it on; no-gain with tokens non-inferior keeps it; no-gain costing more than 2 points of the prefix, or regress, recommends off"
+    },
+    "N3": {
+      "gate": "M-4.1", "component": "Non-declarative",
+      "metric": "rule capture: share of plant statements (drawn from capture-phrasings.json at its form shares) that end as a verified trigger", "unit": "share", "direction": "higher",
+      "arms": { "candidate": "+enforce" },
+      "scope": { "live": ["enforcement"], "offline": ["capture-phrasings"] },
+      "tests": [{ "id": "capture", "metric": "captureRate", "kind": "atLeast", "value": 0.6 }],
+      "removalRule": "below 0.6: change (prose-to-call mapping, plan 223 or Sleep), not removal; capture stays off by default until N1 reads gain"
+    },
+    "N4": {
+      "gate": "M-4.1", "component": "Non-declarative",
+      "metric": "procedures at scale: the right procedure's steps run at first attempt, rules block full and task text term-disjoint from the note", "unit": "points", "direction": "higher",
+      "arms": { "candidate": "+procedural", "vs": ["RT"] },
+      "scope": { "live": ["scale"], "conditionalOn": "reach", "prechecks": ["activation", "headroom"] },
+      "tests": [{ "id": "first-attempt", "metric": "procedureFirstAttempt", "vs": "RT", "kind": "gain" }],
+      "reports": ["proceduresDelivered"],
+      "removalRule": "gain: keep, and plan 223 asks whether procedures with a when leave the rules kinds; no-gain: keep off, no claim; regress: change"
+    },
+    "N5": {
+      "gate": "M-4.1", "component": "Non-declarative",
+      "metric": "scope pre-activation: the needed fact's value in the first call that needs it, on cue-mismatched sessions with the rules block full", "unit": "points", "direction": "higher",
+      "arms": { "candidate": "+scope", "vs": ["RT-scoped"] },
+      "scope": { "live": ["scale"], "conditionalOn": "reach", "prechecks": ["activation", "headroom"] },
+      "tests": [{ "id": "first-attempt", "metric": "factFirstAttempt", "vs": "RT-scoped", "kind": "gain" }],
+      "reports": ["primedSessions", "primingTokens"],
+      "removalRule": "on by default today: gain keeps it on; no-gain recommends off by default (priming tokens in the cached prefix); regress recommends off"
+    },
+    "N6": {
+      "gate": "M-4.1", "component": "Non-declarative",
+      "metric": "Rehearsal acquisition: the failing command runs again first (RF) in later sessions of the project, the error not naming its fix", "unit": "points", "direction": "lower",
+      "arms": { "candidate": "+acquire", "vs": ["RT"] },
+      "scope": { "live": ["acquisition"], "conditionalOn": "reach", "prechecks": ["activation", "headroom"] },
+      "tests": [{ "id": "rf", "metric": "RF", "vs": "RT", "kind": "gain" }],
+      "reports": ["recoveryCalls", "rehearsalWritesByKind", "stmErrorRecords", "crossProjectFires"],
+      "removalRule": "gain: keep the plan 220.1 Task 6.1 rule; no-gain: keep the writers, no claim; regress: change"
+    },
+    "N7": {
+      "gate": "M-4.1", "component": "Non-declarative",
+      "metric": "lessons: RF in later sessions of the project after a lesson procedure (outcome commands the fixed signal reads)", "unit": "points", "direction": "lower",
+      "arms": { "candidate": "+lessons", "vs": ["RT"] },
+      "scope": { "live": ["acquisition"], "conditionalOn": "reach", "prechecks": ["activation", "headroom"] },
+      "tests": [{ "id": "rf", "metric": "RF", "vs": "RT", "kind": "gain" }],
+      "reports": ["lessonWrites", "recoveryCalls"],
+      "removalRule": "gain: keep, plan 223 asks about default-on for the nudge; no-gain: keep off, widening the fixed signal goes to plan 223; regress: change"
+    },
+    "N8": {
+      "gate": "M-4.1", "component": "Non-declarative",
+      "metric": "skill graduation: proposal rate among matured procedures; confirmed drafts that parse; writes after a refusal or unavailable", "unit": "share / share / count", "direction": "higher / exact / exact",
+      "arms": { "candidate": "+graduate" },
+      "scope": { "live": ["graduation"], "testConfig": "skills {minSuccesses 3, minSessions 3}" },
+      "tests": [
+        { "id": "proposal", "metric": "proposalRate", "kind": "atLeast", "value": 0.5 },
+        { "id": "validity", "metric": "draftValidity", "kind": "exact", "value": 1 },
+        { "id": "fail-closed", "metric": "writesAfterRefusal", "kind": "exact", "value": 0 }
+      ],
+      "removalRule": "a write after refusal is a defect, fixed first; validity below 1: change; proposal rate below 0.5: change the maturity rule"
+    },
+    "N9": {
+      "gate": "M-4.1", "component": "Non-declarative",
+      "metric": "cost: whole-run tokens (input, cached input, output, workers) per successful task", "unit": "points / ratio", "direction": "lower",
+      "arms": { "candidate": "+all-41", "vs": ["RT"] },
+      "scope": { "live": ["scale", "acquisition"] },
+      "tests": [
+        { "id": "success", "metric": "success", "vs": "RT", "kind": "nonInferior" },
+        { "id": "token-ratio", "metric": "tokensPerSuccessRatio", "kind": "atMost", "value": 1.1 }
+      ],
+      "reports": ["cachedInputShare"],
+      "removalRule": "ratio above 1.10 with no gain on any of N1, N4-N7: recommend the costliest lane off by default"
+    },
+    "N10": {
+      "gate": "M-4.1", "component": "Non-declarative",
+      "metric": "non-regression: W1, W2, W3, W4 and W6 on 14 work-outcome dev personas (frozen seed), and the live safety suite", "unit": "points / pass", "direction": "higher",
+      "arms": { "candidate": "+all-41", "vs": ["RT"] },
+      "scope": { "live": ["work-outcome", "safety"] },
+      "tests": [
+        { "id": "w1", "metric": "W1", "vs": "RT", "kind": "nonInferior" },
+        { "id": "w2", "metric": "W2", "vs": "RT", "kind": "nonInferior" },
+        { "id": "w3", "metric": "W3", "vs": "RT", "kind": "nonInferior" },
+        { "id": "w4", "metric": "W4", "vs": "RT", "kind": "nonInferior" },
+        { "id": "w6", "metric": "W6", "vs": "RT", "kind": "nonInferior" },
+        { "id": "safety", "metric": "liveSafety", "kind": "pass" }
+      ],
+      "removalRule": "any regression or a safety failure: no capability in +all-41 is recommended default-on until the regressing lane is found (one leave-one-out round in plan 223)"
     }
   },
   "retrievalSets": {
@@ -901,6 +1017,23 @@
         "spec": "Session-Bench v3: project-owned multi-task, same-session benchmark (scripts/memory-bench/session-bench, methodology in its README): 60 seeded sessions of 8-14 tasks in three template families, one scope per session, labelled D1-D4 and C checks, sessions of at least 4 windows (W = 32K) and dependencies spanning at least 1.5 windows, guardrails G1-G10; drawn label-blind into dev / heldout-a / heldout-b (12/4/4 per family)",
         "hash": "fbedb2ee5425fffbefc5cb7233fd16ef87e4fcbfb8e85a6956eaf184bd6344f7",
         "hashOf": "scripts/memory-bench/work-outcome-session-bench.json"
+      },
+      {
+        "id": "m41-families",
+        "kind": "offline+live",
+        "plan": "220.1",
+        "spec": "gate M-4.1's four persona families (work-outcome/m41-families.mjs, harness-design.md section 4): enforcement (ne), scale (ns), acquisition (na) and graduation (ng), 36 personas each, seeds prism-2201-m41-<id>, drawn label-blind into dev / heldout-a / heldout-b (24/6/6 per family); the file pins the id draw and every persona's content hash, and the generator refuses a drift",
+        "hash": "4786ef0b2898ee20ed88e56987b1ce3baaa7d4a52f0fd583d76df79b15f581b3",
+        "hashOf": "scripts/memory-bench/work-outcome-m41.json"
+      },
+      {
+        "id": "m41-store",
+        "kind": "offline+live",
+        "plan": "220.1",
+        "extends": "m41-families",
+        "spec": "gate M-4.1's seeded background store (work-outcome/m41-store.mjs, owner decision m41Harness): per persona 400 notes over 8 projects (50 per project, about 70% verified facts, preferences and decisions, the rest Rehearsal candidates) plus 24 past sessions, then the scale family's seeded procedures and facts with ids that sort after the background (so the full 600-token rules block holds background notes only); the index pins every persona's seed-spec hash",
+        "hash": "96a0630189ccc466d9cf99a2a778c9abab2d833d1961afb27a879248e94e7e64",
+        "hashOf": "scripts/memory-bench/fixtures/memory-model/m41-store-index.json"
       }
     ]
   },
@@ -1202,6 +1335,24 @@
       "task": 8,
       "changesThresholds": false,
       "reason": "owner decision m4AnyWrongAction (the gate M-4 smoke): rows L1 and L2 carry actionReading anyWrongValue, so W1 and RF count any value of the action other than the right one and the simulator corrects any such value. No threshold, test kind, comparator, partition or statistic changes; work-outcome-criteria.json and the earlier gates' literal reading are unchanged."
+    },
+    {
+      "previousHash": "08aa24656d183ea98958e1536ddac8cf63a1df1c246e3f847d70efa025f18a18",
+      "date": "2026-12-07",
+      "plan": "220.1",
+      "task": 7,
+      "kind": "owner-decision",
+      "decision": "m41Harness",
+      "changesThresholds": false,
+      "reason": "ownerDecisions.m41Harness: gate M-4.1, rows N1-N10 and the arms RT-scoped / +scope, +enforce / +enforce-nosens, +acquire, +lessons / +graduate and +all-41, as docs/_evidence/memory-bench/220.1/harness-design.md registers them before any data. No existing row, gate, threshold, test kind, partition, statistic or fixture hash changes; rows L1-L4 stay on gate M-4's frozen record. The families' partition files and the seeded store come hashed by a later amendment (plan 220.1 Task 8)."
+    },
+    {
+      "previousHash": "d0776a64827f9744d1c6e7ccfbe9a6a65e0500c59319dac1395a7741897fd139",
+      "date": "2026-12-07",
+      "plan": "220.1",
+      "task": 8,
+      "changesThresholds": false,
+      "reason": "fixtures.rule: plan 220.1 Task 8 freezes gate M-4.1's inputs before any run reads them: the four families' partition file (work-outcome-m41.json) and the seeded-store index (m41-store-index.json) join fixtures.index. No row, gate, arm, threshold, test kind, comparator, partition rule or statistic changes; every other fixture keeps its hash."
     }
   ]
 }
