@@ -30,6 +30,9 @@ async function tempRoot(): Promise<string> {
   return dir;
 }
 
+/** A fixed identity, so `git_commit` is registered whatever the machine's git config holds. */
+const TEST_IDENTITY = { name: "Prism Test", email: "test@example.com" };
+
 const EXPECTED_EFFECTS: Readonly<Record<string, readonly string[]>> = {
   read: ["read"],
   grep: ["read"],
@@ -59,7 +62,10 @@ describe("@arnilo/prism-tools/coding package", () => {
 
   it("tools_coding_registers_file_tools_with_effects", async () => {
     const root = await tempRoot();
-    const agent = await createAgent({ model: { provider: "mock", model: "m" }, packages: [toolsCoding({ root })] });
+    const agent = await createAgent({
+      model: { provider: "mock", model: "m" },
+      packages: [toolsCoding({ root, git: { commitIdentity: TEST_IDENTITY } })],
+    });
     try {
       assert.deepEqual(agent.tools.map((tool) => tool.name).sort(), Object.keys(EXPECTED_EFFECTS).sort());
       for (const tool of agent.tools) {
@@ -73,7 +79,10 @@ describe("@arnilo/prism-tools/coding package", () => {
 
   it("default_tool_set_is_the_documented_list", async () => {
     const root = await tempRoot();
-    const agent = await createAgent({ model: { provider: "mock", model: "m" }, packages: [toolsCoding({ root })] });
+    const agent = await createAgent({
+      model: { provider: "mock", model: "m" },
+      packages: [toolsCoding({ root, git: { commitIdentity: TEST_IDENTITY } })],
+    });
     try {
       assert.deepEqual(agent.tools.map((tool) => tool.name).sort(), [
         "ask_user_decision",
@@ -237,7 +246,7 @@ describe("@arnilo/prism-tools/coding package", () => {
     const root = await tempRoot();
     const agent = await createAgent({
       model: { provider: "mock", model: "m" },
-      packages: [toolsCoding({ root, shell: { enabled: false } })],
+      packages: [toolsCoding({ root, shell: { enabled: false }, git: { commitIdentity: TEST_IDENTITY } })],
     });
     try {
       assert.equal(

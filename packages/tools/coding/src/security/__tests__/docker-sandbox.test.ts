@@ -258,6 +258,37 @@ test("execFile maps shell escape hatch and enforces command cap", async () => {
   });
 });
 
+test("docker_exec_with_stdin_uses_dash_i", async () => {
+  await withTempDocker(async (dockerPath, sourceRoot) => {
+    const execs: DockerCliRequest[] = [];
+    const { runner } = createFakeRunner(async (request) => {
+      if (request.args[0] === "version") return ok("1\n");
+      if (request.args[0] === "create") return ok("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n");
+      if (request.args[0] === "exec") execs.push(request);
+      return ok();
+    });
+    const sandbox = await createDockerSandbox({
+      docker: dockerPath,
+      image: IMAGE,
+      sourceRoot,
+      user: "10001:10001",
+      runner,
+      skipImport: true,
+      limits: { wallTimeMs: 60_000, idleTimeoutMs: 60_000 },
+    });
+    assert.equal(sandbox.supportsStdin, true);
+    await sandbox.execFile({ file: "/bin/cat", args: [], stdin: new TextEncoder().encode("payload") });
+    await sandbox.execFile({ file: "/bin/true", args: [] });
+    assert.equal(execs[0]?.args[1], "-i");
+    const sent = execs[0]!.stdin;
+    assert.ok(Buffer.isBuffer(sent));
+    assert.equal(sent.toString("utf8"), "payload");
+    assert.equal(execs[1]?.args.includes("-i"), false, "no -i without stdin");
+    assert.equal(execs[1]?.stdin, undefined);
+    await sandbox.close();
+  });
+});
+
 test("duplicate close is idempotent and startup failure cleans container", async () => {
   await withTempDocker(async (dockerPath, sourceRoot) => {
     const removed: string[] = [];

@@ -3,12 +3,15 @@
  * `literal: true` matches the pattern's characters on the main thread. Output is ripgrep-style.
  */
 import type { JsonObject, ToolDefinition, ToolExecutionContext, ToolResult } from "@arnilo/prism";
-import { validateGlobPattern } from "./glob-match.js";
 import { CODING_OBSERVATION_EFFECT } from "./effects.js";
+import type { ExecutionPolicy } from "./execution-policy.js";
 import { enforceExecutionPolicy } from "./execution-policy.js";
+import { validateGlobPattern } from "./glob-match.js";
 import { type CodingArgCeilings, resolveCodingArgCeilings, validateCodingLimit, validateCodingLimitAllowZero } from "./limits.js";
+import { resolveToCwd } from "./path-utils.js";
 import {
   createLocalRepositoryOperations,
+  filterSkippedPaths,
   literalMatcher,
   type RepoSearchMode,
   type RepoSearchOutputMode,
@@ -17,13 +20,13 @@ import {
   type RepositoryLimitOptions,
   type RepositoryLineMatch,
   type RepositoryOperations,
+  type RepositoryPathSkip,
   type RepositorySearchMatch,
   type RepositorySearchResult,
   resolveRepositoryLimits,
+  toRepoRelative,
 } from "./repository.js";
 import { truncateLine } from "./truncate.js";
-
-import type { ExecutionPolicy } from "./execution-policy.js";
 export interface GrepToolOptions {
   executionPolicy?: ExecutionPolicy;
   operations?: RepositoryOperations;
@@ -35,6 +38,8 @@ export interface GrepToolOptions {
   modes?: readonly RepoSearchMode[];
   /** Ceilings on the model's `maxMatches` and `context` (plan 239 Task 5). */
   ceilings?: CodingArgCeilings;
+  /** Files a directory walk skips (the package passes its protected read list); counted as `filesSkippedProtected`. */
+  skipPath?: RepositoryPathSkip;
 }
 
 const ALL_MODES: readonly RepoSearchMode[] = ["literal", "indexed_literal", "semantic"];
@@ -153,7 +158,9 @@ function buildSearchMetadata(result: RepositorySearchResult, outputMode: RepoSea
     scannedEntries: result.scannedEntries,
     filesSkippedBinary: result.filesSkippedBinary,
     filesSkippedOversize: result.filesSkippedOversize,
+    filesSkippedProtected: result.filesSkippedProtected ?? 0,
   };
+  if (result.fallback !== undefined) base.fallback = result.fallback;
   if (result.indexed !== undefined) {
     base.untrusted_index = result.untrusted_index === true;
     base.indexMode = result.indexed.mode;
@@ -429,7 +436,7 @@ export function createGrepTool(cwd: string, options?: GrepToolOptions): ToolDefi
       }
 
       try {
-        const result = await ops.search({
+        let result = await ops.search({
           root: cwd,
           query: pattern,
           path,
@@ -442,9 +449,16 @@ export function createGrepTool(cwd: string, options?: GrepToolOptions): ToolDefi
           matcher,
           context: contextLines,
           maxMatches: maxMatches ?? limits.maxMatches,
+          ...(options?.skipPath !== undefined ? { skipPath: options.skipPath } : {}),
           signal: context.signal,
           deadlineMs: Math.max(0, deadlineAt - Date.now()),
         });
+        if (options?.skipPath !== undefined && result.filesSkippedProtected === undefined) {
+          // A backend that ignores `skipPath` (host index, custom operations): drop its skipped files here.
+          const start = toRepoRelative(cwd, resolveToCwd(path ?? ".", cwd));
+          const filtered = filterSkippedPaths(result.matches, (match) => match.path, options.skipPath, start);
+          result = { ...result, matches: filtered.kept, filesSkippedProtected: filtered.skipped };
+        }
         return {
           toolCallId,
           name: "grep",

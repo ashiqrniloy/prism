@@ -13,6 +13,7 @@ import {
   lifecyclePageLimit as pageLimit,
   rowToTenantQuota as rowToQuota,
 } from "@arnilo/prism-extensions/store-codecs";
+import { deleteSqliteSession } from "./session-delete.js";
 
 export function createSqlitePersistenceLifecycle(db: Database, maxPageSize?: number): PersistenceLifecycleStore {
   return {
@@ -100,19 +101,6 @@ export function createSqlitePersistenceLifecycle(db: Database, maxPageSize?: num
     async applyRetention(input) {
       assertOwnership(input);
       const limit = pageLimit(input.limit, maxPageSize);
-      const held = new Set(
-        (
-          db
-            .prepare(
-              `SELECT resource_id FROM prism_legal_holds
-           WHERE resource_kind = 'session'
-             AND IFNULL(tenant_id,'') = IFNULL(?, '')
-             AND IFNULL(account_id,'') = IFNULL(?, '')
-             AND IFNULL(user_id,'') = IFNULL(?, '')`,
-            )
-            .all(input.tenantId ?? null, input.accountId ?? null, input.userId ?? null) as { resource_id: string }[]
-        ).map((row) => row.resource_id),
-      );
       let candidates = input.candidates ? [...input.candidates] : discoverSessions(db, input, limit);
       if (input.cursor && !input.candidates) {
         const idx = candidates.indexOf(input.cursor);
@@ -121,38 +109,14 @@ export function createSqlitePersistenceLifecycle(db: Database, maxPageSize?: num
       const page = candidates.slice(0, limit);
       const deleted: string[] = [];
       const skippedHeld: string[] = [];
-      // Whole-session purge: clear ledger children before the session row (FK order).
-      // prism_run_feedback cascades from prism_runs; search rows are best-effort cleanup.
-      const delIdempotency = db.prepare("DELETE FROM prism_session_append_idempotency WHERE session_id = ?");
-      const delEventStreams = db.prepare("DELETE FROM prism_agent_event_streams WHERE session_id = ?");
-      const delEvents = db.prepare("DELETE FROM prism_agent_events WHERE session_id = ?");
-      const delToolCalls = db.prepare("DELETE FROM prism_tool_calls WHERE session_id = ?");
-      const delUsage = db.prepare("DELETE FROM prism_usage WHERE session_id = ?");
-      const delEvaluations = db.prepare(
-        "DELETE FROM prism_evaluations WHERE session_id = ?1 OR run_id IN (SELECT id FROM prism_runs WHERE session_id = ?1)",
-      );
-      const delRuns = db.prepare("DELETE FROM prism_runs WHERE session_id = ?");
-      const delBranches = db.prepare("DELETE FROM prism_branches WHERE session_id = ?");
-      const delSearch = db.prepare("DELETE FROM prism_session_search_fts WHERE session_id = ?");
-      const delEntries = db.prepare("DELETE FROM prism_session_entries WHERE session_id = ?");
-      const delSession = db.prepare("DELETE FROM prism_sessions WHERE id = ?");
+      // The delete `deleteSession` uses (plan 241 Task 8): caller-named candidates pass its entry-scope
+      // check, and an out-of-scope or absent one lands in no output field; discovered ids are already
+      // owner-column-scoped. A hold placed under any scope keeps the session.
+      const scope = ownership(input);
       for (const id of page) {
-        if (held.has(id)) {
-          skippedHeld.push(id);
-          continue;
-        }
-        delIdempotency.run(id);
-        delEventStreams.run(id);
-        delEvents.run(id);
-        delToolCalls.run(id);
-        delUsage.run(id);
-        delEvaluations.run(id);
-        delRuns.run(id);
-        delBranches.run(id);
-        delSearch.run(id);
-        delEntries.run(id);
-        delSession.run(id);
-        deleted.push(id);
+        const outcome = deleteSqliteSession(db, id, { scope, checkScope: input.candidates !== undefined });
+        if (outcome === "deleted") deleted.push(id);
+        else if (outcome === "held") skippedHeld.push(id);
       }
       const nextCursor = !input.candidates && candidates.length > limit ? page.at(-1) : undefined;
       return { deleted, skippedHeld, ...(nextCursor === undefined ? {} : { nextCursor }) };
@@ -274,9 +238,7 @@ function discoverSessions(db: Database, input: ApplyRetentionInput, limit: numbe
     db
       .prepare(
         `SELECT id FROM prism_sessions
-     WHERE IFNULL(tenant_id,'') = IFNULL(?, '')
-       AND IFNULL(account_id,'') = IFNULL(?, '')
-       AND IFNULL(user_id,'') = IFNULL(?, '')
+     WHERE tenant_id IS ? AND account_id IS ? AND user_id IS ?
        AND (expires_at IS NOT NULL AND expires_at <= ? OR created_at <= ?)
      ORDER BY created_at ASC, id ASC
      LIMIT ?`,

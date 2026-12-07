@@ -1,5 +1,18 @@
-import assert from "node:assert/strict";
 import { describe, it } from "bun:test";
+import assert from "node:assert/strict";
+import {
+  createAgent,
+  createMemorySessionStore,
+  type Message,
+  type ModelConfig,
+  type ProviderRequest,
+  providerDone,
+  providerTextDelta,
+  providerToolCall,
+  type ToolDefinition,
+  toolCallContent,
+} from "@arnilo/prism";
+import { mockProvider } from "@arnilo/prism/testing";
 import {
   type AttentionFoldLedger,
   compileAttention,
@@ -9,19 +22,6 @@ import {
   restoreAttentionFoldLedger,
   serializeAttentionFoldLedger,
 } from "../attention.js";
-import {
-  type Message,
-  type ModelConfig,
-  type ProviderRequest,
-  type ToolDefinition,
-  createAgent,
-  createMemorySessionStore,
-  providerDone,
-  providerTextDelta,
-  providerToolCall,
-  toolCallContent,
-} from "@arnilo/prism";
-import { mockProvider } from "@arnilo/prism/testing";
 import { resolveToolResultFold } from "../fold.js";
 import contextEngineering from "../index.js";
 
@@ -179,15 +179,16 @@ describe("package-owned fold state", () => {
     const store = createMemorySessionStore();
     const requests: ProviderRequest[] = [];
     let summaries = 0;
-    const build = () =>
+    // One scripted provider per agent: the first agent's first call yields the tool call, the rest answer. The
+    // reopened agent only answers: a repeated `c1` would be a new call with a new id (plan 243 Task 2).
+    const build = (withCall = true) =>
       createAgent({
         model: { provider: "mock", model: "main" },
         slots: { store },
         packages: [
-          // One scripted provider per agent: the first call yields the tool call, the rest answer.
           mockProvider(
             [
-              [providerToolCall(toolCallContent("c1", "big_read", {})), providerDone()],
+              ...(withCall ? [[providerToolCall(toolCallContent("c1", "big_read", {})), providerDone()]] : []),
               [providerTextDelta("ok"), providerDone()],
             ],
             {
@@ -215,7 +216,7 @@ describe("package-owned fold state", () => {
     await firstSession.close();
     await first.dispose();
 
-    const second = await build();
+    const second = await build(false);
     const resumed = await second.session({ id: "s1" });
     await resumed.run("third");
     assert.equal(summaries, 1, "the reopened session re-applied the stored body, so no second summary");

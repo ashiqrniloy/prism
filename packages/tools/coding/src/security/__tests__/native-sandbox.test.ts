@@ -1,13 +1,15 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   buildNativeSpawnCommand,
   createNativeSandbox,
+  createSandboxFilesystemOperations,
   createSecretRedactor,
+  type DisposableSandbox,
   NativeSandboxError,
   resolveNativeSandboxLimits,
 } from "../index.js";
@@ -281,4 +283,102 @@ test("limits: resolution validates defaults and hard caps", () => {
   assert.equal(resolved.wallTimeMs, 20 * 60_000);
   assert.throws(() => resolveNativeSandboxLimits({ maxFds: 0 }), RangeError);
   assert.equal(resolveNativeSandboxLimits({ maxFds: 8193 }).maxFds, 8193);
+});
+
+/** The same sandbox with `supportsStdin` hidden, to run the argv-chunk fallback against a real shell. */
+function withoutStdin(sb: DisposableSandbox): DisposableSandbox {
+  return {
+    ...sb,
+    supportsStdin: undefined,
+    execFile: (request) => sb.execFile(request),
+    exec: (request) => sb.exec(request),
+  } as DisposableSandbox;
+}
+
+async function noTempFiles(dir: string): Promise<boolean> {
+  return !(await readdir(dir)).some((name) => name.startsWith(".prism-write-"));
+}
+
+(!NETNS_OK ? test.skip : test)("native_write_of_150_kib_succeeds", async () => {
+  await withRoot(async (root) => {
+    const sb = await createNativeSandbox({ root });
+    try {
+      assert.equal(sb.supportsStdin, true);
+      const content = "a".repeat(150 * 1024);
+      const before = (await sb.status()).commandCount;
+      await createSandboxFilesystemOperations(sb, { workspaceRoot: root }).write.writeFile(join(root, "sub", "big.txt"), content);
+      assert.equal(await readFile(join(root, "sub", "big.txt"), "utf8"), content);
+      assert.equal((await sb.status()).commandCount - before, 1, "one exec with stdin");
+      // The argv fallback through the real scripts: 150 KiB is 4 chunks and one commit, no E2BIG.
+      const fallback = withoutStdin(sb);
+      const atFallback = (await sb.status()).commandCount;
+      await createSandboxFilesystemOperations(fallback, { workspaceRoot: root }).write.writeFile(
+        join(root, "sub", "big.txt"),
+        `${content}b`,
+      );
+      assert.equal(await readFile(join(root, "sub", "big.txt"), "utf8"), `${content}b`);
+      assert.equal((await sb.status()).commandCount - atFallback, 5);
+      await createSandboxFilesystemOperations(fallback, { workspaceRoot: root }).write.writeFile(join(root, "empty.txt"), "");
+      assert.equal(await readFile(join(root, "empty.txt"), "utf8"), "");
+      assert.ok(await noTempFiles(join(root, "sub")));
+      assert.ok(await noTempFiles(root));
+    } finally {
+      await sb.close();
+    }
+  });
+});
+
+(!NETNS_OK ? test.skip : test)("sandbox_write_keeps_mode_and_follows_symlink", async () => {
+  await withRoot(async (root) => {
+    await writeFile(join(root, "run.sh"), "#!/bin/sh\necho old\n");
+    await chmod(join(root, "run.sh"), 0o750);
+    await writeFile(join(root, "real.txt"), "old\n");
+    await chmod(join(root, "real.txt"), 0o600);
+    await symlink("real.txt", join(root, "link.txt"));
+    const sb = await createNativeSandbox({ root });
+    try {
+      for (const sandbox of [sb, withoutStdin(sb)]) {
+        const { write } = createSandboxFilesystemOperations(sandbox, { workspaceRoot: root });
+        await write.writeFile(join(root, "run.sh"), "#!/bin/sh\necho new\n");
+        assert.equal((await stat(join(root, "run.sh"))).mode & 0o777, 0o750);
+        await write.writeFile(join(root, "link.txt"), "through the link\n");
+        assert.equal((await stat(join(root, "link.txt"), {})).isFile(), true);
+        assert.equal(await readFile(join(root, "real.txt"), "utf8"), "through the link\n");
+        assert.equal((await stat(join(root, "real.txt"))).mode & 0o777, 0o600);
+        const { lstat } = await import("node:fs/promises");
+        assert.equal((await lstat(join(root, "link.txt"))).isSymbolicLink(), true, "the link stays a link");
+        await writeFile(join(root, "real.txt"), "old\n");
+      }
+      assert.ok(await noTempFiles(root));
+    } finally {
+      await sb.close();
+    }
+  });
+});
+
+(!NETNS_OK ? test.skip : test)("sandbox write refuses a symlink that resolves outside the root, and a directory target", async () => {
+  await withRoot(async (root) => {
+    const outside = await mkdtemp(join(tmpdir(), "prism-native-outside-"));
+    try {
+      await writeFile(join(outside, "victim.txt"), "safe\n");
+      await symlink(join(outside, "victim.txt"), join(root, "escape.txt"));
+      const { mkdir } = await import("node:fs/promises");
+      await mkdir(join(root, "adir"));
+      const sb = await createNativeSandbox({ root });
+      try {
+        for (const sandbox of [sb, withoutStdin(sb)]) {
+          const { write } = createSandboxFilesystemOperations(sandbox, { workspaceRoot: root });
+          await assert.rejects(() => write.writeFile(join(root, "escape.txt"), "pwned\n"), /failed to write/);
+          assert.equal(await readFile(join(outside, "victim.txt"), "utf8"), "safe\n");
+          await assert.rejects(() => write.writeFile(join(root, "adir"), "x"), /failed to write/);
+          assert.deepEqual(await readdir(join(root, "adir")), []);
+        }
+        assert.ok(await noTempFiles(root));
+      } finally {
+        await sb.close();
+      }
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
 });

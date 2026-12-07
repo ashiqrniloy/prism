@@ -81,6 +81,13 @@ const CLAUDE_EFFORT = ["low", "medium", "high", "xhigh", "max"];
  */
 export const bedrockModels: readonly ModelConfig[] = [
   defineBedrockModel({
+    model: "global.amazon.ergo-1.0",
+    displayName: "Amazon Ergo 1.0",
+    cache: { kind: "implicit" },
+    limits: { contextWindow: 1_000_000, maxOutputTokens: 131_072 },
+    capabilities: { reasoning: true, structuredOutput: "json_schema" },
+  }),
+  defineBedrockModel({
     model: "global.anthropic.claude-sonnet-5-5",
     displayName: "Claude Sonnet 5.5",
     limits: { contextWindow: 1_000_000, maxOutputTokens: 128_000 },

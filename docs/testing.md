@@ -21,7 +21,10 @@ matrix of one `ToolRegistry`.
 
 `storeConformance(factory, { reopen?, capabilities? })` drives a `SessionStore` through the adapter
 contract as named legs: `append-and-read`, `branch-and-fork`, `package-state`, `suspended-run`,
-`search`, `title`, `list-and-delete` and `restart` (`STORE_CONFORMANCE_STEPS`). A failure names its leg.
+`search`, `title`, `list-and-delete`, `owner-scope` and `restart` (`STORE_CONFORMANCE_STEPS`). A failure
+names its leg. `owner-scope` writes kernel-stamped sessions (two tenants and one whose entries disagree)
+and checks that a tenant-scoped `searchSessions`, `listSessions`, `deleteSession` and, when the store has
+`lifecycle.applyRetention`, tenant retention see exactly the scope's sessions and never the mixed one.
 
 ```ts
 import { createMemorySessionStore } from "@arnilo/prism";

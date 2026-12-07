@@ -107,6 +107,15 @@ every run of one session, on every worker, that survives a restart (`AgentConfig
 each run keeps only its own limits. It is the spend guard for long jobs, where run limits may be `null`. The loader
 checks its keys; `createAgent` validates the values and fails closed.
 
+`hooks` (`{ allowCommands?: { [command]: pin }, env?: { [name]: ref } }`) is the trust for the workspace's
+`.prism/hooks.json`, which the coding worker reads for hook definitions only. A pin is
+`hookCommandHash(handler, { cwd: workspace })` from `@arnilo/prism-extensions/hooks-json`; it covers the argv and the
+bytes of any workspace script it names, so an edited script stops running. `env` values are `env:` / `keyring:` refs.
+The coding worker does not start (`HostStartError`) when the workspace file itself sets `allowCommands` or `env`, or
+when it runs a command with no matching pin; the error names the command and the `hooks.allowCommands` entry to add.
+A cloned repository, or a model with `approval: "edits"` that writes the file, therefore cannot run a command.
+`"all"` is not accepted here.
+
 The config loader validates types and unknown keys and leaves range checks to the package, which
 fails the package load with a field-naming error. The research worker's approval allow-list stays
 `web_fetch`, `web_search`, `rag_search`, `cite`, and Obscura's native `obscura_fetch`/`obscura_scrape`
@@ -133,6 +142,15 @@ the host UI asks once to confirm it, and use across two sessions can also activa
 decisions take the pinned-core slice (decisions first, then preferences), and path-scoped decisions
 reach the turn through at most three path cues. The option makes no decision-model or other
 generative write call; a decision model is opt-in plan 202 Task 12.
+
+**Skill graduation** (plan 220 Task 3). With `memory` set, the coding worker lists `<workspace>/.prism/skills` in
+`skills.dirs` (created at start) and provides the memory system's accept handler (`memory.system.onSkillAccepted`,
+`src/host/skills.ts`). `memory:skills:propose` shows each mature procedure's `SKILL.md` draft through the host UI; on
+accept the host writes `<workspace>/.prism/skills/<name>/SKILL.md`. It refuses a name an effective skill or an existing
+directory already has (`skill_conflict`, nothing overwritten) and any name outside `[a-z0-9-]`. The new skill joins the
+catalog when the host reloads the agent at the next idle point (the end of a run with no other run active), never
+mid-run; a new agent reads the directory too. Removing a skill is deleting its directory; forgetting the procedure in
+memory leaves the skill in place.
 
 `ontology: true` (off by default) adds `@arnilo/prism-knowledge/wiki` on the research and coding workers. The wiki
 is knowledge outside memory: it keeps concepts, claims and ingested sources in its own store under

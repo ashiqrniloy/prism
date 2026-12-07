@@ -1,7 +1,14 @@
 import { afterAll as after, describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { createAgent, rebuildSessionContext, SESSION_LINKS_DATA_KEY, type SessionEntry } from "@arnilo/prism";
+import {
+  createAgent,
+  createMemorySessionStore,
+  createSessionIndex,
+  rebuildSessionContext,
+  SESSION_LINKS_DATA_KEY,
+  type SessionEntry,
+} from "@arnilo/prism";
 import { assertPersistenceSearchQueryParity, mockProvider, storeConformance } from "@arnilo/prism/testing";
 import { runRunLedgerConformance } from "@arnilo/prism/testing/run-ledger-conformance";
 import {
@@ -9,10 +16,11 @@ import {
   assertPersistenceQueryPaginationConforms,
   assertTenantScopedQueryIsolation,
   createPersistenceMigrationContract,
-  runFeedbackConformance,
   evaluationStoreConformance,
+  runFeedbackConformance,
 } from "@arnilo/prism-extensions/store-codecs";
 import { Pool } from "pg";
+import { assertOwnerColumnsFollowEveryEntry, OWNER_COLUMN_CASES } from "../../../store-codecs/src/__tests__/owner-columns-cases.js";
 import {
   buildMigration001Ddl,
   buildMigration002Ddl,
@@ -20,6 +28,7 @@ import {
   buildMigration004Ddl,
   buildMigration005Ddl,
   buildMigration006Ddl,
+  buildRollback015Ddl,
 } from "../ddl.js";
 import { qualifyTable, quoteIdentifier } from "../identifiers.js";
 import { createPostgresPersistence } from "../persistence.js";
@@ -132,7 +141,8 @@ describeIntegration("createPostgresPersistence integration", () => {
     const schema = uniqueSchema();
     await createPostgresPersistence({ pool, schema });
     await pool.query(`DROP TABLE ${qualifyTable(schema, "prism_evaluations")}; DROP TABLE ${qualifyTable(schema, "prism_experiment_reports")};
-      DELETE FROM ${qualifyTable(schema, "prism_migrations")} WHERE name IN ('011_evaluations', '012_session_entry_linear', '013_session_entry_seq')`);
+      DROP INDEX ${quoteIdentifier(schema)}.prism_legal_holds_resource_idx;
+      DELETE FROM ${qualifyTable(schema, "prism_migrations")} WHERE name IN ('011_evaluations', '012_session_entry_linear', '013_session_entry_seq', '014_legal_hold_resource_index', '015_session_owner_columns')`);
     await pool.query(
       `INSERT INTO ${qualifyTable(schema, "prism_sessions")} (id, created_at, updated_at) VALUES ('old', '2026-01-01', '2026-01-01')`,
     );
@@ -142,7 +152,7 @@ describeIntegration("createPostgresPersistence integration", () => {
     assert.deepEqual(
       (
         await pool.query(
-          `SELECT name, checksum FROM ${qualifyTable(schema, "prism_migrations")} WHERE name NOT IN ('011_evaluations', '012_session_entry_linear', '013_session_entry_seq') ORDER BY version`,
+          `SELECT name, checksum FROM ${qualifyTable(schema, "prism_migrations")} WHERE name NOT IN ('011_evaluations', '012_session_entry_linear', '013_session_entry_seq', '014_legal_hold_resource_index', '015_session_owner_columns') ORDER BY version`,
         )
       ).rows,
       before.rows,
@@ -169,7 +179,8 @@ describeIntegration("createPostgresPersistence integration", () => {
     await (await createPostgresPersistence({ pool, schema })).close();
     await pool.query(`DROP INDEX ${quoteIdentifier(schema)}.prism_session_entries_linear_parent_unique;
       ALTER TABLE ${entries} DROP COLUMN linear;
-      DELETE FROM ${qualifyTable(schema, "prism_migrations")} WHERE name IN ('012_session_entry_linear', '013_session_entry_seq')`);
+      DROP INDEX ${quoteIdentifier(schema)}.prism_legal_holds_resource_idx;
+      DELETE FROM ${qualifyTable(schema, "prism_migrations")} WHERE name IN ('012_session_entry_linear', '013_session_entry_seq', '014_legal_hold_resource_index', '015_session_owner_columns')`);
     await pool.query(
       `INSERT INTO ${qualifyTable(schema, "prism_sessions")} (id, created_at, updated_at) VALUES ('legacy', '2026-01-01', '2026-01-01')`,
     );
@@ -434,7 +445,8 @@ describeIntegration("createPostgresPersistence integration", () => {
     const entries = qualifyTable(schema, "prism_session_entries");
     await (await createPostgresPersistence({ pool, schema })).close();
     await pool.query(`ALTER TABLE ${entries} DROP COLUMN seq;
-      DELETE FROM ${qualifyTable(schema, "prism_migrations")} WHERE name = '013_session_entry_seq'`);
+      DROP INDEX ${quoteIdentifier(schema)}.prism_legal_holds_resource_idx;
+      DELETE FROM ${qualifyTable(schema, "prism_migrations")} WHERE name IN ('013_session_entry_seq', '014_legal_hold_resource_index', '015_session_owner_columns')`);
     await pool.query(
       `INSERT INTO ${qualifyTable(schema, "prism_sessions")} (id, created_at, updated_at) VALUES ('legacy', '2026-01-01', '2026-01-01')`,
     );
@@ -470,8 +482,10 @@ describeIntegration("createPostgresPersistence integration", () => {
       ["m", "c", "x", "a", "next"],
     );
     assert.equal(Number((await pool.query(`SELECT seq FROM ${entries} WHERE id = 'next'`)).rows[0]?.seq), 5);
-    // Re-running 013 (its history row removed) keeps the attached identity and every seq.
-    await pool.query(`DELETE FROM ${qualifyTable(schema, "prism_migrations")} WHERE name = '013_session_entry_seq'`);
+    // Re-running 013 (its history row removed, and 014's after it) keeps the attached identity and every seq.
+    await pool.query(
+      `DELETE FROM ${qualifyTable(schema, "prism_migrations")} WHERE name IN ('013_session_entry_seq', '014_legal_hold_resource_index', '015_session_owner_columns')`,
+    );
     await (await createPostgresPersistence({ pool, schema })).close();
     assert.deepEqual(
       (await pool.query(`SELECT id, seq FROM ${entries} ORDER BY seq`)).rows.map((row) => [row.id, Number(row.seq)]),
@@ -730,6 +744,8 @@ describeIntegration("createPostgresPersistence integration", () => {
       "011_evaluations",
       "012_session_entry_linear",
       "013_session_entry_seq",
+      "014_legal_hold_resource_index",
+      "015_session_owner_columns",
     ]);
 
     const reopened = await createPostgresPersistence({ pool, schema });
@@ -950,7 +966,9 @@ describeIntegration("createPostgresPersistence integration", () => {
       ["session-b", "tenant-b", "account-b", "user-b"],
     ] as const) {
       await appendSession({ id: sessionId, tenantId, accountId, userId, createdAt: timestamp, updatedAt: timestamp });
-      await persistence.append({ id: `${sessionId}-root`, sessionId, timestamp, kind: "label", label: "root" });
+      // Stamped as the kernel stamps entries; the owner columns index the stamps (plan 246 Task 1).
+      const metadata = { tenantId, accountId, userId };
+      await persistence.append({ id: `${sessionId}-root`, sessionId, timestamp, kind: "label", label: "root", metadata });
       await persistence.append({
         id: `${sessionId}-leaf`,
         sessionId,
@@ -958,6 +976,7 @@ describeIntegration("createPostgresPersistence integration", () => {
         timestamp,
         kind: "label",
         label: "leaf",
+        metadata,
       });
     }
     const own = { sessionId: "session-a", tenantId: "tenant-a", accountId: "account-a", userId: "user-a" };
@@ -1007,6 +1026,7 @@ describeIntegration("createPostgresPersistence integration", () => {
       parentId: "session-b-root",
       timestamp,
       kind: "label",
+      metadata: { tenantId: "tenant-a", accountId: "account-a", userId: "user-a" },
     });
     assert.deepEqual(
       (await persistence.queryEntries({ ...own, leafId: "cross-session-parent" })).items.map((entry) => entry.id),
@@ -1109,7 +1129,7 @@ describeIntegration("createPostgresPersistence integration", () => {
     const persistence = await createPostgresPersistence({ pool, schema });
     const migrations = await persistence.queryMigrations({});
     // Every canonical migration is applied once, even under concurrent setup.
-    assert.equal(migrations.items.length, 13);
+    assert.equal(migrations.items.length, createPersistenceMigrationContract().steps.length);
     await persistence.close();
   });
 
@@ -1168,6 +1188,254 @@ describeIntegration("createPostgresPersistence integration", () => {
 
     await persistence.close();
   });
+
+  // Plan 246 Task 1: the owner columns index the entry stamps, written in the append statement itself.
+  describe("owner columns", () => {
+    const stamped = (sessionId: string, n: number, tenantId: string): SessionEntry => ({
+      id: `${sessionId}-e${n}`,
+      sessionId,
+      parentId: n > 0 ? `${sessionId}-e${n - 1}` : undefined,
+      timestamp: new Date(Date.UTC(2026, 0, 1, 0, 0, n)).toISOString(),
+      kind: "message",
+      message: { role: "user", content: [{ type: "text", text: "budget review" }] },
+      metadata: { tenantId },
+    });
+    async function openOwned() {
+      const pool = createPool();
+      const schema = uniqueSchema();
+      const persistence = await createPostgresPersistence({ pool, schema });
+      const owner = async (sessionId: string) => {
+        const row = (
+          await pool.query(`SELECT tenant_id, account_id, user_id FROM ${qualifyTable(schema, "prism_sessions")} WHERE id = $1`, [
+            sessionId,
+          ])
+        ).rows[0] as { tenant_id: string | null; account_id: string | null; user_id: string | null };
+        return { tenantId: row.tenant_id, accountId: row.account_id, userId: row.user_id };
+      };
+      return { persistence, owner };
+    }
+
+    it("postgres_scoped_search_finds_kernel_written_session", async () => {
+      const { persistence } = await openOwned();
+      await persistence.append(stamped("sess-A", 0, "tenantA"));
+      await persistence.append(stamped("sess-B", 0, "tenantB"));
+      const scoped = createSessionIndex(persistence, { ownership: { tenantId: "tenantA" } });
+      assert.deepEqual(
+        (await scoped.search({ query: "budget" })).items.map((hit) => hit.sessionId),
+        ["sess-A"],
+      );
+      assert.deepEqual(
+        (await scoped.list()).items.map((item) => item.sessionId),
+        ["sess-A"],
+      );
+      await persistence.close();
+    });
+
+    it("postgres_tenant_retention_finds_kernel_written_session", async () => {
+      const { persistence } = await openOwned();
+      await persistence.append(stamped("sess-A", 0, "tenantA"));
+      await persistence.append(stamped("sess-B", 0, "tenantB"));
+      const policy = { id: "now", createdAt: "2026-01-01T00:00:00.000Z", maxAgeDays: 0 };
+      assert.deepEqual((await persistence.lifecycle.applyRetention({ tenantId: "tenantA", policy })).deleted, ["sess-A"]);
+      assert.equal((await persistence.list("sess-B")).length, 1);
+      await persistence.close();
+    });
+
+    it("owner_columns_follow_every_entry and append_many_projects_the_batch_owner (postgres)", async () => {
+      const { persistence, owner } = await openOwned();
+      const { appendSession, appendRun, appendMany } = persistence;
+      if (!appendSession || !appendRun || !appendMany) throw new Error("appendSession, appendRun and appendMany required");
+      await assertOwnerColumnsFollowEveryEntry(
+        {
+          append: (entry) => persistence.append(entry),
+          appendMany: (entries) => appendMany(entries),
+          appendSession: async (session) => {
+            await appendSession(session);
+          },
+          appendRun: async (run) => appendRun(run),
+          owner,
+        },
+        "pg",
+      );
+      await persistence.close();
+    });
+
+    it("older_timestamp_append_still_updates_owner", async () => {
+      const { persistence, owner } = await openOwned();
+      // The row's updated_at is ahead of the append's wall clock, so only the owner change can fire the update.
+      await persistence.appendSession?.({ id: "future", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2099-01-01T00:00:00.000Z" });
+      await persistence.append(stamped("future", 0, "tenantA"));
+      assert.equal((await owner("future")).tenantId, "tenantA");
+      await persistence.append(stamped("future", 1, "tenantB"));
+      assert.equal((await owner("future")).tenantId, null);
+      await persistence.close();
+    });
+
+    // Plan 246 Task 2: migration 015 backfills rows written before the append rule.
+    async function schema14Fixture() {
+      const pool = createPool();
+      const schema = uniqueSchema();
+      const sessions = qualifyTable(schema, "prism_sessions");
+      const persistence = await createPostgresPersistence({ pool, schema });
+      const memory = createMemorySessionStore();
+      const unstamped = (sessionId: string, n: number): SessionEntry => {
+        const { metadata: _metadata, ...entry } = stamped(sessionId, n, "");
+        return entry;
+      };
+      for (const id of ["R1", "R2", "R3"])
+        await persistence.appendSession?.({
+          id,
+          tenantId: "tenantA",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        });
+      for (const store of [persistence, memory]) {
+        await store.append(stamped("A", 0, "tenantA"));
+        await store.append(stamped("A", 1, "tenantA"));
+        await store.append(stamped("M", 0, "tenantA"));
+        await store.append(stamped("M", 1, "tenantB"));
+        await store.append(unstamped("U", 0));
+        await store.append(unstamped("U", 1));
+        await store.append(stamped("R1", 0, "tenantA"));
+        await store.append(unstamped("R2", 0));
+      }
+      await persistence.close();
+      // The 0.14.x state: only appendSession wrote owner values; no 015 objects or history row.
+      await pool.query(`UPDATE ${sessions} SET tenant_id = CASE WHEN id IN ('R1', 'R2', 'R3') THEN 'tenantA' END, account_id = NULL, user_id = NULL;
+        DROP INDEX ${quoteIdentifier(schema)}.prism_sessions_owner_updated_idx;
+        DROP TABLE ${qualifyTable(schema, "prism_session_owner_backup")};
+        DELETE FROM ${qualifyTable(schema, "prism_migrations")} WHERE name = '015_session_owner_columns'`);
+      const sessionRows = async () => (await pool.query(`SELECT * FROM ${sessions} ORDER BY id`)).rows;
+      const entryRows = async () => (await pool.query(`SELECT * FROM ${qualifyTable(schema, "prism_session_entries")} ORDER BY seq`)).rows;
+      const objects = async () =>
+        (
+          await pool.query(
+            "SELECT relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1 AND relname = ANY($2)",
+            [schema, ["prism_sessions_owner_updated_idx", "prism_session_owner_backup"]],
+          )
+        ).rows.length;
+      return { pool, schema, memory, sessionRows, entryRows, objects };
+    }
+
+    it("migration_015_backfills_owner_columns_postgres", async () => {
+      const { pool, schema, memory, sessionRows, entryRows, objects } = await schema14Fixture();
+      const entriesBefore = await entryRows();
+      const persistence = await createPostgresPersistence({ pool, schema });
+      const tenants = Object.fromEntries((await sessionRows()).map((row) => [row.id, row.tenant_id]));
+      assert.deepEqual(tenants, { A: "tenantA", M: null, R1: "tenantA", R2: null, R3: "tenantA", U: null });
+      assert.deepEqual(
+        (await pool.query(`SELECT session_id, tenant_id FROM ${qualifyTable(schema, "prism_session_owner_backup")} ORDER BY session_id`))
+          .rows,
+        [
+          { session_id: "A", tenant_id: null },
+          { session_id: "R2", tenant_id: "tenantA" },
+        ],
+      );
+      assert.deepEqual(await entryRows(), entriesBefore, "entries are unchanged");
+      assert.equal(await objects(), 2);
+      const scope = { tenantId: "tenantA" };
+      const ids = (items: readonly { sessionId: string }[]) => items.map((item) => item.sessionId).sort();
+      assert.deepEqual(
+        ids((await createSessionIndex(persistence, { ownership: scope }).search({ query: "budget" })).items),
+        ids((await createSessionIndex(memory, { ownership: scope }).search({ query: "budget" })).items),
+      );
+      const policy = { id: "now", createdAt: "2026-01-01T00:00:00.000Z", maxAgeDays: 0 };
+      assert.deepEqual([...(await persistence.lifecycle.applyRetention({ tenantId: "tenantA", policy })).deleted].sort(), [
+        "A",
+        "R1",
+        "R3",
+      ]);
+      await persistence.close();
+    });
+
+    it("migration_015_rollback_restores_the_014_state_postgres", async () => {
+      const { pool, schema, sessionRows, objects } = await schema14Fixture();
+      const before = await sessionRows();
+      await (await createPostgresPersistence({ pool, schema })).close();
+      const migrated = await sessionRows();
+      assert.notDeepEqual(migrated, before);
+      await pool.query(buildRollback015Ddl(schema));
+      assert.deepEqual(await sessionRows(), before, "every prism_sessions row is back to its pre-migration value");
+      assert.equal(await objects(), 0);
+      const contract = createPersistenceMigrationContract();
+      assert.deepEqual(
+        (await pool.query(`SELECT name, version, checksum FROM ${qualifyTable(schema, "prism_migrations")} ORDER BY applied_at, id`)).rows,
+        contract.steps.slice(0, 14).map((step) => ({ name: step.name, version: String(step.version), checksum: step.checksum })),
+      );
+      await (await createPostgresPersistence({ pool, schema })).close();
+      assert.deepEqual(await sessionRows(), migrated, "re-applying 015 gives the same values");
+    });
+
+    it("backfill_reproduces_the_append_rule_postgres (the shared case table is the oracle)", async () => {
+      const pool = createPool();
+      const schema = uniqueSchema();
+      const sessions = qualifyTable(schema, "prism_sessions");
+      const persistence = await createPostgresPersistence({ pool, schema });
+      const owner = async (sessionId: string) =>
+        (await pool.query(`SELECT tenant_id, account_id, user_id FROM ${sessions} WHERE id = $1`, [sessionId])).rows[0] as Record<
+          string,
+          string | null
+        >;
+      await assertOwnerColumnsFollowEveryEntry(
+        {
+          append: (entry) => persistence.append(entry),
+          appendMany: async (entries) => persistence.appendMany?.(entries),
+          appendSession: async (session) => {
+            await persistence.appendSession?.(session);
+          },
+          appendRun: async (run) => persistence.appendRun?.(run),
+          owner: async (sessionId) => {
+            const row = await owner(sessionId);
+            return { tenantId: row.tenant_id ?? null, accountId: row.account_id ?? null, userId: row.user_id ?? null };
+          },
+        },
+        "pg",
+      );
+      await persistence.close();
+      await pool.query(`UPDATE ${sessions} SET tenant_id = NULL, account_id = NULL, user_id = NULL;
+        DROP INDEX ${quoteIdentifier(schema)}.prism_sessions_owner_updated_idx;
+        DROP TABLE ${qualifyTable(schema, "prism_session_owner_backup")};
+        DELETE FROM ${qualifyTable(schema, "prism_migrations")} WHERE name = '015_session_owner_columns'`);
+      for (const [index, testCase] of OWNER_COLUMN_CASES.entries())
+        for (const step of testCase.steps)
+          if ("appendSession" in step)
+            await pool.query(`UPDATE ${sessions} SET tenant_id = $1 WHERE id = $2`, [step.appendSession, `pg-owner-${index}`]);
+      await (await createPostgresPersistence({ pool, schema })).close();
+      for (const [index, testCase] of OWNER_COLUMN_CASES.entries()) {
+        const wroteEntries = testCase.steps.some((step) => "append" in step || "appendMany" in step);
+        assert.deepEqual(
+          await owner(`pg-owner-${index}`),
+          { tenant_id: testCase.tenant, account_id: null, user_id: wroteEntries ? "U" : null },
+          testCase.name,
+        );
+      }
+    });
+
+    it("concurrent_open_applies_015_once", async () => {
+      const { pool, schema, sessionRows } = await schema14Fixture();
+      const second = createPool();
+      const stores = await Promise.all([createPostgresPersistence({ pool, schema }), createPostgresPersistence({ pool: second, schema })]);
+      for (const store of stores) await store.close();
+      assert.equal(
+        Number(
+          (
+            await pool.query(
+              `SELECT count(*) AS n FROM ${qualifyTable(schema, "prism_migrations")} WHERE name = '015_session_owner_columns'`,
+            )
+          ).rows[0]?.n,
+        ),
+        1,
+      );
+      assert.deepEqual(Object.fromEntries((await sessionRows()).map((row) => [row.id, row.tenant_id])), {
+        A: "tenantA",
+        M: null,
+        R1: "tenantA",
+        R2: null,
+        R3: "tenantA",
+        U: null,
+      });
+    });
+  });
 });
 
 describeIntegration("appendSession metadata CAS (008_session_version)", () => {
@@ -1218,7 +1486,16 @@ describeIntegration("appendSession metadata CAS (008_session_version)", () => {
       appendSession(record("pg-cas-1", { tenantId: "other-tenant", expectedVersion: 2, metadata: { note: "stolen" } })),
       (error: unknown) => (error as { code?: string }).code === "metadata_conflict",
     );
-    // Delete + positive expectedVersion = conflict with currentVersion 0, never a resurrection.
+    // Delete + positive expectedVersion = conflict with currentVersion 0, never a resurrection. A
+    // caller-named retention candidate must be inside the caller's entry scope (plan 241 Task 8).
+    await persistence.append({
+      id: "pg-cas-1-entry",
+      sessionId: "pg-cas-1",
+      kind: "label",
+      timestamp: "2026-01-01T00:00:00.000Z",
+      label: "scope",
+      metadata: { tenantId: "cas-tenant", userId: "cas-user" },
+    });
     const lifecycle = persistence.lifecycle;
     assert.ok(lifecycle, "the durable store provides the lifecycle companion");
     await lifecycle.applyRetention({
@@ -1263,5 +1540,155 @@ describeIntegration("appendSession metadata CAS (008_session_version)", () => {
     assert.equal(branches.filter((r) => r.status === "fulfilled").length, 1);
     assert.equal(branches.filter((r) => r.status === "rejected").length, 7);
     await persistence.close();
+  });
+});
+
+// Plan 241 Task 8: one scoped, hold-checked, row-locked delete behind `deleteSession` and `applyRetention`.
+describeIntegration("deletion respects scope and every legal hold", () => {
+  const pools: Pool[] = [];
+  after(async () => {
+    for (const pool of pools.splice(0)) await pool.end();
+  });
+  const policy = { id: "p", createdAt: new Date().toISOString(), maxAgeDays: 1 };
+
+  async function open() {
+    const pool = new Pool({ connectionString: postgresUrl, max: 5 });
+    pools.push(pool);
+    const schema = uniqueSchema();
+    const store = await createPostgresPersistence({ pool, schema });
+    await store.append(stamped("a-1", "sess-A", { tenantId: "tenantA" }));
+    await store.append(stamped("b-1", "sess-B", { tenantId: "tenantB" }));
+    return { pool, schema, store };
+  }
+
+  function stamped(id: string, sessionId: string, scope: { tenantId?: string }): SessionEntry {
+    return { id, sessionId, kind: "label", timestamp: new Date().toISOString(), label: id, metadata: scope } as SessionEntry;
+  }
+
+  const held = (error: unknown) =>
+    (error as { code?: string }).code === "ERR_PRISM_SESSION_HELD" &&
+    (error as Error).message.includes("sess-A") &&
+    !(error as Error).message.includes("secret reason");
+
+  it("retention_candidates_cannot_cross_tenants", async () => {
+    const { store } = await open();
+    await store.lifecycle.putLegalHold({ tenantId: "tenantB", resourceKind: "session", resourceId: "sess-B", reason: "litigation" });
+    assert.deepEqual(await store.lifecycle.applyRetention({ tenantId: "tenantA", policy, candidates: ["sess-B", "absent"] }), {
+      deleted: [],
+      skippedHeld: [],
+    });
+    assert.equal((await store.list("sess-B")).length, 1);
+    await store.close();
+  });
+
+  it("retention_skips_a_hold_placed_under_another_scope", async () => {
+    const { store } = await open();
+    await store.lifecycle.putLegalHold({ userId: "ops", resourceKind: "session", resourceId: "sess-A", reason: "audit" });
+    assert.deepEqual(await store.lifecycle.applyRetention({ tenantId: "tenantA", policy, candidates: ["sess-A"] }), {
+      deleted: [],
+      skippedHeld: ["sess-A"],
+    });
+    assert.equal((await store.list("sess-A")).length, 1);
+    await store.close();
+  });
+
+  it("delete_session_refuses_a_held_session", async () => {
+    const { store } = await open();
+    await store.lifecycle.putLegalHold({ userId: "ops", resourceKind: "session", resourceId: "sess-A", reason: "secret reason" });
+    await assert.rejects(() => store.deleteSession("sess-A", { tenantId: "tenantA" }), held);
+    assert.equal((await store.list("sess-A")).length, 1);
+    assert.equal(await store.deleteSession("sess-A", { tenantId: "tenantB" }), false);
+    assert.equal(await store.deleteSession("absent", { tenantId: "tenantA" }), false);
+    await store.close();
+  });
+
+  it("released_hold_allows_delete", async () => {
+    const { store } = await open();
+    const hold = await store.lifecycle.putLegalHold({ userId: "ops", resourceKind: "session", resourceId: "sess-A", reason: "audit" });
+    await assert.rejects(() => store.deleteSession("sess-A", { tenantId: "tenantA" }), held);
+    assert.equal(await store.lifecycle.releaseLegalHold({ userId: "ops", id: hold.id }), true);
+    assert.equal(await store.deleteSession("sess-A", { tenantId: "tenantA" }), true);
+    assert.equal((await store.list("sess-A")).length, 0);
+    await store.close();
+  });
+
+  it("hold_and_delete_serialize", async () => {
+    const { pool, schema, store } = await open();
+    const sessions = qualifyTable(schema, "prism_sessions");
+    // A hold placed while a delete holds the row lock waits for it, and lands after the delete commits.
+    const blocker = await pool.connect();
+    await blocker.query("BEGIN");
+    await blocker.query(`SELECT 1 FROM ${sessions} WHERE id = 'sess-B' FOR UPDATE`);
+    let holdDone = false;
+    const hold = store.lifecycle
+      .putLegalHold({ tenantId: "tenantB", resourceKind: "session", resourceId: "sess-B", reason: "late" })
+      .then(() => {
+        holdDone = true;
+      });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert.equal(holdDone, false, "the hold waits for the delete's row lock");
+    await blocker.query("ROLLBACK");
+    blocker.release();
+    await hold;
+    // Now a hold in flight blocks a delete: the delete waits on the hold's row lock and then sees it.
+    const holdTx = await pool.connect();
+    await holdTx.query("BEGIN");
+    await holdTx.query(`SELECT 1 FROM ${sessions} WHERE id = 'sess-A' FOR UPDATE`);
+    await holdTx.query(
+      `INSERT INTO ${qualifyTable(schema, "prism_legal_holds")} (id, user_id, resource_kind, resource_id, reason, created_at)
+       VALUES ('h-race', 'ops', 'session', 'sess-A', 'race', now()::text)`,
+    );
+    const deletion = store.deleteSession("sess-A", { tenantId: "tenantA" });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    await holdTx.query("COMMIT");
+    holdTx.release();
+    await assert.rejects(deletion, (error: unknown) => (error as { code?: string }).code === "ERR_PRISM_SESSION_HELD");
+    assert.equal((await store.list("sess-A")).length, 1, "the session survives the race");
+    await store.close();
+  });
+
+  it("retention discovery skips a foreign-scope hold and expires entry-less sessions", async () => {
+    const { pool, schema, store } = await open();
+    const old = new Date(Date.now() - 10 * 86_400_000).toISOString();
+    await pool.query(
+      `INSERT INTO ${qualifyTable(schema, "prism_sessions")} (id, tenant_id, created_at, updated_at) VALUES ('old-held', 'tenantA', $1, $1), ('old-empty', 'tenantA', $1, $1)`,
+      [old],
+    );
+    await store.lifecycle.putLegalHold({ userId: "ops", resourceKind: "session", resourceId: "old-held", reason: "audit" });
+    assert.deepEqual(await store.lifecycle.applyRetention({ tenantId: "tenantA", policy }), {
+      deleted: ["old-empty"],
+      skippedHeld: ["old-held"],
+    });
+    await store.close();
+  });
+});
+
+describeIntegration("owned pool error listener (plan 246 Task 5)", () => {
+  it("terminated_idle_connection_does_not_crash", async () => {
+    const applicationName = `prism_t5_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
+    const warnings: { message: string; data?: Readonly<Record<string, unknown>> }[] = [];
+    const store = await createPostgresPersistence({
+      connectionString: postgresUrl,
+      schema: uniqueSchema(),
+      poolConfig: { application_name: applicationName },
+      logger: { warn: (message, data) => warnings.push({ message, data }) },
+    });
+    const admin = new Pool({ connectionString: postgresUrl, max: 1 });
+    try {
+      await store.list("warm-up");
+      const killed = await admin.query(
+        "SELECT pg_terminate_backend(pid) AS ok FROM pg_stat_activity WHERE application_name = $1 AND pid <> pg_backend_pid()",
+        [applicationName],
+      );
+      assert.ok(killed.rowCount && killed.rowCount > 0, "an idle backend of the owned pool was terminated");
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      assert.ok(warnings.length >= 1, "the failure was logged");
+      assert.equal(warnings[0]?.data?.code, "57P01");
+      assert.ok(!JSON.stringify(warnings).includes(postgresUrl ?? "\u0000"));
+      assert.deepEqual(await store.list("after-terminate"), []);
+    } finally {
+      await admin.end();
+      await store.close();
+    }
   });
 });

@@ -13,6 +13,7 @@ import {
 } from "../../models/events.js";
 import { assertStructuredOutputRequestSupported } from "../structured-output.js";
 import { resolveReasoningEffort, stripOwnedCompat } from "../thinking.js";
+import { withWireToolCallIds } from "../tool-call-ids.js";
 import { createToolNameMap, productToolName, type ToolNameMap, wireToolName } from "../tool-names.js";
 import { type BoundedStreamLimits, isContextOverflowMessage, readSseEvents } from "../transport.js";
 import { normalizeUsage } from "../usage.js";
@@ -106,6 +107,8 @@ interface ResponsesReasoningData {
  * response, so `previous_response_id` is removed even when a caller sets it.
  */
 export function openAIResponsesBody(request: ProviderRequest, options: OpenAIResponsesCodecOptions = {}): JsonObject {
+  // Plan 243 Task 2: the provider's own ids for calls and results; `request` itself when no call carries a `providerId`.
+  request = withWireToolCallIds(request);
   const toolNames = options.toolNames ?? createToolNameMap(request.tools);
   assertStructuredOutputRequestSupported(request.model, request.options);
 
@@ -387,9 +390,8 @@ export async function* openAIResponsesEvents(
     const type = typeof event.type === "string" ? event.type : "";
     const outputIndex = typeof event.output_index === "number" ? event.output_index : 0;
 
-    if (type === "error") {
-      // The measured frame wraps the failure: {"type":"error","error":{...}} (plan 204 Task 9). The
-      // flattened shape is kept for the older fixtures.
+    if (type === "error" || (!type && asObject(event.error))) {
+      // Bedrock can omit the event type on a nested error; other providers also send flattened errors.
       yield responsesFailureError(asObject(event.error) ?? event, secrets);
       return;
     }

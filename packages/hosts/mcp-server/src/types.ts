@@ -79,6 +79,12 @@ export interface CreatePrismMcpWebHandlerOptions {
   /** Legacy-only: configures sessionful 2025-era serving beside the modern handler. */
   readonly sessionIdGenerator?: () => string;
   readonly maxSessions?: number;
+  /**
+   * Called after a stateful MCP session ends (a successful `DELETE`), so the host can release what it
+   * holds for that session id. `serveMcp` closes the session's Prism handle here. The `DELETE`
+   * response waits for it; a throw is ignored.
+   */
+  readonly onSessionEnd?: (sessionId: string) => void | Promise<void>;
   /** Exact Host header allowlist; checked before body parsing and auth on every request. */
   readonly allowedHosts?: readonly string[];
   /** Exact Origin allowlist; checked before body parsing and auth on every request. */

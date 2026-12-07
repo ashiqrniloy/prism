@@ -32,8 +32,33 @@ export type ProviderTransportErrorCode =
   | "incomplete_delta"
   | "response_body_shape";
 
-const QUOTA_BODY =
-  /quota|usage[\s_-]*limit|session[\s_-]*limit|weekly[\s_-]*limit|insufficient[\s_-]*(?:quota|credit|balance)|billing[\s_-]*(?:limit|quota)/i;
+/**
+ * Provider error codes that mean a plan or billing quota, not a short-window rate limit. Read from
+ * the error's `errorCode`, a `code=<token>` in the message, or a `"code"`/`"type"` string value in
+ * the body text. Structured evidence wins over `Retry-After`.
+ */
+const QUOTA_CODES: ReadonlySet<string> = new Set([
+  "insufficient_quota",
+  "quota_exceeded",
+  "billing_hard_limit_reached",
+  "usage_limit_reached",
+  "GoUsageLimitError",
+]);
+/** Any `*_usage_limit_exceeded` code (the Sign in with ChatGPT plan limit family) is a quota too. */
+const QUOTA_CODE_SUFFIX = "_usage_limit_exceeded";
+/**
+ * Phrases that say quota when no code does. Separator-tolerant and case-insensitive; the bare word
+ * "quota" decides nothing (an Azure per-minute limit links `aka.ms/oai/quotaincrease`, a Gemini
+ * `RESOURCE_EXHAUSTED` says "check quota"). `usage limit` also matches a bare `GoUsageLimitError`.
+ */
+const QUOTA_PHRASES =
+  /insufficient[\s_-]*(?:quota|credit|balance)|exceeded[\s_-]*your[\s_-]*current[\s_-]*quota|usage[\s_-]*limit|weekly[\s_-]*limit|session[\s_-]*limit|daily[\s_-]*(?:limit|quota)/i;
+/** `"code": "..."` / `"type": "..."` string values in a body, read without `JSON.parse` (a package hint can precede the body). */
+const BODY_CODE_TOKEN = /"(?:code|type)"\s*:\s*"([A-Za-z0-9_.:-]{1,64})"/g;
+/** `code=<token>` the redacting error builder writes into the message. */
+const MESSAGE_CODE_TOKEN = /\bcode=([A-Za-z0-9_.:-]{1,64})/g;
+/** The scan never reads past the response-body bound. */
+const MAX_QUOTA_SCAN_CHARS = DEFAULT_MAX_RESPONSE_BODY_BYTES;
 /** Bodies the supported routes answer when the request does not fit the model's context window. */
 const CONTEXT_OVERFLOW_BODY =
   /context_length_exceeded|maximum context length|exceeded max(?:imum)? context length|context window exceeds limit|prompt is too long/i;
@@ -64,7 +89,12 @@ export function isContextOverflowMessage(message: string): boolean {
 export function classifyProviderFailure(error: unknown): ProviderFailureClass {
   const status = readHttpStatus(error);
   if (status === 401 || status === 403) return "auth";
-  if (status === 429) return QUOTA_BODY.test(errorMessage(error)) ? "quota" : "rate_limited";
+  if (status === 429) {
+    const message = errorMessage(error).slice(0, MAX_QUOTA_SCAN_CHARS);
+    if (hasQuotaCode(error, message)) return "quota";
+    if (hasRetryAfter(error)) return "rate_limited";
+    return QUOTA_PHRASES.test(message) ? "quota" : "rate_limited";
+  }
   // Body evidence wins over the generic status rule: every supported route has a distinct overflow
   // string (recorded from OpenCode Go in plan 194 Task 1), and a 413 body is never retried anyway.
   if (status !== undefined && CONTEXT_OVERFLOW_STATUSES.has(status) && isContextOverflowMessage(errorMessage(error))) {
@@ -77,8 +107,27 @@ export function classifyProviderFailure(error: unknown): ProviderFailureClass {
   if (typeof code === "string" && Object.hasOwn(WIRE_CODE_FAILURE_CLASSES, code)) return WIRE_CODE_FAILURE_CLASSES[code]!;
   // A stream can report a quota with no status at all: the measured Sign in with ChatGPT usage limit is a
   // 200 response whose error frame says so (plan 204 Task 9). Quota is never retried, so say it here.
-  if (QUOTA_BODY.test(errorMessage(error))) return "quota";
+  const message = errorMessage(error).slice(0, MAX_QUOTA_SCAN_CHARS);
+  if (hasQuotaCode(error, message) || QUOTA_PHRASES.test(message)) return "quota";
   return "unknown";
+}
+
+function isQuotaCode(value: unknown): boolean {
+  return typeof value === "string" && (QUOTA_CODES.has(value) || value.endsWith(QUOTA_CODE_SUFFIX));
+}
+
+/** Structured quota evidence: the error's `errorCode`, or a code token in the (bounded) message. */
+function hasQuotaCode(error: unknown, message: string): boolean {
+  if (isQuotaCode(readField(error, "errorCode"))) return true;
+  for (const pattern of [BODY_CODE_TOKEN, MESSAGE_CODE_TOKEN]) {
+    for (const match of message.matchAll(pattern)) if (isQuotaCode(match[1])) return true;
+  }
+  return false;
+}
+
+function hasRetryAfter(error: unknown): boolean {
+  const value = readField(error, "retryAfterMs");
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 
 export class ProviderTransportError extends Error {

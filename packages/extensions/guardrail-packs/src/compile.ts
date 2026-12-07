@@ -7,11 +7,13 @@
  */
 import type { Guardrail, JsonObject, ToolResult } from "@arnilo/prism";
 import { GuardrailError, guardrailRefusalText, runGuardrailList } from "@arnilo/prism";
-import { type ContentRule, isContentStage, resolveContentRule } from "./content.js";
+import { type ContentRule, DEFAULT_MAX_SCAN_CHARS, isContentStage, resolveContentRule } from "./content.js";
 import type { GuardrailPackInput, GuardrailPackRef, GuardrailRule, GuardrailRuleAction, GuardrailRuleContext } from "./contracts.js";
+import { normalizeForScan } from "./normalize.js";
 import { GuardrailPackError } from "./packs/errors.js";
 import { BUILT_IN_GUARDRAIL_PACKS } from "./packs/index.js";
 import type { GuardrailPackRules } from "./packs/types.js";
+import { boundTexts } from "./scan-bound.js";
 
 export type { GuardrailRunResult, RunGuardrailListOptions } from "@arnilo/prism";
 export { GuardrailPackError } from "./packs/errors.js";
@@ -29,8 +31,6 @@ const MAX_RULE_REASON_BYTES = 512;
 const MAX_RULE_ARG_PATHS = 8;
 const MAX_PATTERN_BYTES = 4 * 1024;
 const MAX_ARG_SCAN_DEPTH = 8;
-const MAX_ARG_SCAN_STRINGS = 64;
-const MAX_ARG_STRING_BYTES = 16 * 1024;
 const MAX_PACK_NAME_BYTES = 128;
 const OBSERVE_RULE_ID = "observe";
 
@@ -244,8 +244,17 @@ function compileRulePattern(packId: string, ruleId: string, pattern: string | Re
 /**
  * One `tool_input` guardrail per rule. `deny` maps to the core `block`, `ask` to `interrupt` (the
  * kernel turns it into an inline confirm or a suspension), and `tripwire` to `tripwire`.
+ *
+ * A pattern rule scans every object key and string value of the arguments (or of its `argPath`), up
+ * to `maxScanChars` characters in total and 8 levels deep. Arguments past that bound fail closed: the
+ * rule applies its action with a reason naming the bound (plan 244 Task 5).
  */
-export function ruleGuardrail(pack: ResolvedPack, resolved: ResolvedRule, state: Record<string, unknown>): Guardrail<"tool_input"> {
+export function ruleGuardrail(
+  pack: ResolvedPack,
+  resolved: ResolvedRule,
+  state: Record<string, unknown>,
+  maxScanChars: number = DEFAULT_MAX_SCAN_CHARS,
+): Guardrail<"tool_input"> {
   return {
     name: packRuleName(pack.id, resolved.rule.id),
     revision: packRevision(pack),
@@ -253,15 +262,22 @@ export function ruleGuardrail(pack: ResolvedPack, resolved: ResolvedRule, state:
     evaluate(context) {
       if (resolved.tools && !resolved.tools.includes(context.toolName ?? "")) return { action: "allow" };
       const args = context.value.arguments;
-      const matched = resolved.rule.deny
-        ? Boolean(resolved.rule.deny(args, ruleContext(context, state)))
-        : resolved.regex !== undefined && patternMatches(resolved.regex, argumentStrings(args, resolved.rule.argPath));
-      if (!matched) return { action: "allow" };
+      let matched: boolean;
+      let overBound = false;
+      if (resolved.rule.deny) matched = Boolean(resolved.rule.deny(args, ruleContext(context, state)));
+      else if (resolved.regex === undefined) matched = false;
+      else {
+        const collected = argumentStrings(args, resolved.rule.argPath);
+        const bound = boundTexts(collected.strings, maxScanChars, collected.truncated);
+        matched = patternMatches(resolved.regex, bound.scanned);
+        overBound = !matched && bound.truncated;
+      }
+      if (!matched && !overBound) return { action: "allow" };
       return {
         // Pack vocabulary is `deny`/`ask`; the core guardrail actions are `block`/`interrupt`.
         action: resolved.action === "deny" ? "block" : resolved.action === "ask" ? "interrupt" : "tripwire",
-        reason: resolved.reason,
-        metadata: { pack: pack.id, rule: resolved.rule.id, version: pack.version },
+        reason: overBound ? `arguments exceed the guardrail scan bound (maxScanChars ${maxScanChars})` : resolved.reason,
+        metadata: { pack: pack.id, rule: resolved.rule.id, version: pack.version, ...(overBound ? { truncated: true } : {}) },
       };
     },
   };
@@ -331,27 +347,34 @@ function ruleContext(
 
 function patternMatches(regex: RegExp, values: readonly string[]): boolean {
   for (const value of values) {
-    if (regex.test(value.length > MAX_ARG_STRING_BYTES ? value.slice(0, MAX_ARG_STRING_BYTES) : value)) return true;
+    // Patterns match the normalized text (plan 244 Task 4): format characters and look-alike letters fold away.
+    if (value && regex.test(normalizeForScan(value).text)) return true;
   }
   return false;
 }
 
-function argumentStrings(args: JsonObject, argPath: string | readonly string[] | undefined): readonly string[] {
+interface ArgumentStrings {
+  readonly strings: string[];
+  /** A subtree past the depth limit was not collected. */
+  truncated: boolean;
+}
+
+/** Every object key and string value under `argPath` (or the whole arguments), in walk order. */
+function argumentStrings(args: JsonObject, argPath: string | readonly string[] | undefined): ArgumentStrings {
+  const out: ArgumentStrings = { strings: [], truncated: false };
   if (argPath === undefined) {
-    const all: string[] = [];
-    for (const value of Object.values(args)) pushStrings(value, all, 0);
-    return all;
+    // The top-level values sit at depth 0, as each `argPath` target does.
+    for (const [key, value] of Object.entries(args)) {
+      out.strings.push(key);
+      pushStrings(value, out, 0);
+    }
+    return out;
   }
-  const out: string[] = [];
-  for (const path of typeof argPath === "string" ? [argPath] : argPath) {
-    walkPath(args, path.split("."), out);
-    if (out.length >= MAX_ARG_SCAN_STRINGS) break;
-  }
+  for (const path of typeof argPath === "string" ? [argPath] : argPath) walkPath(args, path.split("."), out);
   return out;
 }
 
-function walkPath(value: unknown, segments: readonly string[], out: string[]): void {
-  if (out.length >= MAX_ARG_SCAN_STRINGS) return;
+function walkPath(value: unknown, segments: readonly string[], out: ArgumentStrings): void {
   if (segments.length === 0) {
     pushStrings(value, out, 0);
     return;
@@ -367,10 +390,13 @@ function walkPath(value: unknown, segments: readonly string[], out: string[]): v
   }
 }
 
-function pushStrings(value: unknown, out: string[], depth: number): void {
-  if (out.length >= MAX_ARG_SCAN_STRINGS || depth > MAX_ARG_SCAN_DEPTH) return;
+function pushStrings(value: unknown, out: ArgumentStrings, depth: number): void {
+  if (depth > MAX_ARG_SCAN_DEPTH) {
+    if (typeof value === "string" || (value !== null && typeof value === "object")) out.truncated = true;
+    return;
+  }
   if (typeof value === "string") {
-    out.push(value);
+    out.strings.push(value);
     return;
   }
   if (Array.isArray(value)) {
@@ -378,7 +404,10 @@ function pushStrings(value: unknown, out: string[], depth: number): void {
     return;
   }
   if (value && typeof value === "object") {
-    for (const item of Object.values(value as Record<string, unknown>)) pushStrings(item, out, depth + 1);
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      out.strings.push(key);
+      pushStrings(item, out, depth + 1);
+    }
   }
 }
 

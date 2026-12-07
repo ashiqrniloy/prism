@@ -55,10 +55,20 @@ Plan 159 Task 7 deleted `createSecureAgent`; its guarantees are explicit `AgentC
 - `describeStorage` classifies a store by declared kind. It reads no contents and no connection strings.
 - One `tool.call` decide handler. `deny` becomes `{ deny }` with the policy reason, `approval` becomes `{ ask }` (host confirm or suspension), `allow` registers nothing. No matching rule applies `default`. A throwing handler is a deny.
 - Opt-in `run.input` / `model.request` transforms that reject the run or the outgoing request with the policy reason. `model.request` also gates a package's own model calls (`request.origin`); a call made with no session is evaluated as the placeholder identity, so a deny-by-default policy refuses it.
-- Every decision is recorded through `evaluateAndAppend` into the configured `PolicyDecisionStore`. An observe handler on `decision.resolved` (and a blocked `tool.completed`) closes an `approval` record with its resolved outcome.
+- Every evaluation is recorded through `evaluateAndAppend` into the configured `PolicyDecisionStore` as its own record, with a fresh UUID as the record id. A `tool.call` record carries the evidence ref `tool_call:<sessionId>/<callId>` (call ids are unique within a session only), so an auditor groups the records of one call by that ref. The kernel evaluates one call more than once by design: a call rewritten by another package passes a second gate round, and an approved call is gated again when the session resumes. Each of those evaluations is a separate record. An observe handler on `decision.resolved` (and a blocked `tool.completed`) appends a closing `tool_approval` record with the resolved outcome and the same evidence ref. A pending approval is forgotten when its call completes with any status.
 - Services `governance.policy` (the evaluator), `governance.identity` when `identity` is set (`{ get(sessionId) }`), and, when `audit` is set, `governance.audit` (`{ store, export }`). Also `tool-policy`, a frozen marker `{ package: "@arnilo/prism-extensions/governance" }`, so `@arnilo/prism-tools/coding`'s unsandboxed default gate stops asking before each `shell` command and leaves the decision to the policy (plan 233 Task 3). `approval` provides the same marker; with both loaded, the first one set up holds it and the other skips it.
 
 The audit record holds redacted actor refs, the policy id/version, the target, the reason, and evidence refs only. The prepare path rejects payload-like keys, so raw tool arguments never enter the ledger.
+
+## Audit export
+
+`createAuditExporter({ source, cursorStore, signer, wormSink, siemSink? })` exports the ledger as signed, hash-chained batches. Each `exportNext({ tenantId, maxRecords?, maxBytes? })` reads one page from the host's `AuditPageSource`, writes one batch to the WORM sink, and advances the CAS-versioned cursor only after the sink acknowledges the batch id and digest. Every record of the source is exported exactly once, in order, whatever the budgets:
+
+- When `maxBytes` or `maxRecords` cuts a page, the unexported tail stays held in memory as the next batch's page. The saved cursor keeps the page's own token in `cursor` and the count of its exported items in `pageOffset`; the page's `nextCursor` is saved only when its last item is exported, with `pageOffset: 0`.
+- A failed batch replays the held page with the budgets it was built with, so the retry keeps its batch id.
+- After a restart mid-page (`pageOffset > 0`), the exporter reads the page's token once more and skips `pageOffset` items. A source that no longer serves that page fails the call with `ERR_PRISM_POLICY_AUDIT_STATE` and the cursor is left unchanged; the exporter never skips silently.
+
+A host `AuditCursorStore` must persist `pageOffset` with the cursor. A cursor loaded without it (written by 0.14.x) is read as `0`.
 
 ## Library exports (plan 159 Task 7)
 

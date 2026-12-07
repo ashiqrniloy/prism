@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   type AgentEventEnvelope,
   type AgentEventRecord,
@@ -19,7 +19,6 @@ const CHANNEL = "prism_agent_events";
 const DEFAULT_MAX_EVENT_BYTES = 64 * 1024;
 const DEFAULT_MAX_PAGE_SIZE = 100;
 const DEFAULT_MAX_CURSOR_BYTES = 4 * 1024;
-const DEFAULT_MAX_QUEUED_EVENTS = 128;
 const DEFAULT_MAX_SUBSCRIBERS = 256;
 const DEFAULT_POLL_INTERVAL_MS = 1000;
 const DEFAULT_RECONNECT_INITIAL_MS = 100;
@@ -38,7 +37,8 @@ type Cursor = {
   readonly sequence: number;
   readonly id: string;
 };
-type Limits = Required<AgentEventSourceOptions>;
+// `maxQueuedEvents` does not apply here: a wake is a flag, so nothing queues (plan 246 Task 4).
+type Limits = Required<Omit<AgentEventSourceOptions, "maxQueuedEvents">>;
 type NormalizedRecord = Omit<DurableAgentEventRecord, "sequence"> & { readonly sequence?: number };
 type NormalizedRead = AgentEventSourceRead & {
   readonly ownership: Required<Pick<OwnershipScope, "tenantId">> & OwnershipScope;
@@ -134,7 +134,7 @@ export function createPostgresAgentEventSource(options: PostgresAgentEventSource
             row.metadata,
           ],
         );
-        await client.query("SELECT pg_notify($1, $2)", [CHANNEL, "wake"]);
+        await client.query("SELECT pg_notify($1, $2)", [CHANNEL, wakeKey(record.sessionId, record.runId)]);
         await client.query("COMMIT");
         return { ...record, sequence };
       } catch (error) {
@@ -192,7 +192,7 @@ export function createPostgresAgentEventSource(options: PostgresAgentEventSource
             row.metadata,
           ],
         );
-        await client.query("SELECT pg_notify($1, $2)", [CHANNEL, "wake"]);
+        await client.query("SELECT pg_notify($1, $2)", [CHANNEL, wakeKey(record.sessionId, record.runId ?? "")]);
         await client.query("COMMIT");
       } catch (error) {
         await rollback(client);
@@ -298,7 +298,7 @@ export function createPostgresAgentEventSource(options: PostgresAgentEventSource
   async function* subscribe(input: AgentEventSourceRead): AsyncGenerator<AgentEventEnvelope> {
     assertOpen();
     const read = normalizeRead(input, limits.maxPageSize);
-    const wake = await hub.open(read.signal);
+    const wake = await hub.open(wakeKey(read.sessionId, read.runId), read.signal);
     const seen = new Set<string>();
     let after = read.after;
     try {
@@ -322,6 +322,8 @@ export function createPostgresAgentEventSource(options: PostgresAgentEventSource
           yield item;
         }
         if (replay.terminal) return;
+        // A full page means more rows are already stored: read on without waiting for a wake.
+        if (replay.nextCursor !== undefined) continue;
         await waitForWake(wake, limits.pollIntervalMs);
       }
     } finally {
@@ -405,8 +407,14 @@ export function createPostgresAgentEventSource(options: PostgresAgentEventSource
   }
 }
 
+/**
+ * One LISTEN connection per source. A NOTIFY payload is the run's `wakeKey`, so a
+ * notification wakes only that run's subscribers; any other payload (the literal
+ * `"wake"` of a 0.14.x writer) and a listener (re)connect wake every subscriber.
+ */
 class ListenerHub {
-  private readonly subscribers = new Set<WakeSubscription>();
+  private readonly subscribers = new Map<string, Set<WakeSubscription>>();
+  private size = 0;
   private listener: PoolClient | undefined;
   private starting: Promise<void> | undefined;
   private stopping: Promise<void> | undefined;
@@ -421,12 +429,18 @@ class ListenerHub {
     this.reconnectDelay = limits.reconnectInitialMs;
   }
 
-  async open(signal?: AbortSignal): Promise<WakeSubscription> {
+  async open(key: string, signal?: AbortSignal): Promise<WakeSubscription> {
     if (this.closed) throw closedError();
     throwIfAborted(signal);
-    if (this.subscribers.size >= this.limits.maxSubscribers) throw overflowError();
-    const subscription = new WakeSubscription(this.limits.maxQueuedEvents, signal, () => this.remove(subscription));
-    this.subscribers.add(subscription);
+    if (this.size >= this.limits.maxSubscribers) throw overflowError();
+    const subscription = new WakeSubscription(signal, () => this.remove(key, subscription));
+    let group = this.subscribers.get(key);
+    if (!group) {
+      group = new Set();
+      this.subscribers.set(key, group);
+    }
+    group.add(subscription);
+    this.size += 1;
     await this.ensureListening();
     return subscription;
   }
@@ -436,24 +450,28 @@ class ListenerHub {
     this.closed = true;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = undefined;
-    for (const subscriber of this.subscribers) subscriber.fail(closedError());
+    for (const group of [...this.subscribers.values()]) for (const subscriber of [...group]) subscriber.fail(closedError());
     this.subscribers.clear();
+    this.size = 0;
     await this.stopListener();
     await this.starting;
   }
 
-  private remove(subscription: WakeSubscription): void {
-    this.subscribers.delete(subscription);
-    if (this.subscribers.size !== 0) return;
+  private remove(key: string, subscription: WakeSubscription): void {
+    const group = this.subscribers.get(key);
+    if (!group?.delete(subscription)) return;
+    if (group.size === 0) this.subscribers.delete(key);
+    this.size -= 1;
+    if (this.size !== 0) return;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = undefined;
     void this.stopListener();
   }
 
   private async ensureListening(): Promise<void> {
-    if (this.closed || this.subscribers.size === 0 || this.listener) return;
+    if (this.closed || this.size === 0 || this.listener) return;
     if (this.stopping) await this.stopping;
-    if (this.closed || this.subscribers.size === 0 || this.listener) return;
+    if (this.closed || this.size === 0 || this.listener) return;
     if (!this.starting) {
       this.starting = this.start().finally(() => {
         this.starting = undefined;
@@ -470,7 +488,7 @@ class ListenerHub {
       client.on("error", this.onFailure);
       client.on("end", this.onFailure);
       await client.query(`LISTEN ${CHANNEL}`);
-      if (this.closed || this.subscribers.size === 0) {
+      if (this.closed || this.size === 0) {
         detachListener(client, this.onNotification, this.onFailure);
         await releaseListener(client, false);
         return;
@@ -488,8 +506,15 @@ class ListenerHub {
     }
   }
 
-  private readonly onNotification = (notification: { channel: string }) => {
-    if (notification.channel === CHANNEL) this.wakeAll();
+  private readonly onNotification = (notification: { channel: string; payload?: string }) => {
+    if (notification.channel !== CHANNEL) return;
+    const payload = notification.payload;
+    if (typeof payload === "string" && WAKE_KEY.test(payload)) {
+      const group = this.subscribers.get(payload);
+      if (group) for (const subscriber of group) subscriber.notify();
+      return;
+    }
+    this.wakeAll();
   };
 
   private readonly onFailure = () => {
@@ -519,7 +544,7 @@ class ListenerHub {
   }
 
   private scheduleReconnect(): void {
-    if (this.closed || this.subscribers.size === 0 || this.listener || this.reconnectTimer) return;
+    if (this.closed || this.size === 0 || this.listener || this.reconnectTimer) return;
     const delay = this.reconnectDelay;
     this.reconnectDelay = Math.min(this.limits.reconnectMaxMs, this.reconnectDelay * 2);
     this.reconnectTimer = setTimeout(() => {
@@ -530,19 +555,19 @@ class ListenerHub {
   }
 
   private wakeAll(): void {
-    for (const subscriber of this.subscribers) subscriber.notify();
+    for (const group of this.subscribers.values()) for (const subscriber of group) subscriber.notify();
   }
 }
 
+/** A wake carries no data (the subscriber re-reads from its cursor), so wakes collapse into one pending flag. */
 class WakeSubscription implements AsyncIterator<void> {
-  private queued = 0;
+  private pending = false;
   private waiting: { resolve: (value: IteratorResult<void>) => void; reject: (reason?: unknown) => void } | undefined;
   private failure: unknown;
   private done = false;
   private readonly abort: () => void;
 
   constructor(
-    private readonly maxQueuedEvents: number,
     signal: AbortSignal | undefined,
     private readonly onFinish: () => void,
   ) {
@@ -559,11 +584,7 @@ class WakeSubscription implements AsyncIterator<void> {
       waiting.resolve({ value: undefined, done: false });
       return;
     }
-    if (this.queued >= this.maxQueuedEvents) {
-      this.fail(overflowError());
-      return;
-    }
-    this.queued += 1;
+    this.pending = true;
   }
 
   fail(error: unknown): void {
@@ -575,8 +596,8 @@ class WakeSubscription implements AsyncIterator<void> {
   async next(): Promise<IteratorResult<void>> {
     if (this.failure !== undefined) throw this.failure;
     if (this.done) return { value: undefined, done: true };
-    if (this.queued > 0) {
-      this.queued -= 1;
+    if (this.pending) {
+      this.pending = false;
       return { value: undefined, done: false };
     }
     return new Promise<IteratorResult<void>>((resolve, reject) => {
@@ -609,6 +630,13 @@ async function waitForWake(wake: WakeSubscription, delay: number): Promise<void>
   } finally {
     clearTimeout(timer);
   }
+}
+
+const WAKE_KEY = /^[0-9a-f]{64}$/;
+
+/** The NOTIFY payload for a run: a hash, so a database session listening on the channel learns no ids. */
+export function wakeKey(sessionId: string, runId: string): string {
+  return createHash("sha256").update(`${sessionId}\0${runId}`).digest("hex");
 }
 
 async function selectEvent(
@@ -644,7 +672,11 @@ async function releaseListener(client: PoolClient, destroy: boolean): Promise<vo
   client.release();
 }
 
-function detachListener(client: PoolClient, notification: (notification: { channel: string }) => void, failure: () => void): void {
+function detachListener(
+  client: PoolClient,
+  notification: (notification: { channel: string; payload?: string }) => void,
+  failure: () => void,
+): void {
   client.removeListener("notification", notification);
   client.removeListener("error", failure);
   client.removeListener("end", failure);
@@ -674,7 +706,6 @@ function resolveLimits(options: AgentEventSourceOptions): Limits {
     maxEventBytes: bounded(options.maxEventBytes, DEFAULT_MAX_EVENT_BYTES, "maxEventBytes"),
     maxPageSize: bounded(options.maxPageSize, DEFAULT_MAX_PAGE_SIZE, "maxPageSize"),
     maxCursorBytes: bounded(options.maxCursorBytes, DEFAULT_MAX_CURSOR_BYTES, "maxCursorBytes"),
-    maxQueuedEvents: bounded(options.maxQueuedEvents, DEFAULT_MAX_QUEUED_EVENTS, "maxQueuedEvents"),
     maxSubscribers: bounded(options.maxSubscribers, DEFAULT_MAX_SUBSCRIBERS, "maxSubscribers"),
     pollIntervalMs: bounded(options.pollIntervalMs, DEFAULT_POLL_INTERVAL_MS, "pollIntervalMs"),
     reconnectInitialMs: bounded(options.reconnectInitialMs, DEFAULT_RECONNECT_INITIAL_MS, "reconnectInitialMs"),

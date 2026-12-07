@@ -272,10 +272,209 @@ describe("jsonl session store", () => {
 
   it("blocks append when the file contains invalid json lines", async () => {
     const dir = await tempDir();
-    await writeFile(join(dir, "s1.jsonl"), [JSON.stringify(entry("e1", "s1")), "{"].join("\n"), "utf8");
+    // Newline-terminated, so this is corruption, not a torn tail (plan 246 Task 6).
+    await writeFile(join(dir, "s1.jsonl"), `${[JSON.stringify(entry("e1", "s1")), "{"].join("\n")}\n`, "utf8");
     const store = createJsonlSessionStore({ dir });
 
     await assert.rejects(() => store.append(entry("e2", "s1")), /Invalid JSONL at line 2/);
+  });
+
+  const FRAGMENT = '{"id":"a3","sessionId":"s1","parentId":"a2","timest';
+  const tornSession = async (dir: string) => {
+    const writer = createJsonlSessionStore({ dir });
+    await writer.append(entry("a1", "s1"));
+    await writer.append(entry("a2", "s1", { parentId: "a1" }));
+    await appendFile(join(dir, "s1.jsonl"), FRAGMENT, "utf8");
+  };
+  describe("torn last line (plan 246 Task 6)", () => {
+    const capture = () => {
+      const warns: { message: string; data: unknown }[] = [];
+      return { warns, logger: { warn: (message: string, data?: unknown) => warns.push({ message, data }) } };
+    };
+
+    it("torn_last_line_is_repaired_on_append", async () => {
+      const dir = await tempDir();
+      await tornSession(dir);
+      const { warns, logger } = capture();
+      const store = createJsonlSessionStore({ dir, logger });
+      assert.equal((await store.list("s1")).length, 2);
+
+      await store.append(entry("a3", "s1", { parentId: "a2" }));
+
+      assert.deepEqual(
+        (await store.list("s1")).map((row) => row.id),
+        ["a1", "a2", "a3"],
+      );
+      assert.equal(await readFile(join(dir, "s1.jsonl.torn"), "utf8"), `${FRAGMENT}\n`);
+      assert.equal(warns.length, 1);
+      assert.deepEqual(warns[0]?.data, { sessionId: "s1", bytes: FRAGMENT.length });
+      assert.ok(!JSON.stringify(warns).includes("timest"), "the warning never carries the fragment");
+      assert.equal((await stat(join(dir, "s1.jsonl.torn"))).mode & 0o777, (await stat(join(dir, "s1.jsonl"))).mode & 0o777);
+      assert.deepEqual(
+        (await listAll(store)).items.map((item) => item.sessionId),
+        ["s1"],
+      );
+    });
+
+    it("torn_last_line_session_is_listed_and_deletable", async () => {
+      const dir = await tempDir();
+      await tornSession(dir);
+      const store = createJsonlSessionStore({ dir });
+
+      const listed = await listAll(store);
+      assert.deepEqual(
+        listed.items.map((item) => [item.sessionId, item.leafId]),
+        [["s1", "a2"]],
+      );
+      // Repair is on write only: a read leaves the bytes alone.
+      assert.ok((await readFile(join(dir, "s1.jsonl"), "utf8")).endsWith(FRAGMENT));
+
+      await store.append(entry("a3", "s1", { parentId: "a2" }));
+      await appendFile(join(dir, "s1.jsonl"), FRAGMENT, "utf8");
+      assert.equal(await deleteOne(store, "s1"), true);
+      assert.deepEqual(await readdir(dir).then((names) => names.filter((name) => name.startsWith("s1"))), []);
+    });
+
+    it("a lone torn line is not a session", async () => {
+      const dir = await tempDir();
+      await writeFile(join(dir, "s1.jsonl"), FRAGMENT, "utf8");
+      const store = createJsonlSessionStore({ dir });
+      assert.deepEqual((await listAll(store)).items, []);
+      await store.append(entry("a1", "s1"));
+      assert.deepEqual(
+        (await store.list("s1")).map((row) => row.id),
+        ["a1"],
+      );
+    });
+
+    it("mid_file_corruption_still_fails_closed", async () => {
+      const dir = await tempDir();
+      const text = `${JSON.stringify(entry("a1", "s1"))}\n{"id":\n${JSON.stringify(entry("a2", "s1"))}\n`;
+      await writeFile(join(dir, "s1.jsonl"), text, "utf8");
+      const store = createJsonlSessionStore({ dir });
+
+      const error = await store.append(entry("a3", "s1")).then(
+        () => undefined,
+        (caught: unknown) => caught,
+      );
+      assert.ok(error instanceof JsonlSessionStoreError);
+      assert.equal(error.code, "corrupt_session_file");
+      assert.match(error.message, /^Invalid JSONL at line 2/);
+      await assert.rejects(() => store.appendMany?.([entry("a3", "s1")]) ?? Promise.resolve(), JsonlSessionStoreError);
+      assert.equal(await readFile(join(dir, "s1.jsonl"), "utf8"), text);
+      assert.deepEqual(await readdir(dir).then((names) => names.filter((name) => name.endsWith(".torn"))), []);
+    });
+
+    it("append_many_repairs_a_torn_tail", async () => {
+      const dir = await tempDir();
+      await tornSession(dir);
+      const store = createJsonlSessionStore({ dir });
+      const appendMany = store.appendMany;
+      assert.ok(appendMany);
+
+      await appendMany.call(store, [entry("a3", "s1", { parentId: "a2" }), entry("a4", "s1", { parentId: "a3" })]);
+
+      assert.deepEqual(
+        (await store.list("s1")).map((row) => row.id),
+        ["a1", "a2", "a3", "a4"],
+      );
+      assert.equal(await readFile(join(dir, "s1.jsonl.torn"), "utf8"), `${FRAGMENT}\n`);
+    });
+
+    it("a complete last line without its newline is kept and separated", async () => {
+      const dir = await tempDir();
+      await writeFile(join(dir, "s1.jsonl"), JSON.stringify(entry("a1", "s1")), "utf8");
+      const store = createJsonlSessionStore({ dir });
+      await store.append(entry("a2", "s1", { parentId: "a1" }));
+      // A fresh instance reads the file, not the append cache.
+      assert.deepEqual(
+        (await createJsonlSessionStore({ dir }).list("s1")).map((row) => row.id),
+        ["a1", "a2"],
+      );
+      assert.deepEqual(await readdir(dir).then((names) => names.filter((name) => name.endsWith(".torn"))), []);
+    });
+  });
+
+  describe("append reads through the parse cache (plan 246 Task 7)", () => {
+    it("append_reuses_the_cached_parse", async () => {
+      const dir = await tempDir();
+      const store = createJsonlSessionStore({ dir });
+      const text = "x".repeat(2_000);
+      const before = bytesRead(store);
+      for (let index = 0; index < 1_000; index += 1) {
+        await store.append(
+          createSessionEntry({
+            id: `e${index}`,
+            ...(index > 0 ? { parentId: `e${index - 1}` } : {}),
+            sessionId: "s1",
+            kind: "message",
+            message: { role: "user", content: [{ type: "text", text }] },
+          }),
+          { idempotencyKey: `k${index}`, ...(index > 0 ? { expectedParentId: `e${index - 1}` } : {}) },
+        );
+      }
+      const size = (await stat(join(dir, "s1.jsonl"))).size;
+      const read = bytesRead(store) - before;
+      assert.ok(size > 2_000_000, `expected a ~2 MB file, got ${size} bytes`);
+      assert.ok(read < 3_000_000, `1,000 appends read ${read} bytes of a ${size}-byte file`);
+      assert.equal((await store.list("s1")).length, 1_000);
+    });
+
+    it("append_many_reads_the_file_once", async () => {
+      const dir = await tempDir();
+      const store = createJsonlSessionStore({ dir });
+      const appendMany = store.appendMany;
+      assert.ok(appendMany);
+      await appendMany.call(store, [entry("a1", "s1"), entry("a2", "s1", { parentId: "a1" })]);
+      const before = fileReads(store);
+      await appendMany.call(store, [entry("a3", "s1", { parentId: "a2" })]);
+      assert.equal(fileReads(store), before + 1);
+      await appendMany.call(store, [entry("a4", "s1", { parentId: "a3" })]);
+      assert.equal(fileReads(store), before + 2);
+    });
+
+    it("external_write_invalidates_the_cache", async () => {
+      const dir = await tempDir();
+      const a = createJsonlSessionStore({ dir });
+      const b = createJsonlSessionStore({ dir });
+      await a.append(entry("e1", "s1"));
+      await b.append(entry("e2", "s1", { parentId: "e1" }), { expectedParentId: "e1" });
+      await a.append(entry("e3", "s1", { parentId: "e2" }), { expectedParentId: "e2" });
+      assert.deepEqual(
+        (await createJsonlSessionStore({ dir }).list("s1")).map((row) => row.id),
+        ["e1", "e2", "e3"],
+      );
+    });
+
+    it("cached_parse_keeps_the_corruption_error", async () => {
+      const dir = await tempDir();
+      const text = `${JSON.stringify(entry("a1", "s1"))}\n{"id":\n${JSON.stringify(entry("a2", "s1"))}\n`;
+      await writeFile(join(dir, "s1.jsonl"), text, "utf8");
+      const store = createJsonlSessionStore({ dir });
+      // `list` tolerates the bad line and fills the cache; the append served from it still refuses the file.
+      assert.deepEqual(
+        (await store.list("s1")).map((row) => row.id),
+        ["a1", "a2"],
+      );
+      await assert.rejects(
+        () => store.append(entry("a3", "s1")),
+        (error: unknown) => error instanceof JsonlSessionStoreError && error.code === "corrupt_session_file",
+      );
+      assert.equal(await readFile(join(dir, "s1.jsonl"), "utf8"), text);
+    });
+
+    it("cached_torn_tail_is_still_repaired", async () => {
+      const dir = await tempDir();
+      await tornSession(dir);
+      const store = createJsonlSessionStore({ dir });
+      assert.equal((await store.list("s1")).length, 2);
+      await store.append(entry("a3", "s1", { parentId: "a2" }), { expectedParentId: "a2" });
+      assert.deepEqual(
+        (await createJsonlSessionStore({ dir }).list("s1")).map((row) => row.id),
+        ["a1", "a2", "a3"],
+      );
+      assert.equal(await readFile(join(dir, "s1.jsonl.torn"), "utf8"), `${FRAGMENT}\n`);
+    });
   });
 
   it("blocks append when the file contains shape-invalid lines", async () => {

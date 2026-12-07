@@ -11,19 +11,26 @@ const EMAIL = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@(?:[A-Za-z0-9-]{1,63}
 /**
  * Grouped phone numbers: an optional `+country` prefix, then an area group (parenthesized or followed
  * by a separator), then two digit groups. A bare digit run never matches, so card numbers, ids, and
- * timestamps do not read as phones.
+ * timestamps do not read as phones. An E.164 number (`+` and 7–15 digits, no separators) also matches.
  */
-const PHONE = /(?<![\w+])(?:\+\d{1,3}[ .-]?)?(?:\(\d{2,4}\)[ .-]?|\d{2,4}[ .-])\d{3,4}[ .-]?\d{3,4}(?![\w])/g;
+const PHONE = /(?<![\w+])(?:\+\d{7,15}(?![\w])|(?:\+\d{1,3}[ .-]?)?(?:\(\d{2,4}\)[ .-]?|\d{2,4}[ .-])\d{3,4}[ .-]?\d{3,4}(?![\w]))/g;
 
-/** 13–19 digits, optionally grouped by single spaces or dashes; `accept` applies the Luhn checksum. */
-const PAYMENT_CARD = /(?<![\d-])\d(?:[ -]?\d){12,18}(?![\d])/g;
+/** 13–19 digits, optionally grouped by single spaces, dashes, or dots; `accept` applies the Luhn checksum. */
+const PAYMENT_CARD = /(?<![\d.-])\d(?:[ .-]?\d){12,18}(?![\d])/g;
 
 /**
- * National-id shapes: a US SSN (`AAA-GG-SSSS`, excluding the never-issued 000/666/9xx areas and
- * all-zero groups) and a UK National Insurance number (`AB 12 34 56 C`, excluding unused prefixes).
+ * National-id shapes: a US SSN (`AAA-GG-SSSS` or `AAA GG SSSS`, excluding the never-issued 000/666/9xx
+ * areas and all-zero groups), a bare nine-digit SSN within 16 characters after an `SSN` or
+ * `social security` cue, and a UK National Insurance number (`AB 12 34 56 C`, excluding unused prefixes).
  */
-const NATIONAL_ID =
-  /(?<![\d-])(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}(?![\d-])|(?<![A-Za-z0-9])(?!BG|GB|KN|NK|NT|TN|ZZ)[A-CEGHJ-PR-TW-Z][A-CEGHJ-NPR-TW-Z] ?\d{2} ?\d{2} ?\d{2} ?[A-D](?![A-Za-z0-9])/g;
+const NATIONAL_ID = new RegExp(
+  [
+    String.raw`(?<![\d-])(?!000|666|9\d\d)\d{3}([- ])(?!00)\d{2}\1(?!0000)\d{4}(?![\d-])`,
+    String.raw`(?<!\d)(?=\d{9}(?!\d))(?<=(?<![A-Za-z])(?:SSN|ssn|[Ss]ocial [Ss]ecurity)[^\d\n]{0,16})(?!000|666|9\d\d)\d{3}(?!00)\d{2}(?!0000)\d{4}`,
+    String.raw`(?<![A-Za-z0-9])(?!BG|GB|KN|NK|NT|TN|ZZ)[A-CEGHJ-PR-TW-Z][A-CEGHJ-NPR-TW-Z] ?\d{2} ?\d{2} ?\d{2} ?[A-D](?![A-Za-z0-9])`,
+  ].join("|"),
+  "g",
+);
 
 /** The Luhn checksum over the digits of `text` (separators ignored). */
 export function luhnValid(text: string): boolean {

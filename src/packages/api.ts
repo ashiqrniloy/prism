@@ -229,11 +229,14 @@ export interface PackageAPI<C = Readonly<Record<string, never>>> {
      * Writes a ref through the `credentials` slot, for a package that declares `credentials:write` as
      * well as `credentials`; without that capability both members are `undefined` rather than throwing.
      * `env:` refs are never writable, and a slot without `store` fails closed. The written value joins
-     * the agent's secret set, so it is redacted from then on.
+     * the agent's secret set, so it is redacted from then on. Pass the `request` a model call is serving (as for
+     * `resolve`) and the slot's `CredentialContext` names its `sessionId` and `principal` when the kernel built it, so a
+     * slot that keeps one record per principal writes it back for the principal it was read for. Without a request, or
+     * with an object a package built, the context names only the package.
      */
-    store?(ref: string, secret: Secret): Promise<void>;
-    /** Deletes a stored ref through the slot. Same gates and refs as `store`. */
-    delete?(ref: string): Promise<void>;
+    store?(ref: string, secret: Secret, request?: ProviderRequest): Promise<void>;
+    /** Deletes a stored ref through the slot. Same gates, refs and `request` context as `store`. */
+    delete?(ref: string, request?: ProviderRequest): Promise<void>;
   };
   readonly state: {
     /**

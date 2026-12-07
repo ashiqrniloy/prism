@@ -19,17 +19,18 @@
  * approvals, audit export) alongside the package surface.
  */
 
-import manifest from "../../package.json" with { type: "json" };
 import { randomUUID } from "node:crypto";
 import { definePackage, type HookContext, type PackageAPI, type ProviderRequest, type ToolCallDecision } from "@arnilo/prism";
+import manifest from "../../package.json" with { type: "json" };
 
 import { createAudit, type GovernanceAudit } from "./audit.js";
 import { type GovernanceConfig, type GovernanceSecretRef, governanceConfigSchema } from "./config.js";
 import { createRuleEvaluator, sessionIdentity, toolCallDecision, toolCallRequest } from "./hooks.js";
-import { createGovernanceIdentity, type GovernanceIdentityRuntime, identityServiceName } from "./identity-hooks.js";
 import { type AgentIdentity, type IdentityVerifier } from "./identity/index.js";
+import { createGovernanceIdentity, type GovernanceIdentityRuntime, identityServiceName } from "./identity-hooks.js";
 import {
   createOpaPolicyEvaluator,
+  DEFAULT_POLICY_LIMITS,
   evaluateAndAppend,
   exportPolicyDecisions,
   type PolicyEvaluateRequest,
@@ -38,7 +39,6 @@ import {
 } from "./policy/index.js";
 import { unmetRequirement } from "./require.js";
 
-export { describeStorage } from "./storage-describe.js";
 export type { GovernanceAudit } from "./audit.js";
 export { createAudit } from "./audit.js";
 // Plan 159 Task 7: the moved governance-adjacent modules stay available as library exports. Field
@@ -63,6 +63,9 @@ export * from "./field-evidence.js";
 export * from "./field-policy.js";
 export type { GovernanceCallContext } from "./hooks.js";
 export { createRuleEvaluator, requiredScopes, sessionIdentity, toolCallDecision, toolCallRequest } from "./hooks.js";
+// Plan 159 Task 8: the moved kernel identity module. `Principal` stays a kernel type (re-exported here
+// for callers that already depend on this package for identity work).
+export * from "./identity/index.js";
 export type { GovernanceIdentityService } from "./identity-hooks.js";
 export {
   createGovernanceIdentity,
@@ -72,13 +75,11 @@ export {
   identityVerificationInput,
   OIDC_IDENTITY_SERVICE,
 } from "./identity-hooks.js";
-// Plan 159 Task 8: the moved kernel identity module. `Principal` stays a kernel type (re-exported here
-// for callers that already depend on this package for identity work).
-export * from "./identity/index.js";
 export * from "./policy/index.js";
 export * from "./readiness.js";
 export type { GovernanceRequireConfig } from "./require.js";
 export { GOVERNANCE_REQUIREMENT_CODE, GovernanceRequirementError, unmetRequirement } from "./require.js";
+export { describeStorage } from "./storage-describe.js";
 
 const PACKAGE = "@arnilo/prism-extensions/governance";
 
@@ -152,27 +153,38 @@ function onceEvaluator(base: PolicyEvaluator, result: PolicyEvaluateResult): Pol
   return { policyId: base.policyId, policyVersion: base.policyVersion, evaluate: () => result };
 }
 
-/** Evaluate once, then append the decision when `audit` is set. A required append failure denies. */
+/**
+ * The evidence ref that links every ledger record of one tool call. Kernel call ids are unique within a
+ * session only (plan 243), so the ref is session-qualified.
+ */
+function toolCallRef(sessionId: string, callId: string): string {
+  return `tool_call:${sessionId}/${callId}`;
+}
+
+/**
+ * Evaluate once, then append the decision when `audit` is set. A required append failure denies.
+ * Each evaluation is its own record with a fresh id: the kernel evaluates one call more than once by
+ * design (a rewrite's second gate round, the re-gate on resume), so the call is linked by `refs`.
+ */
 async function evaluateWithAudit(
   prism: PackageAPI<GovernanceConfig>,
   evaluator: PolicyEvaluator,
   audit: GovernanceAudit | undefined,
   request: PolicyEvaluateRequest,
-  id: string,
+  refs: readonly string[] = [],
 ): Promise<PolicyEvaluateResult> {
   const result = await evaluator.evaluate(request);
   if (!audit) return result;
+  const recorded = refs.length
+    ? { ...result, evidenceRefs: [...refs, ...(result.evidenceRefs ?? [])].slice(0, DEFAULT_POLICY_LIMITS.maxEvidenceRefs) }
+    : result;
   try {
-    await evaluateAndAppend(request, { store: audit.store, evaluator: onceEvaluator(evaluator, result), id });
+    await evaluateAndAppend(request, { store: audit.store, evaluator: onceEvaluator(evaluator, recorded), id: randomUUID() });
   } catch (error) {
     if (audit.required) throw new GovernanceAuditUnavailableError(error);
     prism.status.note("warn", `governance audit append failed: ${error instanceof Error ? error.message : String(error)}`);
   }
   return result;
-}
-
-function boundedId(callId: string): string {
-  return callId.length > 110 ? `${callId.slice(0, 110)}:resolved` : `${callId}:resolved`;
 }
 
 async function closeApproval(
@@ -181,21 +193,21 @@ async function closeApproval(
   evaluator: PolicyEvaluator,
   callId: string,
   outcome: "allow" | "deny",
-  _context: HookContext,
+  context: HookContext,
   reason: string,
   actor: AgentIdentity,
 ): Promise<void> {
   if (!audit) return;
   try {
     await audit.store.append({
-      id: boundedId(callId),
+      id: randomUUID(),
       policyId: evaluator.policyId,
       policyVersion: evaluator.policyVersion,
       outcome,
       identity: actor,
       target: { kind: "tool_approval", id: callId },
       reason,
-      evidenceRefs: [`tool_call:${callId}`],
+      evidenceRefs: [toolCallRef(context.sessionId, callId)],
     });
   } catch (error) {
     if (audit.required) throw new GovernanceAuditUnavailableError(error);
@@ -235,6 +247,7 @@ function install(
     });
   }
 
+  /** Calls this package answered with `ask`, keyed by `toolCallRef` (call ids are unique per session only). */
   const pending = prism.state.agent<Record<string, string>>("pendingApprovals", {});
 
   /** The verified identity when `identity` is configured, else the local placeholder the evaluator needs. */
@@ -251,24 +264,24 @@ function install(
     const request = toolCallRequest(actorFor(context), payload, context.session?.principal, context.signal);
     let result: PolicyEvaluateResult;
     try {
-      result = await evaluateWithAudit(prism, evaluator, audit, request, payload.callId);
+      result = await evaluateWithAudit(prism, evaluator, audit, request, [toolCallRef(context.sessionId, payload.callId)]);
     } catch {
       return { deny: `${payload.name} denied: policy evaluation failed` };
     }
     const decision = toolCallDecision(result, payload.name);
     if (decision !== "allow" && "ask" in decision) {
-      pending.set({ ...pending.get(), [payload.callId]: payload.callId });
+      pending.set({ ...pending.get(), [toolCallRef(context.sessionId, payload.callId)]: payload.callId });
     }
     return decision === "allow" ? undefined : decision;
   });
 
   prism.hooks.on("decision.resolved", async (payload, context) => {
     const tracked = pending.get();
-    const settled = payload.decisions.filter((decision) => tracked[decision.toolCallId] !== undefined);
+    const settled = payload.decisions.filter((decision) => tracked[toolCallRef(context.sessionId, decision.toolCallId)] !== undefined);
     if (settled.length === 0) return;
     const next = { ...tracked };
     for (const decision of settled) {
-      delete next[decision.toolCallId];
+      delete next[toolCallRef(context.sessionId, decision.toolCallId)];
       await closeApproval(
         prism,
         audit,
@@ -285,12 +298,16 @@ function install(
 
   prism.hooks.on("tool.completed", async (payload, context) => {
     const callId = payload.toolCallId ?? payload.result.toolCallId;
-    if (callId === undefined || pending.get()[callId] === undefined) return;
-    if (payload.status !== "blocked") return;
+    if (callId === undefined) return;
+    const key = toolCallRef(context.sessionId, callId);
+    if (pending.get()[key] === undefined) return;
+    // The call is done whatever its status: drop the pending entry (a resumed call's re-gate re-adds it).
+    // Only a call blocked before dispatch gets a closing record; the others were closed by `decision.resolved`.
     const next = { ...pending.get() };
-    delete next[callId];
-    await closeApproval(prism, audit, evaluator, callId, "deny", context, payload.reason ?? "blocked before dispatch", actorFor(context));
+    delete next[key];
     pending.set(next);
+    if (payload.status !== "blocked") return;
+    await closeApproval(prism, audit, evaluator, callId, "deny", context, payload.reason ?? "blocked before dispatch", actorFor(context));
   });
 
   if (prism.config.hooks?.runInput) {
@@ -301,7 +318,7 @@ function install(
         resource: { kind: "run", id: context.runId || "run" },
         signal: context.signal,
       };
-      const result = await evaluateWithAudit(prism, evaluator, audit, request, randomUUID());
+      const result = await evaluateWithAudit(prism, evaluator, audit, request);
       if (result.outcome === "allow") return undefined;
       return context.reject(result.reason ?? "run input denied by policy");
     });
@@ -315,7 +332,7 @@ function install(
         resource: { kind: "model", id: request.model.model || "model" },
         signal: context.signal,
       };
-      const result = await evaluateWithAudit(prism, evaluator, audit, evaluateRequest, randomUUID());
+      const result = await evaluateWithAudit(prism, evaluator, audit, evaluateRequest);
       if (result.outcome === "allow") return undefined;
       return context.reject(result.reason ?? "model request denied by policy");
     });

@@ -128,6 +128,22 @@ describe("provider live scenarios", () => {
     });
     assert.ok((cacheRes.turn2Usage?.cacheReadTokens ?? 0) > 0);
 
+    // A model that declares no cache is not probed: no request, no assertion.
+    const noCacheProvider = createHyperProvider({
+      apiKey: async () => "fake-key",
+      fetch: () => {
+        throw new Error("a cache-less model must not be probed");
+      },
+    });
+    const skipped = await liveScenarioCacheProbe({
+      provider: noCacheProvider,
+      model: { ...model, cache: undefined },
+      route: "openai",
+      secrets: ["fake-key"],
+    });
+    assert.equal(skipped.turn1Usage, undefined);
+    assert.equal(skipped.turn2Usage, undefined);
+
     // 2. System One provider scenarios over replayFetch (using TypeSafe wire recordings)
     const typesafePath = "../../packages/providers/typesafe/src/index.js";
     const typesafeMod: any = await import(typesafePath);
@@ -276,6 +292,21 @@ describe("provider live scenarios", () => {
       assert.equal(request.options?.structuredOutput?.repair, 0, "native mode proves the schema without a repair");
       assert.ok(request.tools?.some((tool) => tool.name === "get_weather"));
     }
+  });
+
+  it("live_route_config_accepts_a_model_config_object", async () => {
+    const { provider, requests } = structuredToolLoopProvider('{"location":"Tokyo","temperature":"18C"}');
+    const model: ModelConfig = { provider: "fake", model: "m", compat: { route: "responses" } };
+    const result = await executeProviderLiveScenarios({
+      provider,
+      routes: { responses: { model, structuredOutput: "reject" } },
+      scenarios: ["structured-tool-loop"],
+    });
+    assert.equal(result.ok, true);
+    assert.equal(requests[0]?.model.model, "m");
+    assert.equal(requests[0]?.model.provider, "fake");
+    assert.equal(requests[0]?.model.compat?.route, "responses");
+    assert.equal(requests[0]?.options?.structuredOutput, undefined);
   });
 
   it("live_structured_tool_loop_uses_prompted_mode_without_the_capability", async () => {

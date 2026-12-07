@@ -80,6 +80,33 @@ describe("@arnilo/prism-tools/coding background processes", () => {
     }
   }, 20_000);
 
+  it("coding_background_process_survives_a_second_handle_close", async () => {
+    // Plan 247 Task 2: `session.closed` fires for the id's last handle, so a second handle of the same id closing
+    // (devtools reading a live session, a second AG-UI request) does not kill the first handle's processes.
+    const root = await tempRoot();
+    const agent = await createAgent({
+      model: { provider: "background", model: "m" },
+      ownership: { tenantId: "local" },
+      principal: { kind: "user", id: "local" },
+      packages: [backgroundProvider(), toolsCoding({ root, guard: "off" })],
+    });
+    try {
+      const a = await agent.session({ id: "bg-two", create: true });
+      for await (const _event of a.stream("start the dev server")) {
+        // drain
+      }
+      const pid = Number((await readFile(join(root, "pid.txt"), "utf8")).trim());
+      const b = await agent.session({ id: "bg-two" });
+      await b.close();
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      process.kill(pid, 0); // throws if the second handle's close killed it
+      await a.close();
+      assert.equal(await waitForDeath(pid), true, "the last handle's close kills it");
+    } finally {
+      await agent.dispose();
+    }
+  }, 20_000);
+
   it("background_processes_killed_on_agent_dispose", async () => {
     const root = await tempRoot();
     const agent = await createAgent({

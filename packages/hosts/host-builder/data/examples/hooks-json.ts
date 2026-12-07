@@ -13,7 +13,8 @@ import { hookCommandHash, hooksJson } from "@arnilo/prism-extensions/hooks-json"
 import { providerPackage } from "@arnilo/prism/provider-kit";
 
 // hooks.json package: config is the file. SessionStart is session.opened. PreToolUse is tool.call.
-// The handler is a local fixture spawned with an argv array. The allow-list is a hash pin.
+// The handler is a local fixture spawned with an argv array. The allow-list is a hash pin in host code
+// (a factory option, never the file); the pin covers the fixture's bytes, so editing it un-trusts it.
 
 const fixture = fileURLToPath(new URL("./hooks-audit-command.mjs", import.meta.url));
 const handler = { type: "command" as const, command: `node ${fixture}`, timeout: 10 };
@@ -21,8 +22,8 @@ const config = {
   SessionStart: [{ hooks: [handler] }],
   PreToolUse: [{ matcher: "write", hooks: [handler] }],
   Stop: [{ hooks: [handler] }],
-  allowCommands: { [handler.command]: hookCommandHash(handler) },
 };
+const allowCommands = { [handler.command]: hookCommandHash(handler) };
 
 const written: string[] = [];
 const write: ToolDefinition = {
@@ -60,7 +61,7 @@ const agent = await createAgent({
   model: { provider: "mock", model: "demo" },
   tools: { add: [write] },
   packages: [
-    hooksJson({ config, onWarning: (warning) => console.log(`warning: ${warning.code} ${warning.message}`) }),
+    hooksJson({ config, allowCommands, onWarning: (warning) => console.log(`warning: ${warning.code} ${warning.message}`) }),
     providerPackage("test-provider", [provider]),
   ],
 });

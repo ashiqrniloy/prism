@@ -27,7 +27,14 @@ import { pathToFileURL } from "node:url";
 const invokedDirectly = process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
 // Lazy deps: assigned only when run as a CLI (repo hygiene tests import this
 // file to inspect its imports — no side effects, no database access).
-let pgMigrations, createPostgresPersistence, createSqlitePersistence, Pool, Database, expectedStepCount, createPersistenceMigrationContract;
+let pgMigrations,
+  createPostgresPersistence,
+  createSqlitePersistence,
+  ROLLBACK_015_SESSION_OWNER_COLUMNS,
+  Pool,
+  Database,
+  expectedStepCount,
+  createPersistenceMigrationContract;
 if (invokedDirectly) {
   const postgres = await import("@arnilo/prism-extensions/store-postgres");
   // The step count comes from the store's own contract: hard-coded, it read 9 while the store
@@ -36,16 +43,16 @@ if (invokedDirectly) {
   expectedStepCount = createPersistenceMigrationContract().steps.length;
   pgMigrations = postgres;
   ({ createPostgresPersistence } = postgres);
-  ({ createSqlitePersistence } = await import("@arnilo/prism-extensions/store-sqlite"));
+  ({ createSqlitePersistence, ROLLBACK_015_SESSION_OWNER_COLUMNS } = await import("@arnilo/prism-extensions/store-sqlite"));
   Pool = (await import("pg")).Pool;
   Database = (await import("bun:sqlite")).Database;
 }
 
-// 013_session_entry_seq (plan 230 Task 4): PostgreSQL adds `prism_session_entries.seq` (backfilled in the old order) and
-// its `(session_id, seq)` index; SQLite records the step only. The drill drops both to roll the schema back one version.
-// The current store orders by `seq`, so at the previous shape the drill checks the data with raw SQL, then re-applies.
-const LAST_STEP = "013_session_entry_seq";
-const LAST_STEP_INDEX = "prism_session_entries_session_seq_idx";
+// 015_session_owner_columns (plan 246 Task 2): both stores backfill the session owner columns (backing up the old
+// values) and add an owner-scoped index. The drill rolls the schema back one version with each store's published
+// rollback (`buildRollback015Ddl` / `ROLLBACK_015_SESSION_OWNER_COLUMNS`), checks the data with raw SQL at the
+// previous shape, then re-applies.
+const LAST_STEP = "015_session_owner_columns";
 
 function parseArgs(argv) {
   const args = { selfTest: false, url: undefined };
@@ -102,18 +109,16 @@ async function drillPostgres(url) {
 
     const before = (await store.list(sessionId)).map((entry) => entry.id);
 
-    // Downgrade one version: inverse of 013's DDL (the index, the column) + its history row.
-    await pool.query(`DROP INDEX IF EXISTS ${schema}.${LAST_STEP_INDEX}`);
-    await pool.query(`ALTER TABLE ${schema}.prism_session_entries DROP COLUMN IF EXISTS seq`);
-    await pool.query(`DELETE FROM ${schema}.prism_migrations WHERE name = '${LAST_STEP}'`);
+    // Downgrade one version: 015's published rollback (owner values, index, backup table, history row).
+    await pool.query(pgMigrations.buildRollback015Ddl(schema));
     mark("downgrade-last");
 
-    // At the previous shape the seeded rows survive (raw SQL: the current store reads `seq`).
+    // At the previous shape the seeded rows survive.
     const raw = await pool.query(`SELECT count(*)::int AS n FROM ${schema}.prism_session_entries WHERE session_id = $1`, [sessionId]);
     assert.equal(raw.rows[0].n, 2, "seeded durable data must survive the downgrade");
     mark("verify-previous-shape");
 
-    // Re-apply backfills `seq` in the old order; the store works and keeps the order.
+    // Re-apply restores the index; the store works and keeps the order.
     const reapplied = await pgMigrations.applyPostgresMigrations(pool, schema);
     assert.equal(reapplied.length, expectedStepCount, "re-apply must restore the contract");
     await pgMigrations.verifyMigrationIdempotency(pool, schema);
@@ -160,9 +165,10 @@ async function drillSqlite() {
     store.close();
     steps.push("apply+seed");
 
-    // Downgrade one version (inverse of 013, a recorded no-op on SQLite) on the raw handle.
+    // Downgrade one version (015's published rollback) on the raw handle.
     const raw = new Database(filename);
-    raw.prepare("DELETE FROM prism_migrations WHERE name = ?").run(LAST_STEP);
+    raw.exec(ROLLBACK_015_SESSION_OWNER_COLUMNS);
+    assert.equal(raw.prepare("SELECT count(*) AS n FROM prism_migrations WHERE name = ?").get(LAST_STEP).n, 0);
     raw.close();
     steps.push("downgrade-last");
 

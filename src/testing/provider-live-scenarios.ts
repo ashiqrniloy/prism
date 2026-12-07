@@ -1,5 +1,5 @@
-import assert from "node:assert/strict";
 import { describe, it } from "bun:test";
+import assert from "node:assert/strict";
 import type {
   ContentBlock,
   JsonObject,
@@ -221,7 +221,7 @@ async function resolveModelConfig(
   const config: LiveRouteConfig =
     typeof input === "string"
       ? { model: input }
-      : "model" in input && typeof input.model === "string" && !("provider" in input)
+      : "model" in input && !("provider" in input)
         ? (input as LiveRouteConfig)
         : { model: input as ModelConfig };
 
@@ -659,6 +659,12 @@ export async function liveScenarioCacheProbe(options: {
   readonly cachePrefix?: string;
   readonly isHermetic?: boolean;
 }): Promise<{ readonly turn1Usage?: Usage; readonly turn2Usage?: Usage }> {
+  // A model that declares no prompt caching is not expected to report cache tokens; probing it would fail on a gap in
+  // the catalog rather than in the provider. Platform-implicit caching that reports nothing (Bedrock, for one) lands here.
+  if (!options.model.cache) {
+    console.info(`[${options.provider.id} live] ${options.route} cache probe skipped: model declares no prompt caching`);
+    return {};
+  }
   const prefix = options.cachePrefix ?? DEFAULT_LIVE_CACHE_PREFIX;
   const isAnthropic = options.route === "anthropic" || options.model.compat?.route === "anthropic";
 

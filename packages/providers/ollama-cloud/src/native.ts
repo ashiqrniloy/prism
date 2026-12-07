@@ -13,15 +13,16 @@ import {
 import {
   assertNotAborted,
   assertStructuredOutputRequestSupported,
+  budgetProviderMedia,
   bytesToBase64,
   createToolNameMap,
   DEFAULT_MAX_BUFFER_BYTES,
   fetchWithStreamTimeouts,
   normalizeUsage,
+  parseRetryAfterMs,
   productToolName,
   providerHttpError,
   readBoundedResponseText,
-  parseRetryAfterMs,
   resolvePreserveThinking,
   resolveProviderApiKey,
   resolveProviderMediaMessages,
@@ -51,7 +52,8 @@ export interface OllamaCloudNativePreparedRequest {
 export async function ollamaCloudNativeBody(request: ProviderRequest): Promise<OllamaCloudNativePreparedRequest> {
   assertStructuredOutputRequestSupported(request.model, request.options);
   const toolNames = createToolNameMap(request.tools);
-  const media = await resolveProviderMediaMessages(request.messages, request.model, { signal: request.signal });
+  const messages = budgetProviderMedia(request.messages);
+  const media = await resolveProviderMediaMessages(messages, request.model, { signal: request.signal });
   const preserveThinking = resolvePreserveThinking(request);
   const { maxTokens, ...parameters } = request.model.parameters ?? {};
   const options: Record<string, unknown> = { ...(parameters as Record<string, unknown>) };
@@ -69,7 +71,7 @@ export async function ollamaCloudNativeBody(request: ProviderRequest): Promise<O
 
   const body: Record<string, unknown> = {
     model: request.model.model,
-    messages: request.messages.map((message) => serializeNativeMessage(message, media, preserveThinking, toolNames)),
+    messages: messages.map((message) => serializeNativeMessage(message, media, preserveThinking, toolNames)),
     stream: true,
     ...(stripOwnedCompat(request.options?.compat, ["thinkingValues", "thinkingDefault"]) ?? {}),
     ...(request.options?.extra ?? {}),

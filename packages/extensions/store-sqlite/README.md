@@ -48,14 +48,52 @@ The store implements the full `SessionStore` contract plus the two optional capa
   never a transcript and never a per-row query.
 - `deleteSession` removes every row the session owns — entries (and their FTS rows and idempotency
   keys), branches, runs (feedback cascades from the run foreign key), events, tool calls, usage, and
-  the session record — inside one transaction, and answers `false` without writing anything when the
-  session is absent, entry-less, or outside the requested scope.
+  the session record — inside one immediate transaction, and answers `false` without writing anything
+  when the session is absent, entry-less, or outside the requested scope. A session under a legal hold
+  placed under **any** scope is not deleted: `deleteSession` throws `PersistenceLifecycleError` with code
+  `ERR_PRISM_SESSION_HELD` (naming the session, never the hold's reason), and `agent.sessions.delete`
+  passes it through (plan 241 Task 8).
+- `lifecycle.applyRetention` deletes through the same function, one transaction per session. Caller-named
+  `candidates` pass the same entry-scope check: a candidate outside the caller's scope, or absent, is neither
+  deleted nor listed anywhere in the result. Discovered candidates (no `candidates`) are already filtered by
+  the owner columns and skip that check, so an entry-less session still expires. A held candidate lands in
+  `skippedHeld`, whichever scope placed the hold. Migration `014_legal_hold_resource_index` adds the
+  owner-free `prism_legal_holds (resource_kind, resource_id)` index the hold check reads.
 
 Ownership scope follows the kernel's `entriesInScope` rule: a session is inside a scope only when
-**every** entry carries each named `tenantId`/`accountId`/`userId` value. A host that stamps entries
-(the runtime does) gets scope filtering on `listSessions`, `deleteSession`, `readBranchPath`, and
-`searchSessions`; a row whose record columns carry the scope but whose entries do not is still visible
-to `searchSessions` (record-scoped) but not to `listSessions`.
+**every** entry carries each named `tenantId`/`accountId`/`userId` value (the runtime stamps them in entry
+`metadata`). The entries are the source of truth; the `prism_sessions` owner columns only index them.
+`append` and `appendMany` update the columns in the same transaction as the entry insert: per key, an
+entry-less row with a `NULL` column takes the entry's stamp, and otherwise the column stays when it equals
+the stamp and becomes `NULL` when it does not. `NULL` absorbs, so a session whose entries disagree on a key
+(or that holds an unstamped entry) is in no named scope for that key. An owner written by `appendSession`
+on an entry-less row counts as one more stamp: a later entry with another stamp, or none, clears it.
+`listSessions`, `searchSessions`, `deleteSession`'s scope check, `readBranchPath` and retention discovery
+all read the columns, so they agree with each other and with the kernel memory store (plan 246 Task 1).
+Retention discovery keeps the exact-owner rule (`tenant_id IS ?` per key, served by
+`prism_sessions_tenant_created_idx`).
+
+**Migration `015_session_owner_columns`** (plan 246 Task 2) fills the owner columns of sessions written
+before the rule above existed. On the first open after the upgrade, one `UPDATE` reads every
+`prism_session_entries` row once (about 60 ms for 10,000 entries in 500 sessions) and sets each owner column
+of a session that has entries by the same rule applied to all its entries at once: the value every entry
+carries for that key, a non-null column already on the row counting as one more stamp, else `NULL`.
+Entry-less rows are untouched, and the backfill can only narrow a scope. Before it writes, the step copies
+the previous owner values of every row it changes to `prism_session_owner_backup (session_id, tenant_id,
+account_id, user_id, migrated_at)`, and it adds `prism_sessions_owner_updated_idx (tenant_id, account_id,
+user_id, updated_at, id)`. To go back to 0.14.x, close every store on the file and run the exported
+rollback, one transaction that restores the backed-up values, drops the index and the backup table, and
+deletes the 015 history row:
+
+```ts
+import { Database } from "bun:sqlite";
+import { ROLLBACK_015_SESSION_OWNER_COLUMNS } from "@arnilo/prism-extensions/store-sqlite";
+
+new Database("prism.sqlite").exec(ROLLBACK_015_SESSION_OWNER_COLUMNS); // then a 0.14.x store opens the file
+```
+
+The backup table stays after the migration. Once a rollback to 0.14.x is no longer wanted, drop it with
+`DROP TABLE prism_session_owner_backup;` (the rollback then cannot restore the pre-0.15.0 owner values).
 
 Companion stores ship as named exports from the same persistence object, because they share one
 database and one migration history: `createSqliteCheckpointStore`, `createSqliteLeaseStore`,
@@ -106,6 +144,11 @@ one transaction instead of one per copied entry.
   or a scope value.
 - **One writer, many readers.** SQLite serializes writers; WAL mode (default) keeps readers
   unblocked. `busyTimeoutMs` bounds how long a lock wait takes before failing.
+- **Concurrent first opens wait.** Migrations run in one `BEGIN IMMEDIATE` transaction, so processes
+  that open the same new file at once take turns: each waits up to `busyTimeoutMs` for the one
+  migrating, then finds the schema current. Switching a new file to WAL can fail at once while
+  another connection converts it (SQLite skips the busy handler there), so `PRAGMA journal_mode = WAL`
+  is retried up to three times (25, 50 and 100 ms) on `SQLITE_BUSY` before the error is thrown.
 - **No secrets.** The store persists session entries and metadata it is given; redaction runs in the
   kernel *before* append, and feedback redaction is the optional `feedbackRedactor`. Search hits carry
   only `title` and `workspaceRoot` from metadata.

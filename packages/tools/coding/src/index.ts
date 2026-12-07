@@ -27,6 +27,7 @@ import { createAskUserDecisionTool } from "./agent/ask-user-decision.js";
 import { createCodingCheckTool } from "./agent/checks.js";
 import { createDiagnosticsTool, type DiagnosticsToolHandle } from "./agent/diagnostics-tool.js";
 import type { ForgeCredentialResolverSource } from "./agent/forge/index.js";
+import { type CommitIdentity, resolveCommitIdentity } from "./agent/git-identity.js";
 import { createGitTools } from "./agent/git-tools.js";
 import { createCodingTools, createReadOnlyTools, type ProcessSandboxBackend, type ToolsOptions } from "./agent/index.js";
 import { getShellConfig, type ShellConfig } from "./agent/shell.js";
@@ -36,6 +37,7 @@ import { createAskUserHostHook } from "./ask-user-host.js";
 import { type ToolsCodingConfig, toolsCodingConfigSchema } from "./config.js";
 import { createHardDenyHook } from "./hard-deny.js";
 import { withDurablePrincipal } from "./principal-guard.js";
+import { compileProtectedPaths } from "./protected-paths.js";
 import { type CodingSandboxKind, selectCodingSandbox } from "./sandbox.js";
 import { compileCommandRules } from "./security/command-rules.js";
 import { createEgressPolicy } from "./security/egress/index.js";
@@ -48,6 +50,7 @@ export { type AskUserHostHookOptions, createAskUserHostHook } from "./ask-user-h
 export type {
   ToolsCodingCommandRule,
   ToolsCodingConfig,
+  ToolsCodingE2BConfig,
   ToolsCodingEgressConfig,
   ToolsCodingEgressRule,
   ToolsCodingForgeConfig,
@@ -56,12 +59,24 @@ export type {
   ToolsCodingLanguageServerConfig,
   ToolsCodingPrincipalConfig,
   ToolsCodingRepositoryConfig,
+  ToolsCodingSandboxLimitsConfig,
   ToolsCodingShellConfig,
   ToolsCodingTodoConfig,
   ToolsCodingWorkspaceConfig,
 } from "./config.js";
 export { toolsCodingConfigSchema } from "./config.js";
 export { createHardDenyHook, type HardDenyOptions, UNGUARDED_SHELL_ASK } from "./hard-deny.js";
+export {
+  compileProtectedPaths,
+  DEFAULT_PROTECTED_READ,
+  DEFAULT_PROTECTED_WRITE,
+  type ProtectedPathDecision,
+  type ProtectedPathEntry,
+  type ProtectedPathList,
+  type ProtectedPathMatch,
+  type ProtectedPaths,
+  type ProtectedPathsConfig,
+} from "./protected-paths.js";
 
 /**
  * The service a policy package (`approval`, `governance`) provides to say it decides tool calls, so
@@ -77,7 +92,13 @@ export {
 } from "./principal-guard.js";
 export { type CodingSandboxKind, type SelectedCodingSandbox, selectCodingSandbox } from "./sandbox.js";
 export * from "./security/index.js";
-export { CODING_TOOL_NAMES, type CodingTargets, type CodingTargetsFn, createCodingTargets } from "./targets.js";
+export {
+  CODING_TOOL_NAMES,
+  type CodingTargets,
+  type CodingTargetsFn,
+  type CodingTargetsOptions,
+  createCodingTargets,
+} from "./targets.js";
 export * from "./workspace/index.js";
 
 function errorMessage(error: unknown): string {
@@ -127,8 +148,14 @@ const definition = definePackage<ToolsCodingConfig>({
       }
     }
 
+    // Compiled once; an invalid host entry fails the load naming it.
+    const protectedPaths = compileProtectedPaths(prism.config.protectedPaths);
     const options: ToolsOptions = {};
-    if (prism.config.repository !== undefined) options.repository = prism.config.repository;
+    // `grep`/`glob` walking a directory skip read-protected files (a named file is the hook's call).
+    options.repository = {
+      ...(prism.config.repository ?? {}),
+      skipPath: (relativePath) => protectedPaths.read.match(relativePath) !== undefined,
+    };
     if (prism.config.ceilings !== undefined) options.ceilings = prism.config.ceilings;
     if (prism.config.shell?.timeoutMs !== undefined) options.shell = { timeout: prism.config.shell.timeoutMs / 1000 };
 
@@ -147,18 +174,45 @@ const definition = definePackage<ToolsCodingConfig>({
     }
     let sandboxTools: readonly ToolDefinition[] | undefined;
     let processBackend: ProcessSandboxBackend | undefined;
+    // A container backend's root exists only inside it, so the hook checks paths lexically (plan 242 Task 5).
+    let containment: "host" | "sandbox" = "host";
 
     if (sandbox !== "none") {
+      let e2bApiKey: string | undefined;
+      if (sandbox === "e2b" && prism.config.e2b !== undefined) {
+        // A failed resolve is the same as no key: the backend fails closed with a note naming the field.
+        e2bApiKey = await prism.credentials.resolve(prism.config.e2b.apiKey).then(
+          (secret) => (secret?.value ? secret.value : undefined),
+          () => undefined,
+        );
+        if (e2bApiKey === undefined) prism.status.note("warn", "e2b.apiKey did not resolve to a value");
+      }
       const selected = await selectCodingSandbox(sandbox, {
         root,
-        repository: prism.config.repository,
+        repository: options.repository,
         readOnly,
         ...(hostShell !== undefined ? { shell: hostShell } : {}),
+        ...(prism.config.sandboxLimits !== undefined ? { limits: prism.config.sandboxLimits } : {}),
+        ...(sandbox === "e2b"
+          ? {
+              e2b: {
+                ...(e2bApiKey !== undefined ? { apiKey: e2bApiKey } : {}),
+                ...(prism.config.e2b?.template !== undefined ? { template: prism.config.e2b.template } : {}),
+              },
+            }
+          : {}),
       });
+      if (selected.close !== undefined) {
+        const close = selected.close;
+        prism.onDispose(async () => {
+          await close().catch(() => undefined);
+        });
+      }
       if (selected.tools !== undefined) {
         sandboxTools = selected.tools;
         toolRoot = selected.toolRoot;
         processBackend = selected.processes;
+        containment = selected.containment;
       } else {
         for (const warning of selected.warnings) prism.status.note("warn", warning);
         shellAvailable = false;
@@ -189,6 +243,26 @@ const definition = definePackage<ToolsCodingConfig>({
     if (diagnosticsEnabled && sandbox !== "none") {
       prism.status.note("warn", "language servers run on the host, outside the sandbox");
     }
+    // One commit identity at setup (plan 242 Task 4): `git_commit` and worktree commits agree, and
+    // with none `git_commit` is not offered rather than failing on every call.
+    const gitToolsEnabled = !readOnly && sandboxTools === undefined && prism.config.git?.enabled !== false;
+    // Worktrees are host git checkouts; a container backend's `/workspace` is not on the host, so
+    // the workspace service is not served there (plan 242 Task 5).
+    const workspaceEnabled = prism.config.workspace?.enabled !== false && containment === "host";
+    if (prism.config.workspace?.enabled !== false && containment === "sandbox") {
+      prism.status.note("info", `workspace service unavailable: worktrees are host checkouts and sandbox "${sandbox}" runs in a container`);
+    }
+    let commitIdentity: CommitIdentity | undefined;
+    if (gitToolsEnabled || workspaceEnabled) {
+      const configured = prism.config.git?.commitIdentity;
+      commitIdentity = await resolveCommitIdentity({ cwd: toolRoot, ...(configured !== undefined ? { configured } : {}) });
+      if (gitToolsEnabled && commitIdentity === undefined) {
+        prism.status.note(
+          "info",
+          "git_commit is not registered: no commit identity (set git.commitIdentity or git config user.name/user.email)",
+        );
+      }
+    }
     const diagnosticsByCwd = new Map<string, DiagnosticsToolHandle>();
     const diagnosticsTool = (cwd: string): ToolDefinition => {
       let handle = diagnosticsByCwd.get(cwd);
@@ -213,7 +287,10 @@ const definition = definePackage<ToolsCodingConfig>({
       let set = readOnly ? createReadOnlyTools(cwd, options) : createCodingTools(cwd, options);
       // Git and checks can mutate, so read-only mode keeps exactly the four read tools.
       if (!readOnly) {
-        if (prism.config.git?.enabled !== false) set = [...set, ...createGitTools(cwd, options)];
+        if (gitToolsEnabled) {
+          const git = createGitTools(cwd, { ...options, ...(commitIdentity !== undefined ? { commitIdentity } : {}) });
+          set = [...set, ...(commitIdentity !== undefined ? git : git.filter((tool) => tool.name !== "git_commit"))];
+        }
         if (prism.config.checks !== undefined && Object.keys(prism.config.checks).length > 0) {
           set = [...set, createCodingCheckTool(cwd, { checks: prism.config.checks })];
         }
@@ -244,11 +321,12 @@ const definition = definePackage<ToolsCodingConfig>({
     }
 
     let workspaceService: WorkspaceService | undefined;
-    if (prism.config.workspace?.enabled !== false) {
+    if (workspaceEnabled) {
       try {
         const workspace = await createWorkspaceService({
           root: toolRoot,
           sandboxed: sandbox !== "none",
+          ...(commitIdentity !== undefined ? { commitIdentity } : {}),
           ...(prism.config.workspace?.worktreeRoot !== undefined ? { worktreeRoot: prism.config.workspace.worktreeRoot } : {}),
           ...(prism.config.workspace?.maxWorktrees !== undefined ? { maxWorktrees: prism.config.workspace.maxWorktrees } : {}),
           ...(prism.config.workspace?.diff !== undefined ? { diff: prism.config.workspace.diff } : {}),
@@ -265,8 +343,23 @@ const definition = definePackage<ToolsCodingConfig>({
       }
     }
 
-    // Approval and the hard-deny hook follow the session's worktree, when it has one.
-    const targets = createCodingTargets(toolRoot, prism.config.roots ?? [], workspaceService, () => prism.skills.list());
+    // Approval and the hard-deny hook follow the session's worktree, when it has one. A container
+    // cannot see host roots or skill directories, so neither is offered as a root there.
+    const extraRoots = prism.config.roots ?? [];
+    if (containment === "sandbox" && extraRoots.length > 0) {
+      prism.status.note("warn", `roots are not offered with sandbox "${sandbox}": the container sees only ${toolRoot}`);
+    }
+    const targets = createCodingTargets(
+      toolRoot,
+      containment === "sandbox" ? [] : extraRoots,
+      workspaceService,
+      containment === "sandbox" ? undefined : () => prism.skills.list(),
+      {
+        // Host `read` (no sandbox operations) tries the tool's variant fallbacks; the check must too.
+        hostReads: sandboxTools === undefined,
+        containment,
+      },
+    );
     prism.services.provide("coding.targets", targets);
     // The unsandboxed default asks unless a policy package decides (plan 233 Task 3). The service is
     // read per call, so a policy package listed after this one still takes over.
@@ -281,9 +374,13 @@ const definition = definePackage<ToolsCodingConfig>({
             return shellActive && prism.services.consume<unknown>(TOOL_POLICY_SERVICE) === undefined;
           }
         : undefined;
-    prism.hooks.on("tool.call", createHardDenyHook({ targets, readOnly, commandRules, ...(shouldAsk ? { shouldAsk } : {}) }), {
-      id: "hard-deny",
-    });
+    prism.hooks.on(
+      "tool.call",
+      createHardDenyHook({ targets, readOnly, commandRules, protectedPaths, containment, ...(shouldAsk ? { shouldAsk } : {}) }),
+      {
+        id: "hard-deny",
+      },
+    );
 
     // One routing wrapper at registration: a bound session's tools run in its worktree.
     const routing =

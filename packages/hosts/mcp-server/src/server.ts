@@ -157,7 +157,11 @@ export async function createPrismMcpWebHandler(
           if (existing && existing !== identityId) return httpError(404, "MCP session not found");
           sessions.set(createdSession, identityId);
         }
-        if (request.method === "DELETE" && requestedSession && response.status < 400) sessions.delete(requestedSession);
+        if (request.method === "DELETE" && requestedSession && response.status < 400 && sessions.delete(requestedSession)) {
+          await Promise.resolve()
+            .then(() => options.onSessionEnd?.(requestedSession))
+            .catch(() => undefined);
+        }
       }
       return await boundResponse(response, maxResponseBytes);
     } catch (error) {

@@ -2,22 +2,52 @@ import { test } from "bun:test";
 import assert from "node:assert/strict";
 import {
   applyEditsToNormalizedContent,
-  detectLineEnding,
+  type Edit,
   generateChangedLinePreview,
   generateDiffString,
   generateUnifiedPatch,
   normalizeToLF,
-  restoreLineEndings,
+  spliceReplacementsIntoOriginal,
   stripBom,
 } from "../edit-diff.js";
 
-test("detectLineEnding / normalizeToLF / restoreLineEndings", () => {
-  assert.equal(detectLineEnding("a\nb"), "\n");
-  assert.equal(detectLineEnding("a\r\nb"), "\r\n");
-  assert.equal(detectLineEnding("no newlines"), "\n");
+test("normalizeToLF", () => {
   assert.equal(normalizeToLF("a\r\nb\rc"), "a\nb\nc");
-  assert.equal(restoreLineEndings("a\nb", "\r\n"), "a\r\nb");
-  assert.equal(restoreLineEndings("a\nb", "\n"), "a\nb");
+});
+
+function spliced(original: string, edits: Edit[]): string {
+  const { replacements } = applyEditsToNormalizedContent(normalizeToLF(original), edits, "f");
+  return spliceReplacementsIntoOriginal(original, replacements);
+}
+
+test("mixed_endings_outside_the_match_are_kept", () => {
+  assert.equal(spliced("a\nb\r\nc\rd\n", [{ oldText: "a", newText: "A" }]), "A\nb\r\nc\rd\n");
+});
+
+test("crlf_first_file_does_not_convert_lf_lines", () => {
+  assert.equal(spliced("a\r\nb\nc\n", [{ oldText: "a", newText: "A" }]), "A\r\nb\nc\n");
+});
+
+test("inserted_lines_take_the_region_ending", () => {
+  // No ending inside the region: the line's own ending (CRLF) is used.
+  assert.equal(spliced("p\r\nq\r\nr\r\n", [{ oldText: "q", newText: "x\ny" }]), "p\r\nx\r\ny\r\nr\r\n");
+  // An ending inside the region wins, and a matched CRLF is replaced whole.
+  assert.equal(spliced("p\nq\r\nr\n", [{ oldText: "q\nr", newText: "1\n2\n3" }]), "p\n1\r\n2\r\n3\n");
+  // Lone CR lines keep CR.
+  assert.equal(spliced("p\rq\rr", [{ oldText: "q", newText: "x\ny" }]), "p\rx\ry\rr");
+  // Unterminated last line takes the ending before it; a file with no ending uses LF.
+  assert.equal(spliced("p\r\nq", [{ oldText: "q", newText: "x\ny" }]), "p\r\nx\r\ny");
+  assert.equal(spliced("q", [{ oldText: "q", newText: "x\ny" }]), "x\ny");
+});
+
+test("multi_edit_offsets_map_correctly_after_crlf", () => {
+  const original = "one\r\ntwo\r\nthree\nfour\r\nfive\rsix\r\n";
+  const out = spliced(original, [
+    { oldText: "four", newText: "FOUR" },
+    { oldText: "two\nthree", newText: "TWO\nTHREE" },
+    { oldText: "six", newText: "SIX" },
+  ]);
+  assert.equal(out, "one\r\nTWO\r\nTHREE\nFOUR\r\nfive\rSIX\r\n");
 });
 
 test("stripBom: removes BOM and returns it", () => {

@@ -46,7 +46,7 @@ interface RouteContext {
   readonly agent: Agent;
   readonly redactor: SecretRedactor | undefined;
   /** Closers for open SSE feeds, so `close()` ends them without waiting for a client. */
-  readonly feeds: Set<() => void>;
+  readonly feeds: Set<() => Promise<void>>;
 }
 
 const JSON_HEADERS = {
@@ -96,8 +96,9 @@ export function serveDevtools(agent: Agent, options: DevtoolsOptions = {}): Devt
     hostname: boundHostname,
     port: boundPort,
     async close() {
-      for (const closeFeed of [...context.feeds]) closeFeed();
+      const closing = [...context.feeds].map((closeFeed) => closeFeed());
       context.feeds.clear();
+      await Promise.all(closing);
       await server.stop(true);
     },
   };
@@ -133,9 +134,16 @@ async function route(request: Request, url: URL, context: RouteContext): Promise
     return json(context, await context.agent.sessions.list(listQuery(url)));
   }
   if (method === "GET" && path === "/api/replay") {
-    const session = await context.agent.session({ id: requiredParam(url, "session") });
+    const id = requiredParam(url, "session");
     const cursor = url.searchParams.get("cursor") ?? undefined;
-    return json(context, replayPage(await session.entries(), { cursor, limit: limitParam(url, REPLAY_MAX_LIMIT) }));
+    const limit = limitParam(url, REPLAY_MAX_LIMIT);
+    // A read opens its own handle and closes it; another open handle of the id keeps its session state.
+    const session = await context.agent.session({ id });
+    try {
+      return json(context, replayPage(await session.entries(), { cursor, limit }));
+    } finally {
+      await session.close();
+    }
   }
   if (method === "POST" && path === "/api/compare") {
     return json(context, parseInspectorCompareBody(await request.text()));
@@ -148,7 +156,11 @@ async function route(request: Request, url: URL, context: RouteContext): Promise
     const id = decodeSegment(match[1]!);
     if (match[2]) {
       const opened = await context.agent.session({ id });
-      return json(context, { sessionId: id, entries: await opened.entries() });
+      try {
+        return json(context, { sessionId: id, entries: await opened.entries() });
+      } finally {
+        await opened.close();
+      }
     }
     const summary = await context.agent.sessions.get(id);
     if (summary === undefined) return errorResponse(404, "ERR_PRISM_DEVTOOLS_NOT_FOUND", "Session not found");
@@ -177,6 +189,7 @@ function errorResponse(status: number, code: string, message: string, headers: R
  */
 async function eventStream(context: RouteContext, sessionId: string | null): Promise<Response> {
   // Opens the session first, so an unknown id fails before any agent subscription exists.
+  // The feed owns that handle and closes it when the feed ends.
   const session = sessionId === null ? undefined : await context.agent.session({ id: sessionId });
   const sources: Array<{ name: string; events: AsyncIterable<AgentEvent> }> = [{ name: "agent", events: context.agent.subscribe() }];
   // A Session's subscribers belong to that Session object. This feed sees runs started through the object
@@ -185,22 +198,27 @@ async function eventStream(context: RouteContext, sessionId: string | null): Pro
   if (session) sources.push({ name: "session", events: session.subscribe({ acrossRuns: true }) });
   const encoder = new TextEncoder();
   const feeds = context.feeds;
+  let closeFeed: (() => Promise<void>) | undefined;
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       let open = true;
       let live = sources.length;
       const iterators = sources.map(({ name, events }) => ({ name, iterator: events[Symbol.asyncIterator]() }));
-      const close = (): void => {
-        if (!open) return;
+      let released: Promise<void> = Promise.resolve();
+      const close = (): Promise<void> => {
+        if (!open) return released;
         open = false;
         feeds.delete(close);
         for (const { iterator } of iterators) void iterator.return?.();
+        released = session ? session.close().catch(() => undefined) : Promise.resolve();
         try {
           controller.close();
         } catch {
           // Already closed by the client.
         }
+        return released;
       };
+      closeFeed = close;
       feeds.add(close);
       controller.enqueue(encoder.encode(": connected\n\n"));
       for (const { name, iterator } of iterators) {
@@ -216,13 +234,14 @@ async function eventStream(context: RouteContext, sessionId: string | null): Pro
             // A failed source ends its own feed; the others keep streaming.
           } finally {
             live -= 1;
-            if (live === 0) close();
+            if (live === 0) void close();
           }
         })();
       }
     },
     cancel() {
-      for (const closeFeed of [...feeds]) closeFeed();
+      // A client disconnect ends this feed only.
+      return closeFeed?.();
     },
   });
   return new Response(stream, { headers: SSE_HEADERS });

@@ -65,10 +65,11 @@ describe("serveDevtools routes", () => {
       assert.equal(response.status, 200);
       assert.equal(response.headers.get("content-type"), "text/event-stream; charset=utf-8");
       const received = readSse(response, (text) => text.includes("event: agent"));
-      // `session.opened` is the agent-scoped event; the route's own open happened before the feed existed.
-      await agent.session({ id: "stream-1" });
+      // `session.opened` is the agent-scoped event. It fires for an id's first open handle (plan 247 Task 2), and
+      // "stream-1" is still open here, so a new id shows it.
+      await agent.session({ id: "stream-2", create: true });
       const text = await received;
-      assert.match(text, /event: agent\ndata: \{"type":"session\.opened","sessionId":"stream-1"/);
+      assert.match(text, /event: agent\ndata: \{"type":"session\.opened","sessionId":"stream-2"/);
       assert.equal(text.includes(SECRET), false, "the secret must not reach the event stream");
       assert.equal(
         (await fetch(`${devtools.url}/api/events?session=missing`)).status,

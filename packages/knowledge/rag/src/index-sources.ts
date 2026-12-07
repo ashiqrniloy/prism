@@ -10,12 +10,12 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, extname, resolve } from "node:path";
 import type { Embedder } from "@arnilo/prism-memory-system/core";
 import type { WebFetchService } from "@arnilo/prism-tools/web";
-
+import { chunkText } from "./chunk.js";
 import { DEFAULT_RAG_GLOB, type RagSourceConfig } from "./config.js";
-import { RagValidationError } from "./errors.js";
+import { RagLimitError, RagValidationError } from "./errors.js";
 import { htmlParser, markdownParser, pdfParser, textParser } from "./parsers.js";
 import { replaceDocument } from "./sources.js";
-import type { DocumentLoader, Parser, RagScope, TransactionalVectorStore } from "./types.js";
+import type { Chunker, DocumentLoader, Parser, RagScope, TransactionalVectorStore } from "./types.js";
 
 /**
  * Files one local source may contribute by default, so a stray glob cannot walk a filesystem. The
@@ -31,20 +31,88 @@ export interface IndexSourcesOptions {
   readonly scope: RagScope;
   readonly webFetch?: WebFetchService;
   readonly signal?: AbortSignal;
-  /** Called once per skipped source (missing `web.fetch`, unreadable path). Never throws. */
+  /**
+   * Called once per skipped source (missing `web.fetch`, unreadable path) and once per skipped document (a file or URL
+   * that cannot be read, parsed or chunked; the reason starts with its `sourceId`). Never throws.
+   */
   readonly onSkip?: (source: RagSourceConfig, reason: string) => void;
 }
 
 export interface IndexSourcesResult {
   readonly indexed: number;
+  /** Sources skipped whole (missing `web.fetch`, unreadable path, no matching files). */
   readonly skipped: number;
+  /** Documents (files or URLs) skipped because they could not be read, parsed or chunked. */
+  readonly skippedFiles: number;
+  /** Documents indexed. */
   readonly files: number;
 }
+
+/** Longest error message a skip reason carries. */
+const MAX_SKIP_MESSAGE_CHARS = 200;
+
+/** A document-level failure (load, parse or chunk) that skips one document; never raised for embedder or store errors. */
+class DocumentSkipError extends Error {
+  constructor(readonly reason: string) {
+    super(reason);
+    this.name = "DocumentSkipError";
+  }
+}
+
+/**
+ * The skip reason for an error a loader, parser or chunker raised, or `undefined` when it must propagate. Skippable:
+ * `RagValidationError`, `RagLimitError`, and a loader's read error (`fs` code or a fetch failure). An abort is never
+ * skippable. Only document stages are classified, so an embedder or store failure still fails the index.
+ */
+export function isSkippableDocumentError(error: unknown, signal?: AbortSignal, stage: "load" | "parse" = "parse"): string | undefined {
+  if (signal?.aborted) return undefined;
+  if (!(error instanceof Error) || error.name === "AbortError") return undefined;
+  if (error instanceof RagValidationError || error instanceof RagLimitError) return error.message.slice(0, MAX_SKIP_MESSAGE_CHARS);
+  if (stage === "load") return "source could not be read";
+  return undefined;
+}
+
+function skipOn<T>(run: () => Promise<T>, signal: AbortSignal | undefined, stage: "load" | "parse"): Promise<T> {
+  return run().catch((error: unknown) => {
+    const reason = isSkippableDocumentError(error, signal, stage);
+    throw reason === undefined ? error : new DocumentSkipError(reason);
+  });
+}
+
+function skippableLoader(loader: DocumentLoader, signal: AbortSignal | undefined): DocumentLoader {
+  return { load: (uri, options) => skipOn(() => loader.load(uri, options), signal, "load") };
+}
+
+function skippableParser(parser: Parser, signal: AbortSignal | undefined): Parser {
+  return { parse: (document, options) => skipOn(async () => parser.parse(document, options), signal, "parse") };
+}
+
+const skippableChunker: Chunker = (text, options) => {
+  try {
+    return chunkText(text, options);
+  } catch (error) {
+    if (error instanceof RagLimitError) throw new DocumentSkipError(error.message.slice(0, MAX_SKIP_MESSAGE_CHARS));
+    throw error;
+  }
+};
 
 export async function indexSources(options: IndexSourcesOptions): Promise<IndexSourcesResult> {
   let indexed = 0;
   let skipped = 0;
+  let skippedFiles = 0;
   let files = 0;
+  /** Runs one document; a document-level failure skips it with a note, anything else propagates. */
+  const indexDocument = async (source: RagSourceConfig, sourceId: string, run: () => Promise<{ readonly indexed: number }>) => {
+    try {
+      const result = await run();
+      indexed += result.indexed;
+      files += 1;
+    } catch (error) {
+      if (!(error instanceof DocumentSkipError)) throw error;
+      skippedFiles += 1;
+      options.onSkip?.(source, `${sourceId}: ${error.reason}`);
+    }
+  };
   for (const source of options.sources) {
     options.signal?.throwIfAborted();
     if (source.url !== undefined) {
@@ -54,21 +122,23 @@ export async function indexSources(options: IndexSourcesOptions): Promise<IndexS
         options.onSkip?.(source, "web.fetch is not provided by any loaded package");
         continue;
       }
-      const result = await replaceDocument({
-        uri: source.url,
-        sourceId: source.url,
-        loader: createWebFetchLoader(fetcher),
-        parser: markdownParser,
-        embedder: options.embedder,
-        store: options.store,
-        scope: options.scope,
-        // One pass indexes many sources into one scope: advancing the generation per file would hide the files
-        // indexed before it (multi-source sync, as `sync.ts` does).
-        advanceGeneration: false,
-        ...(options.signal ? { signal: options.signal } : {}),
-      });
-      indexed += result.indexed;
-      files += 1;
+      const url = source.url;
+      await indexDocument(source, url, () =>
+        replaceDocument({
+          uri: url,
+          sourceId: url,
+          loader: skippableLoader(createWebFetchLoader(fetcher), options.signal),
+          parser: skippableParser(markdownParser, options.signal),
+          chunker: skippableChunker,
+          embedder: options.embedder,
+          store: options.store,
+          scope: options.scope,
+          // One pass indexes many sources into one scope: advancing the generation per file would hide the files
+          // indexed before it (multi-source sync, as `sync.ts` does).
+          advanceGeneration: false,
+          ...(options.signal ? { signal: options.signal } : {}),
+        }),
+      );
       continue;
     }
     if (source.path === undefined) {
@@ -83,28 +153,29 @@ export async function indexSources(options: IndexSourcesOptions): Promise<IndexS
     });
     for (const target of targets) {
       options.signal?.throwIfAborted();
-      const result = await replaceDocument({
-        uri: target.path,
-        sourceId: target.sourceId,
-        loader: createFileLoader(),
-        parser: parserFor(target.path),
-        embedder: options.embedder,
-        store: options.store,
-        scope: options.scope,
-        // One pass indexes many sources into one scope: advancing the generation per file would hide the files
-        // indexed before it (multi-source sync, as `sync.ts` does).
-        advanceGeneration: false,
-        ...(options.signal ? { signal: options.signal } : {}),
-      });
-      indexed += result.indexed;
-      files += 1;
+      await indexDocument(source, target.sourceId, () =>
+        replaceDocument({
+          uri: target.path,
+          sourceId: target.sourceId,
+          loader: skippableLoader(createFileLoader(), options.signal),
+          parser: skippableParser(parserFor(target.path), options.signal),
+          chunker: skippableChunker,
+          embedder: options.embedder,
+          store: options.store,
+          scope: options.scope,
+          // One pass indexes many sources into one scope: advancing the generation per file would hide the files
+          // indexed before it (multi-source sync, as `sync.ts` does).
+          advanceGeneration: false,
+          ...(options.signal ? { signal: options.signal } : {}),
+        }),
+      );
     }
     if (targets.length === 0) {
       skipped += 1;
       options.onSkip?.(source, `no files matched ${JSON.stringify(source.glob ?? DEFAULT_RAG_GLOB)}`);
     }
   }
-  return Object.freeze({ indexed, skipped, files });
+  return Object.freeze({ indexed, skipped, skippedFiles, files });
 }
 
 /** One local file and the URL-safe source id derived from it. */

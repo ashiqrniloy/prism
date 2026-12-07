@@ -25,6 +25,8 @@ import {
   MIGRATION_010_SESSION_LINKS,
   MIGRATION_011_EVALUATIONS,
   MIGRATION_012_SESSION_ENTRY_LINEAR,
+  MIGRATION_014_LEGAL_HOLD_RESOURCE_INDEX,
+  MIGRATION_015_SESSION_OWNER_COLUMNS,
 } from "./ddl.js";
 import type { SqlitePersistenceOptions } from "./types.js";
 import { DEFAULT_BUSY_TIMEOUT_MS } from "./types.js";
@@ -36,51 +38,79 @@ export function configureSqliteDatabase(db: Database, options: Pick<SqlitePersis
   // mode (and on `foreign_keys`), and with no timeout yet the loser fails with "database is locked".
   db.exec(`PRAGMA busy_timeout = ${options.busyTimeoutMs ?? DEFAULT_BUSY_TIMEOUT_MS}`);
   db.exec("PRAGMA foreign_keys = ON");
-  if (options.wal !== false) db.exec("PRAGMA journal_mode = WAL");
+  if (options.wal !== false) setWalJournalMode(db);
+}
+
+/** Back-off before each retry of the WAL pragma (plan 246 Task 3). */
+const WAL_PRAGMA_RETRY_DELAYS_MS = [25, 50, 100] as const;
+
+/**
+ * Switching a new file to WAL can return SQLITE_BUSY at once, without the busy handler, while another
+ * connection is converting the same file. A short bounded retry rides out that window; any other
+ * error, or a fourth SQLITE_BUSY, is thrown.
+ */
+function setWalJournalMode(db: Database): void {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      db.exec("PRAGMA journal_mode = WAL");
+      return;
+    } catch (error) {
+      const delay = WAL_PRAGMA_RETRY_DELAYS_MS[attempt];
+      if (delay === undefined || (error as { code?: unknown }).code !== "SQLITE_BUSY") throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delay);
+    }
+  }
 }
 
 export function applySqliteMigrations(db: Database): readonly AppliedPersistenceMigration[] {
-  return db.transaction(() => {
-    let applied = listAppliedMigrations(db);
-    const history = assertAppliedPersistenceMigrations(MIGRATION_CONTRACT, applied);
-    if (history.legacyChecksums) {
-      assertSqliteSchemaReady(db);
-      backfillLegacyChecksums(db);
-      applied = listAppliedMigrations(db);
-    }
-    for (const step of MIGRATION_CONTRACT.steps.slice(applied.length)) {
-      if (step.name === "001_init") db.exec(MIGRATION_001_INIT);
-      else if (step.name === "002_usage_scope") db.exec(MIGRATION_002_USAGE_SCOPE);
-      else if (step.name === "003_run_feedback") db.exec(MIGRATION_003_RUN_FEEDBACK);
-      else if (step.name === "004_session_search") db.exec(MIGRATION_004_SESSION_SEARCH);
-      else if (step.name === "005_lifecycle_hold_quota") db.exec(MIGRATION_005_LIFECYCLE_HOLD_QUOTA);
-      else if (step.name === "006_agent_event_source") db.exec(MIGRATION_006_AGENT_EVENT_SOURCE);
-      else if (step.name === "007_agent_event_retention_index") db.exec(MIGRATION_007_AGENT_EVENT_RETENTION_INDEX);
-      else if (step.name === "008_session_version") db.exec(MIGRATION_008_SESSION_VERSION);
-      else if (step.name === "009_run_prompt_version") db.exec(MIGRATION_009_RUN_PROMPT_VERSION);
-      else if (step.name === "010_session_links") db.exec(MIGRATION_010_SESSION_LINKS);
-      else if (step.name === "011_evaluations") db.exec(MIGRATION_011_EVALUATIONS);
-      else if (step.name === "012_session_entry_linear") db.exec(MIGRATION_012_SESSION_ENTRY_LINEAR);
-      else if (step.name === "013_session_entry_seq") {
-        // Plan 230 Task 4: PostgreSQL-only `seq`; SQLite already orders entries by its stable rowid.
-      } else throw new Error(`Unknown migration step: ${step.name}`);
-      db.prepare(
-        `INSERT INTO prism_migrations (id, name, version, applied_at, applied_by, checksum)
+  // `BEGIN IMMEDIATE` takes the write lock at BEGIN, where `busy_timeout` applies. A deferred BEGIN
+  // reads `prism_migrations` first and upgrades later; when another opener committed in between,
+  // SQLite returns SQLITE_BUSY at once without calling the busy handler.
+  return db
+    .transaction(() => {
+      let applied = listAppliedMigrations(db);
+      const history = assertAppliedPersistenceMigrations(MIGRATION_CONTRACT, applied);
+      if (history.legacyChecksums) {
+        assertSqliteSchemaReady(db);
+        backfillLegacyChecksums(db);
+        applied = listAppliedMigrations(db);
+      }
+      for (const step of MIGRATION_CONTRACT.steps.slice(applied.length)) {
+        if (step.name === "001_init") db.exec(MIGRATION_001_INIT);
+        else if (step.name === "002_usage_scope") db.exec(MIGRATION_002_USAGE_SCOPE);
+        else if (step.name === "003_run_feedback") db.exec(MIGRATION_003_RUN_FEEDBACK);
+        else if (step.name === "004_session_search") db.exec(MIGRATION_004_SESSION_SEARCH);
+        else if (step.name === "005_lifecycle_hold_quota") db.exec(MIGRATION_005_LIFECYCLE_HOLD_QUOTA);
+        else if (step.name === "006_agent_event_source") db.exec(MIGRATION_006_AGENT_EVENT_SOURCE);
+        else if (step.name === "007_agent_event_retention_index") db.exec(MIGRATION_007_AGENT_EVENT_RETENTION_INDEX);
+        else if (step.name === "008_session_version") db.exec(MIGRATION_008_SESSION_VERSION);
+        else if (step.name === "009_run_prompt_version") db.exec(MIGRATION_009_RUN_PROMPT_VERSION);
+        else if (step.name === "010_session_links") db.exec(MIGRATION_010_SESSION_LINKS);
+        else if (step.name === "011_evaluations") db.exec(MIGRATION_011_EVALUATIONS);
+        else if (step.name === "012_session_entry_linear") db.exec(MIGRATION_012_SESSION_ENTRY_LINEAR);
+        else if (step.name === "013_session_entry_seq") {
+          // Plan 230 Task 4: PostgreSQL-only `seq`; SQLite already orders entries by its stable rowid.
+        } else if (step.name === "014_legal_hold_resource_index") db.exec(MIGRATION_014_LEGAL_HOLD_RESOURCE_INDEX);
+        else if (step.name === "015_session_owner_columns") db.exec(MIGRATION_015_SESSION_OWNER_COLUMNS);
+        else throw new Error(`Unknown migration step: ${step.name}`);
+        db.prepare(
+          `INSERT INTO prism_migrations (id, name, version, applied_at, applied_by, checksum)
          VALUES (?, ?, ?, ?, ?, ?)`,
-      ).run(
-        randomUUID(),
-        step.name,
-        String(step.version),
-        new Date(Date.now() + step.version).toISOString(),
-        "prism-session-store-sqlite",
-        step.checksum,
-      );
-    }
-    assertSqliteSchemaReady(db);
-    applied = listAppliedMigrations(db);
-    assertAppliedPersistenceMigrations(MIGRATION_CONTRACT, applied);
-    return applied;
-  })();
+        ).run(
+          randomUUID(),
+          step.name,
+          String(step.version),
+          new Date(Date.now() + step.version).toISOString(),
+          "prism-session-store-sqlite",
+          step.checksum,
+        );
+      }
+      assertSqliteSchemaReady(db);
+      applied = listAppliedMigrations(db);
+      assertAppliedPersistenceMigrations(MIGRATION_CONTRACT, applied);
+      return applied;
+    })
+    .immediate();
 }
 
 export function assertSqliteSchemaReady(db: Database): void {

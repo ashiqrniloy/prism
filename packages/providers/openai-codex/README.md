@@ -102,8 +102,14 @@ cap in ChatGPT Settings → Usage (<https://chatgpt.com/settings/usage>). Prism 
   rejection is `permanent`; `subscription_sharing_invalid_user` (401) asks for a new sign-in.
 - **Refresh is invisible.** An access token within five minutes of expiry is refreshed before the request, with
   the saved client ID and no `scope`; the rotated record is persisted before it is used, and two concurrent
-  turns make one refresh. A terminal refresh code (`invalid_grant`, `refresh_token_expired`, …) clears the
-  record's usability and asks for a new sign-in.
+  turns make one refresh. The refreshed record is written back with the call's request, so a credentials slot
+  that keeps one grant per principal under one ref stores it for the principal it was read for. When two
+  processes share the ref and both refresh, the loser's `refresh_token_reused` / `invalid_grant` is followed by
+  up to four re-reads (250 ms to 2 s apart, at most 3.75 s, abortable by the call) and the winner's rotation is
+  used once it is stored. A terminal refresh code that survives the re-reads (`invalid_grant`,
+  `refresh_token_expired`, …) clears the record's usability and asks for a new sign-in.
+- **Retry-After.** A 429 with `Retry-After` is retried after the hinted delay (bounded by `maxRetryAfterMs`); the
+  plan usage limit stays `quota` even with the header.
 - **Missing grant.** `createAgent` still succeeds: setup records
   `status.note("warn", "openai-codex: not signed in")` and registers the provider, so `agent.models` still lists
   the catalog. A run then fails with `openai_codex_reauthorize`, naming the ref and never a value.

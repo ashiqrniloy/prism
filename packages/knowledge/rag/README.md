@@ -83,6 +83,14 @@ const answer = await session.run("How does approval protect tool execution?");
   documents, chunks, results, and rerank bodies are bounded by the `DEFAULT_*` limits, and the host's
   value is the cap ([docs/limits.md](../../../docs/limits.md)); ACL constraints are enforced on
   retrieval results.
+- **One bad document is skipped.** A file or URL that cannot be read, parsed or chunked (a
+  compressed PDF, a file over the 1 MiB document limit, non-UTF-8 text, a fetch failure) is skipped:
+  every other document is still indexed, `indexSources` counts it in `skippedFiles`, and `onSkip`
+  gets a reason that starts with the document's `sourceId` and carries the error's own message, never
+  file content. The package writes the first 16 skips of an index pass as `warn` status notes and
+  folds the rest into one `rag: N more files skipped` note. Embedder errors, vector-store errors and
+  aborts are not skipped: they still fail the index, so an embedder outage never looks like an empty,
+  healthy index.
 - **Fail closed.** An unknown reranker kind, an unresolvable ref, or a model without
   `capabilities.embeddings` writes a `warn` status note and registers nothing rather than running
   half-configured.

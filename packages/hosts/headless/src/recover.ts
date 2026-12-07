@@ -112,7 +112,11 @@ export async function continueInterrupted(
       const run = runs[index] as InterruptedRun;
       try {
         const session = await agent.session({ id: run.sessionId });
-        outcomes[index] = { ...run, status: "continued", result: await session.continue() };
+        try {
+          outcomes[index] = { ...run, status: "continued", result: await session.continue() };
+        } finally {
+          await session.close();
+        }
       } catch (error) {
         if (isSessionNotFound(error)) outcomes[index] = { ...run, status: "skipped", reason: "session_not_found" };
         else if ((error as { code?: unknown } | undefined)?.code === SESSION_NOTHING_TO_CONTINUE_CODE) {

@@ -358,6 +358,76 @@ CREATE UNIQUE INDEX IF NOT EXISTS prism_session_entries_linear_parent_unique
   ON prism_session_entries (session_id, parent_id) WHERE linear = 1;
 `;
 
+/** Plan 241 Task 8: an owner-free hold lookup, so a delete sees a hold placed under any scope. */
+export const MIGRATION_014_LEGAL_HOLD_RESOURCE_INDEX = `
+CREATE INDEX IF NOT EXISTS prism_legal_holds_resource_idx
+  ON prism_legal_holds (resource_kind, resource_id);
+`;
+
+/**
+ * Plan 246 Task 2: the owner columns of a session with entries become the value every entry carries for that key
+ * (a non-null pre-existing column counts as one more stamp), else NULL — the append-time rule of Task 1 applied to
+ * all entries at once. A non-string stamp counts as missing. Entry-less rows are untouched. The previous values of
+ * every row the backfill changes go to `prism_session_owner_backup` first; a re-run keeps the first backup.
+ */
+const OWNER_COLUMNS = ["tenant_id", "account_id", "user_id"] as const;
+const OWNER_KEYS = ["tenantId", "accountId", "userId"] as const;
+const SQLITE_OWNER_STAMPS = `(
+  SELECT session_id,
+    ${OWNER_COLUMNS.map(
+      (column) => `CASE WHEN count(${column}) = count(*) AND min(${column}) = max(${column}) THEN min(${column}) END AS ${column}`,
+    ).join(",\n    ")}
+  FROM (
+    SELECT session_id,
+      ${OWNER_KEYS.map(
+        (key, index) =>
+          `CASE WHEN json_type(metadata, '$.${key}') = 'text' THEN json_extract(metadata, '$.${key}') END AS ${OWNER_COLUMNS[index]}`,
+      ).join(",\n      ")}
+    FROM prism_session_entries
+  )
+  GROUP BY session_id
+)`;
+const sqliteNextOwner = (column: string) => `CASE WHEN s.${column} IS NULL OR s.${column} = o.${column} THEN o.${column} END`;
+
+export const MIGRATION_015_SESSION_OWNER_COLUMNS = `
+CREATE TABLE IF NOT EXISTS prism_session_owner_backup (
+  session_id TEXT NOT NULL PRIMARY KEY,
+  tenant_id TEXT,
+  account_id TEXT,
+  user_id TEXT,
+  migrated_at TEXT NOT NULL
+);
+INSERT OR IGNORE INTO prism_session_owner_backup (session_id, tenant_id, account_id, user_id, migrated_at)
+  SELECT s.id, s.tenant_id, s.account_id, s.user_id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  FROM prism_sessions AS s JOIN ${SQLITE_OWNER_STAMPS} AS o ON o.session_id = s.id
+  WHERE ${OWNER_COLUMNS.map((column) => `(${sqliteNextOwner(column)}) IS NOT s.${column}`).join(" OR ")};
+UPDATE prism_sessions AS s SET
+  ${OWNER_COLUMNS.map((column) => `${column} = ${sqliteNextOwner(column)}`).join(",\n  ")}
+  FROM ${SQLITE_OWNER_STAMPS} AS o
+  WHERE o.session_id = s.id
+    AND (${OWNER_COLUMNS.map((column) => `(${sqliteNextOwner(column)}) IS NOT s.${column}`).join(" OR ")});
+CREATE INDEX IF NOT EXISTS prism_sessions_owner_updated_idx
+  ON prism_sessions (tenant_id, account_id, user_id, updated_at, id);
+`;
+
+/**
+ * Reverses migration 015 exactly: restores the backed-up owner values, drops the index and the backup table, and
+ * deletes the 015 history row, so a 0.14.x store (schema 14) opens the file. Run it as is: it is one transaction.
+ */
+export const ROLLBACK_015_SESSION_OWNER_COLUMNS = `
+BEGIN IMMEDIATE;
+UPDATE prism_sessions SET
+  tenant_id = b.tenant_id,
+  account_id = b.account_id,
+  user_id = b.user_id
+  FROM prism_session_owner_backup AS b
+  WHERE prism_sessions.id = b.session_id;
+DROP INDEX IF EXISTS prism_sessions_owner_updated_idx;
+DROP TABLE IF EXISTS prism_session_owner_backup;
+DELETE FROM prism_migrations WHERE name = '015_session_owner_columns';
+COMMIT;
+`;
+
 export const MIGRATION_005_LIFECYCLE_HOLD_QUOTA = `
 CREATE TABLE IF NOT EXISTS prism_legal_holds (
   id TEXT NOT NULL PRIMARY KEY,
@@ -415,6 +485,7 @@ export const ADAPTER_TABLE_NAMES = [
 
 export const ADAPTER_INDEX_NAMES = [
   "prism_sessions_tenant_created_idx",
+  "prism_sessions_owner_updated_idx",
   "prism_sessions_expires_idx",
   "prism_sessions_link_parent_idx",
   "prism_sessions_link_agent_idx",
@@ -455,6 +526,7 @@ export const ADAPTER_INDEX_NAMES = [
   "prism_run_feedback_trace_created_idx",
   "prism_agent_definitions_name_version_idx",
   "prism_legal_holds_owner_resource_idx",
+  "prism_legal_holds_resource_idx",
   "prism_legal_holds_created_id_idx",
   "prism_tenant_quotas_owner_kind_idx",
   "prism_migrations_name_version_idx",

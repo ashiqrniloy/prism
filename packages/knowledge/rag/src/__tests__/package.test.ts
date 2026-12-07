@@ -240,6 +240,41 @@ describe("@arnilo/prism-knowledge/rag package (plan 158 Task 3)", () => {
     await agent.dispose();
   });
 
+  it("rag_search_works_with_one_bad_file", async () => {
+    const root = await tempRoot();
+    await writeFile(
+      join(root, "approval.md"),
+      "# Durable approval\n\nA resumed tool rechecks current execution policy before side effects.",
+    );
+    await writeFile(join(root, "scan.pdf"), "%PDF-1.7\n1 0 obj << /Filter /FlateDecode >> stream\nxx\nendstream endobj\n%%EOF");
+    const { agent, requests } = await harness({ config: baseConfig({ sources: [{ path: root }] }), script: RAG_TOOL_SCRIPT });
+    const session = await agent.session({ id: "rag-bad-file", create: true });
+    await session.run("find the approval note");
+    assert.match(toolResultText(requests), /resumed tool rechecks current execution policy/, "the good file is indexed and retrieved");
+    const skips = agent.inspect().statusNotes.filter((note) => /rag source skipped/.test(note.message));
+    assert.equal(skips.length, 1);
+    assert.match(skips[0]?.message ?? "", /scan\.pdf: compressed PDFs require a host parser/);
+    await session.close();
+    await agent.dispose();
+  });
+
+  it("skip_notes_are_capped", async () => {
+    const root = await tempRoot();
+    await writeFile(join(root, "approval.md"), "# Durable approval\n\nApproval rechecks policy.");
+    for (let i = 0; i < 40; i += 1) await writeFile(join(root, `bad-${String(i).padStart(2, "0")}.txt`), Buffer.from([0xe9, 0x0a]));
+    const { agent } = await harness({ config: baseConfig({ sources: [{ path: root }] }), script: RAG_TOOL_SCRIPT });
+    const session = await agent.session({ id: "rag-skip-cap", create: true });
+    await session.run("search");
+    const notes = agent.inspect().statusNotes.map((note) => note.message);
+    assert.equal(notes.filter((message) => /rag source skipped: bad-\d+\.txt: document is not valid UTF-8 text/.test(message)).length, 16);
+    assert.deepEqual(
+      notes.filter((message) => /^rag: \d+ more files skipped$/.test(message)),
+      ["rag: 24 more files skipped"],
+    );
+    await session.close();
+    await agent.dispose();
+  });
+
   it("memory_rag_secret_refs_never_echoed", async () => {
     const secret = "prism-rag-secret-value-8f2a";
     process.env.RAG_TEST_RERANK_KEY = secret;

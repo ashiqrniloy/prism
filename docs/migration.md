@@ -1,5 +1,74 @@
 # Migration guide
 
+## 0.14.x → 0.15.0: hooks-json trust moves to host code
+
+`@arnilo/prism-extensions/hooks-json` config is the hooks file and defines hooks only (plan 241 Task 5).
+
+| 0.14.x | 0.15.0 |
+| --- | --- |
+| `allowCommands` in package config | `hooksJson({ allowCommands })` factory option; in config it fails with `config_unknown_key` |
+| `env` in package config | `hooksJson({ env })` factory option (refs only, else `secret_literal`) |
+| `hookCommandHash(handler)` hashes the argv | `hookCommandHash(handler, { cwd })` also hashes workspace scripts the argv names; 0.14.x pins fail the load: re-pin |
+| Reference host passes `.prism/hooks.json` whole | Pins and refs come from the host config's `hooks` field; a workspace file with `allowCommands`/`env` stops the coding worker |
+
+```ts
+// before
+hooksJson({ config: { ...file, allowCommands: { "./lint.sh": pin }, env: { T: "env:T" } } });
+// after
+hooksJson({ cwd, config: file, allowCommands: { "./lint.sh": hookCommandHash(handler, { cwd }) }, env: { T: "env:T" } });
+```
+
+## 0.14.x → 0.15.0: session owner columns are backfilled
+
+Plan 246 Task 2. Applies to the SQLite and Postgres stores.
+
+- **Migration `015_session_owner_columns`** (`PERSISTENCE_SCHEMA_VERSION` 15) runs when the store first
+  opens. Like 013, it reads every `prism_session_entries` row once: it sets the `prism_sessions`
+  `tenant_id`/`account_id`/`user_id` of each session that has entries to the value all its entries carry
+  in `metadata` (a non-null value already on the row counts as one more), else `NULL`. Scoped
+  `searchSessions`, `listSessions` and tenant retention then see sessions written before 0.15.0. A session
+  whose entries are unstamped or disagree leaves every named scope for that key, including one that
+  `appendSession` had owned.
+- The previous values of every changed row are kept in `prism_session_owner_backup`, and a new index
+  `prism_sessions_owner_updated_idx` serves scoped pages.
+- **Rollback to 0.14.x:** run `ROLLBACK_015_SESSION_OWNER_COLUMNS` (SQLite) or the text of
+  `buildRollback015Ddl(schema)` (Postgres) with every store closed. It restores the backed-up values, drops
+  the index and the backup table, and deletes the 015 history row. Once a rollback is no longer wanted,
+  `DROP TABLE prism_session_owner_backup` frees the space. See the store READMEs.
+
+## 0.14.x → 0.15.0: session deletion respects scope and every legal hold
+
+Plan 241 Task 8. Applies to the SQLite and Postgres stores.
+
+- **Migration `014_legal_hold_resource_index`** adds the index `prism_legal_holds_resource_idx
+  (resource_kind, resource_id)`. It rewrites no rows and runs when the store opens.
+- **`deleteSession` on a held session throws.** A legal hold placed under any scope now blocks the delete:
+  `PersistenceLifecycleError` with code `ERR_PRISM_SESSION_HELD`, and nothing is deleted (it used to
+  delete). `agent.sessions.delete` passes the error through; an absent or out-of-scope session still rejects
+  with `SessionNotFoundError`.
+- **`applyRetention({ candidates })` is scoped.** A caller-named candidate is deleted only when its entries
+  are inside the caller's scope, the rule `deleteSession` uses. An out-of-scope, absent or entry-less
+  candidate is neither deleted nor reported. A host that named entry-less sessions should let discovery
+  (`policy.maxAgeDays`, no `candidates`) expire them. A held candidate is listed in `skippedHeld` whichever
+  scope placed the hold.
+
+## 0.14.x → 0.15.0: one approval is one execution, one suspension resumes once
+
+Plan 241 Task 9. Applies to the kernel's `session.resume`.
+
+- **A resumed `allow_once` answers its call once.** After the approved call is dispatched, a call with the
+  same tool-call id and arguments asks again (or suspends). A test provider that re-emits the first turn's
+  call after a resume (a fresh mock per agent, say) now sees the run suspend again: share the provider
+  across the suspending and the resuming agent, or answer with `allow_for_run`.
+- **`resume` appends a claim.** The branch gains one `run_checkpoint` entry (status `running`, the
+  suspended run's id) between the `suspended_run` entry and the resumed run's messages. Code that reads
+  the entry after the suspension, or counts entries, sees it. It never reaches `messages()` or provider
+  input.
+- **A second resumer fails stale.** Two resumes of one suspension, on any handle or process over a store
+  with `tipCheck`, admit one; the other rejects with `ERR_PRISM_DECISION_STALE` before any event (it used
+  to run the approved tool, then fail with `session_conflict`). A host that retries approval webhooks can
+  treat that error as "already handled".
+
 ## 0.14.x → next memory release: working memory removed
 
 `@arnilo/prism-memory-system` no longer has working memory (WM). Session memory is STM → Rehearsal → LTM, and no

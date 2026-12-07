@@ -32,6 +32,7 @@ import {
   systemCacheControlField,
 } from "../cache-helpers.js";
 import {
+  budgetProviderMedia,
   bytesToBase64,
   isPdfMediaType,
   rejectProviderMediaBlock,
@@ -42,6 +43,7 @@ import { OMITTED_TOOL_RESULT_IMAGE_NOTE, serializeToolResultText } from "../open
 import { canonicalizeJsonSchema } from "../schema.js";
 import { assertStructuredOutputRequestSupported, StructuredOutputError } from "../structured-output.js";
 import { resolvePreserveThinking, resolveReasoningEffort, resolveThinkingObject, stripOwnedCompat } from "../thinking.js";
+import { withWireToolCallIds } from "../tool-call-ids.js";
 import { createToolNameMap, productToolName, type ToolNameMap, wireToolName } from "../tool-names.js";
 import { type BoundedStreamLimits, classifyProviderFailure, readSseEvents } from "../transport.js";
 import { normalizeUsage } from "../usage.js";
@@ -98,6 +100,8 @@ interface PartialBlock {
 }
 
 export async function anthropicMessagesBody(request: ProviderRequest, hooks: AnthropicMessagesRouteHooks = {}): Promise<JsonObject> {
+  // Plan 243 Task 2: the provider's own ids for calls and results; `request` itself when no call carries a `providerId`.
+  request = withWireToolCallIds(request);
   assertStructuredOutputRequestSupported(request.model, request.options);
   // This wire has no JSON-schema response format: fail closed instead of silently dropping the schema
   // (plan 235 Task 3, finding F1). A session run's `mode: "auto"` sends these models the prompted block.
@@ -121,17 +125,19 @@ export async function anthropicMessagesBody(request: ProviderRequest, hooks: Ant
       : undefined;
   const hasTools = Boolean(request.tools && request.tools.length > 0);
 
-  const plan = resolvePromptCachePlan(request.messages, breakpoints, {
+  // Budget media first: the cache plan, markers, resolution and serialization all read this view.
+  const budgeted = budgetProviderMedia(request.messages);
+  const plan = resolvePromptCachePlan(budgeted, breakpoints, {
     ttl,
     maxBreakpoints,
     hasTools,
   });
 
   const messages = hooks.applyCacheControl
-    ? hooks.applyCacheControl(request)
+    ? hooks.applyCacheControl(budgeted === request.messages ? request : { ...request, messages: budgeted })
     : cacheEnabled && breakpoints.length > 0
-      ? applyCacheControl(request.messages, breakpoints, { ttl, maxBreakpoints, hasTools })
-      : (request.messages as readonly CacheControlledMessage[]);
+      ? applyCacheControl(budgeted, breakpoints, { ttl, maxBreakpoints, hasTools })
+      : (budgeted as readonly CacheControlledMessage[]);
 
   const resolvedMedia = await resolveProviderMediaMessages(messages, request.model, { signal: request.signal });
   const strip = hooks.stripOwnedCompat ?? stripOwnedCompat();
@@ -140,10 +146,12 @@ export async function anthropicMessagesBody(request: ProviderRequest, hooks: Ant
   const resolvedThinking = (hooks.thinking ?? resolveThinkingObject)(request);
   return clean({
     model: request.model.model,
-    messages: await Promise.all(
-      messages
-        .filter((m) => m.role !== "system")
-        .map((message) => toMessage(message, request.model, preserveThinking, resolvedMedia, toolNames)),
+    messages: omitEmptyAssistantMessages(
+      await Promise.all(
+        messages
+          .filter((m) => m.role !== "system")
+          .map((message) => toMessage(message, request.model, preserveThinking, resolvedMedia, toolNames)),
+      ),
     ),
     system: systemCacheControlField(messages, (m) => text(m, preserveThinking)),
     tools: request.tools?.map((tool, index, array) => {
@@ -383,6 +391,8 @@ async function toMessage(
     if (part.type === "text") {
       content.push(withMarker({ type: "text", text: part.text }, marker));
     } else if (part.type === "thinking") {
+      // Plan 245 Task 5: signed and redacted reasoning is bound to the provider that produced it.
+      if (!replaysOwnThinking(part, model.provider)) continue;
       if (part.redacted) {
         content.push(withMarker({ type: "redacted_thinking", data: part.data ?? "" }, marker));
       } else if (preserveThinking && part.signature) {
@@ -407,10 +417,65 @@ async function toMessage(
     }
   }
 
+  // An assistant turn with nothing replayable is omitted by the body builder (`omitEmptyAssistantMessages`).
+  if (message.role === "assistant" && content.length === 0) return { role: "assistant", content: [] };
   return {
     role: message.role === "assistant" ? "assistant" : "user",
     content: content.length > 0 ? content : [{ type: "text", text: "" }],
   };
+}
+
+/**
+ * Whether a thinking block may reach this wire: a stamped block only from the request's own provider; a legacy
+ * (unstamped) block unless it is recognisably another wire's — Responses reasoning data (`{ provider, item }`), a Chat
+ * `reasoning_details` entry, or a Chat `reasoning_details` list as its signature.
+ */
+function replaysOwnThinking(part: Extract<ContentBlock, { type: "thinking" }>, provider: string): boolean {
+  if (part.provider !== undefined) return part.provider === provider;
+  return !isForeignThinkingData(part.data) && !Array.isArray(parseJsonOrUndefined(part.signature));
+}
+
+function isForeignThinkingData(data: string | undefined): boolean {
+  const parsed = parseJsonOrUndefined(data);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+  const record = parsed as Record<string, unknown>;
+  const isResponsesData = record.item !== null && typeof record.item === "object" && !Array.isArray(record.item);
+  const isChatDetail = typeof record.type === "string" && record.type.startsWith("reasoning.");
+  return isResponsesData || isChatDetail;
+}
+
+function parseJsonOrUndefined(text: string | undefined): unknown {
+  if (!text) return undefined;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Drops assistant messages left with no blocks and merges the two user-role messages an omission made adjacent, in
+ * order, so the wire never carries `{ type: "text", text: "" }` for a turn whose reasoning was not replayable. User
+ * messages that were already adjacent (a tool result, then the user's text) stay as they were.
+ */
+function omitEmptyAssistantMessages(messages: readonly JsonObject[]): JsonObject[] {
+  const out: JsonObject[] = [];
+  let omitted = false;
+  for (const message of messages) {
+    const content = message.content as JsonObject[];
+    if (message.role === "assistant" && content.length === 0) {
+      omitted = true;
+      continue;
+    }
+    const last = out.at(-1);
+    if (omitted && last && last.role === "user" && message.role === "user") {
+      out[out.length - 1] = { ...last, content: [...(last.content as JsonObject[]), ...content] };
+    } else {
+      out.push(message);
+    }
+    omitted = false;
+  }
+  return out;
 }
 
 function toAnthropicDocument(part: DocumentContent, resolvedMedia: ReadonlyMap<MediaContentBlock, ResolvedMediaContent>): JsonObject {

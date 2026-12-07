@@ -30,7 +30,7 @@ import {
   transportProperty,
 } from "@arnilo/prism/provider-kit";
 import { BEDROCK_DEFAULT_REGION, bedrockModels } from "./models.js";
-import { createBedrockProvider } from "./provider.js";
+import { createBedrockProvider, type BedrockGuardrail } from "./provider.js";
 
 /** The `apiKey` ref used when config names none: `BEDROCK_API_KEY`, like the other providers in `live.env`. */
 export const BEDROCK_DEFAULT_API_KEY_REF = "env:BEDROCK_API_KEY";
@@ -43,8 +43,14 @@ export interface BedrockProviderConfig {
   readonly apiKey?: string;
   /** AWS Region; defaults to `us-east-1`. */
   readonly region?: string;
+  /** Endpoint family; defaults to runtime. */
+  readonly endpoint?: "runtime" | "mantle";
+  /** Mantle OpenAI API prefix; some models require `/openai/v1` rather than `/v1`. */
+  readonly mantlePathPrefix?: "/v1" | "/openai/v1";
   /** Endpoint root override (VPC endpoint); defaults to `https://bedrock-runtime.{region}.amazonaws.com`. */
   readonly baseUrl?: string;
+  /** Guardrail applied to every runtime Chat or Responses request; unsupported routes fail closed. */
+  readonly guardrail?: BedrockGuardrail;
   /** Static catalog; replaces the offline one (`bedrockModels`). */
   readonly models?: readonly ModelConfig[];
 }
@@ -61,8 +67,19 @@ const configSchema: JsonSchema = {
   type: "object",
   properties: {
     apiKey: secretRefProperty(BEDROCK_DEFAULT_API_KEY_REF),
-    region: { type: "string", description: `AWS Region of the bedrock-runtime endpoint; defaults to ${BEDROCK_DEFAULT_REGION}.` },
+    region: { type: "string", description: `AWS Region; defaults to ${BEDROCK_DEFAULT_REGION}.` },
+    endpoint: { type: "string", enum: ["runtime", "mantle"], default: "runtime", description: "Bedrock endpoint family." },
+    mantlePathPrefix: { type: "string", enum: ["/v1", "/openai/v1"], default: "/v1", description: "Mantle OpenAI API prefix." },
     baseUrl: baseUrlProperty("Endpoint root; defaults to https://bedrock-runtime.{region}.amazonaws.com."),
+    guardrail: {
+      type: "object",
+      properties: {
+        identifier: { type: "string", minLength: 1, pattern: "^[!-~]+$" },
+        version: { type: "string", pattern: "^(DRAFT|[1-9][0-9]{0,7})$" },
+      },
+      required: ["identifier", "version"],
+      additionalProperties: false,
+    },
     transport: transportProperty(),
     models: modelsProperty("Static catalog; replaces the offline catalog."),
   },
@@ -84,7 +101,10 @@ function definitionFor(options: BedrockProviderPackageOptions) {
         ...(prism.config.transport === undefined ? {} : { transport: prism.config.transport }),
         id,
         region: prism.config.region,
+        endpoint: prism.config.endpoint,
+        mantlePathPrefix: prism.config.mantlePathPrefix,
         baseUrl: prism.config.baseUrl,
+        guardrail: prism.config.guardrail,
         apiKey: refSource(resolve, ref),
         fetch: options.fetch,
       });
@@ -119,6 +139,7 @@ export {
   BEDROCK_CHAT_ROUTE,
   BEDROCK_MESSAGES_ROUTE,
   BEDROCK_RESPONSES_ROUTE,
+  type BedrockGuardrail,
   type BedrockProviderOptions,
   createBedrockProvider,
 } from "./provider.js";

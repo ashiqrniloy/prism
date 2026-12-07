@@ -132,6 +132,50 @@ and run teardown clears per-run buffers (`activeRunMessages`, `activeRunSkills`,
 every entry of a session in memory, so store reads and retained heap grow linearly with session length;
 use SQLite or Postgres for long-running jobs.
 
+## Lexical leg: slim read (plan 219.3 Task 9)
+
+`queryLexical` reads a store's `lexicalMatch` (ids and analyzed fields, no record decoded) and scores those rows. It then reads by id only the records that can reach the top `topK` (`lexicalQuery({ ids, skipMatch: true })`). `scripts/memory-bench/lexical-leg-speed.mjs` times the old (full) and new (slim) reads in one run on the same stores, and fails if any query's results differ.
+
+The setup:
+
+- seeded synthetic notes of 40–120 words over a Zipf-like 8,000-term vocabulary, with fabric metadata;
+- 200 queries of 3–6 terms, `topK` 32;
+- Postgres 16 with pgvector, `ANALYZE`d after the fill, on host networking.
+
+Measured 2026-12-06, Bun 1.4.5, Linux x64, Ryzen 9 PRO 7940HS. Evidence: [`docs/_evidence/memory-bench/219.3/lexical-leg-speed.json`](./_evidence/memory-bench/219.3/lexical-leg-speed.json).
+
+| Store | Notes | Matched rows p50 / p95 | Full p50 / p95 | Slim p50 / p95 | Gain p50 / p95 |
+| --- | ---: | --- | --- | --- | --- |
+| SQLite | 10,000 | 815 / 5,470 | 9.12 / 27.52 ms | 6.74 / 18.30 ms | 26% / 34% |
+| Postgres | 10,000 | 815 / 5,470 | 21.55 / 105.64 ms | 16.30 / 103.92 ms | 24% / 2% |
+| SQLite | 100,000 | 8,165 / 54,273 | 61.83 / 176.51 ms | 41.44 / 109.31 ms | 33% / 38% |
+| Postgres | 100,000 | 8,165 / 54,273 | 81.01 / 218.60 ms | 41.85 / 117.19 ms | 48% / 46% |
+
+The Postgres 10,000-note p95 in that run sat near 105 ms for both reads, which is noise from the machine. A rerun with 400 queries read SQLite 7.64 / 18.86 → 5.75 / 13.07 ms (25% / 31%) and Postgres 12.47 / 26.95 → 9.53 / 17.01 ms (24% / 37%) ([`lexical-leg-speed-10k-400.json`](./_evidence/memory-bench/219.3/lexical-leg-speed-10k-400.json)). Every gain clears the plan's 10% bar, so the change is kept.
+
+Where the time went, at 10,000 notes on SQLite (p50):
+
+- matching and reading the rows without the record took 6.1 ms;
+- matching and decoding every row took 10.2 ms;
+- extracting even `sequence` from the JSON in SQL took 8.9 ms, so the slim read reads no JSON at all;
+- a by-id read that re-ran the FTS5 match took 5.0 ms against 0.2 ms by key, hence `skipMatch`.
+
+No candidate cap was built: a cap changes ranking (plan 219.3 Task 2 reports what one would lose).
+
+## Markdown store: coalesced `index.md` write (plan 219.3 Task 10)
+
+`createMarkdownMemoryStores({ indexWrite: { coalesceMs } })` writes `index.md` at most once per interval instead of after every write batch (opt-in; the default is unchanged). `scripts/memory-bench/index-write-speed.mjs` seeds one tree per size, copies it, opens both modes, and times 200 single-note upserts on each, alternating which store goes first. A deferred write that the interval releases mid-run is paid by the next write and counted. After `flush()` the two `index.md` files must be byte-equal, or the run fails.
+
+Measured 2026-12-06, Bun 1.4.5, Linux x64, Ryzen 9 PRO 7940HS, `coalesceMs` 1,000, on a busy machine (load average 30–40 on 16 threads, so absolute times sit above the 2026-12-04 figures). Evidence: [`docs/_evidence/memory-bench/219.3/index-write-speed.json`](./_evidence/memory-bench/219.3/index-write-speed.json).
+
+| Notes | `index.md` | Each batch p50 / p95 | Coalesced p50 / p95 | Total for 200 writes (each / coalesced, flush included) |
+| ---: | ---: | --- | --- | --- |
+| 5,000 | 1.4 MB | 7.77 / 16.19 ms | 5.03 / 11.30 ms | 1.82 / 1.20 s |
+| 20,000 | 5.8 MB | 31.43 / 61.24 ms | 16.77 / 29.14 ms | 6.79 / 3.68 s |
+| 50,000 | 14.5 MB | 77.53 / 127.71 ms | 35.60 / 65.89 ms | 16.67 / 7.77 s |
+
+What the coalesced write still pays is the note file, the derived SQLite upsert, the file-map journal append and `log.md`, plus one whole `index.md` write per interval. The trade: a reader of `index.md` may see it up to `coalesceMs` behind, and the store holds its lock across the interval.
+
 ## Tool progressive disclosure (plan 041)
 
 `bun scripts/benchmark.mjs --scenario tool-search` is network-free (mock assembly, in-memory, no credentials). It builds a 128-tool fixture registry and assembles the provider input once per mode through `assembleProviderInput`: `toolsDisclosure "all"` (default, full tool set) vs `"search"` (top-k 16 plus the generated `search_tools` tool), then asserts provider-request tool-definition bytes shrink ≥ 60% and the index+score pass stays well under a turn. Frozen caps live in `scripts/budgets.json#toolSearch` (reduction floor 0.6, index+score ceiling 50 ms, disclosed-count ceiling 33 — sanity bounds, machine-dependent). Schema/caps/network-free gating in `bun run test`: `scripts/benchmark-tool-search.test.mjs`.

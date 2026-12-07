@@ -1,6 +1,9 @@
+import { afterEach, describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import { describe, it } from "bun:test";
-import { createSecretRedactor, type ContextDraft, type HookContext, type JsonObject } from "@arnilo/prism";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type ContextDraft, createSecretRedactor, type HookContext, type JsonObject } from "@arnilo/prism";
 import {
   createHashEmbedder,
   createMemoryVectorStore,
@@ -13,7 +16,6 @@ import {
 } from "@arnilo/prism-memory-system/core";
 import {
   chunkMarkdown,
-  registerRagContext,
   chunkText,
   createMemoryIngestionStatusStore,
   createResourceDocumentLoader,
@@ -21,6 +23,7 @@ import {
   deleteSource,
   htmlParser,
   indexChunks,
+  indexSources,
   isValidContentHash,
   listIngestionStatus,
   markdownParser,
@@ -30,6 +33,7 @@ import {
   RagLimitError,
   RagScopeError,
   RagValidationError,
+  registerRagContext,
   replaceDocument,
   replaceSource,
   resolveRagLimits,
@@ -1256,5 +1260,115 @@ describe("retrieveContext multi-scope", () => {
       retrieveContext("q", { embedder, store: driftedStore, scopes: [org, user], lexical: "off" }),
       (error: RagError) => error.code === "ERR_PRISM_RAG_EMBEDDER_MISMATCH",
     );
+  });
+});
+
+describe("indexSources skips a bad document (plan 246 Task 8)", () => {
+  const roots: string[] = [];
+  afterEach(async () => {
+    await Promise.all(roots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+  });
+
+  /** Five good Markdown files plus whatever `bad` writes. */
+  async function folder(bad: (root: string) => Promise<void>): Promise<string> {
+    const root = await mkdtemp(join(tmpdir(), "prism-rag-skip-"));
+    roots.push(root);
+    for (const name of ["a", "b", "c", "d", "e"]) await writeFile(join(root, `${name}.md`), `# ${name}\n\nNote ${name} about approvals.`);
+    await bad(root);
+    return root;
+  }
+
+  function run(root: string, overrides: { embedder?: Embedder; signal?: AbortSignal } = {}) {
+    const skips: string[] = [];
+    const result = indexSources({
+      sources: [{ path: root }],
+      embedder: overrides.embedder ?? createHashEmbedder({ dimensions: 8 }),
+      store: createMemoryVectorStore() as TransactionalVectorStore,
+      scope,
+      onSkip: (_source, reason) => skips.push(reason),
+      ...(overrides.signal ? { signal: overrides.signal } : {}),
+    });
+    return { result, skips };
+  }
+
+  const cases = [
+    {
+      name: "compressed_pdf_is_skipped_and_the_rest_indexed",
+      file: "z.pdf",
+      write: (path: string) =>
+        writeFile(path, "%PDF-1.7\n1 0 obj << /Length 9 /Filter /FlateDecode >> stream\nxx\nendstream endobj\n%%EOF"),
+      reason: /^z\.pdf: compressed PDFs require a host parser$/,
+    },
+    {
+      name: "oversized_file_is_skipped",
+      file: "z.md",
+      write: (path: string) => writeFile(path, "a".repeat(Math.floor(1.2 * 1024 * 1024))),
+      reason: /^z\.md: document exceeds 1048576 bytes$/,
+    },
+    {
+      name: "non_utf8_text_is_skipped",
+      file: "z.txt",
+      write: (path: string) => writeFile(path, Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a])),
+      reason: /^z\.txt: document is not valid UTF-8 text$/,
+    },
+  ] as const;
+  for (const entry of cases) {
+    it(entry.name, async () => {
+      const root = await folder((dir) => entry.write(join(dir, entry.file)));
+      const { result, skips } = run(root);
+      const outcome = await result;
+      assert.equal(outcome.files, 5);
+      assert.equal(outcome.skippedFiles, 1);
+      assert.equal(outcome.skipped, 0);
+      assert.ok(outcome.indexed >= 5);
+      assert.equal(skips.length, 1);
+      assert.match(skips[0] ?? "", entry.reason);
+    });
+  }
+
+  it("unreadable_file_is_skipped", async () => {
+    if (process.getuid?.() === 0) return; // root reads a mode-000 file
+    const root = await folder(async (dir) => {
+      await writeFile(join(dir, "z.md"), "# secret body");
+      await chmod(join(dir, "z.md"), 0o000);
+    });
+    const { result, skips } = run(root);
+    const outcome = await result;
+    assert.equal(outcome.files, 5);
+    assert.equal(outcome.skippedFiles, 1);
+    assert.deepEqual(skips, ["z.md: source could not be read"]);
+  });
+
+  it("embedder_failure_still_fails_the_index", async () => {
+    const root = await folder(async () => {});
+    const base = createHashEmbedder({ dimensions: 8 });
+    let calls = 0;
+    const embedder: Embedder = {
+      ...base,
+      async embed(inputs, options) {
+        calls += 1;
+        if (calls === 2) throw new RagValidationError("embedder returned invalid vector; expected 8 finite values");
+        return base.embed(inputs, options);
+      },
+    };
+    const { result, skips } = run(root, { embedder });
+    await assert.rejects(result, /embedder returned invalid vector/);
+    assert.deepEqual(skips, [], "an embedder failure is not a skipped file");
+  });
+
+  it("abort_still_stops_the_index", async () => {
+    const root = await folder(async () => {});
+    const controller = new AbortController();
+    const base = createHashEmbedder({ dimensions: 8 });
+    const embedder: Embedder = {
+      ...base,
+      async embed(inputs, options) {
+        controller.abort();
+        return base.embed(inputs, options);
+      },
+    };
+    const { result, skips } = run(root, { embedder, signal: controller.signal });
+    await assert.rejects(result, /aborted/i);
+    assert.deepEqual(skips, []);
   });
 });

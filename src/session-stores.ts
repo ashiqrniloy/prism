@@ -611,9 +611,6 @@ export function searchLinearSessions(
     let label: string | undefined;
     let summary: string | undefined;
     let workspaceRoot: string | undefined;
-    let tenantId: string | undefined;
-    let accountId: string | undefined;
-    let userId: string | undefined;
     let matchedLabel = false;
     let matchedSummary = false;
     let matchedQuery = false;
@@ -642,9 +639,6 @@ export function searchLinearSessions(
         if (typeof meta[SESSION_SEARCH_WORKSPACE_METADATA_KEY] === "string") {
           workspaceRoot = meta[SESSION_SEARCH_WORKSPACE_METADATA_KEY] as string;
         }
-        if (typeof meta.tenantId === "string") tenantId = meta.tenantId;
-        if (typeof meta.accountId === "string") accountId = meta.accountId;
-        if (typeof meta.userId === "string") userId = meta.userId;
       }
       if (q.label && entry.label?.includes(q.label)) matchedLabel = true;
       if (q.summary && entry.summary?.includes(q.summary)) matchedSummary = true;
@@ -662,9 +656,8 @@ export function searchLinearSessions(
 
     if (q.workspaceRoot && workspaceRoot !== q.workspaceRoot) continue;
     if (!sessionLinksMatch(sessionLinksOf(entries), q)) continue;
-    if (q.tenantId && tenantId !== q.tenantId) continue;
-    if (q.accountId && accountId !== q.accountId) continue;
-    if (q.userId && userId !== q.userId) continue;
+    // The kernel ownership rule (plan 246 Task 1): every entry carries each named key with that value.
+    if (!entriesInScope(entries, q)) continue;
     if (q.label && !matchedLabel) continue;
     if (q.summary && !matchedSummary) continue;
     if (q.query && !matchedQuery) continue;

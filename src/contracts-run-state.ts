@@ -392,6 +392,9 @@ export interface Session {
    * `decision.resolved`, then the resumed run's events from `run.started { resumed: true }`. The
    * `SubscribeOptions` bound this resume's own subscriber, so a slow consumer fails loudly
    * (plan 168 Task 5 kept the guarantee when the checkpoint resume stream was retired).
+   * Before any event it claims the suspension with a tip-checked `run_checkpoint` entry, so a second
+   * resumer fails with `ERR_PRISM_DECISION_STALE`; an `allow_once` answers its pending call once
+   * (plan 241 Task 9).
    */
   resume(decisions: readonly Decision[], options?: RunOptions & SubscribeOptions): AsyncIterable<AgentEvent>;
   /**

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-02T18:43:32.750Z",
+  "generatedAt": "2026-12-03T23:05:26.401Z",
   "envFile": "/home/arn/.config/prism/live.env",
   "strict": false,
   "dryRun": false,
@@ -25,27 +25,32 @@
       "status": "failed",
       "reason": "exit 1",
       "exitCode": 1,
-      "durationMs": 10900,
+      "durationMs": 33281,
       "command": "bun test --timeout=0 src/__tests__/live.test.ts",
       "cwd": "packages/providers/bedrock",
       "models": [
         {
-          "env": "PRISM_LIVE_BEDROCK_MESSAGES_MODEL",
-          "value": "global.anthropic.claude-haiku-5-5",
-          "wired": true
-        },
-        {
           "env": "PRISM_LIVE_BEDROCK_CHAT_MODEL",
-          "value": "openai.gpt-oss-120b-1:0",
+          "value": "global.amazon.ergo-1.0",
           "wired": true
         },
         {
           "env": "PRISM_LIVE_BEDROCK_RESPONSES_MODEL",
-          "value": "global.openai.gpt-6-luna",
+          "value": "global.amazon.ergo-1.0",
+          "wired": true
+        },
+        {
+          "env": "PRISM_LIVE_BEDROCK_MANTLE_MODEL",
+          "value": "zai.glm-5",
+          "wired": true
+        },
+        {
+          "env": "PRISM_LIVE_BEDROCK_MANTLE_RESPONSES_MODEL",
+          "value": "openai.gpt-oss-120b",
           "wired": true
         }
       ],
-      "outputTail": "sole.info(`[${options.provider.id} live] ${options.route} tool-loop turn1 usage: ${JSON.stringify(turn1Usage)}`);\n351 |   }\n352 | \n353 |   const toolCallEvents = turn1Events.filter((e) => e.type === \"tool_call\");\n354 |   assert.ok(toolCallEvents.length > 0, `Turn 1 tool prompt produced no tool calls${terminalErrorSuffix(turn1Events, options.secrets)}`);\n               ^\nAssertionError: Turn 1 tool prompt produced no tool calls (provider error: Amazon Bedrock request failed: 401 {\"error\":{\"message\":\"User: arn:aws:iam::557296935225:user/BedrockAPIKey-fx33 is not authorized to perform: bedrock:CallWithBearerToken on resource: * with an explicit deny in a service control policy: arn:aws:organizations::355600360365:policy/o-b6nillolkg/service_control_policy/p-cqvvr61m\",\"type\":\"permission_denied_error\",\"param\":null,\"code\":\"access_denied\"}})\n generatedMessage: false,\n     actual: false,\n   expected: true,\n   operator: \"==\",\n       diff: \"simple\",\n       code: \"ERR_ASSERTION\"\n\n      at liveScenarioToolLoop (/home/arn/Projects/prism/src/testing/provider-live-scenarios.ts:354:10)\n      at /home/arn/Projects/prism/src/testing/provider-live-scenarios.ts:1061:19\n(fail) @arnilo/prism-ai/bedrock live tests > responses route > live_two_turn_tool_loop_with_thinking_replay [482.06ms]\n(pass) @arnilo/prism-ai/bedrock live tests > responses route > live_structured_output [478.77ms]\n572 |     await session.close();\n573 |     const serialized = JSON.stringify(result);\n574 |     for (const secret of options.secrets) {\n575 |       if (secret) assert.ok(!serialized.includes(secret), \"a live structured tool-loop result must not contain a credential\");\n576 |     }\n577 |     assert.equal(\n                 ^\nAssertionError: structured tool-loop run ended failed: Amazon Bedrock request failed: 401 {\"error\":{\"message\":\"User: arn:aws:iam::557296935225:user/BedrockAPIKey-fx33 is not authorized to perform: bedrock:CallWithBearerToken on resource: * with an explicit deny in a service control policy: arn:aws:organizations::355600360365:policy/o-b6nillolkg/service_control_policy/p-cqvvr61m\",\"type\":\"permission_denied_error\",\"param\":null,\"code\":\"access_denied\"}}\n+ actual - expected\n\n+ 'failed'\n- 'completed'\n\n generatedMessage: false,\n     actual: \"failed\",\n   expected: \"completed\",\n   operator: \"strictEqual\",\n       diff: \"simple\",\n       code: \"ERR_ASSERTION\"\n\n      at liveScenarioStructuredToolLoop (/home/arn/Projects/prism/src/testing/provider-live-scenarios.ts:577:12)\n      at /home/arn/Projects/prism/src/testing/provider-live-scenarios.ts:1089:19\n(fail) @arnilo/prism-ai/bedrock live tests > responses route > live_structured_output_with_tool_calls [702.51ms]\n(pass) @arnilo/prism-ai/bedrock live tests > responses route > live_abort_signal_is_observed_before_first_request [0.06ms]\n(pass) @arnilo/prism-ai/bedrock live tests > responses route > live_error_response_leaks_no_secret [488.73ms]\n[bedrock live] chat-route cache probe: turn1 {read:0, write:0} turn2 {read:0, write:0}\n727 |   const u2 = turn2Events.find((e) => e.type === \"usage\")?.usage;\n728 |   console.info(\n729 |     `[${options.provider.id} live] chat-route cache probe: turn1 {read:${u1?.cacheReadTokens ?? 0}, write:${u1?.cacheWriteTokens ?? 0}} ` +\n730 |       `turn2 {read:${u2?.cacheReadTokens ?? 0}, write:${u2?.cacheWriteTokens ?? 0}}`,\n731 |   );\n732 |   assert.ok((u2?.cacheReadTokens ?? 0) > 0, \"Warm chat-route replay reported no cached tokens\");\n               ^\nAssertionError: Warm chat-route replay reported no cached tokens\n generatedMessage: false,\n     actual: false,\n   expected: true,\n   operator: \"==\",\n       diff: \"simple\",\n       code: \"ERR_ASSERTION\"\n\n      at liveScenarioCacheProbe (/home/arn/Projects/prism/src/testing/provider-live-scenarios.ts:732:10)\n      at /home/arn/Projects/prism/src/testing/provider-live-scenarios.ts:1135:17\n(fail) @arnilo/prism-ai/bedrock live tests > responses route > live_warm_prefix_cache_probe [1007.04ms]\n\n 9 pass\n 12 fail\nRan 21 tests across 1 file. [10.87s]\n"
+      "outputTail": "576 |     }\n577 |     assert.equal(\n                 ^\nAssertionError: structured tool-loop run ended failed: Chat stream ended without completion evidence ([DONE]: missing, finish_reason: received)\n+ actual - expected\n\n+ 'failed'\n- 'completed'\n\n generatedMessage: false,\n     actual: \"failed\",\n   expected: \"completed\",\n   operator: \"strictEqual\",\n       diff: \"simple\",\n       code: \"ERR_ASSERTION\"\n\n      at liveScenarioStructuredToolLoop (/home/arn/Projects/prism/src/testing/provider-live-scenarios.ts:577:12)\n      at /home/arn/Projects/prism/src/testing/provider-live-scenarios.ts:1095:19\n(fail) @arnilo/prism-ai/bedrock mantle live tests > openai route > live_structured_output_with_tool_calls [910.29ms]\n(pass) @arnilo/prism-ai/bedrock mantle live tests > openai route > live_abort_signal_is_observed_before_first_request [0.04ms]\n(pass) @arnilo/prism-ai/bedrock mantle live tests > openai route > live_error_response_leaks_no_secret [389.87ms]\n(pass) @arnilo/prism-ai/bedrock mantle live tests > openai route > live_warm_prefix_cache_probe [0.03ms]\n[bedrock live] openai cache probe skipped: model declares no prompt caching\n[bedrock live] responses text usage: {\"inputTokens\":73,\"outputTokens\":78,\"totalTokens\":151,\"cacheReadTokens\":0,\"metadata\":{\"reasoningTokens\":58}}\n(pass) @arnilo/prism-ai/bedrock mantle live tests > responses route > live_text_generation_streams_and_leaks_no_secret [987.15ms]\n[bedrock live] responses tool-loop turn1 usage: {\"inputTokens\":141,\"outputTokens\":40,\"totalTokens\":181,\"cacheReadTokens\":0,\"metadata\":{\"reasoningTokens\":23}}\n[bedrock live] responses tool-loop turn2 usage: {\"inputTokens\":180,\"outputTokens\":52,\"totalTokens\":232,\"cacheReadTokens\":0,\"metadata\":{\"reasoningTokens\":23}}\n(pass) @arnilo/prism-ai/bedrock mantle live tests > responses route > live_two_turn_tool_loop_with_thinking_replay [1918.08ms]\n(pass) @arnilo/prism-ai/bedrock mantle live tests > responses route > live_structured_output [0.21ms]\n590 |         assert.equal(request.options?.structuredOutput?.name, \"weather_report\", `native request ${index + 1} did not carry the schema`);\n591 |       } else {\n592 |         assert.equal(request.options?.structuredOutput, undefined, `prompted request ${index + 1} carried a native schema`);\n593 |       }\n594 |     }\n595 |     assert.ok(\n                 ^\nAssertionError: structured tool-loop reply did not satisfy the schema (prompted): invalid_json: / reply is not valid JSON\n generatedMessage: false,\n     actual: false,\n   expected: true,\n   operator: \"==\",\n       diff: \"simple\",\n       code: \"ERR_ASSERTION\"\n\n      at liveScenarioStructuredToolLoop (/home/arn/Projects/prism/src/testing/provider-live-scenarios.ts:595:12)\n      at /home/arn/Projects/prism/src/testing/provider-live-scenarios.ts:1095:19\n(fail) @arnilo/prism-ai/bedrock mantle live tests > responses route > live_structured_output_with_tool_calls [2923.57ms]\n(pass) @arnilo/prism-ai/bedrock mantle live tests > responses route > live_abort_signal_is_observed_before_first_request [0.04ms]\n(pass) @arnilo/prism-ai/bedrock mantle live tests > responses route > live_error_response_leaks_no_secret [403.38ms]\n(pass) @arnilo/prism-ai/bedrock mantle live tests > responses route > live_warm_prefix_cache_probe [0.04ms]\n\n5 tests failed:\n(fail) @arnilo/prism-ai/bedrock runtime live tests > openai route > live_structured_output_with_tool_calls [1828.01ms]\n(fail) @arnilo/prism-ai/bedrock runtime live tests > responses route > live_structured_output_with_tool_calls [1297.56ms]\n(fail) @arnilo/prism-ai/bedrock mantle live tests > openai route > live_two_turn_tool_loop_with_thinking_replay [6320.33ms]\n(fail) @arnilo/prism-ai/bedrock mantle live tests > openai route > live_structured_output_with_tool_calls [910.29ms]\n(fail) @arnilo/prism-ai/bedrock mantle live tests > responses route > live_structured_output_with_tool_calls [2923.57ms]\n\n 23 pass\n 5 fail\nRan 28 tests across 1 file. [33.26s]\n[bedrock live] responses cache probe skipped: model declares no prompt caching\n"
     }
   ]
 }

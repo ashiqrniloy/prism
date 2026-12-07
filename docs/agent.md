@@ -345,6 +345,14 @@ still starts with the run's `run.started`. Opening eagerly (instead of at the fi
 host observe a session the moment it exists, and makes a resume by an unknown or foreign id fail
 at `session()` rather than at the first `run()`.
 
+Each `agent.session({ id })` call returns a new handle, so two hosts or requests can hold handles of one session
+id in one agent. Session lifecycle events are per id, not per handle: `session.opened` fires when the first handle
+of an id opens, and `session.closed` when the last one closes. A second handle hydrates package state and emits
+nothing; closing it leaves per-session package state (background processes, worktree bindings, caches) to the
+handles still open. After the last handle closes, the next open fires `session.opened` again. `agent.dispose()`
+closes every handle, so it fires one `session.closed` per id. Each handle still has its own subscribers and
+runs, and the store's tip check is the only arbiter between two writers.
+
 ## Agent
 
 `createAgent` resolves an `Agent` with these members (`config` stays the host's input, as a documented
@@ -450,7 +458,7 @@ scope. A caller-supplied scope on a query can narrow it, never widen it.
 | --- | --- | --- |
 | `list({ limit?, cursor?, order? })` | `listSessions` | A page of `SessionSummary` (`sessionId`, `leafId`, `createdAt`, `updatedAt`, `messageCount`, `title?`). It never loads entries or a transcript. |
 | `get(id)` | none (the baseline `list`) | The summary, or `undefined` when absent or outside the scope. |
-| `delete(id)` | `deleteSession` | Rejects with `SessionNotFoundError` when absent **or outside the scope**, the same answer for both. |
+| `delete(id)` | `deleteSession` | Rejects with `SessionNotFoundError` when absent **or outside the scope**, the same answer for both. The SQLite and Postgres stores reject a session under a legal hold with `PersistenceLifecycleError` `ERR_PRISM_SESSION_HELD` and delete nothing. |
 | `search(query)` | `searchSessions` | The store's search; the memory and JSONL stores implement it as a capped linear scan. |
 
 A store that lacks a capability fails the call with `UnsupportedStoreCapabilityError`
@@ -571,7 +579,10 @@ event listing every decision, keyed by tool call id), then the resumed run from
 `run.started { resumed: true }`. It fails closed, before any event or tool call, with:
 
 - no pending suspension on the branch. A suspension is pending only while its entry is the branch tip, so
-  it resumes once; a later run or the resumed run's own messages end it (`ERR_PRISM_DECISION_STALE`);
+  it resumes once; a later run, the resumed run's own messages, or another resume's claim end it
+  (`ERR_PRISM_DECISION_STALE`);
+- another resume claimed the suspension first (`ERR_PRISM_DECISION_STALE`, "suspension already claimed by
+  another resume"). See [One suspension resumes once](#one-suspension-resumes-once);
 - an unknown, duplicate, or missing decision id, or an empty batch (`ERR_PRISM_DECISION_*`). Unknown and
   foreign ids share one non-enumerating error;
 - a `modifiedArguments` rewrite that fails the tool's schema, so a decision can
@@ -585,6 +596,30 @@ pipeline a fresh turn uses, so a `deny` on the final arguments holds and the too
 that answered an `ask` satisfies it again only for exactly the call it approved (tool name and arguments);
 a gate that rewrites the call to different arguments is staged as a new pending decision and the run
 suspends rather than prompting a host that already answered.
+
+An `allow_once` (or `reject_once`) answers its pending call once. It matches the replayed call, and the
+gate's rewrite of it, until that call is dispatched; an external-agent driver spends it when the vendor's
+re-asked call is allowed. After that, a call with the same id and arguments (a provider that repeats
+`call_0`, say) is a fresh call: it asks, or suspends, like any other. `allow_for_run` and `reject_for_run`
+stay sticky for the run.
+
+### One suspension resumes once
+
+Before it emits `decision.resolved` or runs any call, `resume` claims the suspension: it appends a
+`run_checkpoint` entry for the suspended run's id (status `running`, with the stored counters, wall
+deadline, tool grant and loop state, but no pending calls or decisions) as the child of the branch tip it
+read. The append is always tip-checked, also after `checkout()`. A second resumer, on another handle or
+another process, gets a tip conflict and fails with `ERR_PRISM_DECISION_STALE`; it emits nothing. Two
+`resume()` calls on the same session object are refused the same way before the first await.
+
+- The guarantee across handles needs a store that declares `tipCheck`: the memory, SQLite and Postgres
+  stores do; the JSONL store does within one store instance. On a store without it, two processes can
+  still both claim.
+- After a crash between the claim and the end of the replay, the claim is the branch tip, so the
+  suspension no longer resumes. `session.continue()` takes over: with `durability: "turn"` it restores the
+  claim and continues under the suspended run's id; otherwise it starts a new run. Either way the approved
+  call that has no result is answered, never re-executed: `tool_call_outcome_unknown` when the run's
+  effect store recorded its dispatch, `tool_call_interrupted` otherwise.
 
 ### Nested pending decisions
 
@@ -609,7 +644,7 @@ times in a row before the next ask reaches the host. Several children that suspe
 as one parent suspension.
 
 Cost: a suspension is one extra entry write plus one bounded, redacted state value. A resume is one branch
-read. A run that never suspends writes nothing extra. The suspension is the durable unit: the
+read and one claim append. A run that never suspends writes nothing extra. The suspension is the durable unit: the
 `store` slot's entry carries the whole redacted state, so a durable session store is all a host needs
 across processes — the 0.12 per-run durable-run configuration and its `every-turn` crash-recovery cadence
 are gone, and `@arnilo/prism-extensions/workflows` owns the checkpoints service for the engine.

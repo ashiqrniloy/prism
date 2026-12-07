@@ -714,6 +714,11 @@ export interface ToolEffectStore {
     input: ToolEffectKey & { readonly claimTtlMs?: number; readonly maxAttempts?: number },
   ): Promise<{ readonly outcome: "acquired" | "existing"; readonly record: ToolEffectRecord }>;
   markDispatched(input: ToolEffectTransition): Promise<ToolEffectRecord>;
+  /**
+   * Complete a dispatched effect. A store that refuses `result` for size (or because it is not JSON serializable)
+   * throws `ToolEffectError("ERR_PRISM_TOOL_EFFECT_LIMIT")` before writing anything and leaves the claim valid,
+   * so the caller can complete again without a result.
+   */
   complete(input: ToolEffectTransition & { readonly result?: ToolResult; readonly resultRef?: string }): Promise<ToolEffectRecord>;
   fail(
     input: ToolEffectTransition & {

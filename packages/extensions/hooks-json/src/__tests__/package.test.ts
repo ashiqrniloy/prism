@@ -32,10 +32,8 @@ describe("@arnilo/prism-extensions/hooks-json", () => {
         model: { provider: "mock", model: "demo" },
         packages: [
           hooksJson({
-            config: {
-              SessionStart: [{ hooks: [{ type: "command", command, args }] }],
-              allowCommands: { [command]: hookCommandHash({ type: "command", command, args }) },
-            },
+            allowCommands: { [command]: hookCommandHash({ type: "command", command, args }) },
+            config: { SessionStart: [{ hooks: [{ type: "command", command, args }] }] },
           }),
           mockProvider([[providerTextDelta("ok"), providerDone()]]),
         ],
@@ -44,6 +42,36 @@ describe("@arnilo/prism-extensions/hooks-json", () => {
       for (let attempt = 0; attempt < 40 && !existsSync(marker); attempt += 1) await new Promise((resolve) => setTimeout(resolve, 25));
       assert.equal(readFileSync(marker, "utf8"), "1");
       assert.ok(agent.inspect().hooks["session.opened"]);
+      await agent.dispose();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("hooks_json_session_start_runs_once_for_two_handles", async () => {
+    // Plan 247 Task 2: `session.opened` fires for the first handle of an id, so `SessionStart` runs once per session.
+    const dir = mkdtempSync(join(tmpdir(), "prism-hooks-start-once-"));
+    const marker = join(dir, "starts");
+    const command = node;
+    const args = ["-e", `require("fs").appendFileSync(${JSON.stringify(marker)}, "x")`];
+    try {
+      const agent = await createAgent({
+        model: { provider: "mock", model: "demo" },
+        packages: [
+          hooksJson({
+            allowCommands: { [command]: hookCommandHash({ type: "command", command, args }) },
+            config: { SessionStart: [{ hooks: [{ type: "command", command, args }] }] },
+          }),
+          mockProvider([[providerTextDelta("ok"), providerDone()]]),
+        ],
+      });
+      const first = await agent.session({ id: "s1", create: true });
+      for (let attempt = 0; attempt < 40 && !existsSync(marker); attempt += 1) await new Promise((resolve) => setTimeout(resolve, 25));
+      const second = await agent.session({ id: "s1", create: true });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      assert.equal(readFileSync(marker, "utf8"), "x");
+      await second.close();
+      await first.close();
       await agent.dispose();
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -76,11 +104,9 @@ describe("@arnilo/prism-extensions/hooks-json", () => {
         model: { provider: "mock", model: "demo" },
         packages: [
           hooksJson({
-            config: {
-              env: { HOOK_SECRET: "env:HOOK_SECRET" },
-              UserPromptSubmit: [{ hooks: [{ type: "command", command, args }] }],
-              allowCommands: { [command]: hookCommandHash({ type: "command", command, args }) },
-            },
+            env: { HOOK_SECRET: "env:HOOK_SECRET" },
+            allowCommands: { [command]: hookCommandHash({ type: "command", command, args }) },
+            config: { UserPromptSubmit: [{ hooks: [{ type: "command", command, args }] }] },
           }),
           mockProvider([[providerTextDelta("ok"), providerDone()]]),
         ],

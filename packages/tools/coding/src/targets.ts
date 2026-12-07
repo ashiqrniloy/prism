@@ -10,9 +10,10 @@
  * Read-effect tools also get one read-only root per effective skill directory (plan 190 Task 6), so
  * a skill's `references/` files can be read without granting any write access outside the workspace.
  */
-import { dirname, isAbsolute, resolve } from "node:path";
+import { dirname, isAbsolute, posix, resolve } from "node:path";
 import type { JsonObject, Skill } from "@arnilo/prism";
 
+import { expandPath, resolveReadPath, resolveToCwd } from "./agent/path-utils.js";
 import type { WorkspaceService } from "./workspace/service.js";
 
 export interface CodingTargets {
@@ -46,13 +47,35 @@ export interface CodingTargetsContext {
   readonly sessionId?: string;
 }
 
+/** Setup facts that change how a tool resolves its path arguments. */
+export interface CodingTargetsOptions {
+  /**
+   * `read` runs on the host filesystem (no sandbox operations backend), so it tries the same
+   * variant fallbacks (macOS screenshot spaces, NFD, curly quotes) the tool does. Default `false`.
+   */
+  readonly hostReads?: boolean;
+  /**
+   * `"sandbox"` when a container backend runs the tools (plan 242 Task 5): `root` is the path inside
+   * the container (`/workspace`), so arguments resolve with `posix.resolve` after the same `~`, `@`
+   * and `file://` handling. Default `"host"`.
+   */
+  readonly containment?: "host" | "sandbox";
+}
+
 /** Read-effect tools that may read a skill's directory; a write to one stays outside the roots. */
 const SKILL_READ_TOOL_NAMES: ReadonlySet<string> = new Set(["read", "glob", "grep", "diagnostics"]);
 const NO_SKILL_ROOTS: readonly string[] = Object.freeze([]);
 
+/** A path inside a container: the tools' prefix handling, then POSIX resolution against `cwd`. */
+function resolveInSandbox(value: string, cwd: string): string {
+  return posix.resolve(cwd, expandPath(value));
+}
+
 /**
  * Build the service for `root` and `roots`. Unknown names return `undefined` (the tool is not
- * ours). A relative argument resolves against `root`, matching the tools' own cwd — or against the
+ * ours). Each argument resolves with the resolver the tool itself uses (`~`, `@`, `file://` and
+ * Unicode-space handling included), so the check and the tool see the same path (plan 241 Task 3).
+ * A relative argument resolves against `root`, matching the tools' own cwd — or against the
  * calling session's worktree when `workspace` reports one, matching the routed tool's cwd.
  *
  * `skills` is read lazily, after setup, and only for read-effect tools. The derived directories are
@@ -64,9 +87,12 @@ export function createCodingTargets(
   roots: readonly string[],
   workspace?: WorkspaceService,
   skills?: () => readonly Skill[],
+  options: CodingTargetsOptions = {},
 ): CodingTargetsFn {
-  const resolvedRoot = resolve(root);
-  const extraRoots = Object.freeze(roots.map((extra) => resolve(extra)));
+  const hostReads = options.hostReads === true;
+  const pathResolve = options.containment === "sandbox" ? (path: string) => posix.resolve("/", path) : resolve;
+  const resolvedRoot = pathResolve(root);
+  const extraRoots = Object.freeze(roots.map((extra) => pathResolve(extra)));
   const rootTargets = Object.freeze([resolvedRoot, ...extraRoots]);
   let cachedSignature: string | undefined;
   let cachedSkillRoots: readonly string[] = NO_SKILL_ROOTS;
@@ -94,15 +120,19 @@ export function createCodingTargets(
     const keys = PATH_ARG_KEYS[name];
     if (!keys) return undefined;
     const worktree = context?.sessionId === undefined ? undefined : workspace?.worktree.bound(context.sessionId);
-    const cwd = worktree === undefined ? resolvedRoot : resolve(worktree.path);
+    const cwd = worktree === undefined ? resolvedRoot : pathResolve(worktree.path);
     const baseRoots = worktree === undefined ? rootTargets : Object.freeze([cwd, ...extraRoots]);
     const extraSkillRoots = SKILL_READ_TOOL_NAMES.has(name) ? skillRoots() : NO_SKILL_ROOTS;
     const allRoots = extraSkillRoots.length === 0 ? baseRoots : Object.freeze([...baseRoots, ...extraSkillRoots]);
+    // `read` on the host tries variant fallbacks (`agent/read.ts`); every other tool, and `read`
+    // through sandbox operations, resolves with `resolveToCwd`.
+    const resolvePathArg =
+      options.containment === "sandbox" ? resolveInSandbox : name === "read" && hostReads ? resolveReadPath : resolveToCwd;
     const paths: string[] = [];
     for (const key of keys) {
       const value = args[key];
       if (typeof value === "string" && value.length > 0) {
-        paths.push(isAbsolute(value) ? value : resolve(cwd, value));
+        paths.push(resolvePathArg(value, cwd));
       }
     }
     return { paths, roots: allRoots };

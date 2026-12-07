@@ -59,6 +59,7 @@ import {
   entrySearchFields,
   rowToRunFeedbackRecord as mapFeedbackRow,
   ownershipColumns,
+  PersistenceLifecycleError,
   parseSessionMetadata,
   prepareRunFeedback,
   readBranchTail,
@@ -74,13 +75,14 @@ import {
   sessionLinkSummaryFields,
 } from "@arnilo/prism-extensions/store-codecs";
 import type { CheckpointStore, LeaseStore } from "@arnilo/prism-extensions/workflows";
-import type { Pool, PoolClient, PoolConfig } from "pg";
+import type { Pool, PoolConfig } from "pg";
 import { createPostgresCheckpointStore } from "./checkpoints.js";
 import { createPostgresAgentEventSource } from "./event-source.js";
 import { qualifyTable } from "./identifiers.js";
 import { createPostgresLeaseStore } from "./leases.js";
 import { createPostgresPersistenceLifecycle } from "./lifecycle.js";
 import { applyPostgresMigrations, assertPostgresSchemaReady, verifyMigrationIdempotency } from "./migrations.js";
+import { deletePostgresSession, pushOwnerScopeFilters } from "./session-delete.js";
 
 const require = createRequire(import.meta.url);
 
@@ -154,6 +156,40 @@ export interface PostgresPersistence extends SessionStore, RunLedger, Production
   close(): Promise<void>;
 }
 
+/**
+ * The owned pool's `error` listener: one `warn` with the error code and a message with the connection string and
+ * password replaced. It does nothing else; `pg` removes the failed client and opens a new one on the next query.
+ */
+export function poolErrorLogger(
+  options: Pick<PostgresPersistenceOptions, "connectionString" | "poolConfig" | "logger">,
+): (error: Error) => void {
+  const secrets: string[] = [];
+  const add = (value: unknown) => {
+    if (typeof value === "string" && value.length > 0) secrets.push(value);
+  };
+  add(options.connectionString);
+  add(options.poolConfig?.password);
+  if (options.connectionString) {
+    try {
+      const url = new URL(options.connectionString);
+      add(url.password);
+      add(decodeURIComponent(url.password));
+    } catch {
+      // Not a URL (key=value form): the whole string is still replaced.
+    }
+  }
+  secrets.sort((a, b) => b.length - a.length);
+  return function onPostgresPoolError(error: Error): void {
+    let message = typeof error?.message === "string" ? error.message : String(error);
+    for (const secret of secrets) message = message.split(secret).join("[redacted]");
+    const code = (error as { code?: unknown } | undefined)?.code;
+    options.logger?.warn("store-postgres: an idle pool connection failed; pg replaces it", {
+      ...(typeof code === "string" ? { code } : {}),
+      message,
+    });
+  };
+}
+
 export async function createPostgresPersistence(options: PostgresPersistenceOptions): Promise<PostgresPersistence> {
   const queryLimits = resolveSessionQueryLimits(options.queryLimits);
   const ownsPool = !options.pool;
@@ -166,6 +202,17 @@ export async function createPostgresPersistence(options: PostgresPersistenceOpti
     });
   if (!options.pool && !options.connectionString) {
     throw new Error("PostgresPersistenceOptions requires pool or connectionString");
+  }
+  // An idle client that loses its backend emits `error` through the pool; with no listener the process crashes.
+  // `pg` drops the dead client itself, so an owned pool only logs. A caller's pool is the caller's to handle.
+  const onPoolError = ownsPool ? poolErrorLogger(options) : undefined;
+  if (onPoolError) {
+    pool.on("error", onPoolError);
+  } else if (pool.listenerCount("error") === 0) {
+    options.logger?.warn(
+      "store-postgres: the caller-owned pool has no 'error' listener; an idle connection failure will crash the process",
+      {},
+    );
   }
 
   const schema = options.schema ?? DEFAULT_SCHEMA;
@@ -581,6 +628,7 @@ export async function createPostgresPersistence(options: PostgresPersistenceOpti
           search.label,
           search.summary,
           search.body,
+          ...ownerStamps(entry),
         ]);
       } catch (error) {
         // Every CTE reads one snapshot, so a concurrent writer surfaces as a unique violation, not an empty CTE.
@@ -643,6 +691,7 @@ export async function createPostgresPersistence(options: PostgresPersistenceOpti
         for (const [index, value] of values.entries()) columns[index]?.push(value);
         links = sessionLinkColumns(entry) ?? links;
       }
+      const owner = commonOwner(batchEntries);
       let result: { rows: AppendManyStatementRow[] };
       try {
         result = await pool.query(appendManyStatement, [
@@ -652,6 +701,8 @@ export async function createPostgresPersistence(options: PostgresPersistenceOpti
           batch.externalParentIds,
           links !== undefined,
           ...(links ?? SESSION_LINK_COLUMN_NAMES.map(() => null)),
+          ...owner.stamps,
+          ...owner.agree,
         ]);
       } catch (error) {
         // A concurrent writer that took a batch id between the check and the insert.
@@ -870,37 +921,12 @@ export async function createPostgresPersistence(options: PostgresPersistenceOpti
     },
 
     async deleteSession(sessionId: string, scope?: OwnershipScope): Promise<boolean> {
-      // One transaction: a refused delete writes nothing, and an accepted one removes every row the session owns.
-      const client = await pool.connect();
-      try {
-        await client.query("BEGIN");
-        if (!(await postgresSessionInScope(client, { sessions, entries }, sessionId, scope))) {
-          await client.query("ROLLBACK");
-          return false;
-        }
-        for (const statement of [
-          `DELETE FROM ${searchTable} WHERE session_id = $1`,
-          `DELETE FROM ${idempotency} WHERE session_id = $1`,
-          `DELETE FROM ${entries} WHERE session_id = $1`,
-          `DELETE FROM ${qualifyTable(schema, "prism_branches")} WHERE session_id = $1`,
-          `DELETE FROM ${events} WHERE session_id = $1`,
-          `DELETE FROM ${qualifyTable(schema, "prism_agent_event_streams")} WHERE session_id = $1`,
-          `DELETE FROM ${toolCalls} WHERE session_id = $1`,
-          `DELETE FROM ${usage} WHERE session_id = $1`,
-          `DELETE FROM ${qualifyTable(schema, "prism_evaluations")} WHERE session_id = $1 OR run_id IN (SELECT id FROM ${runs} WHERE session_id = $1)`,
-          `DELETE FROM ${runs} WHERE session_id = $1`,
-          `DELETE FROM ${sessions} WHERE id = $1`,
-        ]) {
-          await client.query(statement, [sessionId]);
-        }
-        await client.query("COMMIT");
-        return true;
-      } catch (error) {
-        await client.query("ROLLBACK");
-        throw error;
-      } finally {
-        client.release();
+      // A refused delete writes nothing; a held session throws `ERR_PRISM_SESSION_HELD` (plan 241 Task 8).
+      const outcome = await deletePostgresSession(pool, schema, sessionId, { scope });
+      if (outcome === "held") {
+        throw new PersistenceLifecycleError(`session ${sessionId} is under a legal hold`, "ERR_PRISM_SESSION_HELD");
       }
+      return outcome === "deleted";
     },
 
     /**
@@ -1188,6 +1214,7 @@ export async function createPostgresPersistence(options: PostgresPersistenceOpti
     async close(): Promise<void> {
       await eventSource.close();
       if (ownsPool) {
+        if (onPoolError) pool.off("error", onPoolError);
         await pool.end();
       }
     },
@@ -1228,10 +1255,12 @@ const idempotencyPrimaryKey = "prism_session_append_idempotency_pkey";
  * statement. Foreign keys are checked at the end of the statement, after the session row exists.
  *
  * Parameters: $1-$15 entry columns, $16 linear, $17 now, $18 expected parent (or null), $19 idempotency
- * parent key, $20 idempotency key (or null), $21 links present, $22-$28 link columns, $29-$31 search fields.
+ * parent key, $20 idempotency key (or null), $21 links present, $22-$28 link columns, $29-$31 search fields,
+ * $32-$34 the entry's owner stamps (tenant, account, user; see {@link ownerColumnUpdates}).
  */
 function buildAppendStatement(sessions: string, entries: string, idempotency: string, searchTable: string): string {
   const linkParams = SESSION_LINK_COLUMN_NAMES.map((_, index) => `$${22 + index}::text`);
+  const owner = ownerColumnUpdates(entries, "$2::text", (index) => `$${32 + index}::text`);
   return `WITH
   parent AS (
     SELECT 1 FROM ${entries} WHERE $18::text IS NOT NULL AND id = $18::text AND session_id = $2::text LIMIT 1
@@ -1246,12 +1275,14 @@ function buildAppendStatement(sessions: string, entries: string, idempotency: st
       AND NOT EXISTS (SELECT 1 FROM ${entries} WHERE id = $1::text)
   ),
   session_row AS (
-    INSERT INTO ${sessions} AS s (id, created_at, updated_at, ${SESSION_LINK_COLUMN_NAMES.join(", ")})
-    SELECT $2::text, $17::text, $17::text, ${linkParams.join(", ")} FROM ok
+    INSERT INTO ${sessions} AS s (id, created_at, updated_at, ${SESSION_LINK_COLUMN_NAMES.join(", ")}, ${OWNER_COLUMN_NAMES.join(", ")})
+    SELECT $2::text, $17::text, $17::text, ${linkParams.join(", ")}, ${owner.map(({ initial }) => initial).join(", ")} FROM ok
     ON CONFLICT (id) DO UPDATE SET
       updated_at = CASE WHEN EXCLUDED.updated_at::timestamptz > s.updated_at::timestamptz THEN EXCLUDED.updated_at ELSE s.updated_at END,
+      ${owner.map(({ column, next }) => `${column} = ${next}`).join(",\n      ")},
       ${SESSION_LINK_COLUMN_NAMES.map((column) => `${column} = CASE WHEN $21::boolean THEN EXCLUDED.${column} ELSE s.${column} END`).join(",\n      ")}
     WHERE EXCLUDED.updated_at::timestamptz > s.updated_at::timestamptz OR $21::boolean
+      ${owner.map(({ column, next }) => `OR (${next}) IS DISTINCT FROM s.${column}`).join("\n      ")}
     RETURNING s.id
   ),
   entry AS (
@@ -1314,11 +1345,18 @@ const APPEND_MANY_COLUMNS = [
  * inserted in batch order, so `seq` follows branch order. Copies are not linear.
  *
  * Parameters: $1-$17 column arrays ({@link APPEND_MANY_COLUMNS}), $18 session id, $19 now, $20 external parent
- * ids, $21 links present, $22-$28 link columns.
+ * ids, $21 links present, $22-$28 link columns, $29-$31 the batch's common owner stamps, $32-$34 whether the
+ * batch agrees on each key ({@link commonOwner}).
  */
 function buildAppendManyStatement(sessions: string, entries: string, searchTable: string): string {
   const arrays = APPEND_MANY_COLUMNS.map((column, index) => `$${index + 1}::${column === "schema_version" ? "integer" : "text"}[]`);
   const linkParams = SESSION_LINK_COLUMN_NAMES.map((_, index) => `$${22 + index}::text`);
+  const owner = ownerColumnUpdates(
+    entries,
+    "$18::text",
+    (index) => `$${29 + index}::text`,
+    (index) => `$${32 + index}::boolean`,
+  );
   return `WITH
   input AS (
     SELECT * FROM unnest(${arrays.join(", ")}) WITH ORDINALITY AS t(${APPEND_MANY_COLUMNS.join(", ")}, ord)
@@ -1335,12 +1373,14 @@ function buildAppendManyStatement(sessions: string, entries: string, searchTable
     SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM missing_parent) AND NOT EXISTS (SELECT 1 FROM taken)
   ),
   session_row AS (
-    INSERT INTO ${sessions} AS s (id, created_at, updated_at, ${SESSION_LINK_COLUMN_NAMES.join(", ")})
-    SELECT $18::text, $19::text, $19::text, ${linkParams.join(", ")} FROM ok
+    INSERT INTO ${sessions} AS s (id, created_at, updated_at, ${SESSION_LINK_COLUMN_NAMES.join(", ")}, ${OWNER_COLUMN_NAMES.join(", ")})
+    SELECT $18::text, $19::text, $19::text, ${linkParams.join(", ")}, ${owner.map(({ initial }) => initial).join(", ")} FROM ok
     ON CONFLICT (id) DO UPDATE SET
       updated_at = CASE WHEN EXCLUDED.updated_at::timestamptz > s.updated_at::timestamptz THEN EXCLUDED.updated_at ELSE s.updated_at END,
+      ${owner.map(({ column, next }) => `${column} = ${next}`).join(",\n      ")},
       ${SESSION_LINK_COLUMN_NAMES.map((column) => `${column} = CASE WHEN $21::boolean THEN EXCLUDED.${column} ELSE s.${column} END`).join(",\n      ")}
     WHERE EXCLUDED.updated_at::timestamptz > s.updated_at::timestamptz OR $21::boolean
+      ${owner.map(({ column, next }) => `OR (${next}) IS DISTINCT FROM s.${column}`).join("\n      ")}
     RETURNING s.id
   ),
   entry AS (
@@ -1365,6 +1405,52 @@ SELECT (SELECT count(*) FROM entry)::integer AS inserted,
   (SELECT id FROM taken) AS taken_id`;
 }
 
+const OWNER_KEYS = ["tenantId", "accountId", "userId"] as const;
+const OWNER_COLUMN_NAMES = ["tenant_id", "account_id", "user_id"] as const;
+
+/** An entry's owner stamps in column order; a missing or non-string stamp is `NULL` (it matches no named scope). */
+function ownerStamps(entry: SessionEntry): (string | null)[] {
+  return OWNER_KEYS.map((key) => {
+    const value = entry.metadata?.[key];
+    return typeof value === "string" ? value : null;
+  });
+}
+
+/**
+ * Per owner key, what a batch's entries share: `stamps[i]` is the common stamp (or `NULL`) and `agree[i]` is
+ * false when two entries differ, in which case the column becomes `NULL` whatever it held.
+ */
+function commonOwner(entries: readonly SessionEntry[]): { stamps: (string | null)[]; agree: boolean[] } {
+  const all = entries.map(ownerStamps);
+  const first = all[0] ?? OWNER_KEYS.map(() => null);
+  const agree = OWNER_KEYS.map((_, index) => all.every((stamps) => stamps[index] === first[index]));
+  return { stamps: first.map((stamp, index) => (agree[index] ? stamp : null)), agree };
+}
+
+/**
+ * Plan 246 Task 1: the owner columns index the entry stamps. Per key, an entry-less row with a `NULL` column
+ * takes the stamp; otherwise the column stays when it equals the stamp and becomes `NULL` when it does not, so
+ * `NULL` absorbs and a session whose entries disagree is in no named scope for that key (the kernel's
+ * `entriesInScope`). The `NOT EXISTS` reads the statement's snapshot, before this statement's entries.
+ * `initial` is the value a new row takes; `next` the `DO UPDATE` value. `agree` (appendMany) forces `NULL`.
+ */
+function ownerColumnUpdates(
+  entries: string,
+  sessionId: string,
+  stamp: (index: number) => string,
+  agree?: (index: number) => string,
+): { column: string; initial: string; next: string }[] {
+  return OWNER_COLUMN_NAMES.map((column, index) => {
+    const value = stamp(index);
+    const disagree = agree ? `WHEN NOT ${agree(index)} THEN NULL ` : "";
+    return {
+      column,
+      initial: agree ? `CASE WHEN ${agree(index)} THEN ${value} END` : value,
+      next: `CASE ${disagree}WHEN s.${column} IS NULL AND NOT EXISTS (SELECT 1 FROM ${entries} owned WHERE owned.session_id = ${sessionId}) THEN ${value} WHEN s.${column} IS NOT DISTINCT FROM ${value} THEN s.${column} ELSE NULL END`,
+    };
+  });
+}
+
 async function findLatestLeafId(pool: Pool, entriesTable: string, sessionId: string): Promise<string | undefined> {
   const result = await pool.query(
     `SELECT e.id FROM ${entriesTable} e
@@ -1380,52 +1466,10 @@ async function findLatestLeafId(pool: Pool, entriesTable: string, sessionId: str
   return result.rows[0]?.id as string | undefined;
 }
 
-const ENTRY_SCOPE_KEYS = ["tenantId", "accountId", "userId"] as const;
-
-/**
- * The kernel's `entriesInScope` in SQL: a session is inside `scope` only when every entry it holds
- * carries each named key with the same value (an entry without the stamp is outside any named scope).
- * `sessionIdExpression` is the session-id SQL expression the subquery compares against, so the same
- * helper serves a page query (`s.id`) and a single-session check (`s.id` with the id as a param).
- * `IS DISTINCT FROM` is Postgres' null-safe *inequality* (SQLite's `IS NOT`): the subquery matches an
- * entry that does NOT carry the scope, so `NOT EXISTS` holds only when every entry carries it, and an
- * unstamped entry is outside any named scope. Undefined scope values are skipped by the caller.
- */
-function pushEntryScopeFilters(
-  filters: string[],
-  params: unknown[],
-  entriesTable: string,
-  scope: OwnershipScope,
-  sessionIdExpression: string,
-): void {
-  for (const key of ENTRY_SCOPE_KEYS) {
-    const value = scope[key];
-    if (value === undefined) continue;
-    params.push(value);
-    filters.push(
-      `NOT EXISTS (SELECT 1 FROM ${entriesTable} scoped WHERE scoped.session_id = ${sessionIdExpression} AND (scoped.metadata::jsonb ->> '${key}') IS DISTINCT FROM $${params.length})`,
-    );
-  }
-}
-
-/** Fail-closed, non-enumerating scope check for `deleteSession`: an absent, entry-less, or foreign-scope session is a miss. */
-async function postgresSessionInScope(
-  client: PoolClient,
-  tables: { sessions: string; entries: string },
-  sessionId: string,
-  scope: OwnershipScope | undefined,
-): Promise<boolean> {
-  const filters = [`EXISTS (SELECT 1 FROM ${tables.entries} present WHERE present.session_id = s.id)`];
-  const params: unknown[] = [sessionId];
-  if (scope) pushEntryScopeFilters(filters, params, tables.entries, scope, "s.id");
-  const result = await client.query(`SELECT 1 FROM ${tables.sessions} s WHERE s.id = $1 AND ${filters.join(" AND ")} LIMIT 1`, params);
-  return result.rowCount === 1;
-}
-
 /**
  * Bounded session listing: one indexed page query on `prism_sessions(updated_at, id)` (migration 004),
  * plus one leaf query and one message-count query for the page — never per row, and never the
- * transcript. The scope filter is the entry-metadata rule above, and the cursor is the
+ * transcript. The scope filter is the owner columns (`pushOwnerScopeFilters`), and the cursor is the
  * `(updated_at, id)` keyset pair `queryTable` and the search page already emit, so a page always
  * resumes strictly after the last served session.
  *
@@ -1446,7 +1490,7 @@ async function listPostgresSessions(
 
   const filters = [`EXISTS (SELECT 1 FROM ${tables.entries} present WHERE present.session_id = s.id)`];
   const params: unknown[] = [];
-  pushEntryScopeFilters(filters, params, tables.entries, query, "s.id");
+  pushOwnerScopeFilters(filters, params, query, "s");
   assertSessionLinkFilter(query);
   for (const [column, value] of sessionLinkFilterColumns(query)) {
     params.push(value);
@@ -1562,9 +1606,9 @@ async function searchPostgresSessions(
     }
   }
 
-  if (q.tenantId) add("s.tenant_id = ?", q.tenantId);
-  if (q.accountId) add("s.account_id = ?", q.accountId);
-  if (q.userId) add("s.user_id = ?", q.userId);
+  if (q.tenantId !== undefined) add("s.tenant_id = ?", q.tenantId);
+  if (q.accountId !== undefined) add("s.account_id = ?", q.accountId);
+  if (q.userId !== undefined) add("s.user_id = ?", q.userId);
   for (const [column, value] of sessionLinkFilterColumns(q)) add(`s.${column} = ?`, value);
   if (q.workspaceRoot) {
     add(`s.metadata::jsonb ->> '${SESSION_SEARCH_WORKSPACE_METADATA_KEY}' = ?`, q.workspaceRoot);

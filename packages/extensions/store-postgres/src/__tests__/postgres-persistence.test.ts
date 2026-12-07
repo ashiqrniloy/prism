@@ -1,7 +1,10 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
+import { createRequire } from "node:module";
 import { assertAdapterSchemaMatchesModel, createPersistenceSchemaModel } from "@arnilo/prism-extensions/store-codecs";
+import type { Pool } from "pg";
 import {
   ADAPTER_INDEX_NAMES,
   ADAPTER_TABLE_NAMES,
@@ -18,8 +21,11 @@ import {
   buildMigration011Ddl,
   buildMigration012Ddl,
   buildMigration013Ddl,
+  buildMigration014Ddl,
+  buildMigration015Ddl,
 } from "../ddl.js";
 import { MIGRATION_LOCK_NAMESPACE, quoteIdentifier, schemaAdvisoryLockKey, validateIdentifier } from "../identifiers.js";
+import { createPostgresPersistence } from "../persistence.js";
 
 describe("postgres identifiers", () => {
   it("accepts safe schema names and rejects injection-like identifiers", () => {
@@ -61,7 +67,9 @@ describe("postgres ddl", () => {
       buildMigration010Ddl("prism") +
       buildMigration011Ddl("prism") +
       buildMigration012Ddl("prism") +
-      buildMigration013Ddl("prism");
+      buildMigration013Ddl("prism") +
+      buildMigration014Ddl("prism") +
+      buildMigration015Ddl("prism");
     for (const table of ADAPTER_TABLE_NAMES) {
       assert.match(ddl, new RegExp(`CREATE TABLE IF NOT EXISTS "prism"."${table}"`, "m"));
     }
@@ -88,5 +96,74 @@ describe("postgres integration helpers", () => {
   it("builds unique per-run schema names for isolated live tests", () => {
     const schema = `prism_t_${randomUUID().replace(/-/g, "")}`;
     assert.doesNotThrow(() => validateIdentifier(schema));
+  });
+});
+
+describe("postgres pool error listener (plan 246 Task 5)", () => {
+  const pg = createRequire(import.meta.url)("pg") as { Pool: unknown };
+
+  class FakePool extends EventEmitter {
+    ended = false;
+    async end(): Promise<void> {
+      this.ended = true;
+    }
+  }
+
+  function recordingLogger() {
+    const warnings: { message: string; data?: Readonly<Record<string, unknown>> }[] = [];
+    return { warnings, logger: { warn: (message: string, data?: Readonly<Record<string, unknown>>) => warnings.push({ message, data }) } };
+  }
+
+  it("a bare EventEmitter throws on an unhandled error (the crash the listener prevents)", () => {
+    assert.throws(() => new FakePool().emit("error", new Error("boom")), /boom/);
+  });
+
+  it("owned_pool_error_does_not_throw", async () => {
+    const realPool = pg.Pool;
+    let created: FakePool | undefined;
+    pg.Pool = class extends FakePool {
+      constructor() {
+        super();
+        created = this;
+      }
+    };
+    try {
+      const { warnings, logger } = recordingLogger();
+      const connectionString = "postgres://prism:s3cr%40t@db.internal:5432/prism";
+      const store = await createPostgresPersistence({ connectionString, skipMigrations: true, logger });
+      assert.ok(created);
+      assert.equal(created.listenerCount("error"), 1);
+      const error = Object.assign(new Error(`terminating connection to ${connectionString} (password s3cr@t)`), { code: "57P01" });
+      assert.doesNotThrow(() => created?.emit("error", error));
+      assert.equal(warnings.length, 1);
+      assert.equal(warnings[0]?.data?.code, "57P01");
+      const logged = JSON.stringify(warnings);
+      assert.ok(!logged.includes("s3cr"), logged);
+      assert.ok(!logged.includes("db.internal"), logged);
+      await store.close();
+      assert.equal(created.listenerCount("error"), 0);
+      assert.equal(created.ended, true);
+    } finally {
+      pg.Pool = realPool;
+    }
+  });
+
+  it("caller_pool_without_listener_is_warned", async () => {
+    const { warnings, logger } = recordingLogger();
+    const pool = new FakePool();
+    const store = await createPostgresPersistence({ pool: pool as unknown as Pool, skipMigrations: true, logger });
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0]?.message ?? "", /no 'error' listener/);
+    assert.equal(pool.listenerCount("error"), 0);
+    await store.close();
+    assert.equal(pool.ended, false);
+
+    const guarded = new FakePool();
+    guarded.on("error", () => {});
+    const quiet = recordingLogger();
+    const second = await createPostgresPersistence({ pool: guarded as unknown as Pool, skipMigrations: true, logger: quiet.logger });
+    assert.equal(quiet.warnings.length, 0);
+    assert.equal(guarded.listenerCount("error"), 1);
+    await second.close();
   });
 });

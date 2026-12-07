@@ -37,6 +37,7 @@ export {
   buildMigration008Ddl,
   buildMigration009Ddl,
   buildMigration010Ddl,
+  buildRollback015Ddl,
 } from "./ddl.js";
 export {
   type ClosablePostgresAgentEventSource,
@@ -145,6 +146,7 @@ function definitionFor(options: PostgresStoreOptions) {
       const persistence = await createPostgresPersistence({
         ...options,
         ...(connectionString === undefined ? {} : { connectionString }),
+        logger: prism.log,
         schema: config.schema,
         poolMax: config.pool?.max,
         ...(config.queryLimits === undefined ? {} : { queryLimits: config.queryLimits }),

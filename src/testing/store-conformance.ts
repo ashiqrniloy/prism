@@ -42,6 +42,7 @@ export const STORE_CONFORMANCE_STEPS = [
   "title",
   "query-limits",
   "list-and-delete",
+  "owner-scope",
   "session-links",
   "restart",
 ] as const;
@@ -73,6 +74,12 @@ export interface StoreConformanceOptions {
    */
   readonly queryLimits?: SessionQueryLimits;
 }
+
+/** The lifecycle retention call the `owner-scope` leg uses when a durable store exposes `lifecycle`. */
+type RetentionApply = (input: {
+  readonly tenantId: string;
+  readonly policy: { readonly id: string; readonly createdAt: string; readonly maxAgeDays: number };
+}) => Promise<{ readonly deleted: readonly string[] }>;
 
 /** Merge-capable adapters (SQLite, Postgres) keep the title in the session record, not only on entries. */
 type MergeSessionMetadata = (sessionId: string, patch: Readonly<Record<string, unknown>>) => boolean | Promise<boolean>;
@@ -749,6 +756,82 @@ export async function storeConformance(factory: StoreConformanceFactory, options
     }
   });
 
+  // Plan 246 Task 1: scoped reads see the sessions the kernel writes (entries stamped in `metadata`), and a
+  // session whose entries disagree on an owner key is in no scope for that key (the `entriesInScope` rule).
+  const ownerTenantA = `tenant-${suffix}-oa`;
+  const ownerTenantB = `tenant-${suffix}-ob`;
+  const ownerA = `owner-a-${suffix}`;
+  const ownerToken = `zzownerscope${suffix}`;
+  await leg("owner-scope", async () => {
+    const ownerB = `owner-b-${suffix}`;
+    const mixed = `owner-mixed-${suffix}`;
+    const stamped = (session: string, n: number, tenantId: string): SessionEntry => ({
+      id: `${session}-e${n}`,
+      parentId: n > 1 ? `${session}-e${n - 1}` : undefined,
+      sessionId: session,
+      timestamp: now(80 + n),
+      kind: "message",
+      message: { role: "user", content: [{ type: "text", text: `owner scope ${ownerToken}` }] },
+      metadata: { tenantId },
+    });
+    await store.append(stamped(ownerA, 1, ownerTenantA));
+    await store.append(stamped(ownerA, 2, ownerTenantA));
+    await store.append(stamped(ownerB, 1, ownerTenantB));
+    await store.append(stamped(mixed, 1, ownerTenantA));
+    await store.append(stamped(mixed, 2, ownerTenantB));
+    const exactly = (got: readonly string[], want: readonly string[], what: string) => {
+      if (JSON.stringify([...got].sort()) !== JSON.stringify([...want].sort())) {
+        throw new Error(`${what} must return exactly ${JSON.stringify(want)}; got ${JSON.stringify(got)}`);
+      }
+    };
+
+    if (claimed.has("searchSessions")) {
+      for (const [tenantId, want] of [
+        [ownerTenantA, ownerA],
+        [ownerTenantB, ownerB],
+      ] as const) {
+        const hits = (await store.searchSessions!({ tenantId, query: ownerToken, limit: 10 })).items.map((hit) => hit.sessionId);
+        exactly(hits, [want], `searchSessions({ tenantId: ${tenantId} }) over kernel-stamped sessions`);
+      }
+      const scoped = createSessionIndex(store, { ownership: { tenantId: ownerTenantA } });
+      exactly(
+        (await scoped.search({ query: ownerToken, limit: 10 })).items.map((hit) => hit.sessionId),
+        [ownerA],
+        "an ownership-scoped agent.sessions.search",
+      );
+    }
+    if (claimed.has("listSessions")) {
+      for (const [tenantId, want] of [
+        [ownerTenantA, ownerA],
+        [ownerTenantB, ownerB],
+      ] as const) {
+        const ids = (await store.listSessions!({ tenantId, limit: 100 })).items.map((item) => item.sessionId);
+        exactly(ids, [want], `listSessions({ tenantId: ${tenantId} }) over kernel-stamped sessions`);
+      }
+    }
+    if (claimed.has("deleteSession")) {
+      if (await store.deleteSession!(ownerB, { tenantId: ownerTenantA }))
+        throw new Error("deleteSession must refuse another tenant's session");
+      for (const tenantId of [ownerTenantA, ownerTenantB]) {
+        if (await store.deleteSession!(mixed, { tenantId })) {
+          throw new Error("deleteSession must refuse a session whose entries disagree on the scope's owner");
+        }
+      }
+      if ((await store.list(mixed)).length !== 2) throw new Error("a refused deleteSession removed entries");
+    }
+    const lifecycle = (store as { lifecycle?: { applyRetention?: RetentionApply } }).lifecycle;
+    if (typeof lifecycle?.applyRetention === "function") {
+      const result = await lifecycle.applyRetention({
+        tenantId: ownerTenantB,
+        policy: { id: "owner-scope", createdAt: now(0), maxAgeDays: 0 },
+      });
+      exactly(result.deleted, [ownerB], "applyRetention({ tenantId }) over kernel-stamped sessions");
+      if ((await store.list(ownerA)).length !== 2 || (await store.list(mixed)).length !== 2) {
+        throw new Error("tenant retention must not delete another tenant's or a mixed session");
+      }
+    }
+  });
+
   await leg("session-links", async () => {
     // Links ride on the session's first `metadata` entry; a store indexes them but the entry stays the source of truth.
     const linked = (id: string, at: number, tenantId: string, links: SessionLinks): SessionEntry => ({
@@ -936,6 +1019,10 @@ export async function storeConformance(factory: StoreConformanceFactory, options
       if (claimed.has("searchSessions")) {
         const hits = (await reopened.searchSessions!({ query: token, limit: 5 })).items;
         if (hits.length === 0) throw new Error("searchSessions must still find a match after reopen");
+        const scopedHits = (await reopened.searchSessions!({ tenantId: ownerTenantA, query: ownerToken, limit: 10 })).items;
+        if (scopedHits.length !== 1 || scopedHits[0]?.sessionId !== ownerA) {
+          throw new Error("a scoped search over kernel-stamped sessions must survive reopen");
+        }
       }
       if (claimed.has("deleteSession")) {
         if (!(await reopened.deleteSession!(mine, { tenantId: tenantA })))

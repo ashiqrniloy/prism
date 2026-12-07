@@ -408,8 +408,10 @@ describe("guardrail packs content stages", () => {
     assert.equal(scan.hits[0]?.count, 1, "only the match inside the cap is found");
     assert.equal(scan.hits[0]?.truncated, true);
     assert.ok(scan.texts[0]?.startsWith("[redacted:email-output] "));
-    assert.ok(scan.texts[0]?.endsWith(EMAIL), "content past the cap passes through");
-    assert.equal(scan.texts[0]?.length, text.length - EMAIL.length + "[redacted:email-output]".length);
+    // Plan 244 Task 5: the unscanned tail is withheld, never passed through.
+    const tail = text.length - 1024;
+    assert.ok(scan.texts[0]?.endsWith(`[redacted:email-output:unscanned ${tail} chars]`));
+    assert.equal(scan.texts[0]?.includes(EMAIL), false);
 
     const { events } = await runAgent({
       packs: { packs: [{ id: "pii", options: { detectors: ["email"], stages: ["output"] } }], maxScanChars: 1024 },

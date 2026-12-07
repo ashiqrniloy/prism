@@ -310,7 +310,7 @@ export async function createGitOperations(options: CreateGitOperationsOptions): 
   const artifacts = options.artifactWriter;
 
   async function status(request?: { includeIgnored?: boolean; signal?: AbortSignal }): Promise<GitStatusResult> {
-    const args = ["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all"];
+    const args = ["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all", "--ignore-submodules=all"];
     if (request?.includeIgnored) args.push("--ignored=traditional");
     const result = await gitRequireOk(
       runner,
@@ -388,7 +388,7 @@ export async function createGitOperations(options: CreateGitOperationsOptions): 
     paths?: readonly string[];
     signal?: AbortSignal;
   }): Promise<{ text: string; truncated: boolean; lineCount: number; artifact?: ArtifactReference }> {
-    const built = ["diff", "--no-ext-diff", "--no-textconv", "--no-color"];
+    const built = ["diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "--no-color"];
     if (request?.staged) built.push("--cached");
     if (request?.base !== undefined) {
       built.push(validateCommitish(request.base, limits));
@@ -623,7 +623,10 @@ export async function createGitOperations(options: CreateGitOperationsOptions): 
     if (byteLength(request.message) > limits.maxMessageBytes) {
       throw new GitError(`commit message exceeds ${limits.maxMessageBytes} byte limit`);
     }
-    const args = ["commit-tree", request.tree];
+    // The resolved identity, as `commit` uses it; without one git falls back to the repository's config.
+    const identity = options.commitIdentity;
+    const args = identity !== undefined ? ["-c", `user.name=${identity.name}`, "-c", `user.email=${identity.email}`] : [];
+    args.push("commit-tree", request.tree);
     for (const parent of request.parents) {
       args.push("-p", await validateBranchName(runner, cwd, parent, limits, request.signal));
     }
@@ -916,7 +919,7 @@ export async function createGitOperations(options: CreateGitOperationsOptions): 
     const nameStatus = await gitRequireOk(
       runner,
       {
-        args: ["diff", "--no-ext-diff", "--no-textconv", "--name-only", `${baseSha}...${head}`],
+        args: ["diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "--name-only", `${baseSha}...${head}`],
         cwd,
         signal: request.signal,
         maxOutputBytes: limits.maxOutputBytes,
@@ -933,7 +936,7 @@ export async function createGitOperations(options: CreateGitOperationsOptions): 
     const stat = await gitRequireOk(
       runner,
       {
-        args: ["diff", "--no-ext-diff", "--no-textconv", "--stat", `${baseSha}...${head}`],
+        args: ["diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "--stat", `${baseSha}...${head}`],
         cwd,
         signal: request.signal,
         maxOutputBytes: limits.maxOutputBytes,
@@ -968,7 +971,7 @@ export async function createGitOperations(options: CreateGitOperationsOptions): 
         const patch = await gitRequireOk(
           runner,
           {
-            args: ["diff", "--no-ext-diff", "--no-textconv", "--binary", `${baseSha}...${head}`],
+            args: ["diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "--binary", `${baseSha}...${head}`],
             cwd,
             signal: request.signal,
             maxOutputBytes: limits.maxOutputBytes,
@@ -1040,9 +1043,11 @@ export type { BoundGitRunner, CreateGitRunnerOptions, GitExecRequest, GitExecRes
 export {
   createBoundGitRunner,
   GitError,
+  GitUnsafeConfigError,
   runGitCli,
   SAFE_GIT_CONFIG_ARGS,
   SAFE_GIT_ENV,
+  UNSAFE_GIT_CONFIG_KEYS,
 } from "./git-exec.js";
 export type { GitStatusBranch, GitStatusEntry, GitStatusEntryKind, GitStatusResult } from "./git-status.js";
 export { parsePorcelainV2 } from "./git-status.js";

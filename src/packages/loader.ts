@@ -843,18 +843,24 @@ export async function loadPackages(options: LoadPackagesOptions): Promise<Loaded
    * same answer whatever the slot declares; the slot then enforces its own writable scheme. A written
    * value joins `secrets` exactly as a resolved one does.
    */
-  const writeCredentialRef = async (owner: string, op: "store" | "delete", ref: string, secret?: Secret): Promise<void> => {
+  const writeCredentialRef = async (
+    owner: string,
+    op: "store" | "delete",
+    ref: string,
+    secret: Secret | undefined,
+    request: unknown,
+  ): Promise<void> => {
     if (ref.startsWith("env:")) throw new CredentialRefNotWritableError(ref);
     const assigned = (options.slotAssignments ?? {}) as Partial<Record<SlotName, unknown>>;
     const resolver = slots.resolve("credentials", assigned.credentials as never);
     if (op === "store") {
       if (!resolver.store) throw new CredentialStoreUnavailableError(ref);
-      await resolver.store(ref, secret as Secret, { package: owner });
+      await resolver.store(ref, secret as Secret, callerContext(request, owner));
       if (secret?.value && !secrets.includes(secret.value)) secrets.push(secret.value);
       return;
     }
     if (!resolver.delete) throw new CredentialStoreUnavailableError(ref);
-    await resolver.delete(ref, { package: owner });
+    await resolver.delete(ref, callerContext(request, owner));
   };
 
   /** The agent's one provider resolution, shared by runs, `models.client` and `agent.models.resolve`: the model's provider id picks from the registry (the built-in first, then packages in load order). */
@@ -1234,15 +1240,15 @@ export async function loadPackages(options: LoadPackagesOptions): Promise<Loaded
         },
         ...(entry.capabilities.has("credentials:write")
           ? {
-              async store(ref: string, secret: Secret) {
+              async store(ref: string, secret: Secret, request?: ProviderRequest) {
                 requireCapability(name, entry.capabilities, "credentials", "credentials.store");
                 requireCapability(name, entry.capabilities, "credentials:write", "credentials.store");
-                await writeCredentialRef(name, "store", ref, secret);
+                await writeCredentialRef(name, "store", ref, secret, request);
               },
-              async delete(ref: string) {
+              async delete(ref: string, request?: ProviderRequest) {
                 requireCapability(name, entry.capabilities, "credentials", "credentials.delete");
                 requireCapability(name, entry.capabilities, "credentials:write", "credentials.delete");
-                await writeCredentialRef(name, "delete", ref);
+                await writeCredentialRef(name, "delete", ref, undefined, request);
               },
             }
           : {}),

@@ -415,7 +415,7 @@ export async function demo(): Promise<Record<string, unknown>> {
     if (request.kind === "select") return "once";
     if (request.kind !== "confirm") return { status: "unavailable" };
     const detail = request.detail ?? "";
-    if (detail.startsWith("shell ")) return !detail.includes("secrets");
+    if (detail.startsWith("shell\n")) return !detail.includes("secrets");
     edits += 1;
     return edits % 2 === 1;
   });

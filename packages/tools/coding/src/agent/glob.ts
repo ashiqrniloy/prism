@@ -3,17 +3,21 @@
  */
 import type { JsonObject, ToolDefinition, ToolExecutionContext, ToolResult } from "@arnilo/prism";
 import { CODING_OBSERVATION_EFFECT } from "./effects.js";
+import type { ExecutionPolicy } from "./execution-policy.js";
 import { enforceExecutionPolicy } from "./execution-policy.js";
 import { type CodingArgCeilings, resolveCodingArgCeilings, validateCodingLimit, validateCodingLimitAllowZero } from "./limits.js";
+import { resolveToCwd } from "./path-utils.js";
 import {
   createLocalRepositoryOperations,
+  filterSkippedPaths,
   RepositoryError,
   type RepositoryGlobResult,
   type RepositoryLimitOptions,
   type RepositoryOperations,
+  type RepositoryPathSkip,
   resolveRepositoryLimits,
+  toRepoRelative,
 } from "./repository.js";
-import type { ExecutionPolicy } from "./execution-policy.js";
 
 export interface GlobToolOptions {
   executionPolicy?: ExecutionPolicy;
@@ -26,6 +30,8 @@ export interface GlobToolOptions {
   braceExpansion?: boolean;
   /** Ceilings on the model's `maxDepth` and `maxResults` (plan 239 Task 5). */
   ceilings?: CodingArgCeilings;
+  /** Files a directory walk skips (the package passes its protected read list); counted as `filesSkippedProtected`. */
+  skipPath?: RepositoryPathSkip;
 }
 
 function errorResult(toolCallId: string, message: string): ToolResult {
@@ -148,7 +154,7 @@ export function createGlobTool(cwd: string, options?: GlobToolOptions): ToolDefi
       if (!policyCheck.allowed) return policyCheck.result;
 
       try {
-        const result = await ops.glob({
+        let result = await ops.glob({
           root: cwd,
           pattern,
           path,
@@ -158,9 +164,16 @@ export function createGlobTool(cwd: string, options?: GlobToolOptions): ToolDefi
           maxDepth: maxDepth ?? limits.maxDepth,
           maxResults: maxResults ?? limits.maxResults,
           offset,
+          ...(options?.skipPath !== undefined ? { skipPath: options.skipPath } : {}),
           signal: context.signal,
           deadlineMs: limits.maxTimeMs,
         });
+        if (options?.skipPath !== undefined && result.filesSkippedProtected === undefined) {
+          // A backend that ignores `skipPath` (custom operations): drop its skipped files here.
+          const start = toRepoRelative(cwd, resolveToCwd(path ?? ".", cwd));
+          const filtered = filterSkippedPaths(result.paths, (entry) => entry, options.skipPath, start);
+          result = { ...result, paths: filtered.kept, filesSkippedProtected: filtered.skipped };
+        }
         return {
           toolCallId,
           name: "glob",
@@ -173,6 +186,7 @@ export function createGlobTool(cwd: string, options?: GlobToolOptions): ToolDefi
             returned: result.paths.length,
             scannedEntries: result.scannedEntries,
             scannedFiles: result.scannedFiles,
+            filesSkippedProtected: result.filesSkippedProtected ?? 0,
             paths: result.paths,
           },
         };

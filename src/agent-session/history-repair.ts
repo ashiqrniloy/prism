@@ -29,7 +29,12 @@ export function interruptedResult(call: { readonly id: string; readonly name: st
  * because providers require the results directly after the call. `skip` holds the calls a pending
  * suspension owns on a resume; provider-hosted calls were executed server-side and are never repaired.
  */
-export function repairUnansweredToolCalls(messages: readonly Message[], skip?: ReadonlySet<string>): HistoryRepair {
+export function repairUnansweredToolCalls(
+  messages: readonly Message[],
+  skip?: ReadonlySet<string>,
+  /** Receives every assistant `tool_call` id the walk meets (the run's id set, plan 243 Task 2). */
+  callIds?: { add(id: string): void },
+): HistoryRepair {
   // Walk newest to oldest so `answered` already holds every later result when an assistant message is met.
   let answered: Set<string> | undefined;
   let insertions: Map<number, ToolResult[]> | undefined;
@@ -39,7 +44,9 @@ export function repairUnansweredToolCalls(messages: readonly Message[], skip?: R
     if (message.role === "assistant") {
       let missing: ToolResult[] | undefined;
       for (const block of message.content) {
-        if (block.type !== "tool_call" || block.authority === "provider-hosted") continue;
+        if (block.type !== "tool_call") continue;
+        callIds?.add(block.id);
+        if (block.authority === "provider-hosted") continue;
         if (answered?.has(block.id) || skip?.has(block.id)) continue;
         (missing ??= []).push(interruptedResult(block));
       }

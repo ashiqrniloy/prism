@@ -78,26 +78,31 @@ export async function resumeWhenAnswered(
   const signal = options.signal;
   if (signal?.aborted) return { status: "aborted" };
   const session = await authority.session(supplied.id);
-  const current = pendingDecisionsOf(await session.entries(), authority.runStateBounds);
-  if (!current.length) return { status: "already_resolved" };
-  // Caller-provided descriptors never supply prompts or schemas; they must match this suspension.
-  if (pending && (pending.length !== current.length || pending.some((item, i) => item.approvalId !== current[i]?.approvalId)))
-    throw new HeadlessError("stale_decisions");
-  const decisions: Decision[] = [];
-  for (const item of current) {
-    const { request, property } = requestFor(session.id, item);
-    const response = await offer(
-      request,
-      item.approvalId,
-      signal,
-      (answer, route) => decisionFrom(item, answer, route, property) !== undefined,
-    );
+  // The reader handle only collects the answers and closes before the resume, which runs on the authority's own handle.
+  try {
+    const current = pendingDecisionsOf(await session.entries(), authority.runStateBounds);
+    if (!current.length) return { status: "already_resolved" };
+    // Caller-provided descriptors never supply prompts or schemas; they must match this suspension.
+    if (pending && (pending.length !== current.length || pending.some((item, i) => item.approvalId !== current[i]?.approvalId)))
+      throw new HeadlessError("stale_decisions");
+    const decisions: Decision[] = [];
+    for (const item of current) {
+      const { request, property } = requestFor(session.id, item);
+      const response = await offer(
+        request,
+        item.approvalId,
+        signal,
+        (answer, route) => decisionFrom(item, answer, route, property) !== undefined,
+      );
+      if (signal?.aborted) return { status: "aborted" };
+      if (!response) return { status: "unavailable" };
+      const decision = decisionFrom(item, response.answer, response.route, property);
+      if (!decision) return { status: "unavailable" };
+      decisions.push(decision);
+    }
     if (signal?.aborted) return { status: "aborted" };
-    if (!response) return { status: "unavailable" };
-    const decision = decisionFrom(item, response.answer, response.route, property);
-    if (!decision) return { status: "unavailable" };
-    decisions.push(decision);
+    return { status: "resumed", events: authority.resume(session.id, decisions, { signal }) };
+  } finally {
+    await session.close();
   }
-  if (signal?.aborted) return { status: "aborted" };
-  return { status: "resumed", events: authority.resume(session.id, decisions, { signal }) };
 }

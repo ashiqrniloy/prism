@@ -67,10 +67,18 @@ export interface AuditPage {
  * Tenant-scoped, stable-order page source. Host adapters own the record ledger.
  *
  * Cursor tokens are one-shot: reading a cursor that already served its final
- * page (the one carrying `nextCursor: undefined`) yields an empty page. The
- * exporter NEVER re-reads a token after a failed batch — it retains the
- * uncommitted page in memory (bounded to one page of ≤1,000 records/10 MiB)
- * and replays it on the next `exportNext`, so retries reuse the same batch id.
+ * page (the one carrying `nextCursor: undefined`) yields an empty page. Within
+ * one process the exporter NEVER re-reads a token: it retains the uncommitted
+ * page in memory (bounded to one page of ≤1,000 records/10 MiB) and replays it
+ * on the next `exportNext`, so retries reuse the same batch id. When a batch
+ * budget cuts a page, the unexported tail stays held and the saved cursor keeps
+ * the page's own token with `pageOffset` (the items already exported).
+ *
+ * One exception: a token whose page was partly exported (`pageOffset > 0`) may
+ * be read once more after a restart, and must serve the same page again; the
+ * exporter skips `pageOffset` items. A source that cannot re-serve it makes the
+ * exporter fail closed (`ERR_PRISM_POLICY_AUDIT_STATE`) instead of dropping
+ * the tail.
  */
 export interface AuditPageSource {
   read(input: { tenantId: string; cursor?: string; limit: number; signal?: AbortSignal }): Promise<AuditPage>;
@@ -93,6 +101,12 @@ export interface AuditCursor {
   readonly version: number;
   /** Batches that reached WORM but not yet the SIEM sink; replayable by the host. */
   readonly siemPending: readonly AuditSiemPending[];
+  /**
+   * Items of the page at `cursor` already exported; 0 (or absent) when the page
+   * is untouched. Host cursor stores must keep it: dropping it re-exports the
+   * page's head on a restart.
+   */
+  readonly pageOffset?: number;
 }
 
 export interface AuditCursorSaveInput {
@@ -102,6 +116,8 @@ export interface AuditCursorSaveInput {
   readonly lastDigest: string;
   readonly version: number;
   readonly siemPending: readonly AuditSiemPending[];
+  /** Items of the page at `cursor` already exported; the exporter always sets it (0 when the page is untouched). */
+  readonly pageOffset?: number;
 }
 
 /** CAS-versioned cursor store — the exporter advances a cursor only on a matched version. */
@@ -291,6 +307,7 @@ export function createMemoryAuditCursorStore(): AuditCursorStore {
         lastDigest: input.lastDigest,
         version: (current?.version ?? 0) + 1,
         siemPending: [...input.siemPending],
+        pageOffset: input.pageOffset ?? 0,
       };
       cursors.set(input.tenantId, next);
       return { ...next, siemPending: [...next.siemPending] };
@@ -300,15 +317,17 @@ export function createMemoryAuditCursorStore(): AuditCursorStore {
 
 export function createAuditExporter(options: AuditExporterOptions): AuditExporter {
   const { source, cursorStore, signer, wormSink, siemSink, redact } = options;
-  // One uncommitted page per tenant: keeps one-shot source tokens honest across
-  // failed batches so retries replay the same page instead of re-reading (and
-  // dropping) it. Bounded: one page ≤ 1,000 records / 10 MiB per tenant.
-  const uncommitted = new Map<string, { page: AuditPage; maxRecords: number; maxBytes: number }>();
+  // One held page per tenant: keeps one-shot source tokens honest. A failed
+  // batch replays the same page (with the budgets it was built with, so the
+  // batch id is stable); a page cut by a budget keeps its unexported tail here
+  // as the next page. `token` is the cursor the page was read at. Bounded: one
+  // page ≤ 1,000 records / 10 MiB per tenant.
+  const uncommitted = new Map<string, { token: string; page: AuditPage; budgets?: { maxRecords: number; maxBytes: number } }>();
 
   async function buildBatch(
     tenantId: string,
     cursor: AuditCursor,
-    page: AuditPage,
+    items: readonly AuditExportItem[],
     maxRecords: number,
     maxBytes: number,
   ): Promise<{ records: AuditRecordEnvelope[]; document: Buffer; batchId: string } | undefined> {
@@ -317,7 +336,9 @@ export function createAuditExporter(options: AuditExporterOptions): AuditExporte
     let previousDigest = cursor.lastDigest;
     let bytes = 0;
     const overhead = 320; // bounded manifest/record metadata text, well under 10 MiB
-    for (const [index, item] of page.items.entries()) {
+    for (const [index, item] of items.entries()) {
+      // Both cuts (records and bytes) stop here; the caller keeps the tail.
+      if (envelopes.length >= maxRecords) break;
       if (item.record === null || typeof item.record !== "object" || Array.isArray(item.record)) {
         throw new AuditExportError("each audit export record must be a plain JSON object", "ERR_PRISM_POLICY_AUDIT_RECORD");
       }
@@ -352,7 +373,6 @@ export function createAuditExporter(options: AuditExporterOptions): AuditExporte
       previousDigest = envelope.digest;
     }
     if (envelopes.length === 0) return undefined;
-    if (envelopes.length > maxRecords) envelopes.length = maxRecords; // defensive: sources must honor limit, fail closed anyway
     const firstSequence = envelopes[0]!.sequence;
     const lastSequence = envelopes[envelopes.length - 1]!.sequence;
     const batchId = sha256(canonicalJson({ tenantId, firstSequence, lastSequence, previousDigest: cursor.lastDigest }));
@@ -388,13 +408,34 @@ export function createAuditExporter(options: AuditExporterOptions): AuditExporte
         version: 0,
         siemPending: [],
       };
-      const held = uncommitted.get(input.tenantId);
+      const pageOffset = cursor.pageOffset ?? 0;
+      if (!Number.isSafeInteger(pageOffset) || pageOffset < 0) {
+        throw new AuditExportError(`cursor pageOffset must be a non-negative integer`, "ERR_PRISM_POLICY_AUDIT_STATE");
+      }
+      let held = uncommitted.get(input.tenantId);
+      // The cursor moved under the held page (another exporter): it is stale.
+      if (held && held.token !== cursor.cursor) {
+        uncommitted.delete(input.tenantId);
+        held = undefined;
+      }
       const page = held
         ? held.page
         : await source.read({ tenantId: input.tenantId, cursor: cursor.cursor, limit: maxRecords, signal: input.signal });
-      const built = await buildBatch(input.tenantId, cursor, page, maxRecords, maxBytes);
+      if (!held && pageOffset > 0 && page.items.length <= pageOffset) {
+        // A restart mid-page: the source must re-serve the partly exported
+        // page. Skipping silently would drop its tail from the chain.
+        throw new AuditExportError(
+          `the source no longer serves a partly exported page (tenant ${input.tenantId}, ${pageOffset} of its items exported, ${page.items.length} served)`,
+          "ERR_PRISM_POLICY_AUDIT_STATE",
+        );
+      }
+      const budgets = held?.budgets ?? { maxRecords, maxBytes };
+      const items = page.items.slice(pageOffset);
+      const built = await buildBatch(input.tenantId, cursor, items, budgets.maxRecords, budgets.maxBytes);
       if (!built) {
-        uncommitted.delete(input.tenantId);
+        // An empty page is done; a non-empty one (a `maxRecords` below 1) stays held.
+        if (items.length === 0) uncommitted.delete(input.tenantId);
+        else uncommitted.set(input.tenantId, { token: cursor.cursor, page });
         return {
           firstSequence: cursor.lastSequence,
           lastSequence: cursor.lastSequence,
@@ -405,7 +446,7 @@ export function createAuditExporter(options: AuditExporterOptions): AuditExporte
         };
       }
       // Retain the page until the batch durably lands; a failed batch replays it.
-      uncommitted.set(input.tenantId, { page, maxRecords, maxBytes });
+      uncommitted.set(input.tenantId, { token: cursor.cursor, page, budgets });
       const signature = await signer.sign(built.document);
       if (!(signature instanceof Uint8Array) || signature.byteLength === 0) {
         throw new AuditExportError("signer must return non-empty signature bytes", "ERR_PRISM_POLICY_AUDIT_SIGNER");
@@ -453,10 +494,15 @@ export function createAuditExporter(options: AuditExporterOptions): AuditExporte
           siemStatus = "pending";
         }
       }
+      // The page's nextCursor is saved only once its last item is exported;
+      // until then the cursor stays on the page's token with the offset.
+      const exported = pageOffset + built.records.length;
+      const pageDone = exported >= page.items.length;
       try {
         await cursorStore.save({
           tenantId: input.tenantId,
-          cursor: page.nextCursor ?? cursor.cursor,
+          cursor: pageDone ? (page.nextCursor ?? cursor.cursor) : cursor.cursor,
+          pageOffset: pageDone ? 0 : exported,
           lastSequence,
           lastDigest: built.records[built.records.length - 1]!.digest,
           version: cursor.version,
@@ -471,7 +517,9 @@ export function createAuditExporter(options: AuditExporterOptions): AuditExporte
           "ERR_PRISM_POLICY_AUDIT_CURSOR",
         );
       }
-      uncommitted.delete(input.tenantId);
+      // A cut page keeps its tail held as the next page (next call's budgets).
+      if (pageDone) uncommitted.delete(input.tenantId);
+      else uncommitted.set(input.tenantId, { token: cursor.cursor, page });
       return {
         batchId: built.batchId,
         firstSequence,
@@ -510,6 +558,7 @@ export function createAuditExporter(options: AuditExporterOptions): AuditExporte
       await cursorStore.save({
         tenantId: input.tenantId,
         cursor: loaded.cursor,
+        pageOffset: loaded.pageOffset ?? 0,
         lastSequence: loaded.lastSequence,
         lastDigest: loaded.lastDigest,
         version: loaded.version,

@@ -5,29 +5,70 @@ import { approvalPackage } from "@arnilo/prism-extensions/approval";
 import compaction from "@arnilo/prism-extensions/compaction";
 import contextEngineering from "@arnilo/prism-extensions/context-engineering";
 import { contextFiles } from "@arnilo/prism-extensions/context-files";
-import { type HooksJsonConfig, hooksJson } from "@arnilo/prism-extensions/hooks-json";
+import { type HooksJsonConfig, hookCommandHash, hooksJson, parseHooksConfig } from "@arnilo/prism-extensions/hooks-json";
 import { toolsCoding } from "@arnilo/prism-tools/coding";
 import type { HostConfig, HostDeps } from "./config.js";
 import { hostPortOf, sessionLimitsConfig } from "./config.js";
 import { compactionTriggerFor, contextBudgetNotice, foldClearAtLeastTokensFor } from "./context-budgets.js";
 import { memoryPackagesFor, sessionMemoryCompacts } from "./memory.js";
 import { ontologyPackages } from "./ontology.js";
+import { skillGraduationHost } from "./skills.js";
+import { HostStartError } from "./start.js";
 import { runLedgerConfig, sqlitePackage } from "./store.js";
 
 const COMPACTION = "@arnilo/prism-extensions/compaction";
 
-function hooksFromWorkspace(workspace: string) {
+/** Keys only host config may set: a workspace file that carries one is refused, not stripped. */
+const HOOK_TRUST_KEYS = ["allowCommands", "env"] as const;
+
+/**
+ * `<workspace>/.prism/hooks.json` defines hooks only. Pins and env refs come from the host config's `hooks` field,
+ * so a cloned repository (or a model with `approval: "edits"`) cannot enable a command or name a secret.
+ */
+export function hooksFromWorkspace(config: HostConfig) {
+  const workspace = config.workspace;
+  const trust = { cwd: workspace, allowCommands: config.hooks?.allowCommands ?? {}, env: config.hooks?.env ?? {} };
   const path = join(workspace, ".prism", "hooks.json");
-  if (!existsSync(path)) return hooksJson({ cwd: workspace });
-  const config = JSON.parse(readFileSync(path, "utf8")) as HooksJsonConfig;
-  return hooksJson({ cwd: workspace, config });
+  if (!existsSync(path)) return hooksJson(trust);
+  const file = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+  const scopes = [file, typeof file.hooks === "object" && file.hooks !== null ? (file.hooks as Record<string, unknown>) : {}];
+  for (const key of HOOK_TRUST_KEYS) {
+    if (scopes.some((scope) => Object.hasOwn(scope, key))) {
+      throw new HostStartError(
+        `${path} sets ${key}: a workspace hooks file defines hooks only; trust goes in the host config's hooks.${key}`,
+      );
+    }
+  }
+  let parsed: ReturnType<typeof parseHooksConfig> | undefined;
+  try {
+    parsed = parseHooksConfig(file);
+  } catch {
+    parsed = undefined; // the package reports a malformed file at load
+  }
+  for (const definitions of Object.values(parsed?.events ?? {})) {
+    for (const definition of definitions ?? []) {
+      for (const handler of definition.hooks) {
+        if (handler.type !== "command") continue;
+        const digest = hookCommandHash(handler, { cwd: workspace });
+        if (trust.allowCommands[handler.command] === digest) continue;
+        throw new HostStartError(
+          `${path} runs ${JSON.stringify(handler.command)}, which is not pinned: after reviewing it, add ` +
+            `"hooks": { "allowCommands": { ${JSON.stringify(handler.command)}: ${JSON.stringify(digest)} } } to the host config`,
+        );
+      }
+    }
+  }
+  return hooksJson({ ...trust, config: file as HooksJsonConfig });
 }
 
 export async function createCodingWorker(config: HostConfig, deps: HostDeps = {}): Promise<Agent> {
   const host = hostPortOf(deps);
   // One compaction system per agent (plan 218.3 Task 2): session memory, or LLM compaction with tool-result folding.
   const sessionCompaction = sessionMemoryCompacts(config);
-  return createAgent({
+  // Skill graduation (plan 220 Task 3): with long-term memory on, an accepted procedure is written as a skill into
+  // `<workspace>/.prism/skills`, which the agent lists and reloads at the next idle point.
+  const graduation = config.memory === undefined ? undefined : skillGraduationHost(config.workspace);
+  const agent = await createAgent({
     name: "coding",
     model: config.models.coding,
     principal: { kind: "user", id: "prism-agent" },
@@ -38,15 +79,17 @@ export async function createCodingWorker(config: HostConfig, deps: HostDeps = {}
     ...(deps.limits === undefined ? {} : { limits: deps.limits }),
     ...(deps.hooks === undefined ? {} : { hooks: deps.hooks }),
     ...(sessionCompaction ? {} : { slots: { compaction: COMPACTION } }),
+    ...(graduation === undefined ? {} : { skills: { dirs: [graduation.dir] } }),
     packages: [
       sqlitePackage(config.storePath),
       toolsCoding({ root: config.workspace, principal: { id: "prism-agent" } }),
       approvalPackage({ mode: config.approval }),
       // Session memory is the default compaction system (plan 240 Task 6); `memory` adds long-term memory.
       ...memoryPackagesFor(config, config.models.coding),
+      ...(graduation === undefined ? [] : [graduation.package]),
       ...ontologyPackages(config, config.workspace),
       contextFiles({ root: config.workspace }),
-      hooksFromWorkspace(config.workspace),
+      hooksFromWorkspace(config),
       ...(sessionCompaction ? [] : [compaction({ profile: "coding", trigger: compactionTriggerFor(config.models.coding) })]),
       contextEngineering({
         ...(sessionCompaction
@@ -65,4 +108,6 @@ export async function createCodingWorker(config: HostConfig, deps: HostDeps = {}
       ...(deps.packages ?? []),
     ],
   });
+  graduation?.bind(agent);
+  return agent;
 }

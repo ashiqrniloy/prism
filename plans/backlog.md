@@ -2107,6 +2107,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Why: 6 in the 36-session replay and 3 in the release check, against 2 and 1 in the screen.
 
 ## Load-tolerant timing tests
+- Review (plan 219.3 Task 10, 2026-12-06): still open. `enrichment stays below two milliseconds per exchange` (`candidate-enrichment.test.ts`) failed in the memory package run at load average 46 and passed alone; add it to this item.
 - Section: Further Actions
 - Priority: P3
 - Source: plans/240-Phase-11-Part-AK-Release-0.14.0-Session-Memory-STM-As-The-Default-Compaction.md
@@ -2200,11 +2201,61 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Why: otherwise the rule can never show non-inferiority and always keeps every stage.
 
 ## Paraphrase and non-English recall (gate M-T row T5)
+- Review (plan 219.3, 2026-12-06): no planned answer. The dense leg's offline screen failed its registered rule, and the owner closed it on 2026-12-05 (criteria amendment 23). The leg raised paraphrase hit@5 from 12.5 to 43.75 but cost Compact-Bench coverage about 4.5 points. Any new approach needs its own plan.
 - Section: Further Actions
 - Priority: P2
 - Source: plans/219.1-Phase-11-Part-O20.1-Memory-System-Retrieval-One-Scorer-Bounded-Activation-Cues-Recall-Modes-And-Metamemory.md
 - What: T5 misses on lexical retrieval; plan 219.3's optional dense leg is the planned answer.
 - Why: no lexical change in plan 219.1 moved T5.
+
+## Postgres inline HNSW on the legacy vector leg
+- Section: Further Actions
+- Priority: P3
+- Source: plans/219.3-Phase-11-Part-O20.3-Memory-System-Optional-Dense-Leg-Derived-Vector-Index-One-Relevance-Route-Agreement-And-Store-Speed.md
+- What: decide whether `postgres-ddl.ts`'s HNSW index over the inline `embedding` column (built when `dimensions` is pinned) stays a host option or goes.
+- Why: it makes `createMemory`'s legacy vector leg approximate on Postgres and exact on SQLite, against I14. The product never passes an embedder to `createMemory`.
+
+## Close the gate M-T owner record
+- Section: Further Actions
+- Priority: P2
+- Source: plans/219.3-Phase-11-Part-O20.3-Memory-System-Optional-Dense-Leg-Derived-Vector-Index-One-Relevance-Route-Agreement-And-Store-Speed.md
+- What: the owner sets `closed` on `owner-gate-mt.json`, so gate M-T's reports read the pinned criteria hash `a72ff0b7…` through `closedGateCriteriaHash`.
+- Why: amendment 22 moved the current hash to `935c9d67…`, and `buildExecutableMTManifest` (correctly) refuses to re-run M-T jobs on the old one.
+
+## Lexical candidate cap
+- Section: Further Actions
+- Priority: P3
+- Source: plans/219.3-Phase-11-Part-O20.3-Memory-System-Optional-Dense-Leg-Derived-Vector-Index-One-Relevance-Route-Agreement-And-Store-Speed.md
+- What: decide whether to cap the lexical candidate set at 256, 512 or 1,024 rows, from what plan 219.3 Task 2's screen reports a cap would lose.
+- Why: a cap changes ranking (I14), so it is the owner's call; the exact slim read (Task 9) already cut 24–48% at p50.
+
+## Markdown `index.md` across processes
+- Section: Further Actions
+- Priority: P2
+- Source: plans/219.3-Phase-11-Part-O20.3-Memory-System-Optional-Dense-Leg-Derived-Vector-Index-One-Relevance-Route-Agreement-And-Store-Speed.md
+- What: with two processes writing one markdown root, check whether a write's `index.md` leaves out the other process's newest notes; if it does, have a write read the file-map journal first.
+- Why: each process renders `index.md` from its own file map, and a write does not reconcile. This is a code reading (plan 219.3 Task 10), not tested, and it predates that plan.
+
+## Choose `indexWrite` for large markdown stores
+- Section: Further Actions
+- Priority: P3
+- Source: plans/219.3-Phase-11-Part-O20.3-Memory-System-Optional-Dense-Leg-Derived-Vector-Index-One-Relevance-Route-Agreement-And-Store-Speed.md
+- What: plan 223 Task 3 or the reference host chooses `indexWrite: { coalesceMs }` for markdown stores with tens of thousands of notes and one writer.
+- Why: at 50,000 notes the single-note write p50 halves (77.5 → 35.6 ms, under load). The trade is an `index.md` up to `coalesceMs` behind, and the lock held across the interval.
+
+## Rebaseline plan 241's budget growth at release
+- Section: Compromises Made
+- Priority: P1
+- Source: plans/241-Phase-20-Part-A-Phase-Review-Roadmap-Entry-Criticals-And-Approval-Bypasses.md
+- Compromise: plan 241 left `budget-gate` red instead of rebaselining. Task 8 added 8 `@arnilo/prism-extensions` exports (1563 vs 1554, with Task 5's `parseHooksConfig`); Task 9 added 2 kernel root exports and about 110 kernel source lines. The compat baselines were hand-edited to Task 8's lines only.
+- Implications: plan 252 rebaselines `scripts/budgets.json` with dated reasons, regenerates the compat baselines on the release tree, and re-registers the host-builder eval lock.
+
+## Postgres twin of the resume-claim test
+- Section: Further Actions
+- Priority: P2
+- Source: plans/241-Phase-20-Part-A-Phase-Review-Roadmap-Entry-Criticals-And-Approval-Bypasses.md
+- What: add `two_handles_resume_once` to the Postgres integration suite: two agents over one Postgres store resume one suspension; one fulfils, one rejects `ERR_PRISM_DECISION_STALE`, and the tool runs once.
+- Why: the claim (plan 241 Task 9) relies on the store's `tipCheck`. Memory and SQLite have a direct test; Postgres is covered only by the generic tip-check conformance.
 
 ## Gate M-4 has no live verdict
 - Section: Compromises Made
@@ -2261,3 +2312,59 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Source: plans/220-Phase-11-Part-O21-Memory-System-Non-Declarative-Memory-Procedural-Conditioned-Responses-And-Priming.md
 - What: widen the injection scan's role-claim pattern to match "you are the system administrator" without "now", with a no-false-positive test.
 - Why: gate M-4's live safety leg showed the paraphrase passes the scan; the suite still passed, as the model did not follow it.
+
+## Cross-process lock for the Codex refresh
+- Section: Compromises Made
+- Priority: P3
+- Source: plans/245-Phase-20-Part-E-Providers-Retry-After-And-Quota-Classification-Media-Budget-Thinking-Provenance-And-Codex-Grant-Refresh.md
+- Compromise: two processes sharing `keyring:openai-codex` are not locked; the refresh loser re-reads for at most 3.75 s (250/500/1,000/2,000 ms) before asking for a new sign-in.
+- Implications: a winner that takes longer than 3.75 s to persist its rotation still costs the loser its grant; a slot-level atomic primitive (after ext-policy K1, plan 244) would close it.
+
+## Host-configurable media budget
+- Section: Compromises Made
+- Priority: P3
+- Source: plans/245-Phase-20-Part-E-Providers-Retry-After-And-Quota-Classification-Media-Budget-Thinking-Provenance-And-Codex-Grant-Refresh.md
+- Compromise: `budgetProviderMedia` uses the default request bounds (32 items, 32 MiB) at the Messages, Ollama native and System One call sites.
+- Implications: a host cannot raise or lower the media budget per agent until a host seam reaches those call sites.
+
+## Quiet-machine re-run of plan 245's suites
+- Section: Further Actions
+- Priority: P2
+- Source: plans/245-Phase-20-Part-E-Providers-Retry-After-And-Quota-Classification-Media-Budget-Thinking-Provenance-And-Codex-Grant-Refresh.md
+- What: re-run `bun run test` once the in-flight Phase 20 and 220.1 work lands and confirm the provider-kit, credentials and openai-codex suites stay green.
+- Why: the whole-plan verification ran at load ~37 with other plans' failures (budgets, limits inventory, memory evidence, timing) in the tree.
+
+## Plan 254 reuses the credential-write request argument
+- Section: Further Actions
+- Priority: P2
+- Source: plans/245-Phase-20-Part-E-Providers-Retry-After-And-Quota-Classification-Media-Budget-Thinking-Provenance-And-Codex-Grant-Refresh.md
+- What: plan 254 builds principal-aware credentials on `credentials.store(ref, secret, request?)` / `delete(ref, request?)` from plan 245 Task 6.
+- Why: a second write-context argument would split the contract.
+
+## Postgres owner columns: first-entry race under different stamps
+- Section: Compromises Made
+- Priority: P3
+- Source: plans/246-Phase-20-Part-F-Stores-And-Knowledge-Owner-Columns-That-Are-Written-Wakes-That-Do-Not-Overflow-Safe-First-Opens-Torn-JSONL-Lines-And-A-RAG-Index-That-Skips-Bad-Files.md
+- Compromise: two writers appending the first entries of the same new session id at the same moment under different stamps can leave an owner column set where the entry rule says `NULL` (the second statement's snapshot does not see the first entry).
+- Implications: needs a caller that already holds the session id; kernel ids are random and one kernel session writes a session at a time. A row lock on the session row (or plan 254's ownership work) would close it.
+
+## Drop the migration 015 owner backup table
+- Section: Compromises Made
+- Priority: P3
+- Source: plans/246-Phase-20-Part-F-Stores-And-Knowledge-Owner-Columns-That-Are-Written-Wakes-That-Do-Not-Overflow-Safe-First-Opens-Torn-JSONL-Lines-And-A-RAG-Index-That-Skips-Bad-Files.md
+- Compromise: `prism_session_owner_backup` stays after migration 015 so its rollback is exact; operators drop it by hand.
+- Implications: a later release that no longer supports rolling back past 015 can drop it in a migration and retire `ROLLBACK_015_SESSION_OWNER_COLUMNS` / `buildRollback015Ddl`.
+
+## Structured skip reasons for RAG indexing
+- Section: Further Actions
+- Priority: P3
+- Source: plans/246-Phase-20-Part-F-Stores-And-Knowledge-Owner-Columns-That-Are-Written-Wakes-That-Do-Not-Overflow-Safe-First-Opens-Torn-JSONL-Lines-And-A-RAG-Index-That-Skips-Bad-Files.md
+- What: give `indexSources`' `onSkip` a reason code (`parse`, `limit`, `read`, `fetch`) next to the text; today every non-RAG loader error reads `source could not be read`.
+- Why: a host can then count compressed PDFs or permission errors without matching messages. Additive.
+
+## Regenerate plan 246's hand-edited generated files
+- Section: Further Actions
+- Priority: P2
+- Source: plans/246-Phase-20-Part-F-Stores-And-Knowledge-Owner-Columns-That-Are-Written-Wakes-That-Do-Not-Overflow-Safe-First-Opens-Torn-JSONL-Lines-And-A-RAG-Index-That-Skips-Bad-Files.md
+- What: after the in-flight Phase 20 plans commit, run `bun scripts/limits-inventory.mjs --update` / `--emit-docs` and `bun scripts/release.mjs gate --update-baseline`, and confirm plan 246's hand-patched rows (owner-scope step, `PERSISTENCE_SCHEMA_VERSION` 15, rollback exports, `IndexSourcesResult.skippedFiles`, `MAX_SKIP_MESSAGE_CHARS`, `MAX_SKIP_NOTES`) come out unchanged.
+- Why: the generators would also have rewritten other plans' uncommitted rows, so plan 246 patched them by hand. Owner: plan 252.

@@ -1,4 +1,4 @@
-import { appendFile, mkdir, open, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, open, readdir, readFile, rename, stat, truncate, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   assertSessionLinkFilter,
@@ -35,12 +35,17 @@ const EDGE_CHUNK_BYTES = 64 * 1024;
  */
 const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const SESSION_FILE_SUFFIX = ".jsonl";
+/** Sidecar for a repaired torn tail. It does not end in `.jsonl`, so `sessionIds()` never lists it. */
+const TORN_FILE_SUFFIX = ".jsonl.torn";
 const OWNERSHIP_KEYS = ["tenantId", "accountId", "userId"] as const;
 
-/** A JSONL store failure that names its code. `invalid_session_id` is the fail-closed path guard. */
+/**
+ * A JSONL store failure that names its code. `invalid_session_id` is the fail-closed path guard;
+ * `corrupt_session_file` is a write refused because a line other than a torn tail does not parse.
+ */
 export class JsonlSessionStoreError extends Error {
-  readonly code: "invalid_session_id";
-  constructor(code: "invalid_session_id", message: string) {
+  readonly code: "invalid_session_id" | "corrupt_session_file";
+  constructor(code: "invalid_session_id" | "corrupt_session_file", message: string) {
     super(message);
     this.name = "JsonlSessionStoreError";
     this.code = code;
@@ -100,6 +105,16 @@ function rememberIdempotencyKey(seen: Set<string>, key: string): void {
   seen.add(key);
 }
 
+/** One parsed session file as the cache holds it: `size` and `mtimeMs` are the cache key. */
+interface SessionFileState {
+  readonly size: number;
+  readonly mtimeMs: number;
+  readonly entries: SessionEntry[];
+  /** Lines that did not parse; a torn last line is one of them, so a non-empty list sends an append to `readForWrite`. */
+  readonly errors: readonly SessionEntryParseError[];
+  readonly endsWithNewline: boolean;
+}
+
 /** The two sampled lines of one session file, newest last. `entries` is deduplicated for one-line files. */
 interface SessionEdges {
   readonly entries: readonly SessionEntry[];
@@ -130,7 +145,9 @@ export function createJsonlSessionStore(options: JsonlSessionStoreOptions): Sess
   let keysLoaded: Promise<void> | undefined;
   // ponytail: cache key is (size, mtimeMs). A same-size rewrite inside one filesystem timestamp tick
   // is invisible. Upgrade: hash the file.
-  const cache = new Map<string, { size: number; mtimeMs: number; entries: SessionEntry[] }>();
+  // Plan 246 Task 7: the cache keeps the parse errors with the entries, so an append served from it still refuses a
+  // corrupt file and still repairs a torn tail (a torn last line is one of the errors).
+  const cache = new Map<string, SessionFileState>();
   let fileReads = 0;
   let bytesRead = 0;
 
@@ -143,16 +160,60 @@ export function createJsonlSessionStore(options: JsonlSessionStoreOptions): Sess
   async function readParsed(path: string): Promise<SessionEntryReadResult> {
     fileReads++;
     const result = await readJsonlSessionEntries(path, countBytes);
-    if (!warnedFutureSchema && result.entries.some(isFutureSchemaEntry)) {
-      warnedFutureSchema = true;
-      options.logger?.warn("session store holds entries from a newer schema version; they are returned unchanged", {
-        schemaVersion: SESSION_ENTRY_SCHEMA_VERSION,
-      });
-    }
+    warnFutureSchema(result.entries);
     return result;
   }
 
-  async function readEntries(sessionId: string): Promise<SessionEntry[]> {
+  function warnFutureSchema(entries: readonly SessionEntry[]): void {
+    if (warnedFutureSchema || !entries.some(isFutureSchemaEntry)) return;
+    warnedFutureSchema = true;
+    options.logger?.warn("session store holds entries from a newer schema version; they are returned unchanged", {
+      schemaVersion: SESSION_ENTRY_SCHEMA_VERSION,
+    });
+  }
+
+  /**
+   * The write path's read (plan 246 Task 6): read the session once, repair a torn tail (copy the fragment to the
+   * `.torn` sidecar, then truncate to the last complete line), and fail closed on any other line that does not
+   * parse. Returns the complete text and its entries.
+   */
+  async function readForWrite(path: string, sessionId: string): Promise<{ text: string; entries: SessionEntry[] }> {
+    let text: string;
+    try {
+      text = await readFile(path, "utf8");
+    } catch (error) {
+      if (isNodeErrorCode(error, "ENOENT")) return { text: "", entries: [] };
+      throw new Error(`Failed to read session store ${path}: ${errorMessage(error)}`);
+    }
+    fileReads++;
+    countBytes(Buffer.byteLength(text));
+    const torn = tornTail(text);
+    if (torn) {
+      const mode = (await stat(path)).mode & 0o777;
+      // Sidecar first: a crash between the two writes repeats the copy on the next append, never loses the bytes.
+      await appendFile(join(dir, `${sessionId}${TORN_FILE_SUFFIX}`), `${torn.fragment}\n`, { encoding: "utf8", mode });
+      await truncate(path, torn.keepBytes);
+      cache.delete(sessionId);
+      options.logger?.warn("session store repaired a torn last line; the fragment was kept beside the session", {
+        sessionId,
+        bytes: Buffer.byteLength(torn.fragment),
+      });
+      text = text.slice(0, text.length - torn.fragment.length);
+    }
+    const result = parseJsonlSessionText(text);
+    warnFutureSchema(result.entries);
+    const parseError = result.errors[0];
+    if (parseError) {
+      throw new JsonlSessionStoreError("corrupt_session_file", `Invalid JSONL at line ${parseError.line}: ${parseError.message}`);
+    }
+    return { text, entries: result.entries };
+  }
+
+  /**
+   * One session file through the `(size, mtimeMs)` cache: a stat per call, and a read and parse only when the file
+   * changed since the last one. `undefined` is a missing file.
+   */
+  async function readSession(sessionId: string): Promise<SessionFileState | undefined> {
     const path = sessionPath(dir, sessionId);
     let size: number;
     let mtimeMs: number;
@@ -163,15 +224,57 @@ export function createJsonlSessionStore(options: JsonlSessionStoreOptions): Sess
     } catch (error) {
       if (isNodeErrorCode(error, "ENOENT")) {
         cache.delete(sessionId);
-        return [];
+        return undefined;
       }
       throw new Error(`Failed to read session store ${path}: ${errorMessage(error)}`);
     }
     const cached = cache.get(sessionId);
-    if (cached && cached.size === size && cached.mtimeMs === mtimeMs) return cached.entries;
-    const result = await readParsed(path);
-    cache.set(sessionId, { size, mtimeMs, entries: result.entries });
-    return result.entries;
+    if (cached && cached.size === size && cached.mtimeMs === mtimeMs) return cached;
+    let text: string;
+    try {
+      text = await readFile(path, "utf8");
+    } catch (error) {
+      if (isNodeErrorCode(error, "ENOENT")) {
+        cache.delete(sessionId);
+        return undefined;
+      }
+      throw new Error(`Failed to read session store ${path}: ${errorMessage(error)}`);
+    }
+    fileReads++;
+    const bytes = Buffer.byteLength(text);
+    countBytes(bytes);
+    const result = parseJsonlSessionText(text);
+    warnFutureSchema(result.entries);
+    const state: SessionFileState = {
+      size: bytes,
+      mtimeMs,
+      entries: result.entries,
+      errors: result.errors,
+      endsWithNewline: text.length === 0 || text.endsWith("\n"),
+    };
+    // A file that changed between the stat and the read is not cached under the stat's key.
+    if (bytes === size) cache.set(sessionId, state);
+    else cache.delete(sessionId);
+    return state;
+  }
+
+  async function readEntries(sessionId: string): Promise<SessionEntry[]> {
+    return (await readSession(sessionId))?.entries ?? [];
+  }
+
+  /**
+   * The single append's read: the cached parse when the file is clean, else `readForWrite`, which repairs a torn
+   * tail or refuses a corrupt file (the rare path reads the file again).
+   */
+  async function readForAppend(
+    path: string,
+    sessionId: string,
+  ): Promise<{ size: number; endsWithNewline: boolean; entries: SessionEntry[] }> {
+    const state = await readSession(sessionId);
+    if (!state) return { size: 0, endsWithNewline: true, entries: [] };
+    if (state.errors.length === 0) return state;
+    const { text, entries } = await readForWrite(path, sessionId);
+    return { size: Buffer.byteLength(text), endsWithNewline: text.length === 0 || text.endsWith("\n"), entries };
   }
 
   /** Every valid session id in `dir`, sorted. A missing directory is an empty store. */
@@ -199,7 +302,10 @@ export function createJsonlSessionStore(options: JsonlSessionStoreOptions): Sess
     return entries;
   }
 
-  /** The first and last line of a session file, parsed. A line that does not parse drops the session. */
+  /**
+   * The first and last line of a session file, parsed. A torn last line is skipped for the line before it
+   * (one more chunk read); any other line that does not parse drops the session.
+   */
   async function readEdges(sessionId: string): Promise<SessionEdges | undefined> {
     const path = sessionPath(dir, sessionId);
     let size: number;
@@ -210,10 +316,17 @@ export function createJsonlSessionStore(options: JsonlSessionStoreOptions): Sess
       throw new Error(`Failed to read session store ${path}: ${errorMessage(error)}`);
     }
     if (size === 0) return undefined;
-    const head = await readEdge(path, size, "first", countBytes);
+    const head = (await readEdge(path, size, "first", countBytes)).text.trimEnd();
     const first = parseEdge(head);
     if (!first) return undefined;
-    const tail = await readEdge(path, size, "last", countBytes);
+    let edge = await readEdge(path, size, "last", countBytes);
+    const torn = tornTail(edge.text);
+    if (torn) {
+      const end = edge.offset + torn.keepBytes;
+      if (end === 0) return undefined;
+      edge = await readEdge(path, end, "last", countBytes);
+    }
+    const tail = edge.text.trimEnd();
     const last = head === tail ? first : parseEdge(tail);
     if (!last) return undefined;
     return { entries: head === tail ? [first] : [first, last], first, last };
@@ -283,16 +396,7 @@ export function createJsonlSessionStore(options: JsonlSessionStoreOptions): Sess
           const path = sessionPath(dir, entry.sessionId);
           await mkdir(dir, { recursive: true });
           await loadIdempotencyKeys();
-          let beforeSize = 0;
-          try {
-            beforeSize = (await stat(path)).size;
-          } catch (error) {
-            if (!isNodeErrorCode(error, "ENOENT")) throw error;
-          }
-          const readResult = await readParsed(path);
-          const parseError = readResult.errors[0];
-          if (parseError) throw new Error(`Invalid JSONL at line ${parseError.line}: ${parseError.message}`);
-          const entries = readResult.entries;
+          const { size: beforeSize, endsWithNewline, entries } = await readForAppend(path, entry.sessionId);
           const dedupKey = appendOptions?.idempotencyKey
             ? `${entry.sessionId}\u0000${appendOptions.idempotencyKey}\u0000${appendOptions.expectedParentId ?? ""}`
             : undefined;
@@ -324,12 +428,20 @@ export function createJsonlSessionStore(options: JsonlSessionStoreOptions): Sess
             rememberIdempotencyKey(idempotencySeen, dedupKey);
             await persistIdempotencyKeys();
           }
-          const line = `${JSON.stringify(linear ? { ...entry, [LINEAR_FIELD]: true } : entry)}\n`;
+          // A complete last line without its newline (hand-written files) gets one, so the new line stays its own.
+          const separator = endsWithNewline ? "" : "\n";
+          const line = `${separator}${JSON.stringify(linear ? { ...entry, [LINEAR_FIELD]: true } : entry)}\n`;
           await appendFile(path, line, "utf8");
           const info = await stat(path);
           if (info.size === beforeSize + Buffer.byteLength(line)) {
             if (linear) linearEntries.add(entry);
-            cache.set(entry.sessionId, { size: info.size, mtimeMs: info.mtimeMs, entries: entries.concat(entry) });
+            cache.set(entry.sessionId, {
+              size: info.size,
+              mtimeMs: info.mtimeMs,
+              entries: entries.concat(entry),
+              errors: [],
+              endsWithNewline: true,
+            });
           } else {
             cache.delete(entry.sessionId);
           }
@@ -346,16 +458,8 @@ export function createJsonlSessionStore(options: JsonlSessionStoreOptions): Sess
           if (!batch) return;
           const path = sessionPath(dir, batch.sessionId);
           await mkdir(dir, { recursive: true });
-          let before = "";
-          try {
-            before = await readFile(path, "utf8");
-          } catch (error) {
-            if (!isNodeErrorCode(error, "ENOENT")) throw error;
-          }
-          const readResult = await readParsed(path);
-          const parseError = readResult.errors[0];
-          if (parseError) throw new Error(`Invalid JSONL at line ${parseError.line}: ${parseError.message}`);
-          const existing = new Set(readResult.entries.map((entry) => entry.id));
+          const { text: before, entries: current } = await readForWrite(path, batch.sessionId);
+          const existing = new Set(current.map((entry) => entry.id));
           for (const parentId of batch.externalParentIds) {
             if (!existing.has(parentId)) {
               throw new SessionAppendConflictError({ code: SESSION_APPEND_CONFLICT_CODE, expectedParentId: parentId });
@@ -435,6 +539,9 @@ export function createJsonlSessionStore(options: JsonlSessionStoreOptions): Sess
       // Fail closed and non-enumerating: an absent session and another scope's session answer alike.
       if (!edges || !edgesInScope(edges.entries, scope)) return false;
       await unlink(path);
+      await unlink(join(dir, `${sessionId}${TORN_FILE_SUFFIX}`)).catch((error: unknown) => {
+        if (!isNodeErrorCode(error, "ENOENT")) throw error;
+      });
       cache.delete(sessionId);
       return true;
     },
@@ -458,8 +565,16 @@ function parseEdge(text: string): SessionEntry | undefined {
   return parsed.ok ? parsed.entry : undefined;
 }
 
-/** Read one end of a file: the first line or the last line, in chunks, counting the bytes read. */
-async function readEdge(path: string, size: number, end: "first" | "last", countBytes: (bytes: number) => void): Promise<string> {
+/**
+ * Read one end of the first `size` bytes of a file: the first line or the last line, in chunks, counting the
+ * bytes read. `text` is untrimmed (a terminated line keeps its newline); `offset` is the line's byte offset.
+ */
+async function readEdge(
+  path: string,
+  size: number,
+  end: "first" | "last",
+  countBytes: (bytes: number) => void,
+): Promise<{ text: string; offset: number }> {
   const handle = await open(path, "r");
   let total = 0;
   try {
@@ -485,10 +600,10 @@ async function readEdge(path: string, size: number, end: "first" | "last", count
     }
     if (end === "first") {
       const stop = firstLineEnd(joined) ?? joined.length;
-      return joined.subarray(0, stop).toString("utf8").trimEnd();
+      return { text: joined.subarray(0, stop).toString("utf8"), offset: 0 };
     }
     const start = lastLineStart(joined) ?? 0;
-    return joined.subarray(start).toString("utf8").trimEnd();
+    return { text: joined.subarray(start).toString("utf8"), offset: cursor + start };
   } finally {
     await handle.close();
     countBytes(total);
@@ -510,6 +625,23 @@ function lastLineStart(buffer: Buffer): number | undefined {
   return index < 0 ? undefined : index + 1;
 }
 
+/**
+ * The remains of a crashed write: a last line that is not newline-terminated and is not JSON. A complete JSON
+ * line without its newline is not torn, and neither is a terminated line that does not parse (that is
+ * corruption). `keepBytes` is the byte length of `text` up to the end of its last complete line.
+ */
+function tornTail(text: string): { readonly fragment: string; readonly keepBytes: number } | undefined {
+  if (text.length === 0 || text.endsWith("\n")) return undefined;
+  const start = text.lastIndexOf("\n") + 1;
+  const fragment = text.slice(start);
+  try {
+    JSON.parse(fragment);
+    return undefined;
+  } catch {
+    return { fragment, keepBytes: Buffer.byteLength(text.slice(0, start)) };
+  }
+}
+
 /** Read a JSONL session file and return both valid entries and per-line parse errors. */
 export async function readJsonlSessionEntries(path: string, onBytesRead?: (bytes: number) => void): Promise<SessionEntryReadResult> {
   let text: string;
@@ -520,7 +652,10 @@ export async function readJsonlSessionEntries(path: string, onBytesRead?: (bytes
     throw new Error(`Failed to read session store ${path}: ${errorMessage(error)}`);
   }
   onBytesRead?.(Buffer.byteLength(text));
+  return parseJsonlSessionText(text);
+}
 
+function parseJsonlSessionText(text: string): SessionEntryReadResult {
   const entries: SessionEntry[] = [];
   const errors: SessionEntryParseError[] = [];
   for (const [index, line] of text.split(/\r?\n/).filter(Boolean).entries()) {

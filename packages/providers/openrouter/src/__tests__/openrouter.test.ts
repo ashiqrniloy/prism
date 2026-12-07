@@ -1,6 +1,14 @@
-import assert from "node:assert/strict";
 import { describe, it } from "bun:test";
-import { createAgent, type CredentialContext, type JsonObject, type ProviderEvent, type ProviderRequest } from "@arnilo/prism";
+import assert from "node:assert/strict";
+import {
+  type CredentialContext,
+  createAgent,
+  createDefaultRetryPolicy,
+  errorToErrorInfo,
+  type JsonObject,
+  type ProviderEvent,
+  type ProviderRequest,
+} from "@arnilo/prism";
 import {
   applyThinkingLevelForModel,
   collectProviderEvents,
@@ -9,7 +17,7 @@ import {
   THINKING_LEVELS,
 } from "@arnilo/prism/provider-kit";
 import { packageConformance } from "@arnilo/prism/testing";
-import definition, { openrouter, createOpenRouterProvider, listOpenRouterModels, mapOpenRouterModel, openRouterModels } from "../index.js";
+import definition, { createOpenRouterProvider, listOpenRouterModels, mapOpenRouterModel, openRouterModels, openrouter } from "../index.js";
 
 const model = openRouterModels[0]!;
 const request: ProviderRequest = {
@@ -131,6 +139,22 @@ describe("OpenRouter", () => {
       assert.equal("reasoning_effort" in body, false);
     }
   });
+  it("openrouter_429_retry_after_is_honored", async () => {
+    // Plan 245 Task 2 (providers P1): the hint reaches the policy as a property, not only as message text.
+    const provider = createOpenRouterProvider({
+      apiKey: async () => secret,
+      fetch: (async () =>
+        new Response('{"error":{"message":"rate limit exceeded"}}', {
+          status: 429,
+          headers: { "content-type": "application/json", "retry-after": "30" },
+        })) as typeof fetch,
+    });
+    const info = errorToErrorInfo(errorEvent(await collectProviderEvents(provider, request)));
+    assert.equal(info.retryAfterMs, 30_000);
+    const decision = createDefaultRetryPolicy({ random: () => 0.5 }).decide({ sessionId: "s", runId: "r", attempt: 1, error: info });
+    assert.deepEqual(decision, { retry: true, delayMs: 30_000 });
+  });
+
   it("openrouter_error_mapping", async () => {
     for (const [status, message, failureClass, hint] of [
       [401, "unauthorized", "auth", "API key"],

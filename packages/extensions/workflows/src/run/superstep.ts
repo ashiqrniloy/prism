@@ -123,7 +123,7 @@ export async function executeSuperstepScheduler(state: SchedulerState, options: 
       if (maxSupersteps !== undefined && maxSupersteps !== null && state.superstep >= maxSupersteps) {
         fatalError = new WorkflowSuperstepLimitError(state.superstep, maxSupersteps);
         state.status = "failed";
-        markRemaining(state, "aborted");
+        abortRemaining(state);
         break;
       }
 
@@ -180,13 +180,13 @@ export async function executeSuperstepScheduler(state: SchedulerState, options: 
 
       if (options.signal?.aborted || currentStatus === "aborted") {
         state.status = "aborted";
-        markRemaining(state, "aborted");
+        abortRemaining(state);
         break;
       }
 
       if (fatalError) {
         state.status = "failed";
-        markRemaining(state, "aborted");
+        abortRemaining(state);
         break;
       }
 
@@ -215,10 +215,10 @@ export async function executeSuperstepScheduler(state: SchedulerState, options: 
 
     if (options.signal?.aborted || state.status === "aborted") {
       state.status = "aborted";
-      markRemaining(state, "aborted");
+      abortRemaining(state);
     } else if (fatalError) {
       state.status = "failed";
-      markRemaining(state, "aborted");
+      abortRemaining(state);
     }
 
     await persistCheckpoint(state, options, emit);
@@ -252,6 +252,21 @@ export async function executeSuperstepScheduler(state: SchedulerState, options: 
     options.signal?.removeEventListener("abort", onAbort);
     if (ownedBus || !options.nestedDepth) bus.close();
   }
+}
+
+/**
+ * Marks the unfinished nodes "aborted" but keeps the ones the run had selected (ready, or running) in
+ * `state.ready`, so the final checkpoint's `readyNodeIds` still names them and a resume runs exactly those:
+ * superstep mode records no `skipped` for an unselected successor, so the checkpoint is the only record of
+ * the selection.
+ */
+function abortRemaining(state: SchedulerState): void {
+  const selected = new Set(state.ready);
+  for (const [nodeId, node] of state.nodes) {
+    if (node.status === "ready" || node.status === "running") selected.add(nodeId);
+  }
+  markRemaining(state, "aborted");
+  state.ready = [...selected].sort((a, b) => a.localeCompare(b));
 }
 
 function resolvePendingActivations(state: SchedulerState): void {

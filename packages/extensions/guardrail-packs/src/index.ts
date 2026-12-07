@@ -56,7 +56,7 @@ export {
 } from "./compile.js";
 export type { GuardrailPacksConfig } from "./config.js";
 export { guardrailPacksConfigSchema } from "./config.js";
-export type { ContentAction, ContentHit, ContentRule, ContentScanResult, ContentStage } from "./content.js";
+export type { ApplyContentRulesOptions, ContentAction, ContentHit, ContentRule, ContentScanResult, ContentStage } from "./content.js";
 export { applyContentRules, DEFAULT_MAX_SCAN_CHARS, GUARDRAIL_CONTENT_PRIORITY } from "./content.js";
 export type { GuardrailPackInput, GuardrailPackRef, GuardrailRule, GuardrailRuleAction, GuardrailRuleStage } from "./contracts.js";
 export type { ContentDetector } from "./detectors/index.js";
@@ -114,8 +114,8 @@ function readPackState(packs: readonly ResolvedPack[], persisted: JsonValue | un
   return state;
 }
 
-function packGuardrails(packs: readonly ResolvedPack[], state: Map<string, Record<string, unknown>>) {
-  return packs.flatMap((pack) => pack.rules.map((rule) => ruleGuardrail(pack, rule, state.get(pack.id) ?? {})));
+function packGuardrails(packs: readonly ResolvedPack[], state: Map<string, Record<string, unknown>>, maxScanChars: number) {
+  return packs.flatMap((pack) => pack.rules.map((rule) => ruleGuardrail(pack, rule, state.get(pack.id) ?? {}, maxScanChars)));
 }
 
 function observeGuardrails(packs: readonly ResolvedPack[], state: Map<string, Record<string, unknown>>) {
@@ -133,13 +133,15 @@ function install(prism: PackageAPI<GuardrailPacksConfig>, resolved: readonly Res
   if (resolved.length === 0) return;
 
   const contentRules = resolved.flatMap((pack) => pack.contentRules);
+  // One bound for content and `tool_call` pattern rules (plan 244 Task 5).
+  const maxScanChars = prism.config.maxScanChars ?? DEFAULT_MAX_SCAN_CHARS;
   const judgeModels = contentRules.flatMap((rule) => (rule.judge ? [rule.judge.model] : []));
   installContentStages(prism as PackageAPI<unknown>, {
     rules: contentRules,
     // Clients are made now, so an instance without `models` fails `setup` closed.
     ...(judgeModels.length > 0 ? { judge: createJudgeRunner((prism as PackageAPI<unknown>).models, judgeModels) } : {}),
     versions: new Map(resolved.map((pack) => [pack.id, pack.version])),
-    maxScanChars: prism.config.maxScanChars ?? DEFAULT_MAX_SCAN_CHARS,
+    maxScanChars,
   });
 
   const hasToolCallRules = resolved.some((pack) => pack.rules.length > 0);
@@ -154,7 +156,7 @@ function install(prism: PackageAPI<GuardrailPacksConfig>, resolved: readonly Res
       const session = context.session;
       if (!session) return undefined;
       const state = readPackState(resolved, packsState.get(session));
-      const guards = packGuardrails(resolved, state);
+      const guards = packGuardrails(resolved, state, maxScanChars);
       if (guards.length === 0) return undefined;
       const result = await runGuardrailList({
         stage: "tool_input",

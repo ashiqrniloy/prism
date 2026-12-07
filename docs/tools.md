@@ -63,7 +63,10 @@ however the round ends: a limit breach, an abort, the tool-round ceiling, a thro
 or `tool.result` transform, a dispose, or a custom loop that drops the round's calls. A call that never
 started gets `error.code: "tool_call_not_dispatched"`; the call whose failure ended the round keeps that
 failure's name, message and code. Each synthetic result emits one `tool.completed { status: "blocked",
-reason: <its error code> }`. The one exception is a call staged for approval (`approvalPending`), which
+reason: <its error code> }`. A call that ran but whose result row failed to append (a store that failed and
+then recovered) is never labelled `tool_call_not_dispatched`: the round retries its real result once, else
+writes `tool_call_outcome_unknown` ("verify its effect before repeating it"), and emits no second
+`tool.completed`; the round then fails with the store's error. The one exception is a call staged for approval (`approvalPending`), which
 `session.resume` settles with its real result.
 
 A branch written before this guarantee (0.13.0, or a process that died mid-round) can hold calls no result
@@ -74,6 +77,21 @@ of the branch, so a cached prefix stays valid. The run emits one `package.event`
 (`{ count, callIds }`, ids only) after `run.started`. A resume leaves the calls its suspension owns alone;
 a fresh `run()` on a suspended session repairs them too, because starting it abandons the suspension.
 Provider-hosted calls are never settled or repaired.
+
+### Tool-call ids
+
+`ToolCallContent.id` is unique within the session. The kernel checks every call it takes from a provider
+stream against the run's ids: the calls on the branch the run started from, the calls of every message the
+run appends (host input and steering included), the calls it already took (earlier calls of the same
+response included), and the calls a resumed suspension owns. A provider id that is new keeps its value; a
+repeated one (a provider that answers `call_0` every turn, or Ollama's `call_0_1` for each call of a frame)
+becomes `call_<uuid>` and the provider's id moves to `providerId`. When the run's branch starts at a
+compaction, the ids before it are not visible, so every provider call is given `call_<uuid>`. Ids are
+assigned once, at ingestion: a resume, `continue()`, fork or replay reads them from the store. A `tool.call`
+rewrite changes `arguments` only, never `id` or `providerId`. Host-supplied history keeps the ids the host
+gave. The approval, the durable-effect key, the ledger row, hooks and events all use `id`; `providerId` is
+only for the wire. Ids are unique per session, not across sessions: a host or package that keeps
+call-keyed state beyond one session keys it by session id plus call id.
 
 ### Untrusted external results
 
@@ -206,6 +224,31 @@ interrupted, the tool's promise is detached, not cancelled. Its late result is d
 is swallowed, and its later `context.progress` calls emit nothing, but code that ignores `context.signal`
 keeps running. Pass the signal to every `fetch`, child process and sleep so an interrupted call stops its
 work.
+
+## Large durable results
+
+A durable-effect tool (one whose `effect` uses an effect store) that succeeds hands its result to the
+store's `complete`. The kernel first sets the result's `toolCallId` and `name` to the call's, so a tool that
+returns another id is not refused, and the model, events and ledger get the same normalized result.
+
+When the store refuses the result for size, or because it is not JSON serializable, the tool still
+succeeded:
+
+- The kernel calls `complete` again on the same claim without a result. The record is `completed` with no
+  stored result.
+- The model receives the tool's real result, with one `tool.completed { status: "finished" }` and a
+  `finished` ledger row.
+- A later replay of the same effect (same session, run, call id and arguments) does not run the tool again
+  and answers `ERR_PRISM_TOOL_EFFECT_COMPLETED` ("tool effect already completed without replayable result").
+
+Any other `complete` failure, or a failure of the second `complete`, settles through the unknown-effect path
+(`ERR_PRISM_TOOL_EFFECT_UNKNOWN`), because the store may or may not have written. The memory effect store
+caps results at 64 KiB by default (`createMemoryToolEffectStore({ limits: { maxResultBytes } })`); an
+oversize result is never stored.
+
+**Store authors:** a `ToolEffectStore` that refuses a result for size throws
+`ToolEffectError("ERR_PRISM_TOOL_EFFECT_LIMIT")` before writing anything and leaves the claim valid.
+`assertToolEffectStoreConforms(factory, { maxResultBytes })` checks it by sending a result just over the cap.
 
 ## Parallel rounds
 

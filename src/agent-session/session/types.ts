@@ -8,24 +8,24 @@ import type {
   AgentEvent,
   AgentFinishReason,
   AgentRunStatus,
-  RunResult,
-  ModelProvider,
   ErrorInfo,
+  EventOrigin,
   JsonValue,
   Message,
   ModelConfig,
-  OwnershipScope,
+  ModelProvider,
   NestedRunRef,
+  OwnershipScope,
   PendingDecision,
   PromptVersionRef,
   ProviderRequest,
+  ResolvedRunOptions,
   RunLedger,
   RunOptions,
-  ResolvedRunOptions,
+  RunResult,
   SessionEntry,
   SessionStore,
   Skill,
-  EventOrigin,
   ToolCallContent,
   ToolCallSummary,
   ToolDefinition,
@@ -35,8 +35,8 @@ import type {
   Usage,
 } from "../../contracts.js";
 import type { Principal } from "../../contracts-core/principal.js";
-import type { AgentInput } from "../../input.js";
 import type { HookBus } from "../../hooks/index.js";
+import type { AgentInput } from "../../input.js";
 import type { LoopStrategy, RunController } from "../../loop/index.js";
 import type { SecretRedactor } from "../../redaction.js";
 import type { RunLimitTracker } from "../../run-limits.js";
@@ -44,6 +44,7 @@ import type { SessionContextSnapshot } from "../../session-stores.js";
 import type { LoadedSkillSet } from "../../skill-disclosure.js";
 import type { LoadedSkillBodiesEntry } from "../../skill-load.js";
 import type { SlotRegistry } from "../../slots/index.js";
+import type { RunToolCallIds } from "../tool-call-ids.js";
 
 /** Live session bag phases mutate. Cast from RuntimeAgentSession (private fields). */
 export type SessionHost = {
@@ -85,6 +86,8 @@ export type SessionHost = {
   activeInputMeter?: { readonly tokens: number; readonly source: "reported" | "estimated" };
   /** Bounded last-N tool-call summaries of the active run (plan 087 T2): ids, names, arg hashes. */
   activeRecentToolCalls?: ToolCallSummary[];
+  /** Plan 243 Task 2: the run's tool-call id set; provider calls are given ids unique against it. */
+  activeToolCallIds?: RunToolCallIds;
   activeLimitOutputBuffer: boolean;
   activeDurable?: ActiveDurableRun;
   activeLoop?: LoopStrategy;
@@ -168,6 +171,8 @@ export type RoundContext = {
   options: ResolvedRunOptions;
   runId: string;
   resumed: ActiveDurableRun | undefined;
+  /** Plan 241 Task 9: resumed pending entries the driver path's `ask` already spent (approval id, or call id for legacy). */
+  consumedResumed: Set<string>;
   controller: AbortController;
   model: ModelConfig;
   metadata: Readonly<Record<string, unknown>>;

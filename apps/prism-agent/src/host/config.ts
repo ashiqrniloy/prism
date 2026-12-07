@@ -95,6 +95,15 @@ export interface HostConfig {
    * validates the values.
    */
   readonly sessionLimits?: SessionLimits;
+  /**
+   * Trust for the workspace's `.prism/hooks.json`, which defines hooks only. `allowCommands` pins each command
+   * (`command` → `hookCommandHash(handler, { cwd: workspace })`, covering workspace script bytes); `env` maps names to
+   * `env:` / `keyring:` refs for command handlers. No `"all"` here: that stays a factory option in host code.
+   */
+  readonly hooks?: {
+    readonly allowCommands?: Readonly<Record<string, string>>;
+    readonly env?: Readonly<Record<string, string>>;
+  };
   readonly external?: {
     readonly binary: string;
     readonly args?: readonly string[];
@@ -149,7 +158,9 @@ const HOST_KEYS = new Set([
   "schedule",
   "recovery",
   "sessionLimits",
+  "hooks",
 ]);
+const HOOKS_KEYS = new Set(["allowCommands", "env"]);
 const SESSION_LIMIT_KEYS = new Set(["maxCost", "maxTotalTokens", "maxRuns", "deadline"]);
 const RECOVERY_KEYS = new Set(["olderThanMs"]);
 const GATE_KEYS = new Set(["command"]);
@@ -370,6 +381,20 @@ export function loadHostConfig(path: string): HostConfig {
     if (!isRecord(parsed.sessionLimits)) throw new Error("prism-agent config sessionLimits must be an object");
     assertKeys(parsed.sessionLimits, SESSION_LIMIT_KEYS, "sessionLimits");
   }
+  let hooks: { allowCommands?: Record<string, string>; env?: Record<string, string> } | undefined;
+  if (parsed.hooks !== undefined) {
+    if (!isRecord(parsed.hooks)) throw new Error("prism-agent config hooks must be an object");
+    assertKeys(parsed.hooks, HOOKS_KEYS, "hooks");
+    hooks = {};
+    for (const key of ["allowCommands", "env"] as const) {
+      const map = parsed.hooks[key];
+      if (map === undefined) continue;
+      if (!isRecord(map) || Object.values(map).some((value) => typeof value !== "string")) {
+        throw new Error(`prism-agent config hooks.${key} must be an object of strings`);
+      }
+      hooks[key] = map as Record<string, string>;
+    }
+  }
   return {
     models: {
       orchestrator: modelRef(parsed.models.orchestrator, "models.orchestrator"),
@@ -400,5 +425,6 @@ export function loadHostConfig(path: string): HostConfig {
     ...(recovery === undefined ? {} : { recovery }),
     // Shape only here: `createAgent` validates every axis and fails closed.
     ...(parsed.sessionLimits === undefined ? {} : { sessionLimits: parsed.sessionLimits as SessionLimits }),
+    ...(hooks === undefined ? {} : { hooks }),
   };
 }

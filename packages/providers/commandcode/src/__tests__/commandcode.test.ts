@@ -1,6 +1,6 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import type { JsonObject, ProviderEvent, ProviderRequest } from "@arnilo/prism";
+import { createDefaultRetryPolicy, errorToErrorInfo, type JsonObject, type ProviderEvent, type ProviderRequest } from "@arnilo/prism";
 import { applyThinkingLevelForModel, collectProviderEvents, replayFetch } from "@arnilo/prism/provider-kit";
 import {
   COMMAND_CODE_ZDR_HEADER,
@@ -182,6 +182,22 @@ describe("Command Code routes", () => {
     );
     assert.equal(on.headers.get(COMMAND_CODE_ZDR_HEADER), "1", "a caller cannot override the provider-owned header");
     assert.equal(on.headers.get("x-trace"), "1", "non-owned caller headers survive");
+  });
+
+  it("commandcode_429_retry_after_is_honored", async () => {
+    // Plan 245 Task 2 (providers P1): the hint reaches the policy as a property, not only as message text.
+    const provider = createCommandCodeProvider({
+      apiKey: async () => secret,
+      fetch: (async () =>
+        new Response('{"error":{"message":"rate limit exceeded"}}', {
+          status: 429,
+          headers: { "content-type": "application/json", "retry-after": "30" },
+        })) as typeof fetch,
+    });
+    const info = errorToErrorInfo(errorEvent(await collectProviderEvents(provider, request())));
+    assert.equal(info.retryAfterMs, 30_000);
+    const decision = createDefaultRetryPolicy({ random: () => 0.5 }).decide({ sessionId: "s", runId: "r", attempt: 1, error: info });
+    assert.deepEqual(decision, { retry: true, delayMs: 30_000 });
   });
 
   it("commandcode_error_mapping", async () => {

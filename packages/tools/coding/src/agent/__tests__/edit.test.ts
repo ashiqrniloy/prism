@@ -240,6 +240,61 @@ test("BOM + CRLF preserved across an edit", async () => {
   }
 });
 
+test("bom_is_kept", async () => {
+  const cwd = await tmp();
+  try {
+    const buf = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from("a\nb\r\nc\n", "utf-8")]);
+    await writeFile(join(cwd, "bom.txt"), buf);
+    const r = await createEditTool(cwd).execute({ path: "bom.txt", edits: [{ oldText: "c", newText: "C" }] }, ctx());
+    assert.equal(r.error, undefined);
+    const after = await readFile(join(cwd, "bom.txt"));
+    assert.deepEqual([...after.subarray(0, 3)], [0xef, 0xbb, 0xbf], "BOM retained");
+    assert.equal(after.subarray(3).toString("utf-8"), "a\nb\r\nC\n", "other endings untouched");
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("mixed_endings_outside_the_match_are_kept (edit tool)", async () => {
+  const cwd = await tmp();
+  try {
+    await writeFile(join(cwd, "m.txt"), "a\nb\r\nc\rd\n");
+    const r = await createEditTool(cwd).execute({ path: "m.txt", edits: [{ oldText: "a", newText: "A" }] }, ctx());
+    assert.equal(r.error, undefined);
+    assert.equal(await readFile(join(cwd, "m.txt"), "utf-8"), "A\nb\r\nc\rd\n");
+    // metadata is still computed on normalised text
+    assert.match(meta(r)?.patch ?? "", /-a\n\+A\n/);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("latin1_file_is_refused_unchanged", async () => {
+  const cwd = await tmp();
+  try {
+    const before = Buffer.from("// \xe9t\xe9\nint x;\n", "latin1");
+    await writeFile(join(cwd, "l.c"), before);
+    const r = await createEditTool(cwd).execute({ path: "l.c", edits: [{ oldText: "int x;", newText: "int y;" }] }, ctx());
+    assert.equal(r.error?.message, "edit refuses l.c: not valid UTF-8; use write to replace the whole file");
+    assert.deepEqual(await readFile(join(cwd, "l.c")), before, "bytes identical");
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("binary_file_with_nul_is_refused", async () => {
+  const cwd = await tmp();
+  try {
+    const before = Buffer.from([0x00, 0xff, 0xfe, 0x41, 0x42, 0x0a]);
+    await writeFile(join(cwd, "b.bin"), before);
+    const r = await createEditTool(cwd).execute({ path: "b.bin", edits: [{ oldText: "AB", newText: "CD" }] }, ctx());
+    assert.equal(r.error?.message, "edit refuses binary file b.bin");
+    assert.deepEqual(await readFile(join(cwd, "b.bin")), before, "bytes identical");
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
 test("custom EditOperations override is used instead of local fs", async () => {
   const cwd = await tmp();
   let writeContent: string | null = null;

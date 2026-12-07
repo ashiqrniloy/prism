@@ -66,7 +66,7 @@ terminal `error` and never emits `done` after them:
 - a choice with `finish_reason: "error"`.
 
 The error carries the status as `code`, the redacted `metadata.error_type` and message, and the
-`classifyProviderFailure` class. Status 429 is `rate_limited` (`quota` on daily-limit text), 502/503
+`classifyProviderFailure` class. Status 429 is `rate_limited` (`quota` on a quota code or daily-limit text; see [Provider failure classes](#provider-failure-classes)), 502/503
 `transient`, and 400/402 `permanent`; a 400/413 frame whose message matches the overflow patterns (or 422, as
 SystemOne answers) classifies `context_overflow`. Before any output that class drives the one compact-and-retry
 recovery; after output started it fails the run with `ContextOverflowError`.
@@ -82,6 +82,12 @@ A `role: "tool"` message carries one `tool_result` block plus any image blocks. 
 - a result marked `UNTRUSTED_EXTERNAL_TRUST` arrives pre-wrapped in the kernel's untrusted envelope (`formatUntrustedToolText`), so codecs never format or escape it themselves (`docs/tools.md`, "Untrusted external results").
 
 Images follow the route. Anthropic Messages puts them in `tool_result.content` as `text` and `image` blocks (resolved through `resolveProviderMediaMessages`, so `tool_result` media needs no separate path). OpenAI Chat Completions accepts only text in a `tool` message, so `openAIChatBody` appends one `user` message — `Images returned by <tool> (<toolCallId>):` plus the images — after that round's contiguous `tool` replies. When the model declares no image input, both routes send `[image omitted: the model does not accept images]` as text instead, and `assertMessagesSupportModelCapabilities` no longer fails for an image inside a tool message (images in any other message still fail closed).
+
+**Media budget.** `resolveProviderMediaMessages` fails a request whose media blocks exceed `DEFAULT_MAX_MEDIA_ITEMS_PER_REQUEST` (32) or `DEFAULT_MAX_MEDIA_REQUEST_BYTES` (32 MiB inline), counting every role, tool results included. A long session would hit that on every turn, so a codec that resolves history media calls `budgetProviderMedia(messages, { bounds? })` first and uses its result for everything after: the cache plan, `cache_control` markers, resolution and serialization. Over budget it replaces the oldest media blocks with a text block `[<type> omitted: older than this request's media budget]`, removing `max(1, floor(maxItems / 4))` blocks at a time (the smallest multiple that fits). The omitted set depends only on the messages, so it stays the same until the history grows by another step: the cached prefix changes once per 8 new images, not every turn. Within budget it returns the input array itself. It changes only the provider view, never the stored branch, and it does not relax per-item checks: an item over `maxItemBytes`, a MIME mismatch or a URL fetch past the remaining budget still fail in resolution. The Anthropic Messages codec (so `./anthropic` and `./bedrock`), the Ollama Cloud native body and the System One provider call it; the Chat and Responses codecs pass image URLs/data without resolving and enforce no count.
+
+### Tool-call ids on the wire
+
+The kernel gives a call whose provider id repeats a new session-unique `id` and keeps the provider's in `providerId` ([Tool-call ids](tools.md#tool-call-ids)). The provider must see only the ids it issued, so `openAIChatBody`, `openAIResponsesBody` and `anthropicMessagesBody` first pass the messages through `toWireToolCallIds(messages)`: each call is sent with `providerId ?? id`, and each tool result (and the Chat `Images returned by` label) with the wire id of the call it answers. A result whose call is not in the request keeps its `toolCallId`. When no call carries a `providerId` the helper returns the same array, so request bytes are unchanged for a session whose provider ids never repeat. `mapMessages`, `serializeMessage` and `applyCacheControl` hooks see the wire ids. A custom codec that does not call these body functions calls `toWireToolCallIds` itself.
 
 ## Request/response example
 
@@ -411,7 +417,9 @@ Prism decision models (such as `@arnilo/prism-ai/typesafe` and `@arnilo/prism-ai
 | Evidence | `failureClass` | Retried by default |
 | --- | --- | --- |
 | Status 401 / 403 | `auth` | no |
-| Status 429, body names a usage limit or quota | `quota` | no |
+| Status 429, a quota code: the error's `errorCode`, a `code=<token>` in the message, or a `"code"`/`"type"` string in the body equal to `insufficient_quota`, `quota_exceeded`, `billing_hard_limit_reached`, `usage_limit_reached`, `GoUsageLimitError`, or ending in `_usage_limit_exceeded` | `quota` | no |
+| Status 429 with `retryAfterMs` (a `Retry-After` header) | `rate_limited` | yes, honoring `Retry-After` up to `maxRetryAfterMs` |
+| Status 429, message names `insufficient quota`/`credit`/`balance`, `exceeded your current quota`, `usage limit`, `weekly limit`, `session limit`, `daily limit` or `daily quota` (case-insensitive; space, `_` or `-` between words) | `quota` | no |
 | Status 429 | `rate_limited` | yes, honoring `Retry-After` up to `maxRetryAfterMs` |
 | Status 400 / 413 / 422, body matches `context_length_exceeded`, `maximum context length`, `context window exceeds limit` or `prompt is too long` | `context_overflow` | no; one compaction-and-retry in [loops](loop.md) |
 | Status ≥ 500 | `transient` | yes |
@@ -419,12 +427,14 @@ Prism decision models (such as `@arnilo/prism-ai/typesafe` and `@arnilo/prism-ai
 | No status, network `code` (`ECONNRESET`, `ECONNREFUSED`, `ECONNABORTED`, `ETIMEDOUT`, `EAI_AGAIN`, `ENETUNREACH`, `ENOTFOUND`, `EPIPE`, `UND_ERR_CONNECT_TIMEOUT`, on the error or its `cause`) | `transient` | yes |
 | No status, stream wire `code` `rate_limit_error` (Anthropic) or `rate_limit_exceeded` (Responses) | `rate_limited` | yes |
 | No status, stream wire `code` `overloaded_error` / `api_error` (Anthropic) or `server_error` (Responses) | `transient` | yes |
-| No status, body names a usage limit | `quota` | no |
+| No status, a quota code or phrase as for 429 | `quota` | no |
 | Anything else | `unknown` (an Anthropic `error` event of another type is `permanent`) | no |
+
+Rows are checked top to bottom. The bare word "quota" decides nothing: an Azure OpenAI per-minute limit links `aka.ms/oai/quotaincrease` and a Gemini `RESOURCE_EXHAUSTED` says "check quota", and both are rate limits. Codes are read by a bounded token match over the first 64 KiB of the message, not `JSON.parse`, because a package hint can precede the body. `providerHttpError` sets a given `decision.errorCode` on the error (not enumerable) for this check. Cost: a quota that matches none of these is retried, so it spends up to `maxAttempts - 1` (by default three) more requests before the run fails.
 
 A route whose overflow body is not distinguishable falls back to the session's estimate-versus-window check, not to a status-only rule. `ErrorInfo.code` keeps a string only when it is a short token (`/^[A-Za-z0-9_.:-]{1,64}$/`); provider text in any other shape is dropped, so it cannot reach events unredacted.
 
-`parseRetryAfterMs(source, bodyRetryAfter?, now?)` is the one backpressure parser: it reads `retry-after-ms`, then `Retry-After` (delay-seconds or an HTTP date), then a body value in seconds the caller passes (for routes that put the hint in the error body), from `Headers`, a plain header record, or one raw header value. It returns whole milliseconds, or `undefined` for a missing, malformed or negative value. Put the result on the error as `retryAfterMs` (`providerHttpError`'s decision does this).
+`parseRetryAfterMs(source, bodyRetryAfter?, now?)` is the one backpressure parser: it reads `retry-after-ms`, then `Retry-After` (delay-seconds or an HTTP date), then a body value in seconds the caller passes (for routes that put the hint in the error body), from `Headers`, a plain header record, or one raw header value. It returns whole milliseconds, or `undefined` for a missing, malformed or negative value. Put the result on the error as `retryAfterMs`: `httpStatusError` does this from the response headers, and `providerHttpError` sets the decision's `retryAfterMs` as a read-only property (a finite value ≥ 0; the message keeps `retry_after_ms=` for people), so `errorToErrorInfo` copies it and the default policy waits exactly that long, within `maxRetryAfterMs`. A package that knows better than the classifier passes `failureClass` in the decision (kilo: a 413 is `permanent`); the builder's `failureClass` property cannot be redefined afterwards.
 
 ## Request timeouts
 
@@ -448,7 +458,7 @@ connect and a stalled body. Catalog, quota, OAuth and spend-log fetches are not 
 | --- | --- |
 | Transport | `fetchWithStreamTimeouts`, `readSseEvents`, `readSseData`, `readBoundedResponseText`, `readBoundedResponseJson`, `httpStatusError`, `ProviderTransportError`, `classifyProviderFailure`, `parseRetryAfterMs`, `parseJsonObjectArguments` |
 | Routed provider | `createRoutedProvider`, `assertNotAborted`, `resolveProviderApiKey`, `createOpenAICompatibleProvider` |
-| Codecs | `openAIChatBody`, `buildOpenAIChatBody`, `openAIChatEvents`, `serializeOpenAIChatMessage`, `serializeOpenAITool`, `mapOpenAIChatUsage`, `anthropicMessagesBody`, `anthropicMessagesEvents` |
+| Codecs | `openAIChatBody`, `buildOpenAIChatBody`, `openAIChatEvents`, `serializeOpenAIChatMessage`, `serializeOpenAITool`, `mapOpenAIChatUsage`, `anthropicMessagesBody`, `anthropicMessagesEvents`, `toWireToolCallIds` |
 | Wire replay | `replayFetch`, `assertRecordedStreamConforms` |
 | System One | `createSystemOneDecisionProvider`, `systemOneProviderPackage`, `systemOneConformance`, `warnIfPlaintextRemote`, `askSystemOneDecisions`, `normalizeSystemOnePath`, `DEFAULT_SYSTEMONE_PATH`, `createSystemOneClient`, System One schema and options |
 | Usage | `normalizeUsage`, `mapOpenAIChatUsage`, `mapSystemOneUsage` |
@@ -457,7 +467,7 @@ connect and a stalled body. Catalog, quota, OAuth and spend-log fetches are not 
 | Cache | `anthropicCacheEnabled`, `applyCacheControl`, `resolvePromptCachePlan`, `sanitizeCacheKey`, `systemCacheControlField`, `cacheUsageReport`, `cacheHitRate`, `cacheSavings` |
 | Request policy | `applyDefaultProviderRequestOptions`, `mergeProviderRequestOptions`, `ProviderRequirementError` |
 | Structured output | `validateStructuredOutputOptions`, `assertStructuredOutputRequestSupported`, `parseStructuredOutput` (the kernel's parse-and-validate step behind `RunResult.output`), `resolveStructuredOutputRun` (a session run's `mode` resolution), `structuredOutputInstruction` (the prompted block), `structuredOutputRepairMessage`, `DEFAULT_STRUCTURED_OUTPUT_REPAIRS`, `MAX_STRUCTURED_OUTPUT_REPAIRS`, `StructuredOutputError`. A codec calls `assertStructuredOutputRequestSupported`; a codec whose wire cannot carry a schema throws `unsupported_model` instead of dropping it. See [Structured output](models.md#structured-output). `withoutStructuredOutput` and `artifactStructuredOutputRequest` were removed: they served an artifact-loop mode that never shipped. |
-| Schema, media | `canonicalizeJsonSchema`, `resolveProviderMediaMessages`, `assertProviderMediaCapability`, upload-cache helpers |
+| Schema, media | `canonicalizeJsonSchema`, `budgetProviderMedia`, `resolveProviderMediaMessages`, `assertProviderMediaCapability`, upload-cache helpers |
 | Package | `providerPackage(name, providers, description?)` |
 | Provider package | `defineProviderPackage`, `providerPackageInstance`, `secretRefProperty`, `baseUrlProperty`, `modelsProperty`, `modelEntrySchema`, `refSource`, `optionalRefSource`, `ProviderPackageDefinitionSpec` |
 | Conformance | `systemOneConformance`, `providerConformance`, `assertProviderStreamConforms`, `assertAbortIsObserved`, `assertNoSecretLeak`, `assertProviderOwnedHeadersWin`, `assertUsageAccounting`, `assertModelsListValid`, `assertAuthDescriptorsWellFormed`, and the per-capability `run*Conformance` helpers |
@@ -490,11 +500,17 @@ connect and a stalled body. Catalog, quota, OAuth and spend-log fetches are not 
 A stored thinking block is replayed only in a form the route can accept. Stored history is never rewritten; each
 codec decides what reaches the wire.
 
+Each thinking block records who produced it in `ThinkingContent.provider`: the kernel sets it, at its provider call,
+to the `model.provider` of the request that call sent — the model that answered, also when a `model.call` handler
+sent the turn to another model. Coalescing keeps the field and never merges thinking blocks of different providers.
+Blocks recorded before 0.15.0, and blocks a host builds itself, carry no `provider` ("legacy" below). A codec never
+sends one vendor's signed or encrypted reasoning to another.
+
 | Codec | Replayed | Dropped |
 | --- | --- | --- |
-| Anthropic Messages | `redacted_thinking` verbatim; `thinking` with its signature when `preserveThinking` is on | unsigned blocks, and every non-redacted block when `preserveThinking` is off; never sent as `text` |
+| Anthropic Messages | `redacted_thinking` verbatim; `thinking` with its signature when `preserveThinking` is on; both only for blocks whose `provider` is the request's `model.provider`, or legacy blocks | blocks of another provider; legacy blocks whose `data` is Responses reasoning data or a Chat `reasoning_details` entry, or whose `signature` is a JSON list; unsigned blocks, and every non-redacted block when `preserveThinking` is off; never sent as `text`. An assistant message left empty is omitted and the user messages around it merge |
 | OpenAI Responses | a `reasoning` item whose encrypted payload this provider produced | foreign items, summaries with no payload, thinking outside assistant messages |
-| OpenAI Chat | per `reasoningReplay` (`reasoning_content`, `reasoning_details`, `fold`, `drop`) when `preserveThinking` is on | everything when `preserveThinking` is off or `reasoningReplay: "drop"` |
+| OpenAI Chat | per `reasoningReplay` (`reasoning_content`, `reasoning_details`, `fold`, `drop`) when `preserveThinking` is on; `reasoning_details` only from blocks of the request's own provider, or legacy blocks | everything when `preserveThinking` is off or `reasoningReplay: "drop"`; for `reasoning_details`, blocks of another provider and legacy blocks whose `data` is Responses reasoning data |
 
 The Chat default is `drop`, so a route that does not choose a replay mode never sends reasoning as assistant text.
 `fold` writes the reasoning into the assistant `content` as text; choose it only for a single-provider session whose
@@ -510,10 +526,12 @@ handles request serialization and SSE event parsing for providers implementing t
   - Handles message and content block transformation, tool definitions, and system prompts.
   - Injects `output_config.effort` and generation-aware `thinking` options.
   - Thinking replay: a redacted thinking block replays verbatim as `type: "redacted_thinking"`; a signed thinking
-    block replays as `type: "thinking"` with its signature when `preserveThinking` is on. Any other thinking block
-    (unsigned, or `preserveThinking` off) is omitted: it is never sent as `text`, because the route cannot verify it
-    and the model would read another provider's reasoning as its own words. An assistant message left with no
-    content keeps the `{ type: "text", text: "" }` placeholder. Stored history is not changed.
+    block replays as `type: "thinking"` with its signature when `preserveThinking` is on — both only when the block's
+    `provider` is the request's `model.provider` (a legacy block without `provider` replays unless its payload is
+    recognisably another wire's; see [Thinking replay per codec](#thinking-replay-per-codec)). Any other thinking
+    block is omitted: it is never sent as `text`, because the route cannot verify it and the model would read another
+    provider's reasoning as its own words. An assistant message left with no content is omitted, and the user-role
+    messages that become adjacent merge into one, in order; no empty text block is sent. Stored history is not changed.
 - `anthropicMessagesEvents(body, options)`: parses the Anthropic SSE event stream into the shared `ProviderEvent` stream.
   - Handles `message_start`, `content_block_start`, `content_block_delta` (`text_delta`, `input_json_delta`, `thinking_delta`, `signature_delta`), `content_block_stop`, `message_delta`, and `message_stop`.
   - Merges wire usage across `message_start` and `message_delta` field-by-field and normalizes inclusive usage via `normalizeUsage`.

@@ -25,6 +25,7 @@ import {
   MIGRATION_006_AGENT_EVENT_SOURCE,
   MIGRATION_007_AGENT_EVENT_RETENTION_INDEX,
 } from "../ddl.js";
+import { ROLLBACK_015_SESSION_OWNER_COLUMNS } from "../ddl.js";
 import { applySqliteMigrations, configureSqliteDatabase } from "../migrations.js";
 import { createSqlitePersistence } from "../persistence.js";
 import { DEFAULT_BUSY_TIMEOUT_MS } from "../types.js";
@@ -315,6 +316,8 @@ describe("createSqlitePersistence", () => {
       "011_evaluations",
       "012_session_entry_linear",
       "013_session_entry_seq",
+      "014_legal_hold_resource_index",
+      "015_session_owner_columns",
     ]);
     first.close();
 
@@ -425,8 +428,12 @@ describe("createSqlitePersistence", () => {
     const filename = tempDbPath("linear-migration");
     const db = new Database(filename);
     applySqliteMigrations(db);
+    db.exec(ROLLBACK_015_SESSION_OWNER_COLUMNS);
     db.exec("DROP INDEX prism_session_entries_linear_parent_unique; ALTER TABLE prism_session_entries DROP COLUMN linear");
-    db.prepare("DELETE FROM prism_migrations WHERE name IN ('012_session_entry_linear', '013_session_entry_seq')").run();
+    db.exec("DROP INDEX prism_legal_holds_resource_idx");
+    db.prepare(
+      "DELETE FROM prism_migrations WHERE name IN ('012_session_entry_linear', '013_session_entry_seq', '014_legal_hold_resource_index')",
+    ).run();
     const now = new Date().toISOString();
     db.prepare("INSERT INTO prism_sessions (id, created_at, updated_at, version) VALUES ('legacy', ?, ?, 1)").run(now, now);
     const insert = db.prepare(
@@ -491,7 +498,7 @@ describe("createSqlitePersistence", () => {
     assert.throws(() => createSqlitePersistence({ filename, database: db }), /missing required index/);
     assert.equal(
       (db.prepare("SELECT COUNT(*) AS count FROM prism_migrations WHERE checksum IS NULL").get() as { count: number }).count,
-      13,
+      15,
     );
     db.close();
   });
@@ -598,7 +605,12 @@ describe("createSqlitePersistence", () => {
   });
 
   // Plan 210 Task 0.4: the branch CTE walks ancestors by primary key, not through the session_id index.
-  async function seedChain(persistence: ReturnType<typeof createSqlitePersistence>, sessionId: string, depth: number) {
+  async function seedChain(
+    persistence: ReturnType<typeof createSqlitePersistence>,
+    sessionId: string,
+    depth: number,
+    metadata?: SessionEntry["metadata"],
+  ) {
     const payload = "x".repeat(200);
     for (let i = 0; i < depth; i++) {
       await persistence.append({
@@ -608,6 +620,7 @@ describe("createSqlitePersistence", () => {
         timestamp: new Date(Date.UTC(2026, 0, 1) + i).toISOString(),
         kind: "message",
         message: { role: "user", content: [{ type: "text", text: payload }] },
+        ...(metadata ? { metadata } : {}),
       });
     }
     return `${sessionId}-${depth - 1}`;
@@ -689,7 +702,9 @@ describe("createSqlitePersistence", () => {
     await persistence.appendSession({ id: "a", tenantId: "t-a", userId: "u-a", createdAt: timestamp, updatedAt: timestamp });
     await persistence.appendSession({ id: "b", tenantId: "t-b", userId: "u-b", createdAt: timestamp, updatedAt: timestamp });
     // Session a: a trunk of 12 with two forks off entry 5, equal timestamps to exercise the id tiebreak.
-    await seedChain(persistence, "a", 12);
+    // Entries carry the owner stamp, as the kernel writes them: the owner columns index the stamps (plan 246).
+    const ownerA = { tenantId: "t-a", userId: "u-a" };
+    await seedChain(persistence, "a", 12, ownerA);
     for (const fork of ["x", "y"]) {
       for (let i = 0; i < 4; i++) {
         await persistence.append({
@@ -699,11 +714,20 @@ describe("createSqlitePersistence", () => {
           timestamp,
           kind: "label",
           label: fork,
+          metadata: ownerA,
         });
       }
     }
-    await seedChain(persistence, "b", 3);
-    await persistence.append({ id: "a-cross", sessionId: "a", parentId: "b-2", timestamp, kind: "label", label: "cross" });
+    await seedChain(persistence, "b", 3, { tenantId: "t-b", userId: "u-b" });
+    await persistence.append({
+      id: "a-cross",
+      sessionId: "a",
+      parentId: "b-2",
+      timestamp,
+      kind: "label",
+      label: "cross",
+      metadata: ownerA,
+    });
     const legacyIds = (leafId: string, sessionId: string, limit: number, offset: number) =>
       (db.prepare(legacy("")).all(leafId, sessionId, sessionId, limit, offset) as { id: string }[]).map((row) => row.id);
     const cases: [string, string][] = [
@@ -774,7 +798,9 @@ describe("createSqlitePersistence", () => {
       ["session-b", "tenant-b", "account-b", "user-b"],
     ] as const) {
       await appendSession({ id: sessionId, tenantId, accountId, userId, createdAt: timestamp, updatedAt: timestamp });
-      await persistence.append({ id: `${sessionId}-root`, sessionId, timestamp, kind: "label", label: "root" });
+      // Stamped as the kernel stamps entries; the owner columns index the stamps (plan 246 Task 1).
+      const metadata = { tenantId, accountId, userId };
+      await persistence.append({ id: `${sessionId}-root`, sessionId, timestamp, kind: "label", label: "root", metadata });
       await persistence.append({
         id: `${sessionId}-leaf`,
         sessionId,
@@ -782,6 +808,7 @@ describe("createSqlitePersistence", () => {
         timestamp,
         kind: "label",
         label: "leaf",
+        metadata,
       });
     }
     const own = { sessionId: "session-a", tenantId: "tenant-a", accountId: "account-a", userId: "user-a" };
@@ -831,6 +858,7 @@ describe("createSqlitePersistence", () => {
       parentId: "session-b-root",
       timestamp,
       kind: "label",
+      metadata: { tenantId: "tenant-a", accountId: "account-a", userId: "user-a" },
     });
     assert.deepEqual(
       (await persistence.queryEntries({ ...own, leafId: "cross-session-parent" })).items.map((entry) => entry.id),
@@ -1290,7 +1318,16 @@ describe("appendSession metadata CAS (008_session_version)", () => {
     assert.deepEqual(await appendSession(record("cas-2", { expectedVersion: 2, metadata: { note: "third" } })), {
       version: 3,
     });
-    // Deleted row + positive expectedVersion = conflict, never a re-created row.
+    // Deleted row + positive expectedVersion = conflict, never a re-created row. A caller-named
+    // retention candidate must be inside the caller's entry scope (plan 241 Task 8), so stamp one entry.
+    await persistence.append({
+      id: "cas-2-entry",
+      sessionId: "cas-2",
+      timestamp: new Date().toISOString(),
+      kind: "label",
+      label: "scope",
+      metadata: { tenantId: "cas-tenant", userId: "cas-user" },
+    } as never);
     await persistence.lifecycle?.applyRetention({
       policy: { id: "p", name: "p", createdAt: "1970-01-01T00:00:00.000Z" },
       candidates: ["cas-2"],

@@ -67,6 +67,7 @@ A suspended node blocks only its own successors. The scheduler keeps starting ev
 - `workflow_suspended` (and the `workflow.suspended` package event, with `suspensionId` for a nested one) is emitted once per suspension.
 - A run killed while other branches still ran is saved as `running` with its suspensions; `resumeWorkflow` without `resume` continues those branches and keeps every suspension pending.
 - A checkpoint written before per-node suspensions (only `suspension`) still resumes.
+- A resumed run continues only the branches the run had selected. In a routed, gated or cyclic workflow (superstep mode) the checkpoint's ready set, its pending activations, the interrupted and failed nodes and the released node decide what runs next, so a branch a route did not select, or a deploy behind a gate that failed, stays unrun after a suspend (or an abort) and resume. A checkpoint without a `readyNodeIds` array fails the load with `WorkflowCheckpointError`.
 
 ### `agentNode`
 

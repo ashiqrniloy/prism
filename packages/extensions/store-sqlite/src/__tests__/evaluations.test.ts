@@ -14,15 +14,18 @@ test("sqlite_evaluation_store_conformance", async () => {
 import assert from "node:assert/strict";
 import { Database } from "bun:sqlite";
 import { createSecretRedactor } from "@arnilo/prism";
+import { ROLLBACK_015_SESSION_OWNER_COLUMNS } from "../ddl.js";
 import { applySqliteMigrations } from "../migrations.js";
 
 test("migration_upgrades_existing_database_and_reopens_evaluations", async () => {
   const db = new Database(":memory:");
   applySqliteMigrations(db);
-  // Rewind to schema 10: undo 013 (a SQLite no-op), 012 (plan 230 Task 2), and 011.
+  // Rewind to schema 10: undo 015 (plan 246 Task 2, its published rollback), 014 (plan 241 Task 8), 013 (a SQLite no-op), 012 (plan 230 Task 2), and 011.
+  db.exec(ROLLBACK_015_SESSION_OWNER_COLUMNS);
+  db.exec("DROP INDEX prism_legal_holds_resource_idx");
   db.exec("DROP INDEX prism_session_entries_linear_parent_unique; ALTER TABLE prism_session_entries DROP COLUMN linear");
   db.exec(
-    "DROP TABLE prism_evaluations; DROP TABLE prism_experiment_reports; DELETE FROM prism_migrations WHERE name IN ('011_evaluations', '012_session_entry_linear', '013_session_entry_seq')",
+    "DROP TABLE prism_evaluations; DROP TABLE prism_experiment_reports; DELETE FROM prism_migrations WHERE name IN ('011_evaluations', '012_session_entry_linear', '013_session_entry_seq', '014_legal_hold_resource_index')",
   );
   db.exec("INSERT INTO prism_sessions (id, created_at, updated_at) VALUES ('old', '2026-01-01', '2026-01-01')");
   const history = db.prepare("SELECT name, checksum FROM prism_migrations ORDER BY version").all();
@@ -43,7 +46,7 @@ test("migration_upgrades_existing_database_and_reopens_evaluations", async () =>
   assert.deepEqual(
     db
       .prepare(
-        "SELECT name, checksum FROM prism_migrations WHERE name NOT IN ('011_evaluations', '012_session_entry_linear', '013_session_entry_seq') ORDER BY version",
+        "SELECT name, checksum FROM prism_migrations WHERE name NOT IN ('011_evaluations', '012_session_entry_linear', '013_session_entry_seq', '014_legal_hold_resource_index', '015_session_owner_columns') ORDER BY version",
       )
       .all(),
     history,

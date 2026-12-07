@@ -150,6 +150,11 @@ test("push injects token via GIT_CONFIG_* env, never argv; returns remoteRef", a
     cwd: "/tmp/checkout",
     git: {
       runner: async (request) => {
+        // The repo-config preflight carries none of the caller's GIT_CONFIG_* (the token).
+        if (request.args[0] === "config") {
+          assert.equal(request.env?.GIT_CONFIG_COUNT, undefined);
+          return gitOk();
+        }
         calls.push({ args: request.args, env: request.env });
         return gitOk();
       },

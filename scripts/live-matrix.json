@@ -104,23 +104,28 @@
       ],
       "model": [
         {
-          "env": "PRISM_LIVE_BEDROCK_MESSAGES_MODEL",
-          "default": "global.anthropic.claude-haiku-5-5",
-          "wired": true
-        },
-        {
           "env": "PRISM_LIVE_BEDROCK_CHAT_MODEL",
-          "default": "openai.gpt-oss-120b-1:0",
+          "default": "global.amazon.ergo-1.0",
           "wired": true
         },
         {
           "env": "PRISM_LIVE_BEDROCK_RESPONSES_MODEL",
-          "default": "global.openai.gpt-6-luna",
+          "default": "global.amazon.ergo-1.0",
+          "wired": true
+        },
+        {
+          "env": "PRISM_LIVE_BEDROCK_MANTLE_MODEL",
+          "default": "zai.glm-5",
+          "wired": true
+        },
+        {
+          "env": "PRISM_LIVE_BEDROCK_MANTLE_RESPONSES_MODEL",
+          "default": "openai.gpt-oss-120b",
           "wired": true
         }
       ],
-      "scope": "Bedrock API key; three bedrock-runtime wires (Anthropic Messages, Chat Completions, Responses) tier-1 live scenarios.",
-      "cost": "~20 requests across three wires; cents."
+      "scope": "Bedrock API key; Chat Completions and Responses on runtime and Mantle; no Anthropic calls.",
+      "cost": "~28 requests; cents."
     },
     {
       "id": "providers/opencode-go",

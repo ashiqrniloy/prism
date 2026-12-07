@@ -34,7 +34,7 @@ import { createSessionIndex, narrowScope } from "../agent/sessions.js";
 import { skillInfos, toolInfos } from "../agent/views.js";
 import { EventSubscriber } from "./event-subscriber.js";
 import { randomId } from "./helpers.js";
-import { type AgentRuntime, registerAgentRuntime, skillSourceFor, toolListFor } from "./runtime-registry.js";
+import { type AgentRuntime, OpenSessionRegistry, registerAgentRuntime, skillSourceFor, toolListFor } from "./runtime-registry.js";
 import { RuntimeAgentSession, type RuntimeSessionInternals } from "./session.js";
 import type { PackageSessionOpenOptions } from "../packages/api.js";
 
@@ -182,7 +182,8 @@ export async function createAgentWith(input: AgentConfig, internals: CreateAgent
   let reloading: Promise<void> | undefined;
   let runtime: AgentRuntime | undefined;
   // Plan 177 Task 5: open sessions, so `dispose()` can abort their runs and close them.
-  const openSessions = new Set<RuntimeAgentSession>();
+  // Plan 247 Task 2: counted by session id, so `session.opened` / `session.closed` fire per id, not per handle.
+  const openSessions = new OpenSessionRegistry<RuntimeAgentSession>();
   // Computed on first read and not rebuilt per access; a disposed agent exposes nothing.
   let toolView: ReturnType<typeof toolInfos> | undefined;
   let skillView: ReturnType<typeof skillInfos> | undefined;

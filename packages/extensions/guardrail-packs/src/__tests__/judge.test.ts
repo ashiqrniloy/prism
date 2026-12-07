@@ -154,6 +154,21 @@ describe("judge rules (plan 237 Task 3)", () => {
     assert.equal(garbled.records[0]?.action, "block");
   });
 
+  it("judge_truncation_is_recorded", async () => {
+    // Plan 244 Task 5: the judge sees only `maxInputChars`; a longer item is recorded whatever the answer.
+    const long = `${SECRET_CONTENT} ${"w".repeat(1_000)}`;
+    const rule = outputRule({ model: "mock/judge", question: "Q?", maxInputChars: 256 }, "deny");
+    const no = await run({ reply: '{"answer":false}', turns: () => [long], rules: [rule] });
+    assert.equal(no.result.status, "completed", "a no answer still allows");
+    assert.equal(no.records.length, 1);
+    assert.equal(no.records[0]?.action, "allow");
+    assert.equal(no.records[0]?.metadata.outcome, "truncated");
+    assert.equal(no.records[0]?.metadata.truncated, true);
+    const yes = await run({ reply: RAW_REPLY, turns: () => [long], rules: [rule] });
+    assert.equal(yes.records[0]?.action, "block");
+    assert.equal(yes.records[0]?.metadata.truncated, true);
+  });
+
   it("yes_above_threshold_applies_the_action", async () => {
     const rule = outputRule({ model: "mock/decider", question: "Medical advice?", threshold: 0.7 }, "deny");
     const below = await run({ noul: 0.6, rules: [rule] });

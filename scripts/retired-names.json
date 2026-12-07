@@ -15090,12 +15090,6 @@
       ]
     },
     {
-      "name": "parseHooksConfig",
-      "from": [
-        "@arnilo/prism-hooks"
-      ]
-    },
-    {
       "name": "parseInitArgs",
       "from": [
         "@arnilo/prism"

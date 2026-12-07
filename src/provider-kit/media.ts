@@ -3,7 +3,11 @@ import {
   assertMessagesSupportModelCapabilities,
   contentBlockInputModality,
   DEFAULT_MAX_MEDIA_ITEM_BYTES,
+  DEFAULT_MAX_MEDIA_ITEMS_PER_REQUEST,
+  DEFAULT_MAX_MEDIA_REQUEST_BYTES,
+  estimateInlineMediaBytes,
   type MediaContentBlock,
+  type MediaContentBounds,
   type ModelInputCapability,
   type ResolvedMediaContent,
   type ResolveMediaContentOptions,
@@ -108,6 +112,49 @@ export async function resolveProviderMediaMessages(
   const blocks = messages.flatMap((message) => message.content.filter(isMediaContentBlock));
   const resolved = await resolveMediaContentBlocks(blocks, options);
   return new Map(blocks.map((block, index) => [block, resolved[index]!]));
+}
+
+export interface BudgetProviderMediaOptions {
+  /** Item and byte budgets; defaults are `DEFAULT_MAX_MEDIA_ITEMS_PER_REQUEST` and `DEFAULT_MAX_MEDIA_REQUEST_BYTES`. */
+  readonly bounds?: Pick<MediaContentBounds, "maxItems" | "maxRequestBytes">;
+}
+
+/**
+ * Fits a request's media into its budget by replacing the oldest media blocks (any role,
+ * tool results included) with a one-line text note, in steps of `max(1, floor(maxItems / 4))`
+ * blocks, so the omitted set only changes when the history grows by another step and the cached
+ * prefix changes once per step, not once per turn. Returns `messages` itself when everything fits.
+ * The result is a provider view: the caller's messages are not changed. Per-item checks
+ * (`maxItemBytes`, MIME, URL fetch budget) still run in `resolveProviderMediaMessages`.
+ */
+export function budgetProviderMedia(messages: readonly Message[], options: BudgetProviderMediaOptions = {}): readonly Message[] {
+  const maxItems = Math.max(0, options.bounds?.maxItems ?? DEFAULT_MAX_MEDIA_ITEMS_PER_REQUEST);
+  const maxRequestBytes = options.bounds?.maxRequestBytes ?? DEFAULT_MAX_MEDIA_REQUEST_BYTES;
+  const sizes: number[] = [];
+  for (const message of messages) {
+    for (const block of message.content) if (isMediaContentBlock(block)) sizes.push(estimateInlineMediaBytes(block));
+  }
+  let bytes = sizes.reduce((sum, size) => sum + size, 0);
+  if (sizes.length <= maxItems && bytes <= maxRequestBytes) return messages;
+
+  const step = Math.max(1, Math.floor(maxItems / 4));
+  let omit = 0;
+  while (omit < sizes.length && (sizes.length - omit > maxItems || bytes > maxRequestBytes)) {
+    const next = Math.min(sizes.length, omit + step);
+    for (let index = omit; index < next; index += 1) bytes -= sizes[index]!;
+    omit = next;
+  }
+
+  let seen = 0;
+  return messages.map((message) => {
+    if (seen >= omit || !message.content.some(isMediaContentBlock)) return message;
+    const content = message.content.map((block): ContentBlock => {
+      if (!isMediaContentBlock(block) || seen >= omit) return block;
+      seen += 1;
+      return { type: "text", text: `[${block.type} omitted: older than this request's media budget]` };
+    });
+    return { ...message, content } as Message;
+  });
 }
 
 function isMediaContentBlock(block: ContentBlock): block is MediaContentBlock {

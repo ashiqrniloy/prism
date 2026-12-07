@@ -161,7 +161,16 @@ describe("phase22 security conformance (plan 022 Task 5, built public entrypoint
     assert.equal(archived.items[0].metadata.state, "archived", "archived state must survive the stale write");
 
     // Retention delete, then a stale CAS write: the deleted session is never
-    // resurrected (the CAS insert arm refuses when the row no longer exists).
+    // resurrected (the CAS insert arm refuses when the row no longer exists). A caller-named candidate
+    // must be inside the caller's entry scope (plan 241 Task 8), so the session carries one stamped entry.
+    await persistence.append({
+      id: `${id}-entry`,
+      sessionId: id,
+      timestamp: "2026-08-13T00:02:30.000Z",
+      kind: "label",
+      label: "scope",
+      metadata: { ...ownership },
+    });
     const retention = await persistence.lifecycle.applyRetention({
       ...ownership,
       policy: { id: "phase22-ret", createdAt: "2026-08-13T00:00:00.000Z", maxAgeDays: 0, appliedKinds: ["message"] },

@@ -123,6 +123,10 @@ export function parseCheckpointValue(raw: unknown, maxNodeOutputBytes = DEFAULT_
   if (!value?.nodes || typeof value.nodes !== "object" || Array.isArray(value.nodes)) {
     throw new WorkflowCheckpointError("Invalid checkpoint value payload");
   }
+  // A resume takes its ready set from this list; without it the run cannot know which nodes it had selected.
+  if (!Array.isArray(value.readyNodeIds) || value.readyNodeIds.some((nodeId) => typeof nodeId !== "string")) {
+    throw new WorkflowCheckpointError("Checkpoint value has no readyNodeIds array");
+  }
   if (value.schemaVersion !== undefined) {
     if (value.schemaVersion < 1 || value.schemaVersion > WORKFLOW_CHECKPOINT_SCHEMA_VERSION) {
       throw new WorkflowCheckpointError(`Unsupported checkpoint schemaVersion ${value.schemaVersion}`);

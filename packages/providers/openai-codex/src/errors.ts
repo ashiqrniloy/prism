@@ -1,5 +1,5 @@
 import type { ProviderFailureClass } from "@arnilo/prism";
-import { providerHttpError } from "@arnilo/prism/provider-kit";
+import { parseRetryAfterMs, providerHttpError } from "@arnilo/prism/provider-kit";
 import { OpenAICodexReauthorizeError } from "./oauth.js";
 
 /**
@@ -62,7 +62,12 @@ export function openAICodexHttpError(response: Response, bodyText: string, secre
   const errorCode = openAICodexErrorCode(bodyText);
   if (errorCode && REAUTHORIZE_CODES.has(errorCode))
     return new OpenAICodexReauthorizeError(`openai-codex: the sign-in grant is no longer valid (${errorCode}); sign in with ChatGPT again`);
-  const error = providerHttpError("openai-codex", { status: response.status, code: response.status, errorCode }, bodyText, secrets);
+  const error = providerHttpError(
+    "openai-codex",
+    { status: response.status, code: response.status, errorCode, retryAfterMs: parseRetryAfterMs(response.headers) },
+    bodyText,
+    secrets,
+  );
   const failureClass = (error as Error & { failureClass?: ProviderFailureClass }).failureClass;
   if (failureClass === "quota" && !error.message.includes(USAGE_LIMIT_NOTE)) error.message = `${error.message} (${USAGE_LIMIT_NOTE})`;
   return error;

@@ -299,6 +299,7 @@ export function createRoutedProvider(options: RoutedProviderOptions): RoutedProv
           yield* openAIChatEvents(response.body, {
             signal: request.signal,
             strictCompletion: codec?.strictCompletion ?? true,
+            allowFinalUsageWithoutDone: codec?.allowFinalUsageWithoutDone,
             doneUsage: codec?.doneUsage,
             mapUsage,
             onComment: codec?.onComment,

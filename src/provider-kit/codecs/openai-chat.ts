@@ -45,6 +45,7 @@ import {
   stripOwnedCompat,
   thinkingObject,
 } from "../thinking.js";
+import { withWireToolCallIds } from "../tool-call-ids.js";
 import { createToolNameMap, productToolName, type ToolNameMap, wireToolName } from "../tool-names.js";
 import { type BoundedStreamLimits, ProviderTransportError, readSseEvents } from "../transport.js";
 
@@ -141,6 +142,9 @@ export interface OpenAIChatCodecOptions {
   /** Require `[DONE]` and `finish_reason` before emitting done. Default true. */
   readonly strictCompletion?: boolean;
 
+  /** Accept EOF after a finish reason followed by a final usage-only frame, instead of `[DONE]`. */
+  readonly allowFinalUsageWithoutDone?: boolean;
+
   /** Emit final stream usage on done event. */
   readonly doneUsage?: boolean;
 
@@ -155,6 +159,8 @@ export interface OpenAIChatEventsOptions {
   readonly signal?: AbortSignal;
   /** Require `[DONE]` and a `finish_reason`; `done` then carries the final usage. Default `true` (fail-closed). */
   readonly strictCompletion?: boolean;
+  /** Accept EOF after a finish reason followed by a final usage-only frame, instead of `[DONE]`. */
+  readonly allowFinalUsageWithoutDone?: boolean;
   /** Emit the final stream usage on the `done` event. */
   readonly doneUsage?: boolean;
   readonly mapUsage?: (usage: unknown, chunk?: JsonObject) => Usage | undefined;
@@ -172,6 +178,8 @@ export interface OpenAIChatEventsOptions {
  * Builds an OpenAI Chat Completions wire body according to provider-specific codec options.
  */
 export function openAIChatBody(request: ProviderRequest, options: OpenAIChatCodecOptions = {}): JsonObject {
+  // Plan 243 Task 2: the provider's own ids for calls and results; `request` itself when no call carries a `providerId`.
+  request = withWireToolCallIds(request);
   assertStructuredOutputRequestSupported(request.model, request.options);
   const toolNames = options.toolNames ?? createToolNameMap(request.tools);
 
@@ -370,7 +378,9 @@ function serializeOpenAIChatMessageWithCodec(
       ? thinkingParts.map((part) => part.text).join("")
       : undefined;
   const reasoningDetails =
-    codecOpts.reasoningReplay === "reasoning_details" && codecOpts.preserveThinking ? replayReasoningDetails(thinkingParts) : undefined;
+    codecOpts.reasoningReplay === "reasoning_details" && codecOpts.preserveThinking
+      ? replayReasoningDetails(thinkingParts.filter((part) => replaysAsReasoningDetail(part, model.provider)))
+      : undefined;
 
   if (message.role === "assistant") {
     const toolCalls = message.content.filter((part): part is Extract<ContentBlock, { type: "tool_call" }> => part.type === "tool_call");
@@ -449,6 +459,7 @@ export async function* openAIChatEvents(
   let usage: Usage | undefined;
   let sawDoneMarker = false;
   let sawFinishReason = false;
+  let finalUsageAfterFinish = false;
   let finishReason: string | undefined;
   const secrets = options.secrets ?? [];
   const reasoningDetails: ReasoningDetail[] = [];
@@ -476,6 +487,12 @@ export async function* openAIChatEvents(
       return;
     }
     const mapped = (options.mapUsage ?? mapOpenAIChatUsage)(parsed.usage, parsed as unknown as JsonObject);
+    finalUsageAfterFinish =
+      sawFinishReason &&
+      Array.isArray(parsed.choices) &&
+      parsed.choices.length === 0 &&
+      typeof mapped?.inputTokens === "number" &&
+      typeof mapped.outputTokens === "number";
     if (mapped) {
       usage = mapped;
       yield providerUsage(mapped);
@@ -534,7 +551,10 @@ export async function* openAIChatEvents(
     yield providerError(new ProviderTransportError("incomplete_delta", `Incomplete tool call delta at index ${incomplete[0]}`), secrets);
     return;
   }
-  if ((options.strictCompletion ?? true) && (!sawDoneMarker || !sawFinishReason)) {
+  if (
+    (options.strictCompletion ?? true) &&
+    (!sawFinishReason || (!sawDoneMarker && !(options.allowFinalUsageWithoutDone && finalUsageAfterFinish)))
+  ) {
     // Truncated streams must fail loudly — emitting done would mark partial output as succeeded.
     yield providerError(
       new Error(
@@ -646,6 +666,18 @@ function fillDetailFields(target: ReasoningDetail, source: ReasoningDetail): voi
   target.id ??= source.id;
   target.format ||= source.format;
   target.index ??= source.index;
+}
+
+/**
+ * Plan 245 Task 5: a stamped block replays only to the provider that produced it; a legacy (unstamped) block is
+ * dropped when its `data` is Responses reasoning data (`{ provider, item }`), which is bound to another wire.
+ */
+function replaysAsReasoningDetail(part: Extract<ContentBlock, { type: "thinking" }>, provider: string): boolean {
+  if (part.provider !== undefined) return part.provider === provider;
+  const parsed = part.data ? parseJson(part.data) : undefined;
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return true;
+  const item = (parsed as Record<string, unknown>).item;
+  return !(item !== null && typeof item === "object" && !Array.isArray(item));
 }
 
 /** Replays stored entries in order; falls back to the coalesced block's `signature` list. */

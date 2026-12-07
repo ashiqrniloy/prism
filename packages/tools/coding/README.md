@@ -31,16 +31,21 @@ prism add @arnilo/prism-tools/coding
 | `shell.path` | `string` | resolved (see [Which shell runs commands](#which-shell-runs-commands)) | The shell `shell` and background processes run in. Must be an executable file, or the load fails with `prism-tools-coding: invalid shell.path`. Host-authored only; never taken from a tool argument. |
 | `shell.background.maxProcesses` | `number` | `4` | Live background processes per session. At the cap, `shell({ background: true })` fails until one is killed with `shell_output({ id, kill: true })`. |
 | `repository` | `object` | tool defaults | Shared repository limits for `grep` and `glob`: `maxDepth`, `maxEntries`, `maxFiles`, `maxResults`, `maxConcurrency`, `maxScanBytes`, `maxFileBytes`, `maxMatches`, `maxPatternBytes`, `maxLineBytes`, `maxContextLines`, `maxTimeMs`, and `exclude`. |
-| `sandbox` | `"none"` \| `"native"` \| `"docker"` \| `"e2b"` | `"none"` | Shell and file-operation backend. `native` builds the in-repo `unshare` backend; `e2b` is reached only through a dynamic `import()` of the optional peer; `docker` needs a host-provided digest-pinned image and runner. A backend that cannot be built notes a warning and withholds `shell` — it never throws and never runs an unsandboxed shell. |
+| `sandbox` | `"none"` \| `"native"` \| `"docker"` \| `"e2b"` | `"none"` | Shell and file-operation backend. `native` builds the in-repo `unshare` backend; `e2b` builds with the key from `e2b.apiKey` through a dynamic `import()` of the optional peer; `docker` needs a host-provided digest-pinned image and runner. A backend that cannot be built notes a warning and withholds `shell` — it never throws and never runs an unsandboxed shell. |
 | `guard` | `"auto"` \| `"off"` | `"auto"` | The unsandboxed default gate. With `"auto"`, `sandbox: "none"`, and no package providing the `tool-policy` service, `shell` asks through `tool.call` before each command (a `host.ui` confirm, or a suspension when no UI answers). `@arnilo/prism-extensions/approval` and `governance` provide `tool-policy`, so loading either hands the decision to it, whatever the package order. `"off"` adds no ask; it is an explicit host decision and shows in `inspect()`. |
 | `commandRules` | `{ match, decision, reason? }[]` | `[]` | Command rules for `shell` (max 256). `decision` is `allow`, `deny`, or `requireApproval`. Every matching rule is considered and the strictest wins: `deny`, then `requireApproval`, then `allow`, whatever the order. `match` written as `/pattern/` or `/pattern/i` is a regular expression compiled at setup (max 512 characters, no nested quantifiers such as `(a+)+`; an invalid one fails the load naming `commandRules[i]`); any other string is a substring. The built-in denies run first and no rule overrides them. |
+| `protectedPaths` | `{ read?, write? }` | shipped lists (below) | Entries added to the shipped protected-path lists (max 128 per list). An entry is a pattern string (decision `ask`) or `{ pattern, decision?: "ask" \| "deny" }`. The defaults cannot be removed, and `guard: "off"` or a policy package does not turn them off. See [Protected paths](#protected-paths). |
 | `egress` | `{ allow?, presets? }` | none | Egress allow-list for sandboxed shells, validated with `createEgressPolicy`. Without a sandbox backend it has no effect and notes a warning. |
 | `git.enabled` | `boolean` | `true` | When `false`, no `git_*` tool is registered. |
+| `git.commitIdentity` | `{ name, email }` | — | The author `git_commit` and workspace worktree commits use (each 1–256 characters, no newline or NUL). Without it the repository's `user.name`/`user.email` is used, else the user's global ones; with none, `git_commit` is not registered. |
 | `language.servers` | server map | none | Language servers behind the opt-in `diagnostics` tool: name → `{ command, args?, languages, env? }`, where `languages` are LSP language ids (`typescript`, `typescriptreact`, `python`, …) and the package maps file extension → language. No servers means no `diagnostics` tool and no server process. |
 | `checks` | named-check map | none | Registers `coding_check` only when at least one check is configured. Each value is `{ file, args, cwd?, env?, timeoutMs? }`. |
 | `todo.enabled` | `boolean` | `true` | When `false`, `todo_write` is not registered. |
 | `todo.continueOnOpen` | `boolean` | `true` | When `false`, `todo_write` stays and the `run.end` continuation is not registered. |
 | `principal.id` | `string` | none | Durable-effect tools fail closed without a host principal. When set, a different `ctx.principal.id` fails closed. |
+| `e2b.apiKey` | `env:NAME` \| `keyring:NAME` | none | Ref only; a literal fails config validation. With `sandbox: "e2b"`, resolved through `prism.credentials.resolve` and passed to `createE2BSandbox`. Without it (or when it resolves to nothing) the backend fails closed with a warning naming `e2b.apiKey`. The key never appears in a note, error, event or `inspect()`. |
+| `e2b.template` | string | E2B base | E2B template id, no whitespace. |
+| `sandboxLimits.maxCommands` | integer ≥ 1 | no cap | The lifetime exec cap of the sandbox the package builds. Every file-tool exec and every `shell` command counts; past it each exec fails with `sandbox exceeded maxCommands (<n>)`. Unset means no cap: the host's value is the cap. A sandbox a host builds itself with `createNativeSandbox`/`createE2BSandbox`/`createDockerSandbox` keeps those functions' own default of 100. |
 | `forge.token` | `env:NAME` \| `keyring:NAME` | none | Ref only. A literal fails config validation. Resolved through `prism.credentials.resolve` into the `coding.forge` service. |
 | `workspace.enabled` | `boolean` | `true` | When `false`, no `workspace` service is provided. |
 | `workspace.worktreeRoot` | `string` | per-repository directory under the OS temp dir | Where worktrees are created. Every path is canonicalized and containment-checked under it. |
@@ -63,7 +68,7 @@ Registers thirteen tools into the agent's tool registry (plus `diagnostics` when
 | `shell` | `["execute"]` | `exclusive: true`, so a provider turn containing it dispatches sequentially |
 | `shell_output` | `["execute"]` | registered only with `shell`, and only when the backend can start a long-running process |
 | `git_status`, `git_diff` | `["read"]` | registered unless `git.enabled` is `false` or `readOnly` is set |
-| `git_commit` | `["write"]` | durable; needs a principal |
+| `git_commit` | `["write"]` | durable; needs a principal; registered only when a commit identity resolves (see below) |
 | `git_pr_handoff` | `["external", "network"]` | durable; forge token is a ref, never a literal |
 | `coding_check` | `["execute"]` | only when `checks` has at least one entry |
 | `todo_write` | `[]` | transcript only; `run.end` id `@arnilo/prism-tools/coding:run.end#todo` continues while items stay open |
@@ -87,7 +92,63 @@ One `tool.call` decide handler, id `@arnilo/prism-tools/coding:tool.call#hard-de
   `root` ∪ `roots` — except a read-effect call (`read`, `glob`, `grep`, `diagnostics`) may also
   resolve inside a skill's directory, which is a read-only extra root;
 - a `shell` command matched by a configured deny `commandRules` entry (or a built-in deny pattern);
-- a mutating tool when `readOnly` is set — defence against a host that re-adds a tool.
+- a mutating tool when `readOnly` is set — defence against a host that re-adds a tool;
+- `write`, `edit`, `delete` or `move` (either side) on a path with a `.git` segment below its root
+  (`.git/config`, `sub/.git/hooks/x`, a worktree's `.git` file), reason
+  `<tool> denied: path is inside a git directory`. Reads stay allowed. This is the `.git/` entry of
+  the shipped write list (decision `deny`), so a host cannot remove it.
+
+With a container backend (`sandbox: "e2b"`, or `docker` built by a host) the root is `/workspace`,
+which exists only inside the container. There the handler checks paths lexically: each argument is
+resolved with `posix.resolve("/workspace", path)` (after the same `~`, `@` and `file://` handling)
+and is inside when it equals the root or starts with `/workspace/`; no host `realpath` runs, and
+protected paths match that lexical path. The in-sandbox operations still refuse any path outside
+`/workspace`. `roots` and skill directories are not offered as roots there, because the container
+cannot see them; a non-empty `roots` gives a `warn` status note. `native` shares the host tree and
+keeps the realpath check. A sandbox the package built is closed when the agent is disposed.
+
+### Protected paths
+
+Inside the roots, some files are reached only after the host is asked. After the containment check,
+the handler matches each path argument's realpath, relative to its root, against two lists:
+`read`, `grep`, `glob` and `diagnostics` check the read list; `write`, `edit`, `delete` and `move`
+(both `from` and `to`) check the write list. A match returns `{ ask: "read of a protected path (.env)" }`
+(or `write of …`); the reason names the list and the pattern, never file content. The strictest
+match wins (`deny` over `ask`). An `ask` outranks an `allow` from `approval` (the `tool.call`
+combination is deny > rewrite > ask), so a protected path asks even under `approval({ mode: "auto" })`;
+with no `host.ui` answer the run suspends, as every ask does. Because matching is on the realpath,
+an in-root symlink to `.env` is matched as `.env`.
+
+Patterns are matched case-insensitively:
+
+- a name with no `/` (one `*` allowed) matches the file's basename at any depth: `.env`, `*.pem`;
+- a pattern ending in `/` matches that directory wherever its segments appear, and everything under
+  it: `.ssh/`, `.github/workflows/`;
+- any other pattern with a `/` is one exact path from the root: `config/secrets.yaml`.
+
+An empty, absolute or `..` pattern, more than one `*`, a pattern over 256 characters, or more than
+128 host entries in one list fails `createAgent` naming `protectedPaths.<list>[i]`.
+
+Shipped read list (decision `ask`): `.env`, `.env.*` (except `.env.example`, `.env.sample`,
+`.env.template`), `.npmrc`, `.pypirc`, `.netrc`, `.git-credentials`, `*.pem`, `*.key`, `id_rsa*`,
+`id_ed25519*`, `id_ecdsa*`, `.aws/`, `.ssh/`, `.docker/config.json`, `.kube/config`.
+
+Shipped write list: every read entry, plus `.github/workflows/`, `.gitlab-ci.yml`, `.circleci/`,
+`.husky/`, `.prism/`, `.claude/`, `package.json`, `.gitattributes`, `.gitmodules` (decision `ask`),
+and `.git/` (decision `deny`). Both lists are exported as `DEFAULT_PROTECTED_READ` and
+`DEFAULT_PROTECTED_WRITE`; `compileProtectedPaths(config)` builds what the handler uses.
+
+```jsonc
+{ "root": "/srv/app",
+  "protectedPaths": {
+    "read":  ["config/secrets.yaml"],
+    "write": [{ "pattern": "migrations/", "decision": "deny" }] } }
+```
+
+`grep` and `glob` walking a directory skip files on the read list without reading them and report
+the count as `filesSkippedProtected` in the result metadata. A file named directly in `path` is the
+handler's decision, as above. A repository backend that does not honor `skipPath` (a host index, a
+custom backend) has its skipped files dropped from the result by the tool.
 
 The handler ignores tools it did not register. The kernel's `tool.call` rule is any-deny-wins, so the
 deny holds under `approval` `auto`, under a host `allow` hook, and from a custom loop. Reasons name
@@ -205,7 +266,9 @@ names, descriptions, and schemas are unchanged, and no tool reads the binding.
   `[worktree, ...roots]`, and `delete`/`move` refuse it through their own containment too. From any
   other session a path inside the worktree is outside that session's roots and is denied the same
   way.
-- With `sandbox` other than `none`, `worktree.create({ sessionId })` fails with
+- With a container backend (`e2b`) the workspace service is not served (an `info` status note says
+  why): worktrees are host checkouts and the container's `/workspace` is not on the host.
+- With `sandbox: "native"`, `worktree.create({ sessionId })` fails with
   `workspace_sandbox_unsupported`: a routed worktree path is outside the sandbox root. `create`
   without `sessionId` still works, for a human to inspect.
 
@@ -217,7 +280,7 @@ names, descriptions, and schemas are unchanged, and no tool reads the binding.
 | `shell_output` | `{ id, waitSeconds?, kill? }` | Output produced since the previous call for that id (tail-capped like `shell`), whether it is still running, and its exit code once it ended. `waitSeconds` (default 0, max 60) waits for the process library's next publication — a chunk or the exit — rather than polling, and one call returns everything that accumulated in whole chunks up to twice the tail cap; `kill: true` ends it. Another session's id is an error; every process is killed on `session.closed` and on `agent.dispose()`. |
 | `read` | `{ path, offset?, limit?, findText?, findMode? }` | Streamed bounded text page with each line prefixed by its 1-based number and a tab (`12\treturn 1;`), or bounded `[note, ImageContent]`. The prefix is not part of the file; the page caps count it. |
 | `write` | `{ path, content }` (plus `force?` only when the host set `requireReadBeforeWrite`) | Full overwrite; bounded UTF-8 input. Without the guard the schema has no `force` and the description says nothing about one. |
-| `edit` | `{ path, edits: [{oldText,newText}] }` (plus `force?` only with `requireReadBeforeWrite`) | **Exact-match only**: `oldText` must be copied from `read` without its line-number prefix; a miss fails with a `Nearby` hint (and a "remove the prefixes" hint when every line is numbered) and never strips or edits; duplicates and overlaps fail closed. Success reads `Edited <path>: N block(s).` followed by the changed lines with their new numbers, two lines of context, capped at 40 lines. |
+| `edit` | `{ path, edits: [{oldText,newText}] }` (plus `force?` only with `requireReadBeforeWrite`) | **Exact-match only**: `oldText` must be copied from `read` without its line-number prefix; a miss fails with a `Nearby` hint (and a "remove the prefixes" hint when every line is numbered) and never strips or edits; duplicates and overlaps fail closed. A file with a NUL byte in its first 8 KiB is refused (`edit refuses binary file <path>`), and so is one that is not valid UTF-8 (`edit refuses <path>: not valid UTF-8; use write to replace the whole file`); nothing is written. Matching runs on LF-normalised text with the BOM stripped, but only the matched spans are rewritten: every other byte, including each line's own CRLF, LF or CR ending and the BOM, is kept, and inserted lines take the ending of the region they replace. Success reads `Edited <path>: N block(s).` followed by the changed lines with their new numbers, two lines of context, capped at 40 lines. |
 | `grep` | `{ pattern, literal?, path?, glob?, caseSensitive?, includeHidden?, context?, maxMatches?, outputMode?, mode? }` | Regex by default in a terminate-able worker (`literal: true` matches text); ripgrep-style output — `path:line:text`, `path-line-text` context, `--` between groups, each line once; `outputMode`: `content` \| `files_with_matches` \| `count`; `mode` only when the host enabled an indexed mode. |
 | `glob` | `{ pattern, path?, includeHidden?, maxDepth?, maxResults?, offset? }` | Filename match (`*`/`?`/`**`). Braces expand (`{ts,tsx}`, bounded to 128 alternatives / 4096 bytes; unbalanced, nested, or empty braces are errors) unless the host passed `braceExpansion: false`. Files only. |
 | `diagnostics` | `{ path }` | Only with `language.servers`. The language server's diagnostics for one file as `path:line:col severity message` (1-based), after a document refresh; a server that cannot start is a tool error naming the server plus one `status.note("warn", …)`. |
@@ -271,7 +334,34 @@ export is inert until a host or another package uses it.
 
 ## Git, checks, todo, ask-user, and principal
 
-`git` defaults on. `checks` registers `coding_check` only when the map is non-empty. `todo` registers
+**Commit identity.** At setup the package resolves one author for `git_commit` and the workspace
+service's worktree commits: `git.commitIdentity` from config; else the repository's
+`git config --get user.name`/`user.email`; else the user's global identity, read with
+`git config --global --get` and `HOME` (plus `XDG_CONFIG_HOME` when set) added to those two calls
+only. At most four `git config --get` calls run at setup and none per turn; no other git call sees
+`HOME`, so global hooks, filters and `core.fsmonitor` never load. No identity is ever invented: with
+none, `git_commit` is not registered (the other git tools are) and an `info` status note says
+`git_commit is not registered: no commit identity (set git.commitIdentity or git config user.name/user.email)`.
+
+`git` defaults on. Every git operation (the tools, the workspace service, the checkpoints, the forge
+push, and a host-supplied `runner` or sandbox `execFile`) first runs a preflight,
+`git config --includes --show-scope --show-origin -z --list` with no global or system config. When
+the repository's own config (local, `config.worktree`, or a file it includes) sets a key that makes git
+run a program, the operation is refused with `GitUnsafeConfigError` (`code: "ERR_PRISM_GIT"`,
+`reason: "unsafe_config"`, `keys`) and git does not run. The list is `UNSAFE_GIT_CONFIG_KEYS`:
+`core.fsmonitor`, `core.sshCommand`, `core.gitProxy`, `core.askPass`, `core.editor`,
+`diff.external`, `diff.<driver>.command|textconv`, `filter.<driver>.clean|smudge|process`,
+`merge.<driver>.driver`, `gpg.program`, `gpg.<format>.program`, `gpg.ssh.defaultKeyCommand`,
+`credential.helper`, `credential.<url>.helper`, `uploadpack.packObjectsHook`,
+`remote.<name>.uploadpack|receivepack|vcs`, `protocol.allow`, `protocol.<name>.allow`. An
+`include.path` or `includeIf.<cond>.path` is refused unless it names a file inside the directory of
+the config file that includes it, and a remote URL or `url.<base>.insteadOf` using `ext::` is refused.
+The error names the keys, never their values. Ordinary keys (`user.name`, `remote.origin.url`,
+`branch.*`) pass. Every invocation also carries `-c core.fsmonitor=false -c diff.external=
+-c protocol.ext.allow=never -c commit.gpgsign=false`, and `status`/`diff` pass
+`--ignore-submodules=all`, so a submodule's config (which the preflight cannot see) never runs.
+
+`checks` registers `coding_check` only when the map is non-empty. `todo` registers
 `todo_write` and, unless `continueOnOpen` is `false`, a `run.end` decide handler that returns
 `{ continue: { reason, steer } }` while items stay open. The steer and no-progress caps are the 0.12
 limits; `limits.maxContinuations` still caps the run.
@@ -300,7 +390,7 @@ In enterprise or multi-tenant deployments, executing uncontained shell commands 
    By default, `sandbox` is `"none"`, which executes shell commands on the host. When `shell` is registered without a sandbox, it asks before each command unless a policy package decides (see `guard`), and setup emits a `warn` status note (`"shell asks before each command; add @arnilo/prism-extensions/approval or a sandbox to change that"`; with `guard: "off"` the note says the guard is off). For production workloads, select an isolated backend:
    - `"docker"`: Runs file operations and shell commands inside a digest-pinned container runner.
    - `"native"`: Uses Linux namespace isolation (`unshare`) to containerize processes on the host.
-   - `"e2b"`: Executes operations in isolated cloud microVMs via the optional E2B peer.
+   - `"e2b"`: Executes operations in isolated cloud microVMs via the optional E2B peer, with the API key from `e2b.apiKey` (a credential ref).
    If a configured backend cannot be initialized, the package fails closed by withholding `shell` and noting a warning.
 
 2. **Approval Package (`@arnilo/prism-extensions/approval`):**
@@ -339,6 +429,28 @@ In enterprise or multi-tenant deployments, executing uncontained shell commands 
   repository operations that refuse a path outside the root and never follow symlink escapes.
   The `tool.call` hard deny above is the outer gate, so a custom loop or a host `allow` hook cannot
   skip it.
+- The hard deny and `coding.targets` resolve each path argument with the tool's own resolver
+  (`~/` expansion, a leading `@`, `file://` URLs, Unicode spaces, and the host `read` variant
+  fallbacks), so the check sees the path the tool will open: `read ~/.ssh/id_rsa` is denied as
+  outside the roots, not checked as `<root>/~/.ssh/id_rsa`.
+- Git never runs a program named by repository config: the preflight above refuses it, and the
+  tools cannot write under `.git`. The preflight costs one extra `git config` spawn per git
+  operation (about 6 ms locally: a `rev-parse` went from 3.4 to 9.6 ms). It is not cached, because
+  an include or a concurrent write can change the answer between calls.
+- Protected paths cost one host `ask` per protected call, and a decision is one `relative()` plus
+  one pass over the path's segments and the compiled lists (no glob engine). `shell` is not
+  covered: it can read any file, so use a `sandbox` backend or keep the guard on. Protected paths
+  do not redact tool output; for that, load `@arnilo/prism-extensions/guardrail-packs` with the
+  `output-secrets` pack and `stages: ["output", "tool_result"]`, which redacts secret shapes in
+  tool results.
+- `write`, `edit` and rename edits replace a file through a same-directory temp file and a rename.
+  The temp file is created `0600` and set to the target's permission bits just before the rename,
+  so a `0600` secret stays `0600` and a `0755` script keeps its execute bit (owner and group are not
+  kept). A symlink is followed: the file it names is written and the link stays a link; a dangling
+  symlink is refused and nothing is written. The hard deny has already checked the symlink's
+  realpath against the roots. A file with more than one hard link is written in place (truncate,
+  write, `fsync`) so every link sees the change; that write is **not** atomic. A new file gets the
+  umask default mode.
 - Importing the package evaluates no `playwright-core`, `@office-open/*`, `mammoth`, `pdf-parse`,
   `@firecrawl/anydoc`, or `e2b` module. The optional E2B peer is reached only through
   `createRequire` plus a dynamic `import()` inside `createE2BSandbox`/`connectE2BSandbox`, and only
@@ -346,6 +458,16 @@ In enterprise or multi-tenant deployments, executing uncontained shell commands 
 - A durable tool (`write`, `edit`, `delete`, `move`, and the mutating Git tools) needs an ownership
   scope; without one the kernel fails the call closed with `ERR_PRISM_TOOL_EFFECT_CONFLICT` rather
   than recording an unattributed effect.
+- Under a `sandbox` backend each file operation is a sandbox exec: a local process spawn for
+  `native` (a few ms), a `docker exec` for Docker, and a network round trip for E2B. `read` costs
+  one exec for a file up to 8 MiB (size and bytes in one script), `edit` that read plus one write,
+  `list` one `find` plus one exec per 200 entries, and a literal `grep` one `grep -rlF` prefilter
+  plus one exec per 200 candidate files (2,000 files with 100 matches: 2 execs). Matching, context
+  lines and the binary and size rules run in JS, so the results equal a host search of the same
+  tree. A regex `grep`, or a case-insensitive query with non-ASCII letters, lists every file and
+  reads them in the same batches; an image whose `grep` lacks `-r`, `-F` or `--exclude-dir` (it
+  exits 2) does the same and the result says `fallback: "no-grep"`. Set `sandboxLimits.maxCommands`
+  to bound the total.
 - A missing `root` fails the package load, naming the field.
 - A `sandbox` backend that cannot be built fails closed: a warning note, no `shell` registration,
   and the run continues with the local file tools.

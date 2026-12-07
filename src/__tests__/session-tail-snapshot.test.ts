@@ -392,7 +392,10 @@ describe("tail snapshot (plan 230 Task 3)", () => {
     const events: AgentEvent[] = [];
     const decisions = (suspended.pending ?? []).map((pending) => ({ approvalId: pending.approvalId, outcome: "allow_once" as const }));
     for await (const event of reopened.resume(decisions)) events.push(event);
-    assert.deepEqual(executed, ["call-1"], "the reopened session found the suspension at its tip");
+    // After a compaction every provider call gets a kernel id (plan 243 Task 2): the resume runs the stored one.
+    const [pending] = suspended.pending ?? [];
+    assert.ok(pending?.toolCallId?.startsWith("call_"));
+    assert.deepEqual(executed, [pending.toolCallId], "the reopened session found the suspension at its tip");
   });
 
   it("store_conformance_tail_read", async () => {

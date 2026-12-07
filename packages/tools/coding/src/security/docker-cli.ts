@@ -197,6 +197,8 @@ export async function runDockerCli(request: DockerCliRequest): Promise<DockerCli
 
     if (request.stdin !== undefined) {
       if (typeof request.stdin === "string" || Buffer.isBuffer(request.stdin)) {
+        // A command that exits before reading all of stdin gives EPIPE; its exit code reports the failure.
+        child.stdin.on("error", () => undefined);
         child.stdin.end(request.stdin);
       } else {
         request.stdin.pipe(child.stdin);

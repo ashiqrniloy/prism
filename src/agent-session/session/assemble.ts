@@ -59,6 +59,7 @@ import {
 } from "../helpers.js";
 import { ModelError } from "../model-errors.js";
 import { assignedLoop, tryAgentRuntime } from "../runtime-registry.js";
+import { RunToolCallIds } from "../tool-call-ids.js";
 import { cleanupRun, persistDurable, persistSucceeded, writeRunCheckpoint } from "./persist.js";
 import { chargeAncestor, generateWithRetry, recordPackageCallUsage, recordProviderUsage } from "./provider-round.js";
 import {
@@ -116,24 +117,31 @@ function askArgumentPreview(session: SessionHost, args: JsonObject): string {
  * `reject_for_run` are already matched as sticky decisions; this covers `allow_once` and re-checks the
  * arguments, so a rewrite that moved the call after approval is staged again (fail closed).
  * `undefined` means the call was not pending when the run suspended (a fresh turn's call).
+ *
+ * Plan 241 Task 9: a pending entry answers once. It matches only while its live durable status is
+ * `ready`; the `dispatched` mark (`beforeExecute`) or the driver path's answer (`consumedResumed`) spends
+ * it, so a later call that repeats the id and arguments is a fresh call that asks again.
  */
 function resumedAsk(
   ctx: RoundContext,
   call: ToolCallContent,
-): { readonly resolution: AskResolution } | { readonly stale: true } | undefined {
+): { readonly resolution: AskResolution; readonly key: string } | { readonly stale: true } | undefined {
   const resumed = ctx.resumed;
   if (!resumed?.decisions?.size) return undefined;
-  const entry = resumed.state?.pendingCalls?.find((pending) => pending.call.id === call.id);
-  const legacy = resumed.state?.pending?.call.id === call.id ? resumed.state.pending.call : undefined;
+  const entry = resumed.state?.pendingCalls?.find((pending) => pending.call.id === call.id && pending.status === "ready");
+  const legacyPending = resumed.state?.pending;
+  const legacy = legacyPending?.call.id === call.id && legacyPending.status === "ready" ? legacyPending.call : undefined;
   const approvedCall = entry?.call ?? legacy;
   if (!approvedCall) return undefined;
-  const decision = resumed.decisions.get(entry?.approvalId ?? call.id);
+  const key = entry?.approvalId ?? call.id;
+  if (ctx.consumedResumed.has(key)) return undefined;
+  const decision = resumed.decisions.get(key);
   if (!decision) return { stale: true };
   if (decision.outcome === "reject_once" || decision.outcome === "reject_for_run") {
-    return { resolution: { kind: "deny", reason: decision.reason ?? "Approval rejected" } };
+    return { resolution: { kind: "deny", reason: decision.reason ?? "Approval rejected" }, key };
   }
   const approvedArguments = decision.modifiedArguments ?? approvedCall.arguments;
-  return jsonEqual(approvedArguments, call.arguments) ? { resolution: { kind: "allow" } } : { stale: true };
+  return jsonEqual(approvedArguments, call.arguments) ? { resolution: { kind: "allow" }, key } : { stale: true };
 }
 
 /**
@@ -145,7 +153,7 @@ function resumedAsk(
 async function resolveAskDecisions(
   ctx: RoundContext,
   requests: readonly AskRequest[],
-  options: { readonly suspend?: boolean } = {},
+  options: { readonly suspend?: boolean; readonly consume?: boolean } = {},
 ): Promise<ReadonlyMap<string, AskResolution>> {
   const resolutions = new Map<string, AskResolution>();
   // A sticky decision from an earlier approval in this run short-circuits the ask without
@@ -166,6 +174,8 @@ async function resolveAskDecisions(
     }
     const prior = resumedAsk(ctx, request.call);
     if (prior !== undefined && "resolution" in prior) {
+      // The driver path has no kernel dispatch to mark the entry `dispatched`: its answer spends it.
+      if (options.consume && prior.resolution.kind === "allow") ctx.consumedResumed.add(prior.key);
       resolutions.set(request.call.id, prior.resolution);
       continue;
     }
@@ -259,6 +269,7 @@ type LoopInternals = {
     requests: readonly import("../../loop/index.js").AskRequest[],
     options?: { readonly suspend?: boolean },
   ): Promise<ReadonlyMap<string, import("../../loop/index.js").AskResolution>>;
+  externalCallId(vendorId: string): import("../../loop/run-controller.js").ExternalCallId;
   appendMessage(message: Message): Promise<void>;
   hasPendingSteers(): boolean;
   applyPendingSteers(): Promise<boolean>;
@@ -366,6 +377,13 @@ async function assembleRoundContext(params: {
   };
   await session.activeLedger?.appendRun(redactRunLedgerRecord(startRecord, session.activeRedactor));
 
+  // Plan 243 Task 2: the run's tool-call id set, filled by the history walk below, the messages the run
+  // appends, the calls it ingests, and the calls a resumed suspension owns.
+  const callIds = new RunToolCallIds();
+  for (const entry of resumed?.state?.pendingCalls ?? []) callIds.add(entry.call.id);
+  if (resumed?.state?.pending) callIds.add(resumed.state.pending.call.id);
+  for (const nested of resumed?.state?.nestedRuns ?? []) callIds.add(nested.toolCallId);
+  session.activeToolCallIds = callIds;
   // Plan 231 Task 2: persisted results for the calls a stopped run left unanswered, so the repair below finds none.
   if (continued) await settleContinuationTip(session, runId);
   const repairedCalls = await session.rebuildHistory();
@@ -446,6 +464,7 @@ async function assembleRoundContext(params: {
     options,
     runId,
     resumed,
+    consumedResumed: new Set<string>(),
     controller,
     model,
     metadata,
@@ -660,6 +679,13 @@ async function assembleRoundContext(params: {
     },
     dispatchToolCall: dispatchBound,
     ask: (requests, askOptions) => resolveAskDecisions(ctx, requests, askOptions),
+    externalCallId: (vendorId) => {
+      // A resumed suspension's ready calls: the vendor's re-ask must reach the stored entry (plan 241's driver resume).
+      const state = resumed?.state;
+      const ready = (state?.pendingCalls ?? []).filter((entry) => entry.status === "ready").map((entry) => entry.call);
+      if (state?.pending?.status === "ready") ready.push(state.pending.call);
+      return callIds.external(vendorId, ready);
+    },
     appendMessage: (message) => session.appendMessage(message, runId),
     hasPendingSteers: () => session.pendingSteers.length > 0,
     applyPendingSteers: () => session.applyPendingSteers(runId, metadata, controller.signal),

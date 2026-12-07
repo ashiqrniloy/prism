@@ -81,6 +81,8 @@ export { createRagSearchTool, type RagSearchToolOptions } from "./tool.js";
 
 const RAG_TOOL_NAME = "rag_search";
 const RAG_CONTEXT_HOOK_ID = "memory-rag:context.build";
+/** Skip notes one index pass writes before it folds the rest into one summary note. */
+const MAX_SKIP_NOTES = 16;
 
 const definition = definePackage<RagConfig>({
   name: "@arnilo/prism-knowledge/rag",
@@ -107,15 +109,25 @@ const definition = definePackage<RagConfig>({
       await probeEmbedderDimensions(embedder, signal);
       // Resolved per run: a package that provides `web.fetch` may load after this one.
       const webFetch = prism.services.consume<WebFetchService>("web.fetch");
-      return indexSources({
-        sources: config.sources,
-        embedder,
-        store,
-        scope,
-        ...(webFetch ? { webFetch } : {}),
-        ...(signal ? { signal } : {}),
-        onSkip: (source, reason) => prism.status.note("warn", `rag source skipped: ${reason} (${source.url ?? source.path ?? "unnamed"})`),
-      });
+      // A folder of bad files must not flood the status notes: the first few name the file, one summary counts the rest.
+      let notes = 0;
+      try {
+        return await indexSources({
+          sources: config.sources,
+          embedder,
+          store,
+          scope,
+          ...(webFetch ? { webFetch } : {}),
+          ...(signal ? { signal } : {}),
+          onSkip: (source, reason) => {
+            notes += 1;
+            if (notes <= MAX_SKIP_NOTES)
+              prism.status.note("warn", `rag source skipped: ${reason} (${source.url ?? source.path ?? "unnamed"})`);
+          },
+        });
+      } finally {
+        if (notes > MAX_SKIP_NOTES) prism.status.note("warn", `rag: ${notes - MAX_SKIP_NOTES} more files skipped`);
+      }
     };
     const ensureIndexed = (signal?: AbortSignal): Promise<IndexSourcesResult> => {
       const pending = indexing.get();

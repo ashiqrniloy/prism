@@ -35,6 +35,9 @@ A missing `url` fails the package load with a field-naming error, and an unresol
 naming the ref — never a value. A literal connection string in an `x-prism-secret` field is refused
 by the kernel's config check (`secret_literal`) before any connection.
 
+Pool warnings go to the package's logger (`prism.log`). Code that calls `createPostgresPersistence`
+directly passes `logger` (`Pick<Logger, "warn">`); without it, nothing is logged.
+
 ## What it changes
 
 - Claims the `store` slot (`prism.slots.store.provide`) with the whole persistence object, so
@@ -49,9 +52,54 @@ by the kernel's config check (`secret_literal`) before any connection.
   same pool the store slot uses, so a listed workflows package gets durable checkpoints and leases with
   no second connection.
 - `listSessions` pages newest-first over `prism_sessions(updated_at, id)` with a keyset cursor, and
-  filters ownership from the entries' `metadata` (the kernel's `entriesInScope` rule in SQL).
+  filters ownership on the `prism_sessions` owner columns.
+- **Ownership.** The kernel's `entriesInScope` rule decides scope: a session is inside a scope only when
+  every entry carries each named `tenantId`/`accountId`/`userId` value in its `metadata`. The owner columns
+  index those stamps, written by the append statement itself (`appendMany` applies the batch's common
+  stamp): an entry-less row with a `NULL` column takes the stamp; otherwise the column stays when it equals
+  the stamp and becomes `NULL` when it does not, and `NULL` absorbs. An owner written by `appendSession` on
+  an entry-less row counts as one more stamp. `listSessions`, `searchSessions`, `deleteSession`,
+  `readBranchPath` and retention discovery (exact owner, `IS NOT DISTINCT FROM`) all read the columns. One
+  race is accepted: two writers appending the *first* entries of the same new session id at the same
+  moment under different stamps can leave the second stamp in the column, because the second statement's
+  snapshot does not see the first entry. Kernel session ids are random and one kernel session writes a
+  session at a time (the tip check), so the race needs a caller that already holds the session id.
+- **Migration `015_session_owner_columns`** (plan 246 Task 2) fills the owner columns of sessions written
+  before the rule above. On the first open after the upgrade, under the migration advisory lock, one
+  `UPDATE` reads every `prism_session_entries` row once (about 0.3–0.4 s for 10,000 entries in 500
+  sessions) and sets each owner column of a session that has entries by the same rule applied to all its
+  entries at once (a non-null column already on the row counts as one more stamp). Entry-less rows are
+  untouched, and the backfill can only narrow a scope. The step first copies the previous owner values of
+  every row it changes to `prism_session_owner_backup` (owner ids only, same schema and grants as
+  `prism_sessions`), and adds `prism_sessions_owner_updated_idx (tenant_id, account_id, user_id,
+  updated_at, id)`. To go back to 0.14.x, stop every store on the schema and run the text of
+  `buildRollback015Ddl(schema)` (exported; one `BEGIN … COMMIT`): it restores the backed-up values, drops
+  the index and the backup table, and deletes the 015 history row, so a 0.14.x store opens the schema.
+  The backup table stays after the migration; once a rollback to 0.14.x is no longer wanted, drop it with
+  `DROP TABLE "<schema>".prism_session_owner_backup;`.
   `deleteSession` removes a session's entries, branches, runs, events, tool calls, usage, search rows,
-  and idempotency keys in one transaction, after a fail-closed scope check.
+  and idempotency keys in one transaction, after a fail-closed scope check. The transaction first locks the
+  session row (`SELECT … FOR UPDATE`); a session under a legal hold placed under **any** scope is not deleted,
+  and `deleteSession` throws `PersistenceLifecycleError` with code `ERR_PRISM_SESSION_HELD` (naming the
+  session, never the hold's reason), which `agent.sessions.delete` passes through (plan 241 Task 8).
+- `lifecycle.applyRetention` deletes through the same function, one transaction per session. Caller-named
+  `candidates` pass the same entry-scope check: a candidate outside the caller's scope, or absent, is neither
+  deleted nor listed anywhere in the result. Discovered candidates (no `candidates`) are already filtered by
+  the owner columns and skip that check, so an entry-less session still expires. A held candidate lands in
+  `skippedHeld`, whichever scope placed the hold. `putLegalHold` on a session takes the same row lock before
+  its insert, so a hold and a delete of one session serialize: the hold blocks the delete or waits for it.
+  Migration `014_legal_hold_resource_index` adds the owner-free `prism_legal_holds (resource_kind,
+  resource_id)` index the hold check reads.
+- **Event source wakes** (plan 246 Task 4). `createPostgresAgentEventSource` (`persistence.events`)
+  holds one `LISTEN prism_agent_events` connection per source. Each `append` sends `pg_notify` with the
+  run's wake key, the hex SHA-256 of `sessionId + "\0" + runId`, so another database session listening on
+  the channel learns no ids. A notification wakes only the subscribers of its run (one map lookup); any
+  other payload (the literal `"wake"` a 0.14.x writer sends during a rolling upgrade) and a listener
+  reconnect wake every subscriber. A wake carries no data: the subscriber re-reads from its cursor, which
+  rechecks ownership, so a wake is one pending flag and no amount of traffic overflows a subscription.
+  `maxQueuedEvents` on `eventSource` limits does not apply to this source (the memory source still uses
+  it); `maxSubscribers` still bounds subscriptions with `ERR_PRISM_AGENT_EVENT_SOURCE_OVERFLOW`. After a
+  full page the subscriber reads the next page at once instead of waiting for a wake or `pollIntervalMs`.
 - `mergeSessionMetadata` merges into the session record's `metadata` and bumps `version`, which is
   what the kernel's title path writes through.
 - No `ON DELETE CASCADE` cleanup and no tenant table creation happen implicitly: migrations own the
@@ -104,6 +152,11 @@ statements, ~5.0 s; 30,001 statements and 9.85 s before plan 230 Task 4).
 - Every statement is parameterized; schema and table names are validated identifiers, never
   interpolated values. The connection string never appears in events, `inspect()`, status notes, or
   errors — a failed connection reports the host and the `pg` code, not the DSN.
+- An idle connection that fails (the server restarts, `pg_terminate_backend`, a network drop) emits
+  `error` on its pool, and a pool with no `error` listener crashes the process. A pool the store creates
+  has a listener: it logs one `warn` with the `pg` code and a message with the connection string and
+  password replaced by `[redacted]`, and `pg` replaces the client on the next query. A caller-owned `pool`
+  is the caller's to guard: the store adds no listener to it and logs one `warn` at open when it has none.
 - Fail closed: an unreachable database, an unresolvable `url` ref, or an unknown schema fails the
   package's `setup`, so the agent is not created (an `optional` entry is skipped instead).
 

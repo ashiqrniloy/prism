@@ -12,8 +12,10 @@
  * Registrations are active once the package loads. No extension kernel.
  */
 import { createHash } from "node:crypto";
+import { readFileSync, statSync } from "node:fs";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 
-import type { Message, PackageAPI, RunEndPayload, ToolCallDecision, ToolResult } from "@arnilo/prism";
+import type { JsonObject, Message, PackageAPI, RunEndPayload, ToolCallDecision, ToolResult } from "@arnilo/prism";
 import { PackageLoadError } from "@arnilo/prism";
 
 import { type ContextQueue, createContextQueue, defaultHookOutputDir } from "./async-queue.js";
@@ -53,13 +55,18 @@ export interface HooksJsonOptions {
   /** Spill directory for oversized context; default `<tmpdir>/hook_outputs`. */
   readonly hookOutputDir?: string;
   readonly onWarning?: (warning: HooksWarning) => void;
+  /**
+   * Command allow-list: `command` → `hookCommandHash(handler, { cwd })`, or `"all"` (every command runs, with a
+   * `trust_all` warning). Host code only: a hooks file can define hooks but never trust them. Default: no command runs.
+   */
+  readonly allowCommands?: "all" | Readonly<Record<string, string>>;
+  /** Environment for command handlers: name → `env:` / `keyring:` ref, resolved through the credentials slot. */
+  readonly env?: Readonly<Record<string, string>>;
 }
 
-/** Config after schema defaults. `allowCommands` is the hash allow-list, or `"all"`. */
+/** Config after schema defaults: hook definitions and output caps only. Trust is in `HooksJsonOptions`. */
 export interface HooksJsonConfig {
   readonly hooks?: Readonly<Record<string, unknown>>;
-  readonly allowCommands?: "all" | Readonly<Record<string, string>>;
-  readonly env?: Readonly<Record<string, string>>;
   readonly additionalContextLimit?: number;
   /** Characters of a command hook's stdout and stderr kept. Default 1,048,576. */
   readonly maxOutputChars?: number;
@@ -70,26 +77,68 @@ export interface HooksJsonConfig {
   readonly Stop?: readonly unknown[];
 }
 
-/**
- * Digest of a command handler's effective argv (file + args). Hosts hash their own
- * handlers with this to build `options.trusted`; args are covered, so appending an
- * argument invalidates the entry.
- */
-export function hookCommandHash(handler: CommandHookHandler, options: { readonly algorithm?: string } = {}): string {
-  const algorithm = options.algorithm ?? "sha256";
-  let argv: string[];
+/** Largest workspace script a pin hashes; a larger one fails the load. */
+const MAX_PINNED_FILE_BYTES = 4 * 1024 * 1024;
+
+function handlerArgv(handler: CommandHookHandler): string[] {
   try {
-    argv = tokenizeCommand(handler.command).concat(handler.args ?? []);
+    return tokenizeCommand(handler.command).concat(handler.args ?? []);
   } catch (error) {
     throw new HooksConfigError((error as Error).message);
   }
-  let digest: string;
+}
+
+function digestOf(algorithm: string, data: string | Uint8Array): string {
   try {
-    digest = createHash(algorithm).update(JSON.stringify(argv)).digest("hex");
+    return createHash(algorithm).update(data).digest("hex");
   } catch {
     throw new HooksConfigError(`unknown hash algorithm ${JSON.stringify(algorithm)}`);
   }
-  return `${algorithm}-${digest}`;
+}
+
+/** Bytes of an argv entry that names a regular file inside `cwd` (lexically), else undefined. */
+function workspaceFileBytes(entry: string, cwd: string, handler: CommandHookHandler): Uint8Array | undefined {
+  if (entry === "") return undefined;
+  const path = resolve(cwd, entry);
+  const rel = relative(cwd, path);
+  if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return undefined;
+  let size: number;
+  try {
+    const stat = statSync(path);
+    if (!stat.isFile()) return undefined;
+    size = stat.size;
+  } catch {
+    return undefined;
+  }
+  if (size > MAX_PINNED_FILE_BYTES) {
+    throw new HooksConfigError(
+      `hook ${JSON.stringify(handler.command)}: ${entry} is over ${MAX_PINNED_FILE_BYTES} bytes and cannot be pinned`,
+    );
+  }
+  return readFileSync(path);
+}
+
+/**
+ * Pin for a command handler: its effective argv (file + args) plus the bytes of every argv entry that resolves
+ * against `cwd` (default `process.cwd()`) to a regular file inside `cwd`, each at most 4 MiB. Appending an argument
+ * or changing one byte of a workspace script invalidates the pin; executables outside `cwd` are not hashed.
+ * Hosts pass the result in the `allowCommands` factory option.
+ */
+export function hookCommandHash(handler: CommandHookHandler, options: { readonly algorithm?: string; readonly cwd?: string } = {}): string {
+  const algorithm = options.algorithm ?? "sha256";
+  const cwd = resolve(options.cwd ?? process.cwd());
+  const argv = handlerArgv(handler);
+  const files: [number, string][] = [];
+  argv.forEach((entry, index) => {
+    const bytes = workspaceFileBytes(entry, cwd, handler);
+    if (bytes !== undefined) files.push([index, digestOf(algorithm, bytes)]);
+  });
+  return `${algorithm}-${digestOf(algorithm, JSON.stringify({ v: 2, argv, files }))}`;
+}
+
+/** The 0.14.x pin (argv only), recognised so a stale pin fails with a re-pin message. */
+function legacyArgvHash(handler: CommandHookHandler, algorithm: string): string {
+  return `${algorithm}-${digestOf(algorithm, JSON.stringify(handlerArgv(handler)))}`;
 }
 
 function handlerLabel(handler: HookHandler): string {
@@ -114,6 +163,39 @@ function boundedMap<V>(limit = 128): DecisionMap<V> {
 }
 
 type DecisionMap<V> = Map<string, V> & { put(key: string, value: V): void };
+
+/** Sessions whose hook state is kept at once; past it the least recently used session's state is dropped. */
+const MAX_SESSION_STATES = 1024;
+
+/** A cached `PreToolUse` decision, bound to the arguments it answered (and its rewrite output). */
+interface PreToolUseEntry {
+  /** Canonical JSON of the arguments the handlers saw. */
+  readonly input: string;
+  /** Canonical JSON of the rewrite, so the kernel's second gate round replays the decision. */
+  readonly output?: string;
+  readonly decision: ToolCallDecision;
+}
+
+/** Everything hooks-json keeps for one session: hook context and per-call state never cross sessions. */
+interface SessionHookState {
+  readonly queue: ContextQueue;
+  readonly preToolUse: DecisionMap<PreToolUseEntry>;
+  readonly callArguments: DecisionMap<Readonly<Record<string, unknown>>>;
+}
+
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value).sort()) out[key] = canonical((value as Record<string, unknown>)[key]);
+    return out;
+  }
+  return value;
+}
+
+function canonicalJson(value: unknown): string {
+  return JSON.stringify(canonical(value));
+}
 
 interface HandlerRunResult {
   readonly blocked: boolean;
@@ -175,26 +257,39 @@ async function withTimeout(outcome: Promise<HookOutcome>, timeoutMs: number, lab
 }
 
 const PACKAGE = "@arnilo/prism-extensions/hooks-json";
+const UNPINNED_REASON = "hooks-json denied: hook script changed since it was pinned";
 
-function assertAllowListed(parsed: HooksConfig, allow: HooksJsonConfig["allowCommands"], algorithm?: string): void {
-  if (allow === "all") return;
-  const pins = allow ?? {};
+const SECRET_REF = /^(env|keyring):[A-Za-z0-9_.\-/]+$/;
+
+function assertAllowListed(parsed: HooksConfig, options: HooksJsonOptions): void {
+  if (options.allowCommands === "all") return;
+  const pins = options.allowCommands ?? {};
+  const algorithm = options.hashAlgorithm ?? "sha256";
   for (const definitions of Object.values(parsed.events)) {
     for (const definition of definitions ?? []) {
       for (const handler of definition.hooks) {
         if (handler.type !== "command") continue;
-        let actual = "";
+        let actual: string;
         try {
-          actual = hookCommandHash(handler, { algorithm });
+          actual = hookCommandHash(handler, { algorithm, cwd: options.cwd });
+        } catch (error) {
+          throw new PackageLoadError("config_invalid", `Package ${PACKAGE}: ${(error as Error).message}`, { package: PACKAGE });
+        }
+        const pin = pins[handler.command];
+        if (pin === actual) continue;
+        let legacy = false;
+        try {
+          legacy = pin !== undefined && pin === legacyArgvHash(handler, algorithm);
         } catch {
-          actual = "";
+          legacy = false;
         }
-        if (pins[handler.command] !== actual) {
-          throw new PackageLoadError("config_invalid", `Package ${PACKAGE} command is not allow-listed.`, {
-            package: PACKAGE,
-            path: "/allowCommands",
-          });
-        }
+        throw new PackageLoadError(
+          "config_invalid",
+          legacy
+            ? `Package ${PACKAGE} command ${JSON.stringify(handler.command)} has an argv-only pin: pins now cover script content; re-pin it with hookCommandHash(handler, { cwd }).`
+            : `Package ${PACKAGE} command ${JSON.stringify(handler.command)} is not allow-listed: pin it with hookCommandHash(handler, { cwd }) in the allowCommands factory option.`,
+          { package: PACKAGE },
+        );
       }
     }
   }
@@ -202,24 +297,61 @@ function assertAllowListed(parsed: HooksConfig, allow: HooksJsonConfig["allowCom
 
 export async function compileHooks(prism: PackageAPI<HooksJsonConfig>, options: HooksJsonOptions = {}): Promise<void> {
   const config = parseHooksConfig(prism.config);
-  assertAllowListed(config, prism.config.allowCommands, options.hashAlgorithm);
+  assertAllowListed(config, options);
+  const pins = options.allowCommands === "all" ? undefined : (options.allowCommands ?? {});
+  const algorithm = options.hashAlgorithm ?? "sha256";
+  /** Re-hash before each spawn: a pinned script that changed since load does not run. */
+  const stillPinned = (handler: CommandHookHandler): boolean => {
+    if (pins === undefined) return true;
+    try {
+      return pins[handler.command] === hookCommandHash(handler, { algorithm, cwd: options.cwd });
+    } catch {
+      return false;
+    }
+  };
   const env: Record<string, string> = {};
-  for (const [key, ref] of Object.entries(prism.config.env ?? {})) {
+  for (const [key, ref] of Object.entries(options.env ?? {})) {
+    if (typeof ref !== "string" || !SECRET_REF.test(ref)) {
+      throw new PackageLoadError("secret_literal", `Package ${PACKAGE} env.${key} must be an env: or keyring: ref.`, {
+        package: PACKAGE,
+      });
+    }
     const credential = await prism.credentials.resolve(ref);
     if (!credential?.value) {
       throw new PackageLoadError("config_invalid", `Package ${PACKAGE} env ref did not resolve.`, {
         package: PACKAGE,
-        path: `/env/${key}`,
       });
     }
     env[key] = credential.value;
   }
   const _name = PACKAGE;
-  const queue: ContextQueue = createContextQueue(config.additionalContextLimit, options.hookOutputDir ?? defaultHookOutputDir());
+  const hookOutputDir = options.hookOutputDir ?? defaultHookOutputDir();
   const warned = new Set<string>();
-  const callArguments: DecisionMap<Readonly<Record<string, unknown>>> = boundedMap();
-  let sessionId: string | undefined;
-  let runId: string | undefined;
+  /** Per-session state in least-recently-used order (a `Map` keeps insertion order; a touch re-inserts). */
+  const sessions = new Map<string, SessionHookState>();
+
+  function stateFor(sessionId: string): SessionHookState {
+    let state = sessions.get(sessionId);
+    if (state !== undefined) {
+      sessions.delete(sessionId);
+      sessions.set(sessionId, state);
+      return state;
+    }
+    if (sessions.size >= MAX_SESSION_STATES) {
+      const oldest = sessions.keys().next().value;
+      if (oldest !== undefined) {
+        sessions.delete(oldest);
+        prism.status.note("warn", `hook state of the least recently used session dropped (over ${MAX_SESSION_STATES} open sessions)`);
+      }
+    }
+    state = {
+      queue: createContextQueue(config.additionalContextLimit, hookOutputDir),
+      preToolUse: boundedMap(),
+      callArguments: boundedMap(),
+    };
+    sessions.set(sessionId, state);
+    return state;
+  }
 
   const definitions = (event: HookEventName): readonly HookDefinition[] => config.events[event] ?? [];
   const configured = (event: HookEventName): boolean => definitions(event).length > 0;
@@ -247,7 +379,7 @@ export async function compileHooks(prism: PackageAPI<HooksJsonConfig>, options: 
   async function runHandlers(
     event: HookEventName,
     candidates: readonly string[] | undefined,
-    input: HookHandlerInput,
+    input: HookHandlerInput & { readonly sessionId: string },
   ): Promise<HandlerRunResult> {
     let blocked = false;
     let stopped = false;
@@ -261,10 +393,19 @@ export async function compileHooks(prism: PackageAPI<HooksJsonConfig>, options: 
       if (candidates !== undefined && !candidates.some((candidate) => matcher(candidate))) continue;
       for (const handler of definition.hooks) {
         const label = handlerLabel(handler);
+        if (handler.type === "command" && !stillPinned(handler)) {
+          warn(event, label, "untrusted_handler", `${label} changed since it was pinned; not run`);
+          if (event === "PreToolUse") {
+            blocked = true;
+            reason = UNPINNED_REASON;
+          }
+          continue;
+        }
         if (handler.async === true) {
           void invoke(handler, input)
             .then((outcome) => {
-              if (outcome.context !== "") queue.add(outcome.context, handler.additionalContextLimit);
+              // Late context goes to the session that invoked the handler, never the latest one.
+              if (outcome.context !== "") stateFor(input.sessionId).queue.add(outcome.context, handler.additionalContextLimit);
               if (outcome.failed) warn(event, label, "handler_failed", outcome.reason);
               if (outcome.timedOut) warn(event, label, "handler_timed_out", outcome.reason);
             })
@@ -305,8 +446,9 @@ export async function compileHooks(prism: PackageAPI<HooksJsonConfig>, options: 
     };
   }
 
-  /** Queue hook context through the shared injector, keeping each handler's own inline cap. */
-  function queueContext(result: HandlerRunResult): void {
+  /** Queue hook context on the calling session's injector, keeping each handler's own inline cap. */
+  function queueContext(sessionId: string, result: HandlerRunResult): void {
+    const { queue } = stateFor(sessionId);
     for (const item of result.contextItems) queue.add(item.text, item.limit);
   }
 
@@ -318,7 +460,7 @@ export async function compileHooks(prism: PackageAPI<HooksJsonConfig>, options: 
     // PostToolUse now runs as a `tool.result` hook (see `setup`).
   }
 
-  if (prism.config.allowCommands === "all") {
+  if (options.allowCommands === "all") {
     warn("SessionStart", "all", "trust_all", 'allowCommands "all": every command handler runs without a hash check');
   }
   for (const event of ["UserPromptSubmit", "Stop"] as const) {
@@ -331,8 +473,6 @@ export async function compileHooks(prism: PackageAPI<HooksJsonConfig>, options: 
 
   if (configured("SessionStart")) {
     prism.hooks.on("session.opened", async (event) => {
-      sessionId = event.sessionId;
-      runId = event.runId;
       const source = event.restored ? "resume" : "startup";
       const started = await runHandlers("SessionStart", [source], {
         event: "SessionStart",
@@ -340,48 +480,51 @@ export async function compileHooks(prism: PackageAPI<HooksJsonConfig>, options: 
         runId: event.runId,
         payload: { source },
       });
-      if (started.context !== "") queueContext(started);
+      if (started.context !== "") queueContext(event.sessionId, started);
     });
   }
 
   if (configured("UserPromptSubmit")) {
     prism.hooks.on("run.input", async (messages, context) => {
-      sessionId = context.sessionId;
-      runId = context.runId;
       const result = await runHandlers("UserPromptSubmit", undefined, {
         event: "UserPromptSubmit",
         sessionId: context.sessionId,
         runId: context.runId,
         payload: { prompt: messageText(messages) },
       });
-      if (result.context !== "") queueContext(result);
+      if (result.context !== "") queueContext(context.sessionId, result);
       // `run.input` is a transform: a blocking handler rejects the run instead of returning a decision.
       return result.blocked ? context.reject(result.reason !== "" ? result.reason : "blocked by UserPromptSubmit hook") : undefined;
     });
   }
 
   if (configured("PreToolUse")) {
-    // The kernel re-runs `tool.call` on the rewritten arguments (plan 177 Task 2). Replay the first
-    // round's decision per call so the external handler runs (and its context queues) once.
-    const preToolUse: DecisionMap<ToolCallDecision> = boundedMap();
+    // The kernel re-runs `tool.call` on the rewritten arguments (plan 177 Task 2) and re-gates an approved call on
+    // resume. Replay a decision only for the same call and the arguments it answered (or its own rewrite), so the
+    // external handler runs (and its context queues) once; changed arguments run the handlers again.
     prism.hooks.on("tool.call", async (call) => {
-      if (configured("PostToolUse")) callArguments.put(call.callId, call.args);
-      if (preToolUse.has(call.callId)) return preToolUse.get(call.callId);
+      const state = stateFor(call.sessionId);
+      if (configured("PostToolUse")) state.callArguments.put(call.callId, call.args);
+      const args = canonicalJson(call.args);
+      const cached = state.preToolUse.get(call.callId);
+      if (cached !== undefined && (cached.input === args || cached.output === args)) return cached.decision;
+      state.preToolUse.delete(call.callId);
       const result = await runHandlers("PreToolUse", [call.name], {
         event: "PreToolUse",
-        sessionId: sessionId ?? call.sessionId,
-        runId: runId ?? call.runId,
+        sessionId: call.sessionId,
+        runId: call.runId,
         payload: { tool_name: call.name, tool_input: call.args, tool_use_id: call.callId },
       });
       if (result.blocked) {
         const decision: ToolCallDecision = { deny: result.reason !== "" ? result.reason : `blocked by PreToolUse hook for ${call.name}` };
-        preToolUse.put(call.callId, decision);
+        state.preToolUse.put(call.callId, { input: args, decision });
         return decision;
       }
-      queueContext(result);
+      queueContext(call.sessionId, result);
       if (result.updatedInput !== undefined) {
-        const decision: ToolCallDecision = { rewrite: result.updatedInput as import("@arnilo/prism").JsonObject };
-        preToolUse.put(call.callId, decision);
+        const rewrite = result.updatedInput as JsonObject;
+        const decision: ToolCallDecision = { rewrite };
+        state.preToolUse.put(call.callId, { input: args, output: canonicalJson(rewrite), decision });
         return decision;
       }
       return undefined;
@@ -389,19 +532,19 @@ export async function compileHooks(prism: PackageAPI<HooksJsonConfig>, options: 
   }
 
   if (configured("PostToolUse")) {
-    prism.hooks.on("tool.result", async (result) => {
+    prism.hooks.on("tool.result", async (result, context) => {
       const decision = await runHandlers("PostToolUse", [result.name], {
         event: "PostToolUse",
-        sessionId,
-        runId,
+        sessionId: context.sessionId,
+        runId: context.runId,
         payload: {
           tool_name: result.name,
-          tool_input: callArguments.get(result.toolCallId) ?? {},
+          tool_input: sessions.get(context.sessionId)?.callArguments.get(result.toolCallId) ?? {},
           tool_response: resultSummary(result),
           tool_use_id: result.toolCallId,
         },
       });
-      if (decision.context !== "") queueContext(decision);
+      if (decision.context !== "") queueContext(context.sessionId, decision);
       if (decision.blocked) {
         // `tool.result` is a transform: withhold the raw result by returning an error result.
         return {
@@ -441,8 +584,8 @@ export async function compileHooks(prism: PackageAPI<HooksJsonConfig>, options: 
     // the stable-prefix boundary, ahead of the dynamic transcript.
     prism.hooks.on(
       "context.build",
-      async (draft) => {
-        const instructions = queue.drain();
+      async (draft, context) => {
+        const instructions = sessions.get(context.sessionId)?.queue.drain() ?? "";
         if (instructions === "") return undefined;
         const boundary = draft.messages.findIndex((message) => message.role !== "system");
         const at = boundary === -1 ? draft.messages.length : boundary;
@@ -458,4 +601,20 @@ export async function compileHooks(prism: PackageAPI<HooksJsonConfig>, options: 
       { id: "context" },
     );
   }
+
+  if (configured("PreToolUse") || configured("PostToolUse")) {
+    // A settled call (any status) releases its cached decision and arguments. A suspended call has not
+    // settled, so an in-process resume still replays its decision without re-running the hook.
+    prism.hooks.on("tool.completed", (event) => {
+      const state = sessions.get(event.sessionId);
+      const callId = event.toolCallId ?? event.result.toolCallId;
+      state?.preToolUse.delete(callId);
+      state?.callArguments.delete(callId);
+    });
+  }
+
+  // `session.closed` releases everything the session held.
+  prism.hooks.on("session.closed", (event) => {
+    sessions.delete(event.sessionId);
+  });
 }

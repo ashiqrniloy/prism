@@ -16,6 +16,7 @@ import {
   type SandboxExecRequest,
   SandboxFsError,
 } from "../index.js";
+import { emulateReadScript } from "./memory-fs-scripts.js";
 
 const ROOT = "/workspace";
 
@@ -112,37 +113,28 @@ function createMemorySandbox(workspaceRoot = ROOT): DisposableSandbox & {
       const path = positional[0]!;
       return { exitCode: files.has(path) ? 0 : 1 };
     }
-    if (script === SANDBOX_FS_SCRIPTS.stat) {
-      const path = positional[0]!;
-      const buf = files.get(path);
-      if (!buf) return { exitCode: 1 };
-      emit(Buffer.from(String(buf.byteLength)));
-      return { exitCode: 0 };
-    }
-    if (script === SANDBOX_FS_SCRIPTS.read) {
-      const path = positional[0]!;
-      const maxBytes = Number(positional[1]);
-      const buf = files.get(path);
-      if (!buf) return { exitCode: 1 };
-      emit(buf.subarray(0, maxBytes));
-      return { exitCode: 0 };
-    }
-    if (script === SANDBOX_FS_SCRIPTS.truncate) {
-      const path = positional[0]!;
-      ensureParent(path);
-      files.set(path, Buffer.alloc(0));
-      return { exitCode: 0 };
-    }
+    const emulated = emulateReadScript(files, script, positional, emit);
+    if (emulated !== undefined) return emulated;
     if (script === SANDBOX_FS_SCRIPTS.mkdir) {
       return { exitCode: 0 };
     }
-    if (script === SANDBOX_FS_SCRIPTS.write || script === SANDBOX_FS_SCRIPTS.append) {
+    if (script === SANDBOX_FS_SCRIPTS.appendTemp) {
       const b64 = positional[0]!;
       const path = positional[1]!;
       ensureParent(path);
       const chunk = Buffer.from(b64, "base64");
-      if (script === SANDBOX_FS_SCRIPTS.write) files.set(path, chunk);
-      else files.set(path, Buffer.concat([files.get(path) ?? Buffer.alloc(0), chunk]));
+      files.set(path, Buffer.concat([files.get(path) ?? Buffer.alloc(0), chunk]));
+      return { exitCode: 0 };
+    }
+    if (script === SANDBOX_FS_SCRIPTS.commit) {
+      const tmp = files.get(positional[0]!);
+      if (!tmp) return { exitCode: 1 };
+      files.delete(positional[0]!);
+      files.set(positional[1]!, tmp);
+      return { exitCode: 0 };
+    }
+    if (script === SANDBOX_FS_SCRIPTS.remove) {
+      files.delete(positional[0]!);
       return { exitCode: 0 };
     }
     if (script === SANDBOX_FS_SCRIPTS.find) {
@@ -279,6 +271,77 @@ test("path escape on write fails closed", async () => {
   await assert.rejects(() => write.writeFile("/tmp/escape.txt", "nope\n"), SandboxFsError);
 });
 
+test("chunked_fallback_never_passes_an_argument_over_64_kib", async () => {
+  const sandbox = createMemorySandbox();
+  assert.equal(sandbox.supportsStdin, undefined);
+  const lengths: number[] = [];
+  const scripts: string[] = [];
+  const recording: DisposableSandbox = {
+    ...sandbox,
+    execFile: async (request) => {
+      for (const arg of request.args) lengths.push(Buffer.byteLength(arg));
+      scripts.push(request.args[1]!);
+      return sandbox.execFile(request);
+    },
+  };
+  const { write } = createSandboxFilesystemOperations(recording, { workspaceRoot: ROOT });
+  const content = "y".repeat(200 * 1024);
+  await write.writeFile(`${ROOT}/dir/big.txt`, content);
+  assert.equal(sandbox.files.get(`${ROOT}/dir/big.txt`)?.toString("utf8"), content);
+  assert.ok(Math.max(...lengths) <= 64 * 1024, `largest argument ${Math.max(...lengths)}`);
+  // ceil(200 KiB / 48 KiB) = 5 chunks plus one commit
+  assert.equal(scripts.filter((script) => script === SANDBOX_FS_SCRIPTS.appendTemp).length, 5);
+  assert.equal(scripts.at(-1), SANDBOX_FS_SCRIPTS.commit);
+  assert.equal(scripts.length, 6);
+  assert.equal(
+    [...sandbox.files.keys()].some((path) => path.includes(".prism-write-")),
+    false,
+  );
+});
+
+test("aborted_write_leaves_the_target_unchanged_and_no_temp_file", async () => {
+  const sandbox = createMemorySandbox();
+  sandbox.files.set(`${ROOT}/keep.txt`, Buffer.from("old\n"));
+  const controller = new AbortController();
+  let chunks = 0;
+  const aborting: DisposableSandbox = {
+    ...sandbox,
+    execFile: async (request) => {
+      const result = await sandbox.execFile(request);
+      if (request.args[1] === SANDBOX_FS_SCRIPTS.appendTemp && ++chunks === 1) controller.abort();
+      return result;
+    },
+  };
+  const { write } = createSandboxFilesystemOperations(aborting, { workspaceRoot: ROOT });
+  await assert.rejects(
+    () => write.writeFile(`${ROOT}/keep.txt`, "z".repeat(150 * 1024), { maxBytes: 1024 * 1024, signal: controller.signal }),
+    /aborted/,
+  );
+  assert.equal(chunks, 1);
+  assert.equal(sandbox.files.get(`${ROOT}/keep.txt`)?.toString("utf8"), "old\n");
+  assert.equal(
+    [...sandbox.files.keys()].some((path) => path.includes(".prism-write-")),
+    false,
+    "temp file removed",
+  );
+});
+
+test("failed commit removes the temp file and keeps the target", async () => {
+  const sandbox = createMemorySandbox();
+  sandbox.files.set(`${ROOT}/keep.txt`, Buffer.from("old\n"));
+  const failing: DisposableSandbox = {
+    ...sandbox,
+    execFile: async (request) => (request.args[1] === SANDBOX_FS_SCRIPTS.commit ? { exitCode: 1 } : sandbox.execFile(request)),
+  };
+  const { write } = createSandboxFilesystemOperations(failing, { workspaceRoot: ROOT });
+  await assert.rejects(() => write.writeFile(`${ROOT}/keep.txt`, "new\n"), /failed to write/);
+  assert.equal(sandbox.files.get(`${ROOT}/keep.txt`)?.toString("utf8"), "old\n");
+  assert.equal(
+    [...sandbox.files.keys()].some((path) => path.includes(".prism-write-")),
+    false,
+  );
+});
+
 function textOf(result: { content?: readonly { type: string; text?: string }[]; error?: unknown }): string {
   const block = result.content?.[0];
   return block && block.type === "text" && typeof block.text === "string" ? block.text : "";
@@ -382,7 +445,11 @@ test("sandbox Git pathspecs stay cwd-bound (escape path still runs under workspa
   const diff = gitTools.find((t) => t.name === "git_diff")!;
   const result = await diff.execute({ paths: ["/etc/passwd"] }, ctx());
   assert.equal(result.error, undefined);
-  assert.equal(seen.length, 1);
+  // The repo-config preflight runs first in the same cwd; then the diff.
+  assert.equal(seen.length, 2);
+  assert.ok(seen[0]?.args.includes("--show-scope"));
+  assert.equal(seen[0]?.cwd, ROOT);
+  seen.shift();
   assert.equal(seen[0]?.cwd, ROOT);
   assert.ok(seen[0]?.args.includes("--"));
   assert.ok(seen[0]?.args.includes("/etc/passwd"));

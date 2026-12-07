@@ -308,7 +308,10 @@ describe("tools-coding git, checks, todo, ask_user, and principal", () => {
 
   it("git_tools_carry_declared_effects", async () => {
     const root = await tempRoot();
-    const agent = await createAgent({ model: { provider: "mock", model: "m" }, packages: [toolsCoding({ root })] });
+    const agent = await createAgent({
+      model: { provider: "mock", model: "m" },
+      packages: [toolsCoding({ root, git: { commitIdentity: { name: "Prism Test", email: "test@example.com" } } })],
+    });
     try {
       const effects = new Map(agent.tools.map((tool) => [tool.name, tool.effects as readonly JsonValue[] | undefined]));
       assert.deepEqual(effects.get("git_status"), ["read"]);

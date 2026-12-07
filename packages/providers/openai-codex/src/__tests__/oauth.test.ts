@@ -596,12 +596,96 @@ describe("openai-codex sign in with ChatGPT (plan 204 Task 4)", () => {
     assert.equal(value.writes.length, 0, "the other process's record was left alone");
   });
 
+  it("codex_loser_recovers_after_winner_persists_late", async () => {
+    // Plan 245 Task 6: the winning process writes its rotation 600 ms after the loser's refresh is refused.
+    const auth = fakeAuth();
+    auth.refreshResponse = () => ({ status: 400, body: { error: "refresh_token_reused" } });
+    const value = vault(record({ expires: NOW + 1000 }));
+    // Time since the refusal: only the loser's backoff advances it.
+    let clock = 0;
+    const waits: number[] = [];
+    const slot = {
+      ...value.slot,
+      resolve: async (ref: string) => {
+        if (clock >= 600) return credentialRecordToSecret(record({ access: "winner-access", refresh: "winner-refresh" }));
+        return value.slot.resolve(ref);
+      },
+    };
+    const sleep = async (ms: number) => {
+      waits.push(ms);
+      clock += ms;
+    };
+    const apiKey = openAICodexApiKey({ credential: "keyring:openai-codex", fetch: auth.fetch, now: () => NOW, slot, sleep });
+    assert.equal(await apiKey(), "winner-access");
+    assert.equal(auth.tokenCalls, 1, "one refresh attempt");
+    assert.deepEqual(waits, [250, 500], "re-read with backoff until the rotation shows (250 + 500 ≥ 600 ms)");
+    assert.equal(value.writes.length, 0, "the winner's record was left alone");
+  });
+
+  it("codex_dead_grant_still_asks_for_sign_in_after_backoff", async () => {
+    for (const code of ["refresh_token_reused", "invalid_grant"]) {
+      const auth = fakeAuth();
+      auth.refreshResponse = () => ({ status: 400, body: { error: code } });
+      const value = vault(record({ expires: NOW + 1000 }));
+      const waits: number[] = [];
+      const apiKey = openAICodexApiKey({
+        credential: "keyring:openai-codex",
+        fetch: auth.fetch,
+        now: () => NOW,
+        slot: value.slot,
+        sleep: async (ms) => void waits.push(ms),
+      });
+      await assert.rejects(apiKey(), (error: Error) => {
+        assert.equal(error.name, "OpenAICodexReauthorizeError", code);
+        assert.match(error.message, /sign in again/);
+        return true;
+      });
+      assert.deepEqual(waits, [250, 500, 1000, 2000], `${code}: four bounded re-reads`);
+    }
+  });
+
+  it("codex_refresh_backoff_aborts_on_the_call_signal", async () => {
+    const auth = fakeAuth();
+    auth.refreshResponse = () => ({ status: 400, body: { error: "refresh_token_reused" } });
+    const value = vault(record({ expires: NOW + 1000 }));
+    const controller = new AbortController();
+    const apiKey = openAICodexApiKey({ credential: "keyring:openai-codex", fetch: auth.fetch, now: () => NOW, slot: value.slot });
+    const pending = apiKey(controller.signal);
+    setTimeout(() => controller.abort(new Error("stopped")), 50);
+    const started = Date.now();
+    await assert.rejects(pending, /stopped/);
+    assert.ok(Date.now() - started < 1000, "the default timer stops on abort");
+  });
+
+  it("codex_refresh_writes_back_with_the_callers_context", async () => {
+    const auth = fakeAuth();
+    const value = vault(record({ expires: NOW + 1000 }));
+    const writes: (ProviderRequest | undefined)[] = [];
+    const slot = {
+      resolve: (ref: string) => value.slot.resolve(ref),
+      store: async (ref: string, secret: Secret, request?: ProviderRequest) => {
+        writes.push(request);
+        await value.slot.store(ref, secret);
+      },
+    };
+    const apiKey = openAICodexApiKey({ credential: "keyring:openai-codex", fetch: auth.fetch, now: () => NOW, slot });
+    const request = { model: { provider: "openai-codex", model: "m" }, messages: [] } as ProviderRequest;
+    assert.equal(await apiKey(undefined, request), "rotated-access-1");
+    assert.deepEqual(writes, [request], "the rotation was written with the request it was read for");
+  });
+
   it("refresh_terminal_codes_require_reauthorize", async () => {
     for (const code of OPENAI_CODEX_TERMINAL_REFRESH_CODES) {
       const auth = fakeAuth();
       auth.refreshResponse = () => ({ status: 400, body: { error: code } });
       const value = vault(record({ expires: NOW + 1000 }));
-      const apiKey = openAICodexApiKey({ credential: "keyring:openai-codex", fetch: auth.fetch, now: () => NOW, slot: value.slot });
+      const apiKey = openAICodexApiKey({
+        credential: "keyring:openai-codex",
+        fetch: auth.fetch,
+        now: () => NOW,
+        slot: value.slot,
+        sleep: async () => undefined,
+      });
       await assert.rejects(apiKey(), (error: Error & { code?: string }) => {
         assert.equal(error.name, "OpenAICodexReauthorizeError", code);
         assert.equal(error.code, "openai_codex_reauthorize", code);

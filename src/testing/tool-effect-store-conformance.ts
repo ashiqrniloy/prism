@@ -3,9 +3,11 @@ import type { ToolEffectKey, ToolEffectStore, ToolResult } from "../contracts.js
 export interface ToolEffectStoreConformanceOptions {
   readonly ownership?: ToolEffectKey["ownership"];
   readonly key?: string;
+  /** The store's result cap in bytes; the size-refusal leg sends a result just over it. Default 64 KiB. */
+  readonly maxResultBytes?: number;
 }
 
-/** Assert core claim/CAS, duplicate, reconciliation, and cleanup semantics without a test framework. */
+/** Assert core claim/CAS, duplicate, size-refusal, reconciliation, and cleanup semantics without a test framework. */
 export async function assertToolEffectStoreConforms(
   factory: () => ToolEffectStore | Promise<ToolEffectStore>,
   options: ToolEffectStoreConformanceOptions = {},
@@ -48,6 +50,28 @@ export async function assertToolEffectStoreConforms(
     failure: { code: "test" },
   });
   if (resolved.status !== "failed_terminal") throw new Error("store must CAS-resolve unknown effects");
+
+  const oversizeKey = key(ownership, `${base.key}:oversize`, "call-oversize");
+  const oversizePending = await store.begin(oversizeKey);
+  const oversizeDispatched = await store.markDispatched(transition(oversizeKey, oversizePending.record));
+  const oversized: ToolResult = {
+    toolCallId: oversizeKey.toolCallId,
+    name: oversizeKey.toolName,
+    value: "x".repeat(options.maxResultBytes ?? 64 * 1024),
+  };
+  let refusal: unknown;
+  try {
+    await store.complete({ ...transition(oversizeKey, oversizeDispatched), result: oversized });
+  } catch (error) {
+    refusal = error;
+  }
+  if ((refusal as { readonly code?: unknown } | undefined)?.code !== "ERR_PRISM_TOOL_EFFECT_LIMIT") {
+    throw new Error("store must refuse an oversized result with ERR_PRISM_TOOL_EFFECT_LIMIT");
+  }
+  const withoutResult = await store.complete(transition(oversizeKey, oversizeDispatched));
+  if (withoutResult.status !== "completed" || withoutResult.result !== undefined) {
+    throw new Error("store must keep the claim after a size refusal and complete without a result");
+  }
 
   const cleanup = await store.cleanup({ ownership, before: new Date(Date.now() + 60_000).toISOString(), limit: 100 });
   if (cleanup.deleted < 1) throw new Error("store cleanup must remove terminal effects");

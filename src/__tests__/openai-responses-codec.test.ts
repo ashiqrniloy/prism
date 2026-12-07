@@ -20,8 +20,8 @@ import {
   openAIResponsesEvents,
   providerConformance,
   providerPackage,
-  replayFetch,
   ResponsesMaxOutputTokensError,
+  replayFetch,
 } from "../provider-kit/index.js";
 import { failedRun } from "./run-result-helpers.js";
 
@@ -342,6 +342,17 @@ describe("OpenAI Responses codec: events (plan 204 Task 3)", () => {
     const error = terminalError(await eventsOf([{ type: "error", code: 429, message: "Rate limit reached", param: null }]));
     assert.equal(error.error.code, 429);
     assert.equal(error.error.failureClass, "rate_limited");
+  });
+
+  it("responses_bedrock_untyped_error_frame_is_not_misreported_as_truncation", async () => {
+    const events = await eventsOf([
+      { type: "response.created", response: { id: "resp_1" } },
+      { error: { message: "The provided request is not valid", type: "invalid_request_error", code: "validation_error" } },
+    ]);
+    const error = terminalError(events);
+    assert.equal(error.error.code, "validation_error");
+    assert.match(error.error.message, /The provided request is not valid/);
+    assert.ok(!events.some((event) => event.type === "done"));
   });
 
   it("responses_measured_usage_limit_frame_is_quota_not_unknown", async () => {

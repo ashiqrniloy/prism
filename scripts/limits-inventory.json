@@ -1521,13 +1521,6 @@
       "config": "createPostgresPersistence({ eventSource: { maxPageSize } })"
     },
     {
-      "name": "DEFAULT_MAX_QUEUED_EVENTS",
-      "file": "packages/extensions/store-postgres/src/event-source.ts",
-      "class": "policy",
-      "default": 128,
-      "config": "createPostgresPersistence({ eventSource: { maxQueuedEvents } })"
-    },
-    {
       "name": "DEFAULT_MAX_RETAINED_EVENTS_PER_RUN",
       "file": "packages/extensions/store-postgres/src/event-source.ts",
       "class": "policy",
@@ -1610,6 +1603,13 @@
       "class": "policy",
       "default": 100,
       "config": "SqlitePersistence list queries ({ limit })"
+    },
+    {
+      "name": "WAL_PRAGMA_RETRY_DELAYS_MS",
+      "file": "packages/extensions/store-sqlite/src/migrations.ts",
+      "class": "format",
+      "default": "[25, 50, 100]",
+      "reason": "retry shape: back-off before each retry of the WAL pragma on SQLITE_BUSY at open; a fourth busy is thrown"
     },
     {
       "name": "DEFAULT_BUSY_TIMEOUT_MS",
@@ -3138,6 +3138,20 @@
       "config": "createGoogleDriveConnector({ maxResponseBytes })"
     },
     {
+      "name": "MAX_SKIP_MESSAGE_CHARS",
+      "file": "packages/knowledge/rag/src/index-sources.ts",
+      "class": "format",
+      "default": 200,
+      "reason": "output shape: the longest error message one skipped-document reason carries"
+    },
+    {
+      "name": "MAX_SKIP_NOTES",
+      "file": "packages/knowledge/rag/src/index.ts",
+      "class": "format",
+      "default": 16,
+      "reason": "output shape: skip status notes one index pass writes before one summary note counts the rest"
+    },
+    {
       "name": "DEFAULT_MAX_SOURCE_FILES",
       "file": "packages/knowledge/rag/src/index-sources.ts",
       "class": "ceiling",
@@ -3954,7 +3968,7 @@
       "file": "packages/memory/system/src/ltm/context.ts",
       "class": "policy",
       "default": 4000,
-      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.inject.budgetTokens"
+      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.delivery.priming.inject.budgetTokens"
     },
     {
       "name": "MAX_REVALIDATE_IDS",
@@ -3996,7 +4010,7 @@
       "file": "packages/memory/system/src/ltm/delivery/cues.ts",
       "class": "policy",
       "default": "Object.freeze({ budgetTokens: 300, maxPerTurn: 2 })",
-      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.cues.budgetTokens / .maxPerTurn"
+      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.delivery.priming.cues.budgetTokens / .maxPerTurn"
     },
     {
       "name": "MAX_INJECTED_IDS",
@@ -4004,6 +4018,48 @@
       "class": "format",
       "default": 1024,
       "reason": "in-memory bookkeeping: cue ids one session remembers as shown"
+    },
+    {
+      "name": "DEFAULT_PRIMING_SCOPE_TOKENS",
+      "file": "packages/memory/system/src/ltm/delivery/priming.ts",
+      "class": "policy",
+      "default": 400,
+      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.delivery.priming.scope.maxTokens"
+    },
+    {
+      "name": "PRIMING_SCOPE_CHARS",
+      "file": "packages/memory/system/src/ltm/delivery/priming.ts",
+      "class": "format",
+      "default": 2000,
+      "reason": "recall request shape: scope text one priming query reads"
+    },
+    {
+      "name": "DEFAULT_SENSITIZATION_OPERATIONS",
+      "file": "packages/memory/system/src/ltm/sensitization.ts",
+      "class": "policy",
+      "default": "Object.freeze([ \"*git*reset*--hard*\", \"*git*push*--force*\", \"*git*clean*-*f*\", \"*git*checkout*--*\", \"*git*branch*-D*\", \"*git*stash*drop*\", \"*rm*-rf*\", \"*rm*-...",
+      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.sensitization.operations"
+    },
+    {
+      "name": "DEFAULT_SENSITIZATION_TESTS",
+      "file": "packages/memory/system/src/ltm/sensitization.ts",
+      "class": "policy",
+      "default": "Object.freeze([ \"*bun*test*\", \"*npm*test*\", \"*pnpm*test*\", \"*yarn*test*\", \"*pytest*\", \"*cargo*test*\", \"*go*test*\", ])",
+      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.sensitization.tests"
+    },
+    {
+      "name": "DEFAULT_SENSITIZATION_TURNS",
+      "file": "packages/memory/system/src/ltm/sensitization.ts",
+      "class": "policy",
+      "default": 10,
+      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.sensitization.turns"
+    },
+    {
+      "name": "MAX_SENSITIZATION_WINDOWS",
+      "file": "packages/memory/system/src/ltm/sensitization.ts",
+      "class": "format",
+      "default": 4,
+      "reason": "tail shape: caution windows one session keeps and shows"
     },
     {
       "name": "DEFAULT_PROBATION_OPTIONS",
@@ -4025,7 +4081,7 @@
       "file": "packages/memory/system/src/ltm/delivery/rules.ts",
       "class": "policy",
       "default": 2000,
-      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.rules.maxTokens"
+      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.delivery.priming.rules.maxTokens"
     },
     {
       "name": "DEFAULT_RULES_KINDS",
@@ -4039,14 +4095,14 @@
       "file": "packages/memory/system/src/ltm/delivery/rules.ts",
       "class": "policy",
       "default": "Object.freeze({ maxTokens: DEFAULT_RULES_TOKENS, scopes: Object.freeze([\"user\", \"project\"]) as readonly FabricRulesScope[], kinds: DEFAULT_RULES_KINDS, captu...",
-      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.rules"
+      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.delivery.priming.rules"
     },
     {
       "name": "DEFAULT_RULES_TOKENS",
       "file": "packages/memory/system/src/ltm/delivery/rules.ts",
       "class": "policy",
       "default": 600,
-      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.rules.maxTokens"
+      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.delivery.priming.rules.maxTokens"
     },
     {
       "name": "MAX_FILE_PATH_RULES",
@@ -4081,7 +4137,7 @@
       "file": "packages/memory/system/src/ltm/directory.ts",
       "class": "policy",
       "default": "Object.freeze({ maxTopics: 8, maxFiles: 10, maxTokens: 200, stopWords: false, })",
-      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.directory.maxTopics / .maxFiles / .maxTokens"
+      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.delivery.priming.directory.maxTopics / .maxFiles / .maxTokens"
     },
     {
       "name": "MAX_SCANNED_FILES",
@@ -4102,14 +4158,14 @@
       "file": "packages/memory/system/src/ltm/excerpt.ts",
       "class": "format",
       "default": 0.35,
-      "reason": "scoring threshold, not a bound on work (still settable with packageConfig[\"@arnilo/prism-memory-system\"].ltm.inject.fullTextScore)"
+      "reason": "scoring threshold, not a bound on work (still settable with packageConfig[\"@arnilo/prism-memory-system\"].ltm.delivery.priming.inject.fullTextScore)"
     },
     {
       "name": "DEFAULT_INJECT_MIN_SCORE",
       "file": "packages/memory/system/src/ltm/excerpt.ts",
       "class": "format",
       "default": 0.2,
-      "reason": "scoring threshold, not a bound on work (still settable with packageConfig[\"@arnilo/prism-memory-system\"].ltm.inject.minScore)"
+      "reason": "scoring threshold, not a bound on work (still settable with packageConfig[\"@arnilo/prism-memory-system\"].ltm.delivery.priming.inject.minScore)"
     },
     {
       "name": "MIN_EXCERPT_CHARS",
@@ -6372,8 +6428,22 @@
       "name": "WRITE_CHUNK_BYTES",
       "file": "packages/tools/coding/src/security/sandbox-fs-operations.ts",
       "class": "format",
-      "default": 262144,
+      "default": 49152,
       "reason": "I/O chunk size"
+    },
+    {
+      "name": "SANDBOX_READ_PROBE_BYTES",
+      "file": "packages/tools/coding/src/security/sandbox-fs-operations.ts",
+      "class": "format",
+      "default": 8388608,
+      "reason": "algorithm parameter, not a limit: bytes the read/edit probe fetches with the size so the following read needs no second exec"
+    },
+    {
+      "name": "BATCH_MAX_ARG_BYTES",
+      "file": "packages/tools/coding/src/security/sandbox-fs-operations.ts",
+      "class": "format",
+      "default": 98304,
+      "reason": "argv bound: path bytes per batch exec, well under ARG_MAX"
     },
     {
       "name": "DEFAULT_CLEANUP_DEADLINE_MS",

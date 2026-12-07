@@ -23,8 +23,62 @@ export interface AgentRuntime {
    * Plan 177 Task 5: sessions open on this agent, added when a session opens and dropped by its
    * `close()`. `dispose()` aborts and closes each one. Structural type keeps this leaf session-free.
    */
-  readonly openSessions: Set<{ close(): Promise<void> }>;
+  readonly openSessions: OpenSessionRegistry<OpenSessionHandle>;
   emitAgentEvent?(event: AgentEvent): void;
+}
+
+/** What the registry needs of a session handle. */
+export interface OpenSessionHandle {
+  readonly id: string;
+  close(): Promise<void>;
+}
+
+/**
+ * Plan 247 Task 2: the agent's open session handles, counted by session id. Several handles of one id can be open;
+ * `session.opened` fires for the first (`claimOpened`) and `session.closed` for the last (`delete` returns 0).
+ */
+export class OpenSessionRegistry<S extends OpenSessionHandle> implements Iterable<S> {
+  private readonly handles = new Set<S>();
+  private readonly counts = new Map<string, number>();
+  private readonly opened = new Set<string>();
+
+  add(handle: S): void {
+    if (this.handles.has(handle)) return;
+    this.handles.add(handle);
+    this.counts.set(handle.id, (this.counts.get(handle.id) ?? 0) + 1);
+  }
+
+  /** Drops `handle` and returns how many handles of its id stay open. At 0 the id's opened flag clears. */
+  delete(handle: S): number {
+    if (!this.handles.delete(handle)) return this.countOf(handle.id);
+    const remaining = (this.counts.get(handle.id) ?? 1) - 1;
+    if (remaining > 0) {
+      this.counts.set(handle.id, remaining);
+      return remaining;
+    }
+    this.counts.delete(handle.id);
+    this.opened.delete(handle.id);
+    return 0;
+  }
+
+  countOf(id: string): number {
+    return this.counts.get(id) ?? 0;
+  }
+
+  /** True once per open stretch of an id: the caller emits `session.opened`. */
+  claimOpened(id: string): boolean {
+    if (this.opened.has(id)) return false;
+    this.opened.add(id);
+    return true;
+  }
+
+  get size(): number {
+    return this.handles.size;
+  }
+
+  [Symbol.iterator](): Iterator<S> {
+    return this.handles[Symbol.iterator]();
+  }
 }
 
 const runtimes = new WeakMap<Agent, AgentRuntime>();

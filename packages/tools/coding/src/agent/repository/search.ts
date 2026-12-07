@@ -2,8 +2,8 @@
  * Moved verbatim from repository.ts; public surface unchanged behind the barrel. */
 
 import { lstat, open } from "node:fs/promises";
-import { validateCodingLimit, validateCodingLimitAllowZero } from "../limits.js";
 import { compileGlob } from "../glob-match.js";
+import { validateCodingLimit, validateCodingLimitAllowZero } from "../limits.js";
 import { assertDeadline, assertNotAborted, isBinaryBuffer, resolveRepoPath } from "./path.js";
 import type {
   RepositoryFileMatcher,
@@ -75,6 +75,19 @@ export function matchLines(
   return out;
 }
 
+/** What a {@link literalMatcher} searches for, so a backend can prefilter files (plan 242 Task 7). */
+export interface LiteralMatcherSpec {
+  readonly query: string;
+  readonly caseSensitive: boolean;
+}
+
+const LITERAL_SPECS = new WeakMap<RepositoryFileMatcher, LiteralMatcherSpec>();
+
+/** The query of a matcher built by {@link literalMatcher}; undefined for any other (regex) matcher. */
+export function literalMatcherSpec(matcher: RepositoryFileMatcher): LiteralMatcherSpec | undefined {
+  return LITERAL_SPECS.get(matcher);
+}
+
 /** The literal matcher: `matchLines` over a compiled substring test. */
 export function literalMatcher(
   query: string,
@@ -83,7 +96,9 @@ export function literalMatcher(
   maxLineBytes: number,
 ): RepositoryFileMatcher {
   const { testLine } = compileSearchPattern(query, caseSensitive, maxPatternBytes);
-  return (text, context) => matchLines(text, testLine, context, maxLineBytes);
+  const matcher: RepositoryFileMatcher = (text, context) => matchLines(text, testLine, context, maxLineBytes);
+  LITERAL_SPECS.set(matcher, { query, caseSensitive });
+  return matcher;
 }
 
 type FileOutcome = "ok" | "binary" | "oversize" | "scan" | "matches";
@@ -157,6 +172,7 @@ export async function searchLocal(
   let scannedEntries = 0;
   let filesSkippedBinary = 0;
   let filesSkippedOversize = 0;
+  let filesSkippedProtected = 0;
   let truncated = false;
   let truncatedBy: RepositorySearchResult["truncatedBy"] = null;
 
@@ -215,6 +231,10 @@ export async function searchLocal(
         scannedEntries++;
         if (event.entry.kind !== "file") continue;
         if (globMatch !== undefined && !globMatch(event.entry.path)) continue;
+        if (request.skipPath?.(event.entry.path) === true) {
+          filesSkippedProtected++;
+          continue;
+        }
         scannedFiles++;
         try {
           await runFile(event.absolutePath, event.entry.path);
@@ -273,5 +293,6 @@ export async function searchLocal(
     scannedEntries,
     filesSkippedBinary,
     filesSkippedOversize,
+    filesSkippedProtected,
   };
 }
