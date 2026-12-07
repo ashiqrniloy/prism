@@ -6,14 +6,14 @@
   "gate": "M-4.1",
   "identity": {
     "memoryModelCriteriaHash": "9ee600caaa5a44aed1b860f36222fb33be1439fc2326ad4f26d0d0b0ec8bb863",
-    "productHash": "4d0448a892c4d9f56a71eaa0c3118e2a927be8980581ac45fbcc96248906b349",
-    "harnessHash": "1b3b52fd94b2fed39faae62a62c4f22d56f51ddc104342be048c5e3eb0ee8a0f",
+    "productHash": "4c2e81fcee2939cf38426b0504458ec19f339dddc25381400a0f93ca63ad864c",
+    "harnessHash": "9613c0260adeaac77c4daa30d03ed2cc62ffde3982fd4bb9bb930080b6cabfef",
     "partitionHash": "4786ef0b2898ee20ed88e56987b1ce3baaa7d4a52f0fd583d76df79b15f581b3",
     "storeIndexHash": "96a0630189ccc466d9cf99a2a778c9abab2d833d1961afb27a879248e94e7e64"
   },
   "partition": "dev",
   "personas": 144,
-  "wallMs": 143687,
+  "wallMs": 94299,
   "result": {
     "checks": {
       "enforcement/+enforce/verified-trigger": {
@@ -73,5 +73,5 @@
     "pass": true
   },
   "pass": true,
-  "checkedAt": "2026-12-07T13:58:35.358Z"
+  "checkedAt": "2026-12-07T14:25:13.119Z"
 }

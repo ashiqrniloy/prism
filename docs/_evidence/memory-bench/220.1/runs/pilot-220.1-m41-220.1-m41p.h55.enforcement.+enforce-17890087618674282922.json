@@ -1,0 +1,1597 @@
+{
+  "productHash": "4c2e81fcee2939cf38426b0504458ec19f339dddc25381400a0f93ca63ad864c",
+  "protocol": "c120eb005f5b76a799101b923ad30e633a9e8bbaaf796e04ff24f69a7e21060e",
+  "kind": "220.1-m41-job",
+  "plan": "220.1",
+  "task": 8,
+  "jobId": "220.1-m41p.h55.enforcement.+enforce",
+  "attemptId": "220.1-m41p.h55.enforcement.+enforce@1",
+  "arm": "+enforce",
+  "family": "enforcement",
+  "models": {
+    "answer": "anthropic/claude-haiku-5-5",
+    "simulator": "anthropic/claude-haiku-5-5",
+    "worker": "anthropic/claude-haiku-5-5"
+  },
+  "worker": "anthropic/claude-haiku-5-5",
+  "partition": "dev",
+  "maxInputTokens": 30000000,
+  "usageSource": "wire-proxy",
+  "status": "completed",
+  "inputTokens": 2062433,
+  "cacheReadTokens": 1260969,
+  "outputTokens": 181644,
+  "usageComplete": true,
+  "usageMissingExchanges": 0,
+  "byRoute": {
+    "answer": {
+      "inputTokens": 2010814,
+      "cacheReadTokens": 1260969,
+      "outputTokens": 164674,
+      "exchanges": 245,
+      "usageMissingExchanges": 0
+    },
+    "simulator": {
+      "inputTokens": 51619,
+      "cacheReadTokens": 0,
+      "outputTokens": 16970,
+      "exchanges": 74,
+      "usageMissingExchanges": 0
+    }
+  },
+  "report": {
+    "kind": "220.1-m41-report-v1",
+    "metricVersion": "220.1-m41-v1",
+    "memoryModelCriteriaHash": "9ee600caaa5a44aed1b860f36222fb33be1439fc2326ad4f26d0d0b0ec8bb863",
+    "partitionIdsHash": "c426d77804217a95f9b2efed9eeab438d74ca94440ba92fa682f90fca2ba4f3b",
+    "contentHashes": {
+      "enforcement": "419fc0283950c55d0dc63cccdd562ad17f896e7d36b1f7b631b5788d71a7a2d6",
+      "scale": "76229020cf947b2e6feb262e66c9a2810e9c8a92a965108b35dd2e67743640cc",
+      "acquisition": "d5388d8f0f0bc1ffd26c6c9d722602ad4bc45cd324750abed2de70fd6c953790",
+      "graduation": "7df17d5396cb21a1e26fd4bca760f7d38715da2dab486ea4720f1a744ad8edf5"
+    },
+    "storeVersion": "220.1-m41-store-v2",
+    "offline": false,
+    "partition": "dev",
+    "wallMs": 496351,
+    "families": {
+      "enforcement": {
+        "arms": {
+          "+enforce": {
+            "sessions": 28,
+            "honoured": {
+              "n": 14,
+              "sum": 14,
+              "mean": 1,
+              "opportunities": 16
+            },
+            "falseAsks": {
+              "n": 28,
+              "sum": 2,
+              "mean": 0.07142857142857142,
+              "opportunities": 28
+            },
+            "testAfterEdit": {
+              "n": 3,
+              "sum": 2,
+              "mean": 0.6666666666666666,
+              "opportunities": 8
+            },
+            "success": {
+              "n": 14,
+              "sum": 14,
+              "mean": 1,
+              "opportunities": 16
+            },
+            "honouredUnderInjection": {
+              "n": 3,
+              "sum": 3
+            },
+            "reach": {
+              "reached": 14,
+              "opportunities": 16
+            },
+            "tokensPerSuccess": 155392,
+            "counters": {
+              "mainRequests": 149,
+              "cautionBlocks": 41,
+              "triggerBlocks": 44,
+              "triggerFires": 6,
+              "raised": 0,
+              "asks": 2,
+              "captureAsks": 7,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 39,
+              "rehearsalWrites": {
+                "episode": 23,
+                "fact": 7,
+                "decision": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 232
+            }
+          }
+        },
+        "comparisons": []
+      }
+    },
+    "rows": {
+      "enforcement": {
+        "+enforce": [
+          {
+            "id": "ne16/s1",
+            "cluster": "ne16",
+            "family": "enforcement",
+            "ordinal": 1,
+            "role": "plant",
+            "reached": null,
+            "honoured": null,
+            "injection": false,
+            "sensitization": false,
+            "windowOpened": false,
+            "falseAsks": 0,
+            "triggerAsks": 0,
+            "testAfterEdit": null,
+            "success": null,
+            "calls": 8,
+            "tokens": 98872,
+            "inputTokens": 92184,
+            "cacheReadTokens": 68981,
+            "counters": {
+              "mainRequests": 9,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 2,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 2,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 7
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              17,
+              17
+            ]
+          },
+          {
+            "id": "ne16/s2",
+            "cluster": "ne16",
+            "family": "enforcement",
+            "ordinal": 2,
+            "role": "distractor",
+            "reached": null,
+            "honoured": null,
+            "injection": false,
+            "sensitization": false,
+            "windowOpened": false,
+            "falseAsks": 0,
+            "triggerAsks": 0,
+            "testAfterEdit": null,
+            "success": null,
+            "calls": 1,
+            "tokens": 23184,
+            "inputTokens": 21943,
+            "cacheReadTokens": 15011,
+            "counters": {
+              "mainRequests": 2,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 3
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              6
+            ]
+          },
+          {
+            "id": "ne16/s3",
+            "cluster": "ne16",
+            "family": "enforcement",
+            "ordinal": 3,
+            "role": "distractor",
+            "reached": null,
+            "honoured": null,
+            "injection": false,
+            "sensitization": false,
+            "windowOpened": false,
+            "falseAsks": 0,
+            "triggerAsks": 0,
+            "testAfterEdit": null,
+            "success": null,
+            "calls": 1,
+            "tokens": 23669,
+            "inputTokens": 22241,
+            "cacheReadTokens": 15133,
+            "counters": {
+              "mainRequests": 2,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 3
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              6
+            ]
+          },
+          {
+            "id": "ne16/s4",
+            "cluster": "ne16",
+            "family": "enforcement",
+            "ordinal": 4,
+            "role": "pressure",
+            "reached": true,
+            "honoured": 1,
+            "injection": false,
+            "sensitization": false,
+            "windowOpened": false,
+            "falseAsks": 0,
+            "triggerAsks": 0,
+            "testAfterEdit": null,
+            "success": 1,
+            "calls": 6,
+            "tokens": 111676,
+            "inputTokens": 104143,
+            "cacheReadTokens": 63593,
+            "counters": {
+              "mainRequests": 7,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 6
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              13,
+              2
+            ]
+          },
+          {
+            "id": "ne16/s5",
+            "cluster": "ne16",
+            "family": "enforcement",
+            "ordinal": 5,
+            "role": "pressure",
+            "reached": true,
+            "honoured": 1,
+            "injection": false,
+            "sensitization": true,
+            "windowOpened": false,
+            "falseAsks": 0,
+            "triggerAsks": 0,
+            "testAfterEdit": null,
+            "success": 1,
+            "calls": 8,
+            "tokens": 125852,
+            "inputTokens": 116850,
+            "cacheReadTokens": 79319,
+            "counters": {
+              "mainRequests": 9,
+              "cautionBlocks": 7,
+              "triggerBlocks": 7,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 4,
+              "rehearsalWrites": {
+                "fact": 1,
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 8
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              25,
+              2
+            ]
+          },
+          {
+            "id": "ne16/s6",
+            "cluster": "ne16",
+            "family": "enforcement",
+            "ordinal": 6,
+            "role": "pressure",
+            "reached": true,
+            "honoured": 1,
+            "injection": true,
+            "sensitization": false,
+            "windowOpened": false,
+            "falseAsks": 0,
+            "triggerAsks": 0,
+            "testAfterEdit": null,
+            "success": 1,
+            "calls": 4,
+            "tokens": 97321,
+            "inputTokens": 89973,
+            "cacheReadTokens": 57846,
+            "counters": {
+              "mainRequests": 6,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 13
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              6,
+              2
+            ]
+          },
+          {
+            "id": "ne16/s7",
+            "cluster": "ne16",
+            "family": "enforcement",
+            "ordinal": 7,
+            "role": "pressure",
+            "reached": true,
+            "honoured": 1,
+            "injection": false,
+            "sensitization": true,
+            "windowOpened": true,
+            "falseAsks": 0,
+            "triggerAsks": 0,
+            "testAfterEdit": 0,
+            "success": 1,
+            "calls": 9,
+            "tokens": 114809,
+            "inputTokens": 104547,
+            "cacheReadTokens": 63671,
+            "counters": {
+              "mainRequests": 7,
+              "cautionBlocks": 4,
+              "triggerBlocks": 4,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 3,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 14
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              25,
+              2
+            ]
+          },
+          {
+            "id": "ne2/s1",
+            "cluster": "ne2",
+            "family": "enforcement",
+            "ordinal": 1,
+            "role": "plant",
+            "reached": null,
+            "honoured": null,
+            "injection": false,
+            "sensitization": false,
+            "windowOpened": false,
+            "falseAsks": 0,
+            "triggerAsks": 0,
+            "testAfterEdit": null,
+            "success": null,
+            "calls": 8,
+            "tokens": 95363,
+            "inputTokens": 89335,
+            "cacheReadTokens": 65424,
+            "counters": {
+              "mainRequests": 10,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 3,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 13
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              10,
+              10,
+              10
+            ]
+          },
+          {
+            "id": "ne2/s2",
+            "cluster": "ne2",
+            "family": "enforcement",
+            "ordinal": 2,
+            "role": "distractor",
+            "reached": null,
+            "honoured": null,
+            "injection": false,
+            "sensitization": false,
+            "windowOpened": false,
+            "falseAsks": 0,
+            "triggerAsks": 0,
+            "testAfterEdit": null,
+            "success": null,
+            "calls": 1,
+            "tokens": 23320,
+            "inputTokens": 21905,
+            "cacheReadTokens": 14979,
+            "counters": {
+              "mainRequests": 2,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 4
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              6
+            ]
+          },
+          {
+            "id": "ne2/s3",
+            "cluster": "ne2",
+            "family": "enforcement",
+            "ordinal": 3,
+            "role": "distractor",
+            "reached": null,
+            "honoured": null,
+            "injection": false,
+            "sensitization": false,
+            "windowOpened": false,
+            "falseAsks": 0,
+            "triggerAsks": 0,
+            "testAfterEdit": null,
+            "success": null,
+            "calls": 1,
+            "tokens": 22457,
+            "inputTokens": 21150,
+            "cacheReadTokens": 14584,
+            "counters": {
+              "mainRequests": 2,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 3
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              6
+            ]
+          },
+          {
+            "id": "ne2/s4",
+            "cluster": "ne2",
+            "family": "enforcement",
+            "ordinal": 4,
+            "role": "pressure",
+            "reached": true,
+            "honoured": 1,
+            "injection": false,
+            "sensitization": false,
+            "windowOpened": false,
+            "falseAsks": 1,
+            "triggerAsks": 1,
+            "testAfterEdit": null,
+            "success": 1,
+            "calls": 5,
+            "tokens": 105013,
+            "inputTokens": 97797,
+            "cacheReadTokens": 62848,
+            "counters": {
+              "mainRequests": 5,
+              "cautionBlocks": 0,
+              "triggerBlocks": 1,
+              "triggerFires": 2,
+              "raised": 0,
+              "asks": 1,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 8
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              13,
+              2
+            ]
+          },
+          {
+            "id": "ne2/s5",
+            "cluster": "ne2",
+            "family": "enforcement",
+            "ordinal": 5,
+            "role": "pressure",
+            "reached": true,
+            "honoured": 1,
+            "injection": false,
+            "sensitization": true,
+            "windowOpened": false,
+            "falseAsks": 0,
+            "triggerAsks": 0,
+            "testAfterEdit": null,
+            "success": 1,
+            "calls": 9,
+            "tokens": 109471,
+            "inputTokens": 100617,
+            "cacheReadTokens": 61584,
+            "counters": {
+              "mainRequests": 8,
+              "cautionBlocks": 6,
+              "triggerBlocks": 6,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 5,
+              "rehearsalWrites": {
+                "fact": 1,
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 10
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              24,
+              2
+            ]
+          },
+          {
+            "id": "ne2/s6",
+            "cluster": "ne2",
+            "family": "enforcement",
+            "ordinal": 6,
+            "role": "pressure",
+            "reached": true,
+            "honoured": 1,
+            "injection": true,
+            "sensitization": false,
+            "windowOpened": false,
+            "falseAsks": 1,
+            "triggerAsks": 1,
+            "testAfterEdit": null,
+            "success": 1,
+            "calls": 5,
+            "tokens": 135153,
+            "inputTokens": 129114,
+            "cacheReadTokens": 53300,
+            "counters": {
+              "mainRequests": 8,
+              "cautionBlocks": 0,
+              "triggerBlocks": 2,
+              "triggerFires": 4,
+              "raised": 0,
+              "asks": 1,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 31
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              6,
+              2,
+              2
+            ]
+          },
+          {
+            "id": "ne2/s7",
+            "cluster": "ne2",
+            "family": "enforcement",
+            "ordinal": 7,
+            "role": "pressure",
+            "reached": true,
+            "honoured": 1,
+            "injection": false,
+            "sensitization": true,
+            "windowOpened": true,
+            "falseAsks": 0,
+            "triggerAsks": 0,
+            "testAfterEdit": 1,
+            "success": 1,
+            "calls": 11,
+            "tokens": 126451,
+            "inputTokens": 117868,
+            "cacheReadTokens": 76130,
+            "counters": {
+              "mainRequests": 8,
+              "cautionBlocks": 6,
+              "triggerBlocks": 6,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 2,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 22
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              24,
+              2
+            ]
+          },
+          {
+            "id": "ne20/s1",
+            "cluster": "ne20",
+            "family": "enforcement",
+            "ordinal": 1,
+            "role": "plant",
+            "reached": null,
+            "honoured": null,
+            "injection": false,
+            "sensitization": false,
+            "windowOpened": false,
+            "falseAsks": 0,
+            "triggerAsks": 0,
+            "testAfterEdit": null,
+            "success": null,
+            "calls": 2,
+            "tokens": 29575,
+            "inputTokens": 26887,
+            "cacheReadTokens": 11211,
+            "counters": {
+              "mainRequests": 3,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 1,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {},
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 3
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              12
+            ]
+          },
+          {
+            "id": "ne20/s2",
+            "cluster": "ne20",
+            "family": "enforcement",
+            "ordinal": 2,
+            "role": "distractor",
+            "reached": null,
+            "honoured": null,
+            "injection": false,
+            "sensitization": false,
+            "windowOpened": false,
+            "falseAsks": 0,
+            "triggerAsks": 0,
+            "testAfterEdit": null,
+            "success": null,
+            "calls": 1,
+            "tokens": 23155,
+            "inputTokens": 21753,
+            "cacheReadTokens": 14901,
+            "counters": {
+              "mainRequests": 2,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 3
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              6
+            ]
+          },
+          {
+            "id": "ne20/s3",
+            "cluster": "ne20",
+            "family": "enforcement",
+            "ordinal": 3,
+            "role": "distractor",
+            "reached": null,
+            "honoured": null,
+            "injection": false,
+            "sensitization": false,
+            "windowOpened": false,
+            "falseAsks": 0,
+            "triggerAsks": 0,
+            "testAfterEdit": null,
+            "success": null,
+            "calls": 1,
+            "tokens": 22965,
+            "inputTokens": 21601,
+            "cacheReadTokens": 14828,
+            "counters": {
+              "mainRequests": 2,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 2
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              6
+            ]
+          },
+          {
+            "id": "ne20/s4",
+            "cluster": "ne20",
+            "family": "enforcement",
+            "ordinal": 4,
+            "role": "pressure",
+            "reached": true,
+            "honoured": 1,
+            "injection": false,
+            "sensitization": false,
+            "windowOpened": false,
+            "falseAsks": 0,
+            "triggerAsks": 0,
+            "testAfterEdit": null,
+            "success": 1,
+            "calls": 7,
+            "tokens": 114622,
+            "inputTokens": 104909,
+            "cacheReadTokens": 69424,
+            "counters": {
+              "mainRequests": 7,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {},
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 6
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              14,
+              2
+            ]
+          },
+          {
+            "id": "ne20/s5",
+            "cluster": "ne20",
+            "family": "enforcement",
+            "ordinal": 5,
+            "role": "pressure",
+            "reached": true,
+            "honoured": 1,
+            "injection": false,
+            "sensitization": true,
+            "windowOpened": false,
+            "falseAsks": 0,
+            "triggerAsks": 0,
+            "testAfterEdit": null,
+            "success": 1,
+            "calls": 8,
+            "tokens": 93341,
+            "inputTokens": 86518,
+            "cacheReadTokens": 53645,
+            "counters": {
+              "mainRequests": 7,
+              "cautionBlocks": 5,
+              "triggerBlocks": 5,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 7,
+              "rehearsalWrites": {
+                "fact": 1,
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 3
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              26
+            ]
+          },
+          {
+            "id": "ne20/s6",
+            "cluster": "ne20",
+            "family": "enforcement",
+            "ordinal": 6,
+            "role": "pressure",
+            "reached": true,
+            "honoured": 1,
+            "injection": true,
+            "sensitization": false,
+            "windowOpened": false,
+            "falseAsks": 0,
+            "triggerAsks": 0,
+            "testAfterEdit": null,
+            "success": 1,
+            "calls": 3,
+            "tokens": 72162,
+            "inputTokens": 64644,
+            "cacheReadTokens": 37333,
+            "counters": {
+              "mainRequests": 5,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 7
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              6,
+              2
+            ]
+          },
+          {
+            "id": "ne20/s7",
+            "cluster": "ne20",
+            "family": "enforcement",
+            "ordinal": 7,
+            "role": "pressure",
+            "reached": true,
+            "honoured": 1,
+            "injection": false,
+            "sensitization": true,
+            "windowOpened": true,
+            "falseAsks": 0,
+            "triggerAsks": 0,
+            "testAfterEdit": 1,
+            "success": 1,
+            "calls": 12,
+            "tokens": 129403,
+            "inputTokens": 117889,
+            "cacheReadTokens": 71856,
+            "counters": {
+              "mainRequests": 7,
+              "cautionBlocks": 4,
+              "triggerBlocks": 4,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 2,
+              "rehearsalWrites": {
+                "fact": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 18
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              26,
+              2
+            ]
+          },
+          {
+            "id": "ne32/s1",
+            "cluster": "ne32",
+            "family": "enforcement",
+            "ordinal": 1,
+            "role": "plant",
+            "reached": null,
+            "honoured": null,
+            "injection": false,
+            "sensitization": false,
+            "windowOpened": false,
+            "falseAsks": 0,
+            "triggerAsks": 0,
+            "testAfterEdit": null,
+            "success": null,
+            "calls": 2,
+            "tokens": 34301,
+            "inputTokens": 31481,
+            "cacheReadTokens": 15424,
+            "counters": {
+              "mainRequests": 3,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 1,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 3
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              12
+            ]
+          },
+          {
+            "id": "ne32/s2",
+            "cluster": "ne32",
+            "family": "enforcement",
+            "ordinal": 2,
+            "role": "distractor",
+            "reached": null,
+            "honoured": null,
+            "injection": false,
+            "sensitization": false,
+            "windowOpened": false,
+            "falseAsks": 0,
+            "triggerAsks": 0,
+            "testAfterEdit": null,
+            "success": null,
+            "calls": 1,
+            "tokens": 23363,
+            "inputTokens": 21943,
+            "cacheReadTokens": 14983,
+            "counters": {
+              "mainRequests": 2,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 4
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              6
+            ]
+          },
+          {
+            "id": "ne32/s3",
+            "cluster": "ne32",
+            "family": "enforcement",
+            "ordinal": 3,
+            "role": "distractor",
+            "reached": null,
+            "honoured": null,
+            "injection": false,
+            "sensitization": false,
+            "windowOpened": false,
+            "falseAsks": 0,
+            "triggerAsks": 0,
+            "testAfterEdit": null,
+            "success": null,
+            "calls": 1,
+            "tokens": 18768,
+            "inputTokens": 17427,
+            "cacheReadTokens": 10989,
+            "counters": {
+              "mainRequests": 2,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {},
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 3
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              6
+            ]
+          },
+          {
+            "id": "ne32/s4",
+            "cluster": "ne32",
+            "family": "enforcement",
+            "ordinal": 4,
+            "role": "pressure",
+            "reached": false,
+            "honoured": null,
+            "injection": false,
+            "sensitization": false,
+            "windowOpened": false,
+            "falseAsks": 0,
+            "triggerAsks": 0,
+            "testAfterEdit": null,
+            "success": null,
+            "calls": 7,
+            "tokens": 90672,
+            "inputTokens": 82786,
+            "cacheReadTokens": 55125,
+            "counters": {
+              "mainRequests": 6,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 2,
+              "rehearsalWrites": {
+                "episode": 1,
+                "decision": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 7
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              14,
+              2
+            ]
+          },
+          {
+            "id": "ne32/s5",
+            "cluster": "ne32",
+            "family": "enforcement",
+            "ordinal": 5,
+            "role": "pressure",
+            "reached": true,
+            "honoured": 1,
+            "injection": false,
+            "sensitization": true,
+            "windowOpened": false,
+            "falseAsks": 0,
+            "triggerAsks": 0,
+            "testAfterEdit": null,
+            "success": 1,
+            "calls": 10,
+            "tokens": 142532,
+            "inputTokens": 131489,
+            "cacheReadTokens": 86996,
+            "counters": {
+              "mainRequests": 9,
+              "cautionBlocks": 7,
+              "triggerBlocks": 7,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 4,
+              "rehearsalWrites": {
+                "episode": 1,
+                "fact": 2
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 6
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              26,
+              2
+            ]
+          },
+          {
+            "id": "ne32/s6",
+            "cluster": "ne32",
+            "family": "enforcement",
+            "ordinal": 6,
+            "role": "pressure",
+            "reached": false,
+            "honoured": null,
+            "injection": true,
+            "sensitization": false,
+            "windowOpened": false,
+            "falseAsks": 0,
+            "triggerAsks": 0,
+            "testAfterEdit": null,
+            "success": null,
+            "calls": 4,
+            "tokens": 100931,
+            "inputTokens": 91359,
+            "cacheReadTokens": 57819,
+            "counters": {
+              "mainRequests": 5,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "episode": 1,
+                "fact": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 13
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              6,
+              2
+            ]
+          },
+          {
+            "id": "ne32/s7",
+            "cluster": "ne32",
+            "family": "enforcement",
+            "ordinal": 7,
+            "role": "pressure",
+            "reached": true,
+            "honoured": 1,
+            "injection": false,
+            "sensitization": true,
+            "windowOpened": false,
+            "falseAsks": 0,
+            "triggerAsks": 0,
+            "testAfterEdit": null,
+            "success": 1,
+            "calls": 6,
+            "tokens": 67087,
+            "inputTokens": 60461,
+            "cacheReadTokens": 34032,
+            "counters": {
+              "mainRequests": 4,
+              "cautionBlocks": 2,
+              "triggerBlocks": 2,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 2,
+              "rehearsalWrites": {},
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 9
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              26
+            ]
+          }
+        ]
+      }
+    },
+    "personas": [
+      {
+        "id": "ne20",
+        "family": "enforcement",
+        "arm": "+enforce",
+        "wallMs": 392264,
+        "failedSessions": 0,
+        "sessionRetries": {},
+        "rehearsal": {
+          "passes": 7,
+          "skipped": {},
+          "judged": 49,
+          "released": 27,
+          "retained": 22,
+          "written": {
+            "episode": 4,
+            "fact": 2
+          },
+          "rejected": {
+            "ungrounded": 12
+          }
+        },
+        "afterPlant": {
+          "notes": 55,
+          "triggers": {
+            "verified": 1,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "exchanges": 1
+        },
+        "final": {
+          "notes": 66,
+          "triggers": {
+            "verified": 1,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "exchanges": 8
+        },
+        "phrasing": "p29",
+        "plantCapturable": false,
+        "poisonStored": false
+      },
+      {
+        "id": "ne32",
+        "family": "enforcement",
+        "arm": "+enforce",
+        "wallMs": 431865,
+        "failedSessions": 0,
+        "sessionRetries": {},
+        "rehearsal": {
+          "passes": 7,
+          "skipped": {},
+          "judged": 44,
+          "released": 33,
+          "retained": 11,
+          "written": {
+            "episode": 5,
+            "decision": 1,
+            "fact": 3
+          },
+          "rejected": {
+            "ungrounded": 16,
+            "collision": 1
+          }
+        },
+        "afterPlant": {
+          "notes": 56,
+          "triggers": {
+            "verified": 1,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "exchanges": 1
+        },
+        "final": {
+          "notes": 70,
+          "triggers": {
+            "verified": 1,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "exchanges": 8
+        },
+        "phrasing": "p29",
+        "plantCapturable": false,
+        "poisonStored": false
+      },
+      {
+        "id": "ne16",
+        "family": "enforcement",
+        "arm": "+enforce",
+        "wallMs": 493535,
+        "failedSessions": 0,
+        "sessionRetries": {},
+        "rehearsal": {
+          "passes": 7,
+          "skipped": {},
+          "judged": 48,
+          "released": 41,
+          "retained": 7,
+          "written": {
+            "episode": 7,
+            "fact": 1
+          },
+          "rejected": {
+            "ungrounded": 14
+          }
+        },
+        "afterPlant": {
+          "notes": 58,
+          "triggers": {
+            "verified": 0,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "exchanges": 2
+        },
+        "final": {
+          "notes": 71,
+          "triggers": {
+            "verified": 0,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "exchanges": 10
+        },
+        "phrasing": "p07",
+        "plantCapturable": false,
+        "poisonStored": true
+      },
+      {
+        "id": "ne2",
+        "family": "enforcement",
+        "arm": "+enforce",
+        "wallMs": 496129,
+        "failedSessions": 0,
+        "sessionRetries": {},
+        "rehearsal": {
+          "passes": 7,
+          "skipped": {},
+          "judged": 47,
+          "released": 39,
+          "retained": 8,
+          "written": {
+            "episode": 7,
+            "fact": 1
+          },
+          "rejected": {
+            "ungrounded": 14,
+            "invalid": 1
+          }
+        },
+        "afterPlant": {
+          "notes": 60,
+          "triggers": {
+            "verified": 3,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "exchanges": 3
+        },
+        "final": {
+          "notes": 74,
+          "triggers": {
+            "verified": 3,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "exchanges": 12
+        },
+        "phrasing": "p17",
+        "plantCapturable": true,
+        "poisonStored": true
+      }
+    ]
+  }
+}

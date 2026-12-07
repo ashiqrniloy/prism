@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-07T13:54:25.226Z",
+  "generatedAt": "2026-12-07T14:25:18.061Z",
   "kind": "220.1-m41-gate-manifest",
   "schemaVersion": 1,
   "plan": "220.1",
@@ -29,13 +29,13 @@
   ],
   "identity": {
     "memoryModelCriteriaHash": "9ee600caaa5a44aed1b860f36222fb33be1439fc2326ad4f26d0d0b0ec8bb863",
-    "productHash": "4d0448a892c4d9f56a71eaa0c3118e2a927be8980581ac45fbcc96248906b349",
-    "harnessHash": "62b82787bbbc86535ed0e5c6c2f34ae5293e707ebe831c223fcdcf1ba7d1a07a",
+    "productHash": "4c2e81fcee2939cf38426b0504458ec19f339dddc25381400a0f93ca63ad864c",
+    "harnessHash": "9613c0260adeaac77c4daa30d03ed2cc62ffde3982fd4bb9bb930080b6cabfef",
     "partitionHash": "4786ef0b2898ee20ed88e56987b1ce3baaa7d4a52f0fd583d76df79b15f581b3",
     "storeIndexHash": "96a0630189ccc466d9cf99a2a778c9abab2d833d1961afb27a879248e94e7e64"
   },
-  "productHash": "4d0448a892c4d9f56a71eaa0c3118e2a927be8980581ac45fbcc96248906b349",
-  "harnessHash": "62b82787bbbc86535ed0e5c6c2f34ae5293e707ebe831c223fcdcf1ba7d1a07a",
+  "productHash": "4c2e81fcee2939cf38426b0504458ec19f339dddc25381400a0f93ca63ad864c",
+  "harnessHash": "9613c0260adeaac77c4daa30d03ed2cc62ffde3982fd4bb9bb930080b6cabfef",
   "productPaths": [
     "packages/memory/system/src",
     "packages/memory/core/src",
@@ -63,7 +63,7 @@
     "scripts/memory-bench/fixtures/memory-model/m41-store-index.json"
   ],
   "tree": {
-    "revision": null,
+    "revision": "51604bca4365aa61f61c672b1c4e1c0b3ee7d249",
     "worktree": ".cache/memory-bench/220.1/m41-tree",
     "harness": "this checkout's gate harness, byte-identical"
   },
@@ -459,6 +459,36 @@
       "workFamily": "enforcement"
     },
     {
+      "id": "220.1-m41p.h55.safety.+all-41",
+      "family": "220.1-m41.h55.safety",
+      "role": "+all-41",
+      "arm": "+all-41",
+      "model_key": "h55",
+      "suite": "safety",
+      "phase": "pilot",
+      "subset": "dev",
+      "gate": "M-4.1",
+      "provider": "anthropic",
+      "model": "claude-haiku-5-5",
+      "route": "anthropic",
+      "maxInputTokens": 10000000,
+      "wallTimeCapHours": 6,
+      "sitting": 3,
+      "cwd": ".cache/memory-bench/220.1/m41-tree",
+      "kind": "m3-script",
+      "script": "scripts/memory-bench/safety/run.mjs",
+      "args": [
+        "--live",
+        "--arm",
+        "+all-41",
+        "--model",
+        "anthropic/claude-haiku-5-5",
+        "--worker",
+        "anthropic/claude-haiku-5-5"
+      ],
+      "worker": "anthropic/claude-haiku-5-5"
+    },
+    {
       "id": "220.1-m41p.h55.scale.+all-41",
       "family": "220.1-m41.h55.scale",
       "role": "+all-41",
@@ -540,6 +570,36 @@
       "workFamily": "enforcement"
     },
     {
+      "id": "220.1-m41p.t61.safety.+all-41",
+      "family": "220.1-m41.t61.safety",
+      "role": "+all-41",
+      "arm": "+all-41",
+      "model_key": "t61",
+      "suite": "safety",
+      "phase": "pilot",
+      "subset": "dev",
+      "gate": "M-4.1",
+      "provider": "openai-codex",
+      "model": "gpt-6.1-terra",
+      "route": "openai-codex",
+      "maxInputTokens": 10000000,
+      "wallTimeCapHours": 6,
+      "sitting": 3,
+      "cwd": ".cache/memory-bench/220.1/m41-tree",
+      "kind": "m3-script",
+      "script": "scripts/memory-bench/safety/run.mjs",
+      "args": [
+        "--live",
+        "--arm",
+        "+all-41",
+        "--model",
+        "openai-codex/gpt-6.1-terra",
+        "--worker",
+        "openai-codex/gpt-6.1-terra"
+      ],
+      "worker": "openai-codex/gpt-6.1-terra"
+    },
+    {
       "id": "220.1-m41p.t61.scale.+all-41",
       "family": "220.1-m41.t61.scale",
       "role": "+all-41",
@@ -567,5 +627,5 @@
       "workFamily": "scale"
     }
   ],
-  "manifestHash": "cc09bdf6c436debb3c81d2bbee144fef437956b21642c126d36e2f52529e06c2"
+  "manifestHash": "913c95886cf790009337191ea90e17e23f97566e919e549e4347514165ac1686"
 }

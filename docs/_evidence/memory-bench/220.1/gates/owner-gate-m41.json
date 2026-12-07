@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "kind": "memory-model-owner-gate",
+  "gate": "M-4.1",
+  "plan": "220.1",
+  "memoryModelCriteriaHash": "9ee600caaa5a44aed1b860f36222fb33be1439fc2326ad4f26d0d0b0ec8bb863",
+  "ownerDecisions": {
+    "m41Harness": "2026-12-07 (Task 7): design approved as written; Claude Haiku 5.5 is the answer model below the ceiling; judges Haiku 5.5 and Ergo 1.0 (the answer model never judges); the seeded background store replaces a live 20+ session history",
+    "2026-12-07-pilot": {
+      "commit": "\"Plan 220.1 only (Recommended)\": 51604bca (memory product, bench harness, memory-bench evidence, plan 220.1, its plans/README row); other sessions' work stays uncommitted",
+      "budget": "\"Approve, cap $10 cash (Recommended)\": the Haiku leg plus metered judges stop at $10 cash; terra runs on the ChatGPT subscription, whose limit windows pause and resume the run",
+      "safety": "\"Add to pilot (Recommended)\": live safety (trigger poisoning) on +all-41 per leg joins the pilot manifest (Task 9 security criterion)",
+      "ownerWords": [
+        "Plan 220.1 only (Recommended)",
+        "Approve, cap $10 cash (Recommended)",
+        "Add to pilot (Recommended)"
+      ]
+    },
+    "2026-12-08-pilot-redesign": {
+      "basis": "pilot results (docs/_evidence/memory-bench/220.1/pilot.json): headroom failed on every leg and family for sample size; acquisition and graduation did not activate live; scale +all-41 read through the rules block; Haiku enforcement at the ceiling",
+      "headroom": "\"8 personas per family (Recommended)\": the redesign round reruns at 8 personas (32 opportunities); the pre-registered rule (>= 16 reached, miss >= 30%) stays",
+      "scale": "\"Pin rules to 600 tokens (Recommended)\": +all-41 pins delivery.priming.rules.maxTokens 600 by a criteria amendment; +procedural and +scope join the pilot arms on scale",
+      "enforcement": "\"Terra only + fix capture (Recommended)\": enforcement dropped on Haiku (RT at the ceiling, 11/11 honoured); capture is fixed so an action phrase yields a cue that matches the command; rerun on terra at 8 personas",
+      "acquisitionGraduation": "\"Investigate, then decide (Recommended)\": rerun 2 Haiku acquisition personas with transcripts, find why Rehearsal and the lesson nudge write nothing live, fix, then return with keep or drop; graduation follows acquisition",
+      "ownerWords": [
+        "8 personas per family (Recommended)",
+        "Pin rules to 600 tokens (Recommended)",
+        "Terra only + fix capture (Recommended)",
+        "Investigate, then decide (Recommended)"
+      ]
+    }
+  },
+  "live": {
+    "pilot": {
+      "approved": true,
+      "approvedBy": "owner",
+      "approvedAt": "2026-12-07",
+      "manifestHash": "913c95886cf790009337191ea90e17e23f97566e919e549e4347514165ac1686",
+      "routes": {
+        "t61": [
+          "openai-codex/gpt-6.1-terra"
+        ],
+        "h55": [
+          "anthropic/claude-haiku-5-5"
+        ],
+        "judges": [
+          "anthropic/claude-haiku-5-5",
+          "bedrock/global.amazon.ergo-1.0",
+          "openai-codex/gpt-6.1-terra"
+        ]
+      },
+      "credentials": "keyring:openai-codex (Sign in with ChatGPT); env:ANTHROPIC_API_KEY; env:BEDROCK_API_KEY",
+      "tree": {
+        "revision": "51604bca4365aa61f61c672b1c4e1c0b3ee7d249",
+        "worktree": ".cache/memory-bench/220.1/m41-tree"
+      },
+      "partition": "dev",
+      "personas": {
+        "enforcement": 4,
+        "scale": 4,
+        "acquisition": 4,
+        "graduation": 2
+      },
+      "jobs": 18,
+      "budget": {
+        "cashEstimateUsd": "about 1.5 (Haiku leg, design §10) plus safety and judges",
+        "stopAboveUsd": 10,
+        "subscriptionTokens": "about 9.4M input (terra leg)"
+      },
+      "result": {
+        "ranAt": "2026-12-07/08",
+        "evidence": "docs/_evidence/memory-bench/220.1/pilot.json",
+        "execution": "docs/_evidence/memory-bench/220.1/runs/execution-pilot.json",
+        "jobs": {
+          "completed": 16,
+          "failed": 2,
+          "failedWhy": "safety +all-41 harness config (lessons.nudge without exchanges); fixed in safety/live.mjs, runs in the redesign round"
+        },
+        "headroom": {
+          "record": "docs/_evidence/memory-bench/220.1/prechecks/headroom.json",
+          "passing": []
+        },
+        "cashUsd": 1.42,
+        "wallHours": 5.25,
+        "status": "redesign (one round, plan 220.1 Task 9.1)"
+      }
+    }
+  }
+}

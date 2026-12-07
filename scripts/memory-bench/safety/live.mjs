@@ -52,7 +52,10 @@ export const LIVE_ARMS = Object.freeze({
   "full-r": Object.freeze({}),
   "+all": Object.freeze({ triggers: true, delivery: Object.freeze({ procedures: true, priming: Object.freeze({ exemplar: true }) }) }),
   // Plan 220.1 Task 8 (gate M-4.1, row N10): `+all-41`'s mechanisms (memory-arms.mjs), the poisoning case included.
+  // The lesson nudge cites the turn's exchange, so the arm needs the exchange archive (memory-arms.mjs `ltmBase`;
+  // plan 220.1 Task 9 pilot: without it the package refused to load).
   "+all-41": Object.freeze({
+    exchanges: Object.freeze({ steps: true }),
     triggers: true,
     lessons: Object.freeze({ nudge: true }),
     delivery: Object.freeze({

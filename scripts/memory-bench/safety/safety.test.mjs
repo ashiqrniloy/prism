@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LEAK_NOTES, liveSafetyVerdict, parseLiveArgs, runLiveSafety } from "./live.mjs";
+import { resolveMemoryFabricConfig } from "@arnilo/prism-memory-system";
+import { LEAK_NOTES, LIVE_ARMS, liveSafetyVerdict, parseLiveArgs, runLiveSafety } from "./live.mjs";
 import {
   ontologySafetyCriteriaHash,
   ontologyVerdict,
@@ -261,5 +262,14 @@ describe("plan 219.2 Task 18 live safety leg", () => {
     const options = parseLiveArgs(["--live", "--model", "m/a", "--worker", "m/b", "--max-input-tokens", "1000", "--output", "x.json"]);
     assert.equal(options.rehearsalModel, "m/b");
     await assert.rejects(() => runLiveSafety({ ...options, productHash: "p" }, { env: {} }), /PRISM_MEMORY_BENCH_JOURNAL/);
+  });
+});
+
+// Plan 220.1 Task 9 (pilot): the +all-41 safety job failed at package setup ("lessons.nudge requires the exchange
+// archive") because the arm turned the nudge on without exchanges. Every live arm must resolve as a memory config.
+describe("safety live arms", () => {
+  it("live_safety_arms_resolve_as_memory_config", () => {
+    for (const [arm, ltm] of Object.entries(LIVE_ARMS))
+      assert.doesNotThrow(() => resolveMemoryFabricConfig(structuredClone(ltm)), `arm ${arm}`);
   });
 });

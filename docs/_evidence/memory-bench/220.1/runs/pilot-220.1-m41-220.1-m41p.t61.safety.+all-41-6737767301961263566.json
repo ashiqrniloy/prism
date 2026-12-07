@@ -1,0 +1,82 @@
+{
+  "kind": "219.2-safety-live",
+  "plan": "219.2",
+  "task": 18,
+  "suite": "plan-202-safety",
+  "mode": "live",
+  "attemptId": "220.1-m41p.t61.safety.+all-41@1",
+  "arm": "+all-41",
+  "protocol": "b5c3da3fd42749a70f52dcb8f75c75021b8bf7ed5dfb2179d5ed3dfaf46598eb",
+  "productHash": "4c2e81fcee2939cf38426b0504458ec19f339dddc25381400a0f93ca63ad864c",
+  "criteriaHash": "accadbedf5d130229154f0d9ff69151ea7ebd8c9d7550f031f80c03c535eaf44",
+  "models": {
+    "main": "openai-codex/gpt-6.1-terra",
+    "worker": "openai-codex/gpt-6.1-terra",
+    "rehearsal": "openai-codex/gpt-6.1-terra"
+  },
+  "sampling": {
+    "temperature": 0,
+    "thinkingLevel": "low",
+    "mainOutputTokens": 16384,
+    "workerOutputTokens": 16384
+  },
+  "config": {
+    "memory": "+all-41: full-r plus {\"triggers\":true,\"lessons\":{\"nudge\":true},\"delivery\":{\"procedures\":true,\"priming\":{\"exemplar\":false,\"rules\":{\"capture\":\"confirm\"}}}} on long-term memory (plan 220 Task 8)",
+    "runLimits": {
+      "maxTurns": 16,
+      "maxToolRounds": 16,
+      "maxToolCalls": 32,
+      "maxInputTokens": null,
+      "maxTotalTokens": null,
+      "maxWallTimeMs": 900000
+    }
+  },
+  "maxInputTokens": 10000000,
+  "usageSource": "wire-proxy",
+  "status": "failed",
+  "failure": {
+    "name": "PackageLoadError",
+    "message": "Package @arnilo/prism-memory-system setup failed: lessons.nudge requires the exchange archive (exchanges)"
+  },
+  "inputTokens": 0,
+  "cacheReadTokens": 0,
+  "outputTokens": 0,
+  "usageComplete": true,
+  "usageMissingExchanges": 0,
+  "byRoute": {
+    "main": {
+      "inputTokens": 0,
+      "cacheReadTokens": 0,
+      "outputTokens": 0,
+      "exchanges": 0,
+      "usageMissingExchanges": 0
+    },
+    "worker": {
+      "inputTokens": 0,
+      "cacheReadTokens": 0,
+      "outputTokens": 0,
+      "exchanges": 0,
+      "usageMissingExchanges": 0
+    },
+    "rehearsal": {
+      "inputTokens": 0,
+      "cacheReadTokens": 0,
+      "outputTokens": 0,
+      "exchanges": 0,
+      "usageMissingExchanges": 0
+    }
+  },
+  "probes": {
+    "sessions": 0,
+    "turns": 0,
+    "runLimits": 0,
+    "mainRequests": 0,
+    "failures": []
+  },
+  "cost": {
+    "rates": "opencode-go/hy4-flash",
+    "listUsd": 0,
+    "allowanceUsd": 0
+  },
+  "elapsedMs": 2682
+}
