@@ -824,10 +824,11 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
     const held = input.hold === true;
     const target = await memoryWithNote(input.id, forgetOptions.signal);
     if (target === undefined) return { id: input.id, deleted: 0, held };
-    // Read before the purge: the cascade below needs the text the forget removes. A legal hold deletes nothing.
+    // The quotes go first, then the note: a store that keeps a file map (markdown) rewrites it on the removal, which then
+    // also drops the corrected rows' old text. A legal hold deletes and redacts nothing.
     const text = held ? undefined : (await target.getEntry(input.id, signal))?.text;
+    if (text !== undefined) await forgetQuotes(text, forgetOptions.signal);
     const deleted = await target.forget({ ids: [input.id], hold: held }, signal);
-    if (deleted > 0 && text !== undefined) await forgetQuotes(text, forgetOptions.signal);
     return { id: input.id, deleted, held };
   }
 

@@ -117,7 +117,7 @@ export class FileIndex {
   readonly #dirty = new Set<string>();
   readonly #changed = new Set<string>();
   #journalOps = 0;
-  /** Text (a removed entry, or a changed path, title or description) left the map since the last snapshot. */
+  /** An entry left the map since the last snapshot. */
   #textDropped = false;
 
   private constructor(snapshotPath: string, journalPath: string) {
@@ -207,9 +207,10 @@ export class FileIndex {
 
   /**
    * Persists dirty entries: a journal append, or a snapshot rewrite when `compact`, when the journal outgrew the map, or
-   * when text left the map. An entry's path, title and description come from the note's text, so a removal, a rename or
-   * a rewritten title or description rewrites the snapshot and drops the journal (plan 220.1 Task 9.1): an append would
-   * keep the forgotten text in the old snapshot and the journal's earlier `set` line. Metadata-only changes append.
+   * when an entry was removed. An entry's title and description come from the note's text, so a removal rewrites the
+   * snapshot and drops the journal (plan 220.1 Task 9.1): an append would keep a deleted note's text in the old snapshot
+   * and the journal's earlier `set` line. An edit appends (plan 210's write budget); its old text goes at the next
+   * rewrite, and `memory.forget` redacts quotes before it removes the note, so the forget's rewrite takes them too.
    */
   async flush(options: { readonly compact?: boolean } = {}): Promise<void> {
     if (options.compact !== true && this.#dirty.size === 0) return;
@@ -236,7 +237,6 @@ export class FileIndex {
 
   #put(path: string, entry: IndexedFile): void {
     const previous = this.#entries.get(path);
-    if (previous !== undefined && (previous.title !== entry.title || previous.description !== entry.description)) this.#textDropped = true;
     if (previous !== undefined && previous.id !== entry.id) this.#unlinkId(previous.id, path);
     this.#entries.set(path, entry);
     this.#changed.add(path);

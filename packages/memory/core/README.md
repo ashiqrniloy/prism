@@ -277,8 +277,7 @@ A crash leaves the marker, and the next open writes the index from the derived m
 modes; notes, `log.md` and the derived index are written as before. The derived path → entry map is `<root>/.index-files.json` (a
 snapshot) plus `<root>/.index-files.journal.jsonl`, to which each write appends only the entries it changed. Open
 replays the journal onto the snapshot; reconcile, rebuild, a journal longer than the map, and a write that removes an
-entry or changes its path, title or description (text a deleted note must not leave behind) fold it back into the
-snapshot. A torn, unparsable or newer-version journal is never trusted: the map is dropped and the open rebuilds the
+entry (so a deleted note's title and description do not stay behind) fold it back into the snapshot; an edit appends. A torn, unparsable or newer-version journal is never trusted: the map is dropped and the open rebuilds the
 index from files. Open creates (or migrates to) the schema-v3 index and reconciles in bounded batches; a missing or
 corrupt index is rebuilt from files plus `.state.json`. The two map files are derived, like the index, and are never
 exported.
