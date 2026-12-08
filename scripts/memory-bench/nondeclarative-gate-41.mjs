@@ -47,7 +47,7 @@ export const M41_PARTITION_FILE = "scripts/memory-bench/work-outcome-m41.json";
 export const M41_STORE_INDEX = "scripts/memory-bench/fixtures/memory-model/m41-store-index.json";
 export const M41_FAMILIES = Object.freeze(Object.keys(M41_FAMILY_ARMS));
 /** The pinned product revision and its worktree. Task 9 commits the plan's work and pins the revision here. */
-export const M41_REVISION = "51604bca4365aa61f61c672b1c4e1c0b3ee7d249";
+export const M41_REVISION = "8f0a7682d69aad43f975c317a62618f7d872d240";
 export const M41_WORKTREE = `${M41_CACHE}/m41-tree`;
 
 /**
@@ -474,6 +474,9 @@ export function assertM41Gate(gate, manifest) {
 export async function buildExecutableM41Manifest({
   root = ".",
   pilot = process.env.PRISM_MEMORY_BENCH_2201_PHASE === "pilot",
+  // Plan 220.1 Task 9.1: a rerun of some suites only (the safety jobs after the F11 deletion fix). The owner's approval
+  // must name exactly these suites (`live.<phase>.suites`), or nothing runs.
+  suites = process.env.PRISM_MEMORY_BENCH_2201_SUITES?.split(",").filter(Boolean),
   gateRecord,
   precheckRecords,
   identity,
@@ -485,15 +488,24 @@ export async function buildExecutableM41Manifest({
   };
   const allowed = assertM41Prechecks({ pilot, records, identity: identity ?? manifest.identity });
   const gate = assertM41Gate(gateRecord ?? (await readRecord(root, M41_GATE)), manifest);
-  const jobs = allowed
-    ? manifest.jobs.filter(
-        (job) => !M41_FAMILIES.includes(job.suite) || job.suite === "graduation" || allowed.has(`${job.model_key}/${job.suite}`),
-      )
-    : manifest.jobs;
+  const approvedSuites = gate.live[manifest.phase].suites;
+  const only = suites?.length ? [...new Set(suites)].sort() : undefined;
+  if (JSON.stringify(only) !== JSON.stringify(approvedSuites === undefined ? undefined : [...approvedSuites].sort()))
+    throw new Error(
+      `M41Gate: the owner approved ${approvedSuites ? `only the suites ${approvedSuites.join(", ")}` : "every suite"}, not ${only ? only.join(", ") : "every suite"}`,
+    );
+  const jobs = (
+    allowed
+      ? manifest.jobs.filter(
+          (job) => !M41_FAMILIES.includes(job.suite) || job.suite === "graduation" || allowed.has(`${job.model_key}/${job.suite}`),
+        )
+      : manifest.jobs
+  ).filter((job) => only === undefined || only.includes(job.suite));
   const phase = manifest.phase;
   return {
     ...manifest,
     route: "openai-codex",
+    ...(only === undefined ? {} : { suites: only }),
     jobs,
     resumeProtocolHash: stableHash({ manifestHash: manifest.manifestHash, jobs }),
     executionManifestPath: M41_EXECUTION_MANIFEST.replace(".json", `-${phase}.json`),

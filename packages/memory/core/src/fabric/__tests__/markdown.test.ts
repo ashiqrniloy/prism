@@ -486,6 +486,8 @@ test("file_map_journal_replays_to_the_same_map", async () => {
       await store.vectorStore.invalidate(scope, [{ id, reason: "revoked", at: "2026-10-19T00:00:00.000Z" }]);
     }
   }
+  // A rename or delete compacts (plan 220.1 Task 9.1); new notes after the last one are journal lines to replay.
+  await store.vectorStore.upsert([record("ffff00001111", "fresh one"), record("ffff00002222", "fresh two")]);
   expect(existsSync(join(root, JOURNAL))).toBe(true);
   const replayed = await loadMap(root);
   // Every entry names a file on disk, and every note file has exactly one entry.
@@ -522,8 +524,10 @@ test("torn_journal_tail_forces_full_reconcile", async () => {
   ]) {
     const root = tempRoot();
     const first = await open(root);
-    await first.vectorStore.upsert([record("aaaa11112222", "first note"), record("bbbb33334444", "second note")]);
+    await first.vectorStore.upsert([record("aaaa11112222", "first note")]);
+    // A rename drops text from the map and compacts (plan 220.1 Task 9.1); the note after it is a journal line.
     await first.vectorStore.upsert([record("aaaa11112222", "first note renamed")]);
+    await first.vectorStore.upsert([record("bbbb33334444", "second note")]);
     await first.close();
     writeFileSync(join(root, JOURNAL), corrupt(readFileSync(join(root, JOURNAL), "utf8")));
     const logBefore = readFileSync(join(root, "log.md"), "utf8");

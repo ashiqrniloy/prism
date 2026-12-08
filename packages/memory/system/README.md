@@ -1073,6 +1073,15 @@ For the package, a host package may provide the optional `memory-fabric.diagnost
   safety. Audit memory with `log.md` and `git diff` (MINJA, arXiv 2503.03704).
   `memory.forget` removes a purged id from every survivor's `links`; a later read or export never
   exposes a dangling edge, and derived lineage rows are removed by the existing lineage walk.
+  A forget (not a legal hold) also reaches verbatim history: in every stored `exchange` and `episode`
+  row of the writable scopes, episode excerpts included, each quote of the note (a run of three or
+  more of its consecutive words, case and punctuation ignored) becomes `[forgotten]`, through
+  `Memory.correct`, so the deletion feed lists each rewritten row as `corrected`. The exchange archive
+  redacts the same quotes in turns it writes later in the process, the deleting turn included, from
+  hashed word runs held in memory only (the last 256 forgotten notes); after a restart a new quote is
+  not caught. Cost: one metadata scan per writable scope per forget; a store with no metadata scan
+  rewrites the 200 best lexical matches per scope instead. Other kinds that repeat the value (a fact
+  the agent wrote itself) are separate notes and stay until forgotten.
 
 ### Write-time consolidation
 

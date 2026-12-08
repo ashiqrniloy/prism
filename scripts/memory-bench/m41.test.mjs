@@ -7,7 +7,14 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assertCampaignArgv } from "./campaign.mjs";
-import { assertM41JobsPaired, assertM41Prechecks, buildExecutableM41Manifest, M41_PERSONAS, m41Jobs } from "./nondeclarative-gate-41.mjs";
+import {
+  assertM41JobsPaired,
+  assertM41Prechecks,
+  buildExecutableM41Manifest,
+  buildM41Manifest,
+  M41_PERSONAS,
+  m41Jobs,
+} from "./nondeclarative-gate-41.mjs";
 import { createM41Persona, M41_RUNNER_ERROR } from "./work-outcome/m41-families.mjs";
 import { gradeM41Session, summarizeM41 } from "./work-outcome/m41-metrics.mjs";
 import { assertM41Paired, m41Tools } from "./work-outcome/m41-run.mjs";
@@ -169,5 +176,37 @@ describe("gate M-4.1 pilot redesign (plan 220.1 Task 9.1)", () => {
           .sort(),
       ).toEqual(["+all-41", "+procedural", "+scope", "RT"]);
     assertM41JobsPaired(jobs, { pilot: true });
+  });
+
+  test("pilot_safety_rerun_runs_only_the_approved_suites", async () => {
+    // Finding F11: the deletion fix changes the product, so the safety jobs rerun on the new tree; the family jobs do not.
+    const manifest = await buildM41Manifest({ pilot: true });
+    const identity = manifest.identity;
+    const precheckRecords = { activation: { kind: "220.1-m41-precheck", precheck: "activation", pass: true, identity } };
+    const gate = (suites) => ({
+      kind: "memory-model-owner-gate",
+      plan: "220.1",
+      gate: "M-4.1",
+      memoryModelCriteriaHash: manifest.memoryModelCriteriaHash,
+      live: {
+        pilot: {
+          approved: true,
+          approvedBy: "owner",
+          manifestHash: manifest.manifestHash,
+          routes: { t61: ["openai-codex/gpt-6.1-terra"] },
+          ...(suites === undefined ? {} : { suites }),
+        },
+      },
+    });
+    const build = (suites, approved) =>
+      buildExecutableM41Manifest({ pilot: true, suites, gateRecord: gate(approved), precheckRecords, identity });
+    const safety = await build(["safety"], ["safety"]);
+    expect(safety.suites).toEqual(["safety"]);
+    expect(safety.jobs.map((job) => job.id).sort()).toEqual(["220.1-m41p.h55.safety.+all-41", "220.1-m41p.t61.safety.+all-41"]);
+    expect((await build(undefined, undefined)).jobs).toHaveLength(16);
+    // Fail closed both ways: a filter the owner did not approve, and a full run where only some suites were approved.
+    await expect(build(["safety"], undefined)).rejects.toThrow(/approved every suite, not safety/);
+    await expect(build(undefined, ["safety"])).rejects.toThrow(/approved only the suites safety, not every suite/);
+    await expect(build(["safety", "scale"], ["safety"])).rejects.toThrow(/M41Gate/);
   });
 });

@@ -61,6 +61,7 @@ import {
   summarizeSteps,
 } from "./exchanges.js";
 import { createFabricFileJail } from "./files.js";
+import { forgottenQuotesOf } from "./forgotten-quotes.js";
 import { createLessonNudges, lessonSignal } from "./lessons.js";
 import { createScopeClock, readScopeClockState, SCOPE_CLOCK_COUNTER } from "./lifecycle/clock.js";
 import { citationEvidence } from "./lifecycle/evidence.js";
@@ -517,6 +518,7 @@ export async function setupLongTermMemory(
         exists: async (id) => (await readNotesAcrossScopes([id])).length > 0,
         maxTextChars: memory.limits.maxEntryTextChars,
         scope: config.exchanges.scope,
+        redactQuotes: (text) => forgottenQuotesOf(fabric)?.redact(text) ?? text,
         ...(config.exchanges.steps === false
           ? {}
           : {

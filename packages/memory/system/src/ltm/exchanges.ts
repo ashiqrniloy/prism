@@ -62,6 +62,11 @@ export interface ExchangeArchiveOptions {
   readonly redactor?: SecretRedactor;
   /** Opt-in condensed tool-step trace (plan 209 Task 2). Absent, an exchange stores dialogue only. */
   readonly steps?: ExchangeStepsOptions;
+  /**
+   * Plan 220.1 Task 9.1 (F11): replaces quotes of notes forgotten earlier in this process (`forgotten-quotes.ts`), so the
+   * turn that ran `memory.forget` does not archive the value again. Applied to the dialogue and the step trace.
+   */
+  readonly redactQuotes?: (text: string) => string;
 }
 
 export interface ExchangeStepsOptions {
@@ -370,8 +375,9 @@ export function createExchangeArchive(options: ExchangeArchiveOptions): Exchange
   async function pair(input: ExchangePair, writeOptions: MemoryFabricWriteOptions = {}): Promise<ExchangeArchiveReport> {
     const report = emptyReport();
     if (!isFinalAssistant(input.assistant.message)) return { ...report, skipped: 1 };
-    const userText = normalizeScopedMemoryContent(messageText(input.user.message));
-    const assistantText = normalizeScopedMemoryContent(messageText(input.assistant.message));
+    const unquote = options.redactQuotes ?? ((text: string) => text);
+    const userText = unquote(normalizeScopedMemoryContent(messageText(input.user.message)));
+    const assistantText = unquote(normalizeScopedMemoryContent(messageText(input.assistant.message)));
     if (userText.length === 0) return { ...report, skipped: 1 };
     if (!scanScopedMemoryContent(`${userText}\n${assistantText}`).ok) {
       return { ...report, skipped: 1, refused: { trust: 1, secret: 0 } };
@@ -383,7 +389,7 @@ export function createExchangeArchive(options: ExchangeArchiveOptions): Exchange
     // The step trace is bounded to a quarter of the entry limit and appended to the last part, so the
     // dialogue keeps at least three quarters and stays verbatim.
     const steps = options.steps === undefined || input.between === undefined ? [] : summarizeSteps(input.between, options.steps);
-    const rendered =
+    const trace =
       steps.length === 0
         ? { block: "", dropped: 0 }
         : renderSteps(steps, {
@@ -391,6 +397,8 @@ export function createExchangeArchive(options: ExchangeArchiveOptions): Exchange
             maxChars: Math.floor(maxTextChars / 4),
             ...(options.redactor === undefined ? {} : { redactor: options.redactor }),
           });
+    // Redacted after rendering: `room` below is measured on the final block, so the parts still fit the entry limit.
+    const rendered = { ...trace, block: unquote(trace.block) };
     const fixed = rendered.block !== "" && hasFailedThenPassed(steps, options.steps?.outcomePatterns ?? []);
     // Plan 220.1 Task 2: each failed step's signature tags the exchange, so a later session's Rehearsal counts it.
     const failureTags = [

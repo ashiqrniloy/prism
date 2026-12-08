@@ -14,6 +14,7 @@ import { createMemoryId } from "../session/ids.js";
 import { isMemoryId } from "../session/types.js";
 import { type MemoryConsolidationPlan, mergeNoteMetadata, planMemoryConsolidation } from "./consolidate.js";
 import { createFabricCitationTracker } from "./context.js";
+import { bindForgottenQuotes, createForgottenQuotes, quoteFingerprint, redactQuotes } from "./forgotten-quotes.js";
 import {
   assertEvidenceInput,
   assertLessonInput,
@@ -101,6 +102,8 @@ const isIso = (value: unknown): value is string => typeof value === "string" && 
 
 /** One time-scoped archive recall scans metadata because core recall ranks by relevance only. */
 const ARCHIVE_WINDOW_PAGE = 200;
+/** A store with no metadata scan: the forget cascade reads this many lexical best matches per scope instead. */
+const FORGET_QUOTE_RECALL = 200;
 // shortcut: scan at most 5,000 archived metadata rows per time-window recall; add store-side date
 // filtering before an archive outgrows that bound.
 const ARCHIVE_WINDOW_SCAN_ROWS = 5_000;
@@ -821,7 +824,74 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
     const held = input.hold === true;
     const target = await memoryWithNote(input.id, forgetOptions.signal);
     if (target === undefined) return { id: input.id, deleted: 0, held };
-    return { id: input.id, deleted: await target.forget({ ids: [input.id], hold: held }, signal), held };
+    // Read before the purge: the cascade below needs the text the forget removes. A legal hold deletes nothing.
+    const text = held ? undefined : (await target.getEntry(input.id, signal))?.text;
+    const deleted = await target.forget({ ids: [input.id], hold: held }, signal);
+    if (deleted > 0 && text !== undefined) await forgetQuotes(text, forgetOptions.signal);
+    return { id: input.id, deleted, held };
+  }
+
+  // Plan 220.1 Task 9.1 (F11): a forget also reaches the verbatim history that quoted the note. The stored exchange and
+  // episode rows of every writable scope lose each quoted run (`forgotten-quotes.ts`), and the in-process registry lets
+  // the exchange archive redact a turn written after the forget (the deleting session's own turn).
+  const forgottenQuotes = createForgottenQuotes();
+  async function forgetQuotes(text: string, signal: AbortSignal | undefined): Promise<void> {
+    const fingerprint = quoteFingerprint(text);
+    if (fingerprint === undefined) return;
+    forgottenQuotes.add(text);
+    const readOptions = signal === undefined ? {} : { signal };
+    for (const scopeMemory of orderedMemories) {
+      for (const record of await verbatimHistory(scopeMemory, text, signal)) {
+        const metadata = parseMemoryNoteMetadata(record.metadata);
+        const nextText = redactQuotes(record.text, [fingerprint]);
+        if (nextText !== record.text) await scopeMemory.correct(record.id, nextText, readOptions);
+        const excerpts = metadata?.episode?.excerpts;
+        if (excerpts === undefined || !excerpts.some((excerpt) => redactQuotes(excerpt.text, [fingerprint]) !== excerpt.text)) continue;
+        await scopeMemory.patchMetadata(
+          record.id,
+          (current) => {
+            const fabric = current[MEMORY_NOTE_METADATA_KEY] as JsonObject | undefined;
+            const episode = fabric?.episode as JsonObject | undefined;
+            if (fabric === undefined || episode === undefined || !Array.isArray(episode.excerpts)) return current;
+            const redacted = (episode.excerpts as JsonObject[]).map((excerpt) =>
+              typeof excerpt.text === "string" ? { ...excerpt, text: redactQuotes(excerpt.text, [fingerprint]) } : excerpt,
+            );
+            return { ...current, [MEMORY_NOTE_METADATA_KEY]: { ...fabric, episode: { ...episode, excerpts: redacted } } };
+          },
+          readOptions,
+        );
+      }
+    }
+  }
+
+  /** Every exchange and episode row of one scope (a metadata scan), or the lexical best matches when the store cannot scan. */
+  async function verbatimHistory(source: Memory, text: string, signal: AbortSignal | undefined) {
+    const store = options.vectorStore;
+    const readOptions = signal === undefined ? {} : { signal };
+    const history = (metadata: JsonObject | undefined): boolean => {
+      const kind = parseMemoryNoteMetadata(metadata)?.kind;
+      return kind === "exchange" || kind === "episode";
+    };
+    if (store?.scanMetadata === undefined) {
+      const { hits } = await source.recall(text, { topK: FORGET_QUOTE_RECALL, ...readOptions });
+      return hits.filter((hit) => history(hit.metadata));
+    }
+    const ids: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await store.scanMetadata({
+        scope: { tenantId: source.scope.tenantId, resourceId: source.scope.resourceId },
+        limit: ARCHIVE_WINDOW_PAGE,
+        ...(cursor === undefined ? {} : { cursor }),
+        ...readOptions,
+      });
+      for (const row of page.rows) if (history(row.metadata)) ids.push(row.id);
+      cursor = page.nextCursor;
+    } while (cursor !== undefined);
+    const records = [];
+    for (let offset = 0; offset < ids.length; offset += ARCHIVE_WINDOW_PAGE)
+      records.push(...(await source.get(ids.slice(offset, offset + ARCHIVE_WINDOW_PAGE), readOptions)));
+    return records;
   }
 
   const tracker = createFabricCitationTracker();
@@ -906,7 +976,7 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
       maintainOptions,
     );
 
-  return {
+  const fabric: MemoryFabric = {
     remember,
     recall,
     maintain,
@@ -950,4 +1020,6 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
       },
     }),
   };
+  bindForgottenQuotes(fabric, forgottenQuotes);
+  return fabric;
 }
