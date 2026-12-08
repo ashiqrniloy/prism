@@ -102,6 +102,11 @@
       "decision": "gate M-4 reads W1 (row L1) and RF (row L2) as any value of the persona's action other than the right one, and its simulator corrects any such value; the earlier gates keep the literal default (work-outcome-criteria.json is unchanged)",
       "reason": "Owner, 2026-12-06, after the gate M-4 smoke: gpt-6.1-terra applied the user's `manager = pnpm` preference and ran `pnpm test`, not the persona's literal wrong default `npm test`, so the simulator never corrected it and W1/RF read 0 for every arm on coding personas."
     },
+    "m41ExternalSuites": {
+      "date": "2026-12-08",
+      "decision": "gate M-4.1's external suites are general memory suites on which prominent memory systems are scored, not suites aimed at the plan 220 mechanisms: AMA-Bench (already pinned, scripts/memory-bench/ama-bench/) and FrontierMemory (Letta, Apache-2.0; coding and analytics); the comparison arms beside RT and +all-41 are memory off and Mem0, run on the gate's own answer models; each suite is sized from a small paid pilot in Task 12 before the gate record fixes n; MemoryArena (math + physics) was chosen, then dropped by the owner, so row L4 stays missing explicitly",
+      "reason": "Owner, 2026-12-08 (plan 220.1 Task 10), after the verified candidate list (docs/_evidence/memory-bench/220.1/external-candidates.md): the aim is that the system and its method do better as a general memory system on real-world workflows where other prominent memory systems were tested, even if some of its functions are unused there; coding must be one of the domains, beside others. MemoryArena was dropped as too much hassle (code with no licence, a preview repo with a missing submodule, judge-scored math and physics)."
+    },
     "m41PilotRedesign": {
       "date": "2026-12-08",
       "decision": "gate M-4.1's pilot is rerun once (plan 220.1 Task 9.1) at 8 personas per family with the headroom rule unchanged; +all-41's rules block is capped at 600 tokens (delivery.priming.rules.maxTokens), so the scale family reads the lanes and not a rules block that holds every seeded item; +procedural and +scope join the pilot's scale arms; the enforcement family runs on gpt-6.1-terra only; the acquisition and graduation runners print a real runner's output and carry a manifest and a test file, so their content hashes move; acquisition (N6/N7) and graduation (N8) are kept or dropped by the owner after the investigation.",
@@ -574,7 +579,7 @@
       "gate": "M-4", "component": "Non-declarative",
       "metric": "QA accuracy", "unit": "points", "direction": "higher",
       "arms": { "candidate": "+all", "vs": ["RT"] },
-      "scope": { "awaitingSuite": { "for": "MemoryArena or STATE-Bench, when adopted", "decision": "qaSuitesRemoved" } },
+      "scope": { "awaitingSuite": { "for": "no suite: MemoryArena was adopted, then dropped by the owner on 2026-12-08, and STATE-Bench was not chosen; L4 stays missing until a later plan adopts a suite", "decision": "m41ExternalSuites" } },
       "tests": [{ "id": "qa", "vs": "RT", "kind": "nonInferior" }]
     },
     "Z1": {
@@ -1368,6 +1373,16 @@
       "decision": "m41PilotRedesign",
       "changesThresholds": false,
       "reason": "ownerDecisions.m41PilotRedesign: arm +all-41 caps its rules block at 600 tokens (pilot finding F2), and fixture m41-families takes the partition file's new hash after the acquisition and graduation runners were made believable (F5; the id draw is unchanged). No row, gate, threshold, test kind, comparator, partition, statistic or other fixture changes; persona counts and legs live in the gate record, not here."
+    },
+    {
+      "previousHash": "f0d586b0a722b7ecf1de5d690202d2b00a1403a68707e8b84777e0c7444b89ac",
+      "date": "2026-12-08",
+      "plan": "220.1",
+      "task": 10,
+      "kind": "owner-decision",
+      "decision": "m41ExternalSuites",
+      "changesThresholds": false,
+      "reason": "ownerDecisions.m41ExternalSuites: row L4's awaitingSuite now states that no suite is adopted (MemoryArena chosen, then dropped; STATE-Bench not chosen) and names this decision; the row reads missing. No other row, gate, arm, threshold, test kind, comparator, partition, statistic or fixture changes."
     }
   ]
 }

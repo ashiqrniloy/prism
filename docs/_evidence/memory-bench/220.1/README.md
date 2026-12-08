@@ -10,6 +10,7 @@ Written 2026-12-08. Plan 220.1 checks why gate M-4 saw no difference from the no
 | `harness-design.md` | Task 7: the pre-registered harness (hypotheses, families, metrics, power, removal rules). |
 | `prechecks/activation.json` | Offline activation precheck. Last rerun at Task 9.1 against tree `20354da7`: pass. |
 | `prechecks/headroom.json` | Live headroom precheck from round 2's RT reports: Haiku acquisition and scale and terra enforcement pass; terra scale does not. |
+| `external-candidates.md` | Task 10: the external benchmark candidates, each verified from its current source, and the owner's choice (AMA-Bench and FrontierMemory; MemoryArena chosen, then dropped). |
 | `gates/owner-gate-m41.json` | Gate M-4.1's owner record: `m41Harness`, the pilot's approval and result, and the redesign decisions. |
 | `pilot.json` | Task 9's pilot: per job the reach, metric, counters, after-plant writes and tokens; paired discordance; cost; findings F1–F8. |
 | `pilot-r2.json` | Task 9.1's round 2: per job results, headroom, pairs with discordance and ICC, Task 12 sizing, cost, usage loss per leg, the safety rerun on the fix tree, findings F9–F12. |

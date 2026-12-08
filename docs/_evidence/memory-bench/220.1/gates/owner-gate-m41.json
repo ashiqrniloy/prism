@@ -3,7 +3,7 @@
   "kind": "memory-model-owner-gate",
   "gate": "M-4.1",
   "plan": "220.1",
-  "memoryModelCriteriaHash": "f0d586b0a722b7ecf1de5d690202d2b00a1403a68707e8b84777e0c7444b89ac",
+  "memoryModelCriteriaHash": "a430a7980549c87f09b517ba792bfeed14f1d80c2d3f6f69332f34437fc44b04",
   "ownerDecisions": {
     "m41Harness": "2026-12-07 (Task 7): design approved as written; Claude Haiku 5.5 is the answer model below the ceiling; judges Haiku 5.5 and Ergo 1.0 (the answer model never judges); the seeded background store replaces a live 20+ session history",
     "2026-12-07-pilot": {
@@ -46,6 +46,27 @@
         "implement the fixes 1 and 2",
         "go ahead with the still to do and do what is necessary"
       ]
+    },
+    "2026-12-08-external-suites": {
+      "task": 10,
+      "decision": "m41ExternalSuites (criteria amendment 29)",
+      "candidates": "docs/_evidence/memory-bench/220.1/external-candidates.md",
+      "suites": ["ama-bench", "frontiermemory"],
+      "comparisonArms": ["memory-off", "mem0"],
+      "l4": "kept missing explicitly: MemoryArena math + physics was chosen, then dropped",
+      "sample": "pilot first in Task 12, then n fixed in this record",
+      "ownerWords": [
+        "I don't actually want to test the specific things that we have built necessarily. i am more interested towards testing real world workflows where other prominent memory systems have been tested on. The objective being the system itself with its methodology perform better as a general memory system. even if that means some of the functionalities of the memory systems are not used at all",
+        "MemoryArena (re-implemented)",
+        "it does not have to be only coding. But coding should be part of domains covered. Actually i want other domains as well. Not only coding",
+        "AMA-Bench (have it), FrontierMemory (coding), only do science and math from MemoryArena in addition to the ones selected above.",
+        "Resolve on MemoryArena math+physics (Recommended)",
+        "Pilot, then size (Recommended)",
+        "Memory off, Mem0",
+        "let's not build memory arena harness. i am okay with no license. you should use the code. or am i wrong to make this choice/",
+        "you know what drop memory arena entirely. It is too much hassle. Would we be missing something by dropping?"
+      ],
+      "memoryArena": "dropped 2026-12-08 (owner): code states no licence, preview repo with a missing submodule, judge-scored math and physics"
     }
   },
   "live": {

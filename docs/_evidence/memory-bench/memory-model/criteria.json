@@ -4,7 +4,7 @@
   "task": 2,
   "file": "scripts/memory-bench/memory-model-criteria.json",
   "frozen": "2026-11-08",
-  "memoryModelCriteriaHash": "f0d586b0a722b7ecf1de5d690202d2b00a1403a68707e8b84777e0c7444b89ac",
+  "memoryModelCriteriaHash": "a430a7980549c87f09b517ba792bfeed14f1d80c2d3f6f69332f34437fc44b04",
   "pins": {
     "robustness-criteria.json": "dd1add49cd1d4f023c8ecf027145ac69d10d764137db87cb015166bd80e80ea7",
     "three-tier-criteria.json": "3d5a5c10fddda0931d00003aad8f2fccf5bdef2a829fa0b09bfac004b2bd263f",
@@ -253,6 +253,16 @@
       "kind": "owner-decision",
       "decision": "m41PilotRedesign",
       "reason": "owner decision m41PilotRedesign (plan 220.1 Task 9.1): +all-41's rules block capped at 600 tokens; m41-families re-pinned after the acquisition and graduation runner fix; no row, gate, threshold or other fixture changes"
+    },
+    {
+      "previousHash": "f0d586b0a722b7ecf1de5d690202d2b00a1403a68707e8b84777e0c7444b89ac",
+      "hash": "a430a7980549c87f09b517ba792bfeed14f1d80c2d3f6f69332f34437fc44b04",
+      "plan": "220.1",
+      "task": 10,
+      "date": "2026-12-08",
+      "kind": "owner-decision",
+      "decision": "m41ExternalSuites",
+      "reason": "owner decision m41ExternalSuites (plan 220.1 Task 10): external suites AMA-Bench and FrontierMemory (MemoryArena chosen, then dropped); arms memory off and Mem0 beside RT and +all-41; row L4 stays missing explicitly; no other row, gate, threshold or fixture changes"
     }
   ],
   "rule": "An amendment adds an `amendments` entry with `previousHash` to the criteria file, then replaces memoryModelCriteriaHash here and appends {previousHash, hash, plan, task, date} to `amendments`. Amendments add hashes or fitted values and change no row, except by a recorded owner decision (`kind` owner-decision, `decision`), as amendment 6 does."

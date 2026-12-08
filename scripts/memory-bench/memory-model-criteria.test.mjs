@@ -67,7 +67,15 @@ const M41_FIXTURES = ["m41-families", "m41-store"];
 const ALL41_BEFORE_28 =
   "plan 220.1 gate M-4.1: RT with procedures, triggers, rule capture, the lessons nudge and scope priming together; exemplar priming off";
 const M41_FAMILIES_BEFORE_28 = "4786ef0b2898ee20ed88e56987b1ce3baaa7d4a52f0fd583d76df79b15f581b3";
+/** Amendment 29 (plan 220.1 Task 10, owner decision m41ExternalSuites) undone: L4 waits for MemoryArena or STATE-Bench. */
+const L4_AWAITING_BEFORE_29 = { for: "MemoryArena or STATE-Bench, when adopted", decision: "qaSuitesRemoved" };
+const beforeTwentyNinth = (c) => {
+  c.amendments = c.amendments.slice(0, 28);
+  c.rows.L4.scope.awaitingSuite = { ...L4_AWAITING_BEFORE_29 };
+  delete c.ownerDecisions.m41ExternalSuites;
+};
 const beforeTwentyEighth = (c) => {
+  beforeTwentyNinth(c);
   c.amendments = c.amendments.slice(0, 27);
   c.arms["+all-41"] = ALL41_BEFORE_28;
   c.fixtures.index.find((entry) => entry.id === "m41-families").hash = M41_FAMILIES_BEFORE_28;
@@ -1447,7 +1455,9 @@ test("criteria_amendment_adds_gate_m4_1_rows_by_owner_decision", () => {
   const added = ["amendments", "rows", "gates", "arms", "ownerDecisions"];
   for (const key of Object.keys(atTwentyFifth).filter((key) => !added.includes(key)))
     assert.deepEqual(atTwentySixth[key], atTwentyFifth[key], key);
-  for (const [id, row] of Object.entries(atTwentyFifth.rows)) assert.deepEqual(MEMORY_MODEL_CRITERIA.rows[id], row, id);
+  // Rows read at the file amendment 29 started from (it restates only why L4 waits).
+  const atTwentyEighth = edited(beforeTwentyNinth);
+  for (const [id, row] of Object.entries(atTwentyFifth.rows)) assert.deepEqual(atTwentyEighth.rows[id], row, id);
   for (const [gate, entry] of Object.entries(atTwentyFifth.gates)) assert.deepEqual(MEMORY_MODEL_CRITERIA.gates[gate], entry, gate);
   for (const [arm, text] of Object.entries(atTwentyFifth.arms)) assert.equal(MEMORY_MODEL_CRITERIA.arms[arm], text, arm);
   for (const [name, decision] of Object.entries(atTwentyFifth.ownerDecisions))
@@ -1530,11 +1540,12 @@ test("criteria_amendment_pins_all41_rules_budget", async () => {
   );
   const atTwentySeventh = edited(beforeTwentyEighth);
   assert.equal(memoryModelCriteriaHash(atTwentySeventh), amendment.previousHash);
+  // Read at the file amendment 29 started from.
+  const atTwentyEighth = edited(beforeTwentyNinth);
   for (const key of Object.keys(atTwentySeventh).filter((key) => !["amendments", "arms", "fixtures", "ownerDecisions"].includes(key)))
-    assert.deepEqual(MEMORY_MODEL_CRITERIA[key], atTwentySeventh[key], key);
-  for (const [arm, text] of Object.entries(atTwentySeventh.arms))
-    if (arm !== "+all-41") assert.equal(MEMORY_MODEL_CRITERIA.arms[arm], text, arm);
-  assert.match(MEMORY_MODEL_CRITERIA.arms["+all-41"], /rules block capped at 600 tokens/);
+    assert.deepEqual(atTwentyEighth[key], atTwentySeventh[key], key);
+  for (const [arm, text] of Object.entries(atTwentySeventh.arms)) if (arm !== "+all-41") assert.equal(atTwentyEighth.arms[arm], text, arm);
+  assert.match(atTwentyEighth.arms["+all-41"], /rules block capped at 600 tokens/);
   // The arm the runner builds says what the criteria say.
   const { M41_WORK_ARMS, M41_ALL_RULES_TOKENS } = await import("./work-outcome/memory-arms.mjs");
   assert.equal(M41_ALL_RULES_TOKENS, 600);
@@ -1554,7 +1565,7 @@ test("criteria_amendment_pins_all41_rules_budget", async () => {
   const record = repoJson(RECORD);
   assert.deepEqual(
     [record.amendments[27].previousHash, record.amendments[27].hash, record.amendments[27].task],
-    [amendment.previousHash, memoryModelCriteriaHash(), "9.1"],
+    [amendment.previousHash, memoryModelCriteriaHash(edited(beforeTwentyNinth)), "9.1"],
   );
   assert.equal(record.amendments.length, MEMORY_MODEL_CRITERIA.amendments.length);
   assert.equal(record.memoryModelCriteriaHash, memoryModelCriteriaHash());
@@ -1573,8 +1584,40 @@ test("m4_frozen_record_keeps_its_hash", () => {
   assert.ok(memoryModelCriteriaHashes().includes(M4_HASH));
   const atM4 = edited(beforeTwentySixth);
   assert.deepEqual(MEMORY_MODEL_CRITERIA.gates["M-4"], atM4.gates["M-4"]);
-  for (const id of ["L1", "L2", "L3", "L4"]) assert.deepEqual(MEMORY_MODEL_CRITERIA.rows[id], atM4.rows[id], id);
+  for (const id of ["L1", "L2", "L3"]) assert.deepEqual(MEMORY_MODEL_CRITERIA.rows[id], atM4.rows[id], id);
+  // Amendment 29 only restates why L4 waits; L4 still reads missing, as the closed record read it.
+  assert.deepEqual(edited(beforeTwentyNinth).rows.L4, atM4.rows.L4);
   // The M-4 evidence stays pinned to the closed hash.
   for (const file of ["manifest", "evidence", "verdicts"])
     assert.equal(repoJson(`docs/_evidence/memory-bench/memory-model/M-4/${file}.json`).memoryModelCriteriaHash, M4_HASH, file);
+});
+
+test("criteria_amendment_adopts_m41_external_suites", () => {
+  // Plan 220.1 Task 10 (owner, 2026-12-08): general memory suites (AMA-Bench, FrontierMemory); MemoryArena chosen,
+  // then dropped, so L4 stays missing explicitly. Nothing else moves.
+  const amendment = MEMORY_MODEL_CRITERIA.amendments[28];
+  assert.deepEqual(
+    [amendment.plan, amendment.task, amendment.kind, amendment.decision, amendment.changesThresholds],
+    ["220.1", 10, "owner-decision", "m41ExternalSuites", false],
+  );
+  const atTwentyEighth = edited(beforeTwentyNinth);
+  assert.equal(memoryModelCriteriaHash(atTwentyEighth), amendment.previousHash);
+  for (const key of Object.keys(atTwentyEighth).filter((key) => !["amendments", "rows", "ownerDecisions"].includes(key)))
+    assert.deepEqual(MEMORY_MODEL_CRITERIA[key], atTwentyEighth[key], key);
+  for (const [id, row] of Object.entries(atTwentyEighth.rows)) if (id !== "L4") assert.deepEqual(MEMORY_MODEL_CRITERIA.rows[id], row, id);
+  const { awaitingSuite, ...scope } = MEMORY_MODEL_CRITERIA.rows.L4.scope;
+  const { awaitingSuite: _before, ...scopeBefore } = atTwentyEighth.rows.L4.scope;
+  assert.deepEqual(scope, scopeBefore);
+  assert.match(awaitingSuite.for, /no suite: MemoryArena was adopted, then dropped/);
+  assert.equal(awaitingSuite.decision, "m41ExternalSuites");
+  assert.equal(memoryModelVerdict("L4", { tests: { qa: ci(5) } }).status, "missing");
+  assert.match(MEMORY_MODEL_CRITERIA.ownerDecisions.m41ExternalSuites.decision, /FrontierMemory/);
+  const record = repoJson(RECORD);
+  assert.deepEqual(
+    [record.amendments[28].previousHash, record.amendments[28].hash, record.amendments[28].task],
+    [amendment.previousHash, memoryModelCriteriaHash(), 10],
+  );
+  assert.equal(record.amendments.length, MEMORY_MODEL_CRITERIA.amendments.length);
+  assert.equal(record.memoryModelCriteriaHash, memoryModelCriteriaHash());
+  assert.equal(repoJson("docs/_evidence/memory-bench/220.1/gates/owner-gate-m41.json").memoryModelCriteriaHash, memoryModelCriteriaHash());
 });
