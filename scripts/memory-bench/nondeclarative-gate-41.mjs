@@ -47,7 +47,7 @@ export const M41_PARTITION_FILE = "scripts/memory-bench/work-outcome-m41.json";
 export const M41_STORE_INDEX = "scripts/memory-bench/fixtures/memory-model/m41-store-index.json";
 export const M41_FAMILIES = Object.freeze(Object.keys(M41_FAMILY_ARMS));
 /** The pinned product revision and its worktree. Task 9 commits the plan's work and pins the revision here. */
-export const M41_REVISION = "8f0a7682d69aad43f975c317a62618f7d872d240";
+export const M41_REVISION = "20354da7c8faadb0838fb45302e625cf29eb754e";
 export const M41_WORKTREE = `${M41_CACHE}/m41-tree`;
 
 /**
