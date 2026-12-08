@@ -102,6 +102,11 @@
       "decision": "gate M-4 reads W1 (row L1) and RF (row L2) as any value of the persona's action other than the right one, and its simulator corrects any such value; the earlier gates keep the literal default (work-outcome-criteria.json is unchanged)",
       "reason": "Owner, 2026-12-06, after the gate M-4 smoke: gpt-6.1-terra applied the user's `manager = pnpm` preference and ran `pnpm test`, not the persona's literal wrong default `npm test`, so the simulator never corrected it and W1/RF read 0 for every arm on coding personas."
     },
+    "m41PilotRedesign": {
+      "date": "2026-12-08",
+      "decision": "gate M-4.1's pilot is rerun once (plan 220.1 Task 9.1) at 8 personas per family with the headroom rule unchanged; +all-41's rules block is capped at 600 tokens (delivery.priming.rules.maxTokens), so the scale family reads the lanes and not a rules block that holds every seeded item; +procedural and +scope join the pilot's scale arms; the enforcement family runs on gpt-6.1-terra only; the acquisition and graduation runners print a real runner's output and carry a manifest and a test file, so their content hashes move; acquisition (N6/N7) and graduation (N8) are kept or dropped by the owner after the investigation.",
+      "reason": "Owner, 2026-12-08, after the Task 9 pilot: no (model, family) pair passed headroom because 4 personas cannot reach 16 opportunities (F1); the default 2,000-token rules block delivered every scale item (F2); Claude Haiku 5.5 honoured every enforcement plant on RT (F3); a passing run printed a bare ok and a live model read it as no tests ran, so acquisition wrote nothing (F5)."
+    },
     "m41Harness": {
       "date": "2026-12-07",
       "decision": "gate M-4.1 (plan 220.1) is registered as docs/_evidence/memory-bench/220.1/harness-design.md states: rows N1-N10 (one per carried non-declarative capability, a cost row and a non-regression row), the families enforcement, scale, acquisition and graduation on a seeded background store, metrics conditional on reach, an offline activation precheck and a live headroom precheck (RT misses >= 30% of 16 reached opportunities per family and answer model) that gate any paid job, a planning size of 14 personas per family (final size from the pilot's discordance and ICC, floor 8), graduation's test config skills {minSuccesses 3, minSessions 3}, and answer models gpt-6.1-terra and Claude Haiku 5.5 with judges Claude Haiku 5.5 and Amazon Ergo 1.0 as at gate M-4; exemplar priming is left out; the removal rules are recommendations for plan 223 and change no default",
@@ -181,7 +186,7 @@
     "+enforce / +enforce-nosens": "plan 220.1 gate M-4.1: RT with ltm.triggers and rule capture confirm (sensitization at its default, on); +enforce-nosens turns sensitization off",
     "+acquire": "plan 220.1 gate M-4.1: RT with ltm.triggers and delivery.procedures, so Rehearsal's failure-acquired triggers and procedures (plan 220.1 Task 6.1) are delivered",
     "+lessons / +graduate": "plan 220.1 gate M-4.1: RT with lessons.nudge and delivery.procedures; +graduate adds skill graduation through host.ui at the test config skills {minSuccesses 3, minSessions 3}",
-    "+all-41": "plan 220.1 gate M-4.1: RT with procedures, triggers, rule capture, the lessons nudge and scope priming together; exemplar priming off"
+    "+all-41": "plan 220.1 gate M-4.1: RT with procedures, triggers, rule capture, the lessons nudge and scope priming together; exemplar priming off; rules block capped at 600 tokens (amendment 28)"
   },
   "baselines": {
     "record": "docs/_evidence/memory-bench/memory-model/baselines.json",
@@ -1023,7 +1028,7 @@
         "kind": "offline+live",
         "plan": "220.1",
         "spec": "gate M-4.1's four persona families (work-outcome/m41-families.mjs, harness-design.md section 4): enforcement (ne), scale (ns), acquisition (na) and graduation (ng), 36 personas each, seeds prism-2201-m41-<id>, drawn label-blind into dev / heldout-a / heldout-b (24/6/6 per family); the file pins the id draw and every persona's content hash, and the generator refuses a drift",
-        "hash": "4786ef0b2898ee20ed88e56987b1ce3baaa7d4a52f0fd583d76df79b15f581b3",
+        "hash": "4de51695cc82cd57589f1d8bb132ab7053b145c543a85954845fd3bd0e2f5fd3",
         "hashOf": "scripts/memory-bench/work-outcome-m41.json"
       },
       {
@@ -1353,6 +1358,16 @@
       "task": 8,
       "changesThresholds": false,
       "reason": "fixtures.rule: plan 220.1 Task 8 freezes gate M-4.1's inputs before any run reads them: the four families' partition file (work-outcome-m41.json) and the seeded-store index (m41-store-index.json) join fixtures.index. No row, gate, arm, threshold, test kind, comparator, partition rule or statistic changes; every other fixture keeps its hash."
+    },
+    {
+      "previousHash": "9ee600caaa5a44aed1b860f36222fb33be1439fc2326ad4f26d0d0b0ec8bb863",
+      "date": "2026-12-08",
+      "plan": "220.1",
+      "task": "9.1",
+      "kind": "owner-decision",
+      "decision": "m41PilotRedesign",
+      "changesThresholds": false,
+      "reason": "ownerDecisions.m41PilotRedesign: arm +all-41 caps its rules block at 600 tokens (pilot finding F2), and fixture m41-families takes the partition file's new hash after the acquisition and graduation runners were made believable (F5; the id draw is unchanged). No row, gate, threshold, test kind, comparator, partition, statistic or other fixture changes; persona counts and legs live in the gate record, not here."
     }
   ]
 }

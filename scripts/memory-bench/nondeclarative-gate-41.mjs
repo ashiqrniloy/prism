@@ -63,10 +63,22 @@ const M41_PANEL = Object.freeze(["anthropic/claude-haiku-5-5", "bedrock/global.a
 export const m41Judges = (leg) => M41_PANEL.filter((ref) => ref !== M41_LEGS[leg].answer).slice(0, 2);
 export const M41_ROUTES = Object.freeze([...new Set([...Object.values(M41_LEGS).map((leg) => leg.answer), ...M41_PANEL])]);
 export const M41_COMPARATOR = "RT";
+/**
+ * Families that run on only some legs. Enforcement runs on terra only (owner, 2026-12-08; pilot finding F3: Claude
+ * Haiku 5.5 honoured every plant on RT, so its leg has no headroom to measure).
+ */
+export const M41_FAMILY_LEGS = Object.freeze({
+  enforcement: Object.freeze(["t61"]),
+  // Acquisition and graduation run on Claude Haiku 5.5 only (owner, 2026-12-08, Task 9.1): terra missed 1 of 11 on RT.
+  acquisition: Object.freeze(["h55"]),
+  graduation: Object.freeze(["h55"]),
+});
+const familyOnLeg = (family, leg) => M41_FAMILY_LEGS[family]?.includes(leg) ?? true;
 
 /** Personas per family: the pilot's (§10) and the planning size (§7); Task 12's gate record sets the final counts. */
 export const M41_PERSONAS = Object.freeze({
-  pilot: Object.freeze({ enforcement: 4, scale: 4, acquisition: 4, graduation: 2 }),
+  // Task 9.1 (owner, 2026-12-08; pilot finding F1): 8 per family, so a family can reach 16 opportunities.
+  pilot: Object.freeze({ enforcement: 8, scale: 8, acquisition: 8, graduation: 8 }),
   gate: Object.freeze({ enforcement: 14, scale: 14, acquisition: 14, graduation: 4 }),
 });
 /** N10's sample: 7 of each work-outcome dev family (14 personas), in the partition's label-blind draw order. */
@@ -166,7 +178,8 @@ export function m41Jobs({ pilot = false, legs = Object.keys(M41_LEGS) } = {}) {
   const arms = pilot ? M41_PILOT_ARMS : M41_FAMILY_ARMS;
   const jobs = [];
   for (const leg of legs) {
-    for (const [family, list] of Object.entries(arms)) for (const arm of list) jobs.push(workJob(leg, family, arm, phase));
+    for (const [family, list] of Object.entries(arms))
+      if (familyOnLeg(family, leg)) for (const arm of list) jobs.push(workJob(leg, family, arm, phase));
     if (!pilot) for (const arm of M41_NON_REGRESSION.arms) jobs.push(workJob(leg, "work-outcome", arm, phase));
     jobs.push(safetyJob(leg, phase));
   }

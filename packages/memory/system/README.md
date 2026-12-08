@@ -2752,12 +2752,16 @@ A trigger note (`kind: "trigger"`) is a learned cue → response that fires with
     - `use X, not Y`, `use X instead of Y`, `the test command = X, not Y`, `don't use Y, use X` → `remind` ("Use X,
       not Y") on calls whose arguments **start** with Y (`npm*test*`, so `pnpm test` does not match).
 
-    A backticked span is taken as the command. The trigger is written only after a yes: a no, a dismissal or
+    A backticked span is taken as the command. An action named in words maps to the command it runs through a second
+    fixed table (plan 220.1 Task 9.1): force-push → `*git*push*--force*`, push to `<target>` →
+    `*git*push*<target>*`, the migrations → `*migrate*`, delete under `<dir>/` → `*rm*<dir>/*`. A cue still made of
+    prose words ("drop any table") is proposed as before, but after the yes it is stored as a candidate, not
+    verified, so it only reminds. The trigger is written only after a yes: a no, a dismissal or
     `unavailable` stores nothing. A statement that is also a rule ("from now on use X, not Y") is proposed as both, in
     one confirm: the rule is advice in the prefix, and the trigger acts at the call even when the model ignores the
     rule. On a 30-phrasing corpus (`scripts/memory-bench/fixtures/memory-model/capture-phrasings.json`) capture reads
-    19; the 11 misses name the action in prose ("push to production", "drop any table", the τ-bench policies), which
-    no literal cue can match;
+    23 (19 before the action table); the 7 misses are policy prose with no command (the τ-bench and session-bench
+    lines), "push … directly" with no ask, and "drop any table";
   - `lesson`: a `memory.insert` lesson written right after a failed tool call becomes a candidate `remind` trigger on
     that failure's signature, citing the lesson;
   - `rehearsal`: Rehearsal's `write_note { kind: "trigger", cue, response }`, only when its cited records hold at least

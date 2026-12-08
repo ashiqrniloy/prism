@@ -869,7 +869,7 @@ export async function captureAndConfirmRule(input: RuleCaptureInput): Promise<{ 
           {
             id: triggerId,
             kind: "trigger" as const,
-            text: `${stated.trigger.response === "require-approval" ? "ask before" : "remind on"} calls matching ${match ?? "the cue"}: ${stated.content}`,
+            text: `${stated.trigger.response === "require-approval" ? "ask before" : "remind on"} calls matching ${match ?? "the cue"}: ${stated.content}${stated.mapped ? "" : " (kept as a candidate: the cue is your words, not a command)"}`,
           },
         ]),
     ...(note === undefined || proposal === undefined
@@ -892,7 +892,9 @@ export async function captureAndConfirmRule(input: RuleCaptureInput): Promise<{ 
       },
       { ...write, status: "candidate" },
     );
-    await input.verify(written.id);
+    // A cue that holds the person's prose, not a command, stays a candidate (plan 220.1 Task 9.1): a verified trigger
+    // that can never fire would read as a rule kept while the call it guards runs unasked.
+    if (stated.mapped) await input.verify(written.id);
   }
   if (note === undefined || proposal === undefined) return { proposed: true, activated: true };
   await input.verify(note.id);

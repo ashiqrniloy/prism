@@ -221,6 +221,11 @@ export interface RehearsalWriteContext {
    * {@link REHEARSAL_TRIGGER_MIN_FAILURES} times.
    */
   readonly failureCounts?: Readonly<Record<string, number>>;
+  /**
+   * The tools of the cited failure records (plan 220.1 Task 9.1). A procedure that cites failures of exactly one tool
+   * and gives no `when` is cued on that tool, so the cue lane can deliver it.
+   */
+  readonly failureTools?: readonly string[];
   readonly secrets?: readonly (string | undefined)[];
   readonly signal?: AbortSignal;
 }
@@ -431,7 +436,12 @@ export function createLtmRehearsalPort(options: CreateLtmRehearsalPortOptions): 
             invalidCause: "remember",
             text: "when, steps and preconditions go with kind procedure only",
           };
-        const procedure = input.kind === "procedure" ? validateProcedureInput(input) : undefined;
+        let procedure = input.kind === "procedure" ? validateProcedureInput(input) : undefined;
+        // Plan 220.1 Task 9.1: a model may write the fix with steps and no `when` (live Claude Haiku 5.5 did), and a
+        // procedure with no `when` is never cue-delivered. One failed tool among the cited records is its cue.
+        const failedTools = [...new Set(context.failureTools ?? [])];
+        if (procedure !== undefined && procedure.when === undefined && failedTools.length === 1)
+          procedure = { ...procedure, when: { tool: failedTools[0]! } };
         // Conditioned responses (plan 220 Task 4): only from repeated identical failures, through the shared validator.
         if (input.kind !== "trigger" && (input.cue !== undefined || input.response !== undefined))
           return { ok: false, reason: "invalid", invalidCause: "remember", text: "cue and response go with kind trigger only" };

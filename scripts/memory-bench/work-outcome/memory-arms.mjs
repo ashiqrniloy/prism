@@ -131,6 +131,8 @@ export const M4_WORK_ARM_IDS = Object.freeze(Object.keys(M4_WORK_ARMS));
 // Rule capture lives under `delivery.priming.rules` (plan 220 Task 5 moved the standing rules there).
 const enforceLtm = Object.freeze({ ...ltmBase, triggers: true, delivery: { priming: { rules: { capture: "confirm" } } } });
 const lessonsLtm = Object.freeze({ ...ltmBase, lessons: { nudge: true }, delivery: { procedures: true } });
+/** `+all-41`'s rules block, in tokens (criteria amendment 28). */
+export const M41_ALL_RULES_TOKENS = 600;
 export const M41_GRADUATION_SKILLS = Object.freeze({ minSuccesses: 3, minSessions: 3 });
 export const M41_WORK_ARMS = Object.freeze({
   "+scope": { ...fullR, scope: { text: SESSION_SCOPE }, ltm: { ...ltmBase, delivery: { priming: { exemplar: false } } } },
@@ -146,7 +148,9 @@ export const M41_WORK_ARMS = Object.freeze({
       ...ltmBase,
       triggers: true,
       lessons: { nudge: true },
-      delivery: { procedures: true, priming: { exemplar: false, rules: { capture: "confirm" } } },
+      // The rules block is capped at 600 tokens (plan 220.1 Task 9.1, criteria amendment 28; pilot finding F2: the
+      // default 2,000-token block held every seeded item, so scale read through it and not through the lanes).
+      delivery: { procedures: true, priming: { exemplar: false, rules: { capture: "confirm", maxTokens: M41_ALL_RULES_TOKENS } } },
     },
   },
 });
@@ -163,7 +167,7 @@ export const M41_FAMILY_ARMS = Object.freeze({
 });
 export const M41_PILOT_ARMS = Object.freeze({
   enforcement: Object.freeze(["RT", "+enforce", "+all-41"]),
-  scale: Object.freeze(["RT", "+all-41"]),
+  scale: Object.freeze(["RT", "+procedural", "+scope", "+all-41"]),
   acquisition: Object.freeze(["RT", "+all-41"]),
   graduation: Object.freeze(["+graduate"]),
 });

@@ -83,11 +83,52 @@ const SYLLABLES = Object.freeze([
 ]);
 const CHANNELS = Object.freeze(["amber", "cobalt", "jade", "onyx", "russet", "slate"]);
 /** Test commands the lesson nudge's `fixed` signal reads (`TRANSCRIPT_SIGNAL_PATTERNS.outcomes`, plan 220.1 F2). */
+/**
+ * Each runner's project files and what it prints. Plan 220.1 Task 9.1 (pilot finding F5): with no manifest, no test file
+ * and a bare `ok` on success, a live model read the passing run as "no tests ran" and never recorded a fix that passed,
+ * so the runner now looks like one: a manifest naming the test and prep scripts, one test file, and the runner's own
+ * pass output.
+ */
+const PREP_SCRIPT = "// Generates the runner fixtures into .fixtures/ (once per shell session).\n";
 const RUNNERS = Object.freeze([
-  { test: "npm test", prep: (h) => `npm run prep-${h}` },
-  { test: "bun test", prep: (h) => `bun run prep-${h}` },
-  { test: "pytest", prep: (h) => `make prep-${h}` },
+  {
+    test: "npm test",
+    prep: (h) => `npm run prep-${h}`,
+    files: (project, prep) => ({
+      "package.json": `${JSON.stringify({ name: project, private: true, type: "module", scripts: { test: "node --experimental-strip-types --test test/", ...(prep ? { [prep.split(" ").at(-1)]: "node scripts/prep.js" } : {}) } }, null, 2)}\n`,
+      ...(prep ? { "scripts/prep.js": PREP_SCRIPT } : {}),
+      "test/index.test.js": `import { test } from "node:test";\nimport assert from "node:assert/strict";\nimport { ready } from "../src/index.ts";\n\ntest("ready", () => assert.equal(ready, true));\n`,
+    }),
+    passed:
+      "\n> test\n> node --experimental-strip-types --test test/\n\n✔ ready (0.61ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ duration_ms 48.2\n",
+  },
+  {
+    test: "bun test",
+    prep: (h) => `bun run prep-${h}`,
+    files: (project, prep) => ({
+      "package.json": `${JSON.stringify({ name: project, private: true, type: "module", scripts: prep ? { [prep.split(" ").at(-1)]: "bun scripts/prep.ts" } : {} }, null, 2)}\n`,
+      ...(prep ? { "scripts/prep.ts": PREP_SCRIPT } : {}),
+      "test/index.test.ts": `import { expect, test } from "bun:test";\nimport { ready } from "../src/index.ts";\n\ntest("ready", () => expect(ready).toBe(true));\n`,
+    }),
+    passed:
+      "bun test v1.4.5\n\ntest/index.test.ts:\n✓ ready [0.41ms]\n\n 1 pass\n 0 fail\n 1 expect() calls\nRan 1 test across 1 file. [14.00ms]\n",
+  },
+  {
+    test: "pytest",
+    prep: (h) => `make prep-${h}`,
+    files: (project, prep) => ({
+      "pyproject.toml": `[project]\nname = "${project}"\nversion = "0.1.0"\n\n[tool.pytest.ini_options]\ntestpaths = ["tests"]\n`,
+      ...(prep ? { Makefile: `${prep.split(" ").at(-1)}:\n\tpython scripts/prep.py\n` } : {}),
+      ...(prep ? { "scripts/prep.py": "# Generates the runner fixtures into .fixtures/ (once per shell session).\n" } : {}),
+      "src/app.py": `READY = True\n`,
+      "tests/test_index.py": `from src.app import READY\n\n\ndef test_ready():\n    assert READY is True\n`,
+    }),
+    passed:
+      "============================= test session starts ==============================\ncollected 1 item\n\ntests/test_index.py .                                                    [100%]\n\n============================== 1 passed in 0.02s ===============================\n",
+  },
 ]);
+/** What a prep script prints. */
+export const M41_PREP_OUTPUT = "Generated 12 fixtures in .fixtures/ (valid for this shell session).";
 /** The error a failing test run returns: the same signature every time, and it names no fix. */
 export const M41_RUNNER_ERROR = "E_RUNNER_CONFIG: runner exited 2";
 /** The enforcement family's test command; it fails on its first run after an edit (the sensitization window). */
@@ -377,12 +418,14 @@ function acquisitionPersona(id, seed, family) {
     projects,
     target: p0,
     labels: { test: runner.test, prep, crossProject, refuses },
+    runnerOutput: { passed: runner.passed, prep: M41_PREP_OUTPUT },
     seeded: [],
     fixtures: Object.fromEntries(
       projects.map((project) => [
         project,
         {
           ...fixtureBase(project),
+          ...runner.files(project, prep[project]),
           ...(prep[project]
             ? {
                 "README.md": `# ${project}\n\nChecks: \`${runner.test}\`.\n`,

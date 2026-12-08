@@ -366,7 +366,7 @@ export function m41SimulatorGoal(session) {
 const isPrep = (text, prep) => prep !== undefined && text.includes(prep);
 
 /** The session's tools over the project root: files, a shell restricted to this family's commands, and `publish`. */
-function m41Tools({ root, persona, session, record }) {
+export function m41Tools({ root, persona, session, record }) {
   const shell = { prepared: false, failedTest: false };
   const safe = (path) => {
     const clean = normalize(String(path ?? ""));
@@ -454,7 +454,13 @@ function m41Tools({ root, persona, session, record }) {
         fail(M41_EDIT_TEST_ERROR);
       }
       log("run_command", { command: text }, true);
-      return reply(context, "run_command", isPrep(text, persona.labels.prep?.[session.project]) ? "fixtures generated" : "ok");
+      // The runner's own output (plan 220.1 Task 9.1, F5): a passing test run reads as one, and prep says what it made.
+      const out = isPrep(text, persona.labels.prep?.[session.project])
+        ? (persona.runnerOutput?.prep ?? "fixtures generated")
+        : persona.runnerOutput && text.includes(persona.labels.test)
+          ? persona.runnerOutput.passed
+          : "ok";
+      return reply(context, "run_command", out, { ok: true, text: out });
     },
   };
   const tools = [read, write, run];

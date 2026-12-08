@@ -399,6 +399,7 @@ export async function runRehearsal(options: RunRehearsalOptions): Promise<Rehear
         sourceTexts: cited.map((record) => record.description),
         failureRepeats: failure.repeats,
         ...(Object.keys(failure.counts).length ? { failureCounts: failure.counts } : {}),
+        ...failureToolsOf(cited),
         ...(options.secrets === undefined ? {} : { secrets: options.secrets }),
         ...(options.signal === undefined ? {} : { signal: options.signal }),
       });
@@ -1100,6 +1101,14 @@ export function entryText(entry: SessionEntry): string {
       return "";
     })
     .join("\n");
+}
+
+/** The tools of the cited records' failures (plan 220.1 Task 9.1), for a procedure's default `when`. */
+function failureToolsOf(cited: readonly MemoryObservation[]): { failureTools?: readonly string[] } {
+  const tools = [
+    ...new Set(cited.flatMap((record) => (record.kind === "error" && record.failure !== undefined ? [record.failure.tool] : []))),
+  ];
+  return tools.length ? { failureTools: tools } : {};
 }
 
 /**

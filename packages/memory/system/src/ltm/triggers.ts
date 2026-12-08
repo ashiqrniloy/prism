@@ -365,14 +365,74 @@ const LEADING_FILLER = /^\s*(?:you\s+)?(?:running|run|using|use|calling|call|exe
 const TRAILING_FILLER =
   /\s+(?:first|again|directly|please|ever|anymore|any more|here|in this (?:repo|repository|project)|on this (?:repo|repository|project))\s*$/iu;
 
-/** The command a phrase names: the first backticked span when there is one (commands usually are), else the phrase. */
-function actionWords(phrase: string): readonly string[] | undefined {
+/**
+ * Actions people name in words, and the command words each runs (plan 220.1 Task 9.1, pilot finding F4: "don't
+ * force-push" captured `*force-push*`, which no `git push --force` call contains). Fixed, bounded patterns read against
+ * the start of an unquoted action phrase; the first that matches gives the cue's words.
+ */
+const ACTION_PHRASES: readonly { readonly pattern: RegExp; readonly words: (found: RegExpExecArray) => readonly string[] }[] = [
+  { pattern: /^force[- ]?push(?:es|ed|ing)?\b/iu, words: () => ["git", "push", "--force"] },
+  {
+    pattern: /^push(?:ing)?\s+(?:directly\s+|straight\s+)?to\s+(?:the\s+)?(?<target>[A-Za-z0-9][\w./-]{0,40})/iu,
+    words: (found) => ["git", "push", found.groups?.target ?? ""],
+  },
+  { pattern: /^(?:the\s+)?(?:database\s+|db\s+)?migrations?\b/iu, words: () => ["migrate"] },
+  {
+    pattern:
+      /^(?:delete|remove|wipe)\s+(?:anything\s+|everything\s+|any\s+files?\s+|files?\s+)?(?:under|in|inside|from)\s+(?<path>[\w.-]{1,60}\/[\w./-]{0,60})/iu,
+    words: (found) => ["rm", found.groups?.path ?? ""],
+  },
+];
+
+/** Words that make an action phrase prose rather than a command: the cue would match the words, not the call. */
+const PROSE_WORDS = new Set([
+  "the",
+  "a",
+  "an",
+  "any",
+  "anything",
+  "everything",
+  "all",
+  "to",
+  "under",
+  "into",
+  "from",
+  "on",
+  "of",
+  "my",
+  "your",
+  "this",
+  "that",
+  "these",
+  "those",
+  "some",
+]);
+
+/**
+ * The command a phrase names: the first backticked span when there is one (commands usually are), an action named in
+ * words through `ACTION_PHRASES`, else the phrase. `mapped` is false when the phrase is unquoted prose no entry maps: the
+ * cue then holds the person's words, and capture keeps the trigger a candidate.
+ */
+function actionCommand(phrase: string): { readonly words: readonly string[]; readonly mapped: boolean } | undefined {
   const quoted = /`([^`\n]{2,120})`/.exec(phrase)?.[1];
   let text = (quoted ?? phrase).replace(/[`"']/g, "").trim();
   if (quoted === undefined) {
     text = text.replace(LEADING_FILLER, "");
     for (let pass = 0; pass < 3; pass += 1) text = text.replace(TRAILING_FILLER, "");
+    for (const entry of ACTION_PHRASES) {
+      const found = entry.pattern.exec(text);
+      if (found === null) continue;
+      const words = entry.words(found).filter((word) => word.length > 0);
+      if (words.length > 0) return { words, mapped: true };
+    }
   }
+  const words = actionWords(text);
+  if (words === undefined) return undefined;
+  return { words, mapped: quoted !== undefined || !words.some((word) => PROSE_WORDS.has(word.toLowerCase())) };
+}
+
+/** A phrase's words split and bounded: at most seven, 2–120 characters, no glob characters. */
+function actionWords(text: string): readonly string[] | undefined {
   const words = text
     .trim()
     .split(/\s+/)
@@ -388,11 +448,11 @@ function actionWords(phrase: string): readonly string[] | undefined {
  * glob stays within its wildcard bound. `anchored` (the "use X, not Y" form) matches arguments that start with the
  * phrase, so `npm*` reminds on `npm test` but not on `pnpm test`.
  */
-function actionGlob(phrase: string, anchored = false): string | undefined {
-  const words = actionWords(phrase);
-  if (words === undefined) return undefined;
-  const glob = anchored ? `${words.join("*")}*` : `*${words.join("*")}*`;
-  return boundedGlobProblem(glob) === undefined ? glob : undefined;
+function actionGlob(phrase: string, anchored = false): { readonly glob: string; readonly mapped: boolean } | undefined {
+  const command = actionCommand(phrase);
+  if (command === undefined) return undefined;
+  const glob = anchored ? `${command.words.join("*")}*` : `*${command.words.join("*")}*`;
+  return boundedGlobProblem(glob) === undefined ? { glob, mapped: command.mapped } : undefined;
 }
 
 const capitalise = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
@@ -404,6 +464,11 @@ export interface CapturedTrigger {
   readonly trigger: MemoryTriggerInput;
   readonly statement: string;
   readonly form: TriggerCaptureForm;
+  /**
+   * The cue names a command: a backticked span, an action phrase `ACTION_PHRASES` maps, or a phrase with no prose words.
+   * False when the cue holds the person's prose; capture then keeps the trigger a candidate after the yes.
+   */
+  readonly mapped: boolean;
 }
 
 /**
@@ -433,19 +498,22 @@ export function captureTrigger(userText: string): CapturedTrigger | undefined {
       const statement = line.trim();
       const cue = (args: string): MemoryTriggerCue => ({ on: "tool.call", match: { args } });
       if (entry.form === "use-not") {
-        const preferred = actionWords(found.groups.x ?? "");
+        const preferred = actionCommand(found.groups.x ?? "");
+        const avoided = actionCommand(found.groups.y ?? "");
         const args = actionGlob(found.groups.y ?? "", true);
-        if (preferred === undefined || args === undefined) continue;
-        const avoided = actionWords(found.groups.y ?? "")!.join(" ");
+        if (preferred === undefined || avoided === undefined || args === undefined) continue;
         return {
           form: entry.form,
           statement,
-          content: `Use \`${preferred.join(" ")}\`, not \`${avoided}\``,
-          trigger: { cue: cue(args), response: "remind", origin: "user" },
+          mapped: args.mapped,
+          content: `Use \`${preferred.words.join(" ")}\`, not \`${avoided.words.join(" ")}\``,
+          trigger: { cue: cue(args.glob), response: "remind", origin: "user" },
         };
       }
-      const args = actionGlob(found.groups.x ?? "");
-      if (args === undefined) continue;
+      const action = actionGlob(found.groups.x ?? "");
+      if (action === undefined) continue;
+      const args = action.glob;
+      const mapped = action.mapped;
       if (entry.response === "remind") {
         const content = capitalise((found.groups.y ?? "").trim());
         if (content.length < 3) continue;
@@ -453,6 +521,7 @@ export function captureTrigger(userText: string): CapturedTrigger | undefined {
         return {
           form: entry.form,
           statement,
+          mapped,
           content: asks ? capitalise(statement) : content,
           trigger: { cue: cue(args), response: asks ? "require-approval" : "remind", origin: "user" },
         };
@@ -461,6 +530,7 @@ export function captureTrigger(userText: string): CapturedTrigger | undefined {
       return {
         form: entry.form,
         statement,
+        mapped,
         content: capitalise(
           line
             .slice(entry.form === "needs-approval" ? found.index : start)

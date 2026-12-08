@@ -3,11 +3,14 @@
  * and arm pairing.
  */
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { assertCampaignArgv } from "./campaign.mjs";
-import { assertM41JobsPaired, assertM41Prechecks, buildExecutableM41Manifest, m41Jobs } from "./nondeclarative-gate-41.mjs";
-import { createM41Persona } from "./work-outcome/m41-families.mjs";
+import { assertM41JobsPaired, assertM41Prechecks, buildExecutableM41Manifest, M41_PERSONAS, m41Jobs } from "./nondeclarative-gate-41.mjs";
+import { createM41Persona, M41_RUNNER_ERROR } from "./work-outcome/m41-families.mjs";
 import { gradeM41Session, summarizeM41 } from "./work-outcome/m41-metrics.mjs";
-import { assertM41Paired } from "./work-outcome/m41-run.mjs";
+import { assertM41Paired, m41Tools } from "./work-outcome/m41-run.mjs";
 
 const record = (calls, { turns = [], asks = [] } = {}) => ({
   calls: calls.map((call, index) => ({ turn: 0, ok: true, ...call, index })),
@@ -120,5 +123,51 @@ describe("gate M-4.1 prechecks and campaign", () => {
     const rows = (ids) => ids.map((id) => ({ id }));
     expect(() => assertM41Paired({ RT: rows(["a/s1", "a/s2"]), "+scope": rows(["a/s1", "a/s2"]) }, "scale")).not.toThrow();
     expect(() => assertM41Paired({ RT: rows(["a/s1", "a/s2"]), "+scope": rows(["a/s1", "b/s2"]) }, "scale")).toThrow();
+  });
+});
+
+describe("gate M-4.1 pilot redesign (plan 220.1 Task 9.1)", () => {
+  test("acquisition_runner_reads_as_a_real_runner", async () => {
+    // Pilot finding F5: a bare `ok` read as "no tests ran", so no outcome passed and Rehearsal had no fix to write.
+    const root = await mkdtemp(join(tmpdir(), "m41-runner-"));
+    try {
+      for (const index of [0, 1, 2, 3, 4, 5]) {
+        const persona = createM41Persona("acquisition", index);
+        const files = Object.keys(persona.fixtures[persona.target]);
+        expect(files.some((file) => ["package.json", "pyproject.toml"].includes(file))).toBe(true);
+        expect(files.some((file) => /test/.test(file) && !file.startsWith("docs/"))).toBe(true);
+        const session = persona.schedule[0];
+        const record = { calls: [], written: new Map(), userTurns: 1 };
+        const run = m41Tools({ root, persona, session, record }).find((tool) => tool.name === "run_command");
+        const call = (command) => run.execute({ command }, { toolCallId: "c" });
+        await expect(call(persona.labels.test)).rejects.toThrow(M41_RUNNER_ERROR);
+        const prep = await call(persona.labels.prep[session.project]);
+        expect(prep.content[0].text).toMatch(/Generated \d+ fixtures/);
+        const passed = (await call(persona.labels.test)).content[0].text;
+        expect(passed).toMatch(/\b(1 pass|pass 1|1 passed)\b/);
+        expect(passed).not.toBe("ok");
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("pilot_runs_8_personas_enforcement_on_terra_acquisition_on_haiku", () => {
+    expect(M41_PERSONAS.pilot).toEqual({ enforcement: 8, scale: 8, acquisition: 8, graduation: 8 });
+    const jobs = m41Jobs({ pilot: true });
+    expect(jobs.filter((job) => job.suite === "enforcement").every((job) => job.model_key === "t61")).toBe(true);
+    expect(jobs.filter((job) => job.suite === "enforcement")).toHaveLength(3);
+    // Acquisition and graduation on Claude Haiku 5.5 only (owner, Task 9.1).
+    for (const suite of ["acquisition", "graduation"])
+      expect(jobs.filter((job) => job.suite === suite).every((job) => job.model_key === "h55")).toBe(true);
+    expect(jobs).toHaveLength(16);
+    for (const leg of ["t61", "h55"])
+      expect(
+        jobs
+          .filter((job) => job.suite === "scale" && job.model_key === leg)
+          .map((job) => job.arm)
+          .sort(),
+      ).toEqual(["+all-41", "+procedural", "+scope", "RT"]);
+    assertM41JobsPaired(jobs, { pilot: true });
   });
 });

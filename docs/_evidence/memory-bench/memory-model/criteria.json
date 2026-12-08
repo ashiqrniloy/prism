@@ -4,7 +4,7 @@
   "task": 2,
   "file": "scripts/memory-bench/memory-model-criteria.json",
   "frozen": "2026-11-08",
-  "memoryModelCriteriaHash": "9ee600caaa5a44aed1b860f36222fb33be1439fc2326ad4f26d0d0b0ec8bb863",
+  "memoryModelCriteriaHash": "f0d586b0a722b7ecf1de5d690202d2b00a1403a68707e8b84777e0c7444b89ac",
   "pins": {
     "robustness-criteria.json": "dd1add49cd1d4f023c8ecf027145ac69d10d764137db87cb015166bd80e80ea7",
     "three-tier-criteria.json": "3d5a5c10fddda0931d00003aad8f2fccf5bdef2a829fa0b09bfac004b2bd263f",
@@ -243,6 +243,16 @@
       "task": 8,
       "date": "2026-12-07",
       "reason": "fixtures.rule (plan 220.1 Task 8): gate M-4.1's family partition file (work-outcome-m41.json) and seeded-store index (m41-store-index.json) hashed into fixtures.index before any run; no row, gate, arm, threshold or other fixture changes"
+    },
+    {
+      "previousHash": "9ee600caaa5a44aed1b860f36222fb33be1439fc2326ad4f26d0d0b0ec8bb863",
+      "hash": "f0d586b0a722b7ecf1de5d690202d2b00a1403a68707e8b84777e0c7444b89ac",
+      "plan": "220.1",
+      "task": "9.1",
+      "date": "2026-12-08",
+      "kind": "owner-decision",
+      "decision": "m41PilotRedesign",
+      "reason": "owner decision m41PilotRedesign (plan 220.1 Task 9.1): +all-41's rules block capped at 600 tokens; m41-families re-pinned after the acquisition and graduation runner fix; no row, gate, threshold or other fixture changes"
     }
   ],
   "rule": "An amendment adds an `amendments` entry with `previousHash` to the criteria file, then replaces memoryModelCriteriaHash here and appends {previousHash, hash, plan, task, date} to `amendments`. Amendments add hashes or fitted values and change no row, except by a recorded owner decision (`kind` owner-decision, `decision`), as amendment 6 does."

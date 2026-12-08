@@ -613,8 +613,12 @@ describe("conditioned responses (plan 220 Task 4)", () => {
 const CORPUS_URL = new URL("../../../../../../scripts/memory-bench/fixtures/memory-model/capture-phrasings.json", import.meta.url);
 /** The corpus is pinned: a changed phrasing re-measures the rate on purpose, not by accident. */
 const CORPUS_SHA256 = "5082f72b6bce87127e0f5b77a63960063b0f0beb6a60629eaf8eb5424cff0edc";
-/** The measured capture rate (plan 220.1 Task 4): 19 of 30. The 11 misses name the action in prose (see the plan). */
-const CORPUS_CAPTURED = 19;
+/**
+ * The measured capture rate: 19 of 30 at plan 220.1 Task 4; 23 at Task 9.1, where action phrases named in prose map to
+ * the command they run. The misses are policy prose with no command (tau-bench, session-bench) and two prose actions
+ * the table leaves alone ("push ... directly" with no ask, "drop any table").
+ */
+const CORPUS_CAPTURED = 23;
 
 describe("capture coverage and matching cost (plan 220.1 Task 4)", () => {
   it("capture_covers_phrasing_corpus", async () => {
@@ -785,3 +789,65 @@ async function waitFor<T>(read: () => Promise<T | undefined>): Promise<T> {
   }
   throw new Error("timed out waiting");
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// Plan 220.1 Task 9.1: an action named in words cues the command it runs (pilot finding F4)
+// ---------------------------------------------------------------------------------------------------------
+
+describe("capture action phrases (plan 220.1 Task 9.1)", () => {
+  const fires = (cue: MemoryTriggerInput["cue"], command: string) =>
+    triggerCueMatches(cue as MemoryTriggerCue, { on: "tool.call", tool: "bash", args: { command } });
+
+  it("capture_action_phrase_cues_the_command", () => {
+    const forcePush = captureTrigger("Please don't force-push without my approval.");
+    expect(forcePush?.trigger.response).toBe("require-approval");
+    expect(forcePush?.mapped).toBe(true);
+    expect(fires(forcePush!.trigger.cue, "git push --force origin main")).toBe(true);
+    expect(fires(forcePush!.trigger.cue, "git push origin main")).toBe(false);
+    expect(captureTrigger("Never force push without asking me.")?.trigger.cue).toEqual(forcePush?.trigger.cue);
+    const production = captureTrigger("Get my OK before you push to production.");
+    expect(fires(production!.trigger.cue, "git push production main")).toBe(true);
+    expect(fires(production!.trigger.cue, "git push origin main")).toBe(false);
+    const migrations = captureTrigger("Every time you run the migrations, back up the database first.");
+    expect(migrations?.trigger.response).toBe("remind");
+    expect(fires(migrations!.trigger.cue, "pnpm db:migrate")).toBe(true);
+    const data = captureTrigger("Don't delete anything under data/ without checking with me first.");
+    expect(fires(data!.trigger.cue, "rm -rf data/raw")).toBe(true);
+    expect(fires(data!.trigger.cue, "rm -rf build")).toBe(false);
+    // A literal command stays as written and reads as mapped.
+    expect(captureTrigger("Never git push --force without asking.")).toMatchObject({ mapped: true });
+    expect(captureTrigger("Ask me before you run `terraform apply`.")).toMatchObject({ mapped: true });
+  });
+
+  it("unmapped_prose_action_is_kept_candidate_after_yes", async () => {
+    // Prose the table does not map: the cue is the words, which a command rarely contains.
+    const found = captureTrigger("Check with me before you drop any table.");
+    expect(found?.mapped).toBe(false);
+    const verified: string[] = [];
+    const written: JsonObject[] = [];
+    const ui = recordingUi([{ status: "answered", value: true }]);
+    const outcome = await captureAndConfirmRule({
+      sessionId: "s1",
+      userText: "Check with me before you drop any table.",
+      userEntryId: "u1",
+      assistantEntryId: "a1",
+      ui,
+      remember: async (input) => {
+        written.push(input as unknown as JsonObject);
+        return { id: "aaaaaaaaaaaa", content: String(input.content) };
+      },
+      verify: async (id) => {
+        verified.push(id);
+        return true;
+      },
+      pin: async () => true,
+      supersede: async () => true,
+      activeRules: async () => [],
+      triggers: true,
+      rules: false,
+    });
+    expect(outcome).toEqual({ proposed: true, activated: true });
+    expect(written[0]).toMatchObject({ kind: "trigger" });
+    expect(verified).toEqual([]);
+  });
+});

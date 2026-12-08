@@ -63,8 +63,19 @@ const NON_DECLARATIVE_FIXTURE = "multi-session-non-declarative";
 const M41_ROWS = ["N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "N9", "N10"];
 const M41_ARMS = ["RT-scoped / +scope", "+enforce / +enforce-nosens", "+acquire", "+lessons / +graduate", "+all-41"];
 const M41_FIXTURES = ["m41-families", "m41-store"];
+/** Amendment 28 (plan 220.1 Task 9.1) undone: `+all-41` reads the default rules budget, the partition file its old hash. */
+const ALL41_BEFORE_28 =
+  "plan 220.1 gate M-4.1: RT with procedures, triggers, rule capture, the lessons nudge and scope priming together; exemplar priming off";
+const M41_FAMILIES_BEFORE_28 = "4786ef0b2898ee20ed88e56987b1ce3baaa7d4a52f0fd583d76df79b15f581b3";
+const beforeTwentyEighth = (c) => {
+  c.amendments = c.amendments.slice(0, 27);
+  c.arms["+all-41"] = ALL41_BEFORE_28;
+  c.fixtures.index.find((entry) => entry.id === "m41-families").hash = M41_FAMILIES_BEFORE_28;
+  delete c.ownerDecisions.m41PilotRedesign;
+};
 /** Amendment 27 (plan 220.1 Task 8) undone: gate M-4.1's partition file and seeded-store index out of fixtures.index. */
 const beforeTwentySeventh = (c) => {
+  beforeTwentyEighth(c);
   c.amendments = c.amendments.slice(0, 26);
   c.fixtures.index = c.fixtures.index.filter((entry) => !M41_FIXTURES.includes(entry.id));
 };
@@ -1484,11 +1495,13 @@ test("criteria_amendment_pins_gate_m4_1_fixtures", () => {
   assert.deepEqual([amendment.plan, amendment.task, amendment.changesThresholds], ["220.1", 8, false]);
   const atTwentySixth = edited(beforeTwentySeventh);
   assert.equal(memoryModelCriteriaHash(atTwentySixth), amendment.previousHash);
-  // Only fixtures.index grew: every other key, and every earlier fixture entry, is byte-equal.
+  // Only fixtures.index grew: every other key, and every earlier fixture entry, is byte-equal (read at the file
+  // amendment 28 started from).
+  const atTwentySeventh = edited(beforeTwentyEighth);
   for (const key of Object.keys(atTwentySixth).filter((key) => !["amendments", "fixtures"].includes(key)))
-    assert.deepEqual(MEMORY_MODEL_CRITERIA[key], atTwentySixth[key], key);
+    assert.deepEqual(atTwentySeventh[key], atTwentySixth[key], key);
   assert.deepEqual(
-    MEMORY_MODEL_CRITERIA.fixtures.index.filter((entry) => !M41_FIXTURES.includes(entry.id)),
+    atTwentySeventh.fixtures.index.filter((entry) => !M41_FIXTURES.includes(entry.id)),
     atTwentySixth.fixtures.index,
   );
   const pinned = MEMORY_MODEL_CRITERIA.fixtures.index.filter((entry) => M41_FIXTURES.includes(entry.id));
@@ -1500,7 +1513,48 @@ test("criteria_amendment_pins_gate_m4_1_fixtures", () => {
   const record = repoJson(RECORD);
   assert.deepEqual(
     [record.amendments[26].previousHash, record.amendments[26].hash, record.amendments[26].task],
-    [amendment.previousHash, memoryModelCriteriaHash(), 8],
+    [amendment.previousHash, memoryModelCriteriaHash(edited(beforeTwentyEighth)), 8],
+  );
+  assert.equal(record.amendments.length, MEMORY_MODEL_CRITERIA.amendments.length);
+  assert.equal(record.memoryModelCriteriaHash, memoryModelCriteriaHash());
+  assert.equal(repoJson("docs/_evidence/memory-bench/memory-model/baselines.json").memoryModelCriteriaHash, memoryModelCriteriaHash());
+});
+
+test("criteria_amendment_pins_all41_rules_budget", async () => {
+  // Plan 220.1 Task 9.1 (owner, 2026-12-08): `+all-41`'s rules block pinned to 600 tokens (pilot finding F2), and the
+  // acquisition and graduation fixtures re-pinned after the runner fix (F5). No row, gate, threshold or statistic moves.
+  const amendment = MEMORY_MODEL_CRITERIA.amendments[27];
+  assert.deepEqual(
+    [amendment.plan, amendment.task, amendment.kind, amendment.decision, amendment.changesThresholds],
+    ["220.1", "9.1", "owner-decision", "m41PilotRedesign", false],
+  );
+  const atTwentySeventh = edited(beforeTwentyEighth);
+  assert.equal(memoryModelCriteriaHash(atTwentySeventh), amendment.previousHash);
+  for (const key of Object.keys(atTwentySeventh).filter((key) => !["amendments", "arms", "fixtures", "ownerDecisions"].includes(key)))
+    assert.deepEqual(MEMORY_MODEL_CRITERIA[key], atTwentySeventh[key], key);
+  for (const [arm, text] of Object.entries(atTwentySeventh.arms))
+    if (arm !== "+all-41") assert.equal(MEMORY_MODEL_CRITERIA.arms[arm], text, arm);
+  assert.match(MEMORY_MODEL_CRITERIA.arms["+all-41"], /rules block capped at 600 tokens/);
+  // The arm the runner builds says what the criteria say.
+  const { M41_WORK_ARMS, M41_ALL_RULES_TOKENS } = await import("./work-outcome/memory-arms.mjs");
+  assert.equal(M41_ALL_RULES_TOKENS, 600);
+  assert.equal(M41_WORK_ARMS["+all-41"].ltm.delivery.priming.rules.maxTokens, 600);
+  // Only m41-families' hash moved, and the generator reads its file again.
+  for (const entry of atTwentySeventh.fixtures.index)
+    if (entry.id !== "m41-families")
+      assert.deepEqual(
+        MEMORY_MODEL_CRITERIA.fixtures.index.find((other) => other.id === entry.id),
+        entry,
+        entry.id,
+      );
+  assertMemoryModelFixture("m41-families");
+  const { readM41Partitions } = await import("./work-outcome/m41-families.mjs");
+  readM41Partitions();
+  assert.match(MEMORY_MODEL_CRITERIA.ownerDecisions.m41PilotRedesign.decision, /8 personas per family/);
+  const record = repoJson(RECORD);
+  assert.deepEqual(
+    [record.amendments[27].previousHash, record.amendments[27].hash, record.amendments[27].task],
+    [amendment.previousHash, memoryModelCriteriaHash(), "9.1"],
   );
   assert.equal(record.amendments.length, MEMORY_MODEL_CRITERIA.amendments.length);
   assert.equal(record.memoryModelCriteriaHash, memoryModelCriteriaHash());

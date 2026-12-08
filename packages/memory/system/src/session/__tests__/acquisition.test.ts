@@ -309,7 +309,7 @@ async function acquisitionAgent(
 }
 
 /** What a Rehearsal model that learns from failures writes: a trigger, a procedure and the episode, from the prompt. */
-function learner(prompt: string, tools: readonly string[]): ToolCallContent[] {
+function learner(prompt: string, tools: readonly string[], { omitWhen = false } = {}): ToolCallContent[] {
   const failures = [...prompt.matchAll(/\[(\d+)\] error[^\n]*failure=([a-f0-9]{12})/g)];
   const outcome = /\[(\d+)\] outcome[^\n]*Ran setup/.exec(prompt)?.[1];
   const all = [...prompt.matchAll(/^\[(\d+)\] /gm)].map((match) => Number(match[1]));
@@ -341,7 +341,7 @@ function learner(prompt: string, tools: readonly string[]): ToolCallContent[] {
             scope: "project",
             relevance: "high",
             sources: [...sources, Number(outcome)],
-            when: { tool: "run_tests" },
+            ...(omitWhen ? {} : { when: { tool: "run_tests" } }),
             steps: ["Ran setup", "run_tests passed"],
           },
           "w2",
@@ -398,6 +398,34 @@ describe("acquisition end to end (plan 220.1 Task 2)", () => {
     // The episode (hidden from metadata scans) carries the failure's signature as a tag.
     const signature = /failure=([a-f0-9]{12})/.exec(prompt)![1]!;
     expect(await storedFiles(run.root, "Make the tests pass")).toEqual([expect.stringContaining(`failure:${signature}`)]);
+  });
+
+  it("procedure_without_when_is_cued_on_the_failed_tool", async () => {
+    // Plan 220.1 Task 9.1: live Claude Haiku 5.5 wrote the fix procedure with steps and no `when`, so the cue lane could
+    // never deliver it. A procedure that cites failures of one tool is cued on that tool.
+    const run = await acquisitionAgent(
+      [
+        call("run_tests", {}, "m1"),
+        call("run_tests", {}, "m2"),
+        call("setup", {}, "m3"),
+        call("run_tests", {}, "m4"),
+        "Fixed: setup wrote the config.",
+      ],
+      (prompt, tools) => learner(prompt, tools, { omitWhen: true }),
+    );
+    await run.session.run("Make the tests pass");
+    await run.agent.dispose();
+    const { notes } = await triggerNotes(run.root, run.store);
+    const procedures = notes.filter((note) => note.kind === "procedure");
+    expect(procedures).toHaveLength(1);
+    // The stored note (the metadata scan carries no structure): the procedure is cued on the failed tool.
+    const files: string[] = [];
+    for (const item of await readdir(run.root, { recursive: true, withFileTypes: true }))
+      if (item.isFile() && item.name.endsWith(".md")) {
+        const text = await readFile(join(item.parentPath, item.name), "utf8");
+        if (text.includes(procedures[0]!.id)) files.push(text);
+      }
+    expect(files.filter((text) => text.includes('"procedure":{"when":{"tool":"run_tests"}'))).toHaveLength(1);
   });
 
   it("one_failure_writes_no_trigger", async () => {
