@@ -56,8 +56,8 @@ describe("native HTML conversion", () => {
     // Unclosed <p>, <li> and <td> do not nest, so an ordinary page stays well under the depth limit.
     const html = `<ul>${"<li><p>item".repeat(500)}</ul><table>${"<tr><td>a<td>b".repeat(500)}</table>`;
     assert.equal(scanHtml(html, { maxHtmlDepth: 8, maxHtmlElements: 1_000_000 }).over, undefined);
-    assert.equal(scanHtml("<script>" + "<div>".repeat(100) + "</script>", { maxHtmlDepth: 8, maxHtmlElements: 5 }).over, undefined);
-    assert.equal(scanHtml("<!--" + "<div>".repeat(100) + "-->", { maxHtmlDepth: 8, maxHtmlElements: 5 }).over, undefined);
+    assert.equal(scanHtml(`<script>${"<div>".repeat(100)}</script>`, { maxHtmlDepth: 8, maxHtmlElements: 5 }).over, undefined);
+    assert.equal(scanHtml(`<!--${"<div>".repeat(100)}-->`, { maxHtmlDepth: 8, maxHtmlElements: 5 }).over, undefined);
     assert.equal(scanHtml(`<div title="a>b">${"<br>".repeat(10)}</div>`, { maxHtmlDepth: 1, maxHtmlElements: 20 }).over, undefined);
   });
 

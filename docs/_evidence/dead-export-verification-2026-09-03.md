@@ -219,3 +219,8 @@ above remain dated historical evidence.
 | `HARD_PROMPT_OUTPUT_TOKENS` | @arnilo/prism-tools | no | yes | no | unmeasured | keep | Public `/web` output hard cap, tracked by the tools compat baseline; retain the bounded-output contract |
 | `ModelDiscovery` | @arnilo/prism | no | yes | no | unmeasured | keep | Root-exported model discovery contract tracked by the kernel baseline; preserve the public interface |
 | `OpenAIChatBodyOptions` | @arnilo/prism | no | yes | no | unmeasured | keep | Public provider-kit options alias tracked by the kernel baseline; preserve codec configuration typing |
+| `EMPTY_LEXICAL_STATS` | @arnilo/prism-memory-system | no | no | no | unmeasured | keep | Frozen empty lexical statistics in `core/src/scoring.ts` (plan 219.1 scorer); memory behavior is outside this release task (plan 252 Task 4) |
+| `TRIGGER_POLICY_FLAG` | @arnilo/prism-memory-system | no | no | no | unmeasured | keep | Trigger policy flag alias in `system/src/ltm/triggers.ts` (plan 220); memory behavior is outside this release task (plan 252 Task 4) |
+| `triggerMatches` | @arnilo/prism-memory-system | no | no | no | unmeasured | keep | Trigger cue matcher in `system/src/ltm/triggers.ts` (plan 220, verified at gate M-4.1); memory behavior is outside this release task (plan 252 Task 4) |
+| `isScopeSetData` | @arnilo/prism-memory-system | no | no | no | unmeasured | keep | Scope-set record guard in `system/src/session/types.ts` (plan 219); memory behavior is outside this release task (plan 252 Task 4) |
+| `rehearsalNoteChannelValues` | @arnilo/prism-memory-system | no | no | no | unmeasured | keep | Closed Rehearsal note-channel vocabulary in `system/src/session/types.ts` (plan 219); preserve its closed values (plan 252 Task 4) |

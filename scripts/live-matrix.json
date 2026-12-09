@@ -148,10 +148,15 @@
           "env": "PRISM_LIVE_OPENCODE_GO_MESSAGES_MODEL",
           "default": "qwen3.6-plus",
           "wired": true
+        },
+        {
+          "env": "PRISM_LIVE_OPENCODE_GO_RESPONSES_MODEL",
+          "default": "subq-savant-1.4-free",
+          "wired": true
         }
       ],
-      "scope": "OpenCode Go key; dual-route tier-1 live scenarios (chat & messages).",
-      "cost": "~10 requests across both routes incl. prefix cache probe; sub-cent."
+      "scope": "OpenCode Go key; three-route tier-1 live scenarios (chat, messages and responses; the responses route skips the structured tool loop and probes errors with an unknown model).",
+      "cost": "~15 requests across the three routes incl. prefix cache probes; sub-cent."
     },
     {
       "id": "providers/typesafe",

@@ -266,6 +266,16 @@ describe("tooling gates fail on violations", () => {
     const BENCH_NPM_CI = new Set([
       "scripts/memory-bench/external/loca-bench/fetch.mjs",
       "scripts/memory-bench/session-bench/arms/third-party.mjs",
+      // Plan 219.3's offline embeddings screen: `npm ci` of a committed lock into the benchmark cache.
+      "scripts/memory-bench/dense/embedders.mjs",
+    ]);
+    // Gate M-4 / M-4.1 fixtures (plans 220, 220.1): `npm test` / `npm run …` are commands the model runs inside a
+    // fixture repository, and the scripts that score them; never a command Prism's tooling runs.
+    const BENCH_FIXTURE_NPM = new Set([
+      "scripts/memory-bench/mechanism-probes/activation.mjs",
+      "scripts/memory-bench/work-outcome/m41-families.mjs",
+      "scripts/memory-bench/work-outcome/m41-metrics.mjs",
+      "scripts/memory-bench/work-outcome/m41-run.mjs",
     ]);
     const spawnSite = /(?:spawnSync|spawn|execFileSync|execFile|execSync|exec|run)\s*\(\s*["']npm["']\s*,\s*\[/g;
     const helperSite = /[^\w.]npm\s*\(\s*\[\s*["']([\w-]+)["']/g;
@@ -312,7 +322,7 @@ describe("tooling gates fail on violations", () => {
         .map((match) => ({ op: source.slice(match.index).match(literalOp)?.[1], line: source.slice(0, match.index).split("\n").length }))
         .concat([...source.matchAll(helperSite)].map((match) => ({ op: match[1], line: source.slice(0, match.index).split("\n").length })));
       // Retired npm hints are banned in every non-fixture script, whether or not it spawns npm.
-      if (!/\.test\.mjs$/.test(rel) && !rel.startsWith("scripts/fixtures/")) {
+      if (!/\.test\.mjs$/.test(rel) && !rel.startsWith("scripts/fixtures/") && !BENCH_FIXTURE_NPM.has(rel)) {
         for (const match of source.matchAll(/\bnpm\b[^\n]*/g)) {
           const line = source.slice(0, match.index).split("\n").at(-1) + match[0];
           // This benchmark's wrong answer is a negative control, never an emitted command.
@@ -445,7 +455,9 @@ describe("retired node:test runner imports", () => {
       rel.startsWith("docs/history/") ||
       rel === "CHANGELOG.md" ||
       rel === "scripts/plan-review-gate.test.mjs" ||
-      rel.startsWith("security-artifacts/");
+      rel.startsWith("security-artifacts/") ||
+      // Gate M-4.1 fixture (plan 220.1): the `test/index.test.js` of a fixture repository the model works in.
+      rel === "scripts/memory-bench/work-outcome/m41-families.mjs";
     const offenders = [];
     const files = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8" }).split("\0");
     for (const rel of files) {

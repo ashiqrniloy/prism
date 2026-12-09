@@ -21904,6 +21904,10 @@
     {
       "name": "jsonBytes",
       "reason": "an internal helper named in a docs/performance.md profile"
+    },
+    {
+      "name": "validateState",
+      "reason": "a `RunWorkflowOptions` field (`@arnilo/prism-extensions/workflows`, plan 249); the retired name was a 0.12 `@arnilo/prism-core`/`@arnilo/prism-workflows` export"
     }
   ],
   "allow": [

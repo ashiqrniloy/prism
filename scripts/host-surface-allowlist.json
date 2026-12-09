@@ -96,5 +96,8 @@
     "resolveCeilings",
     "RunStateBounds",
     "runStateBounds"
+  ],
+  "phase20": [
+    "SESSION_CONFLICT_CODE"
   ]
 }

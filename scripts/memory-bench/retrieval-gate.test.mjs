@@ -187,7 +187,7 @@ describe("gate M-T (plan 219.1 Task 9)", () => {
       if (moved.worker) expect(moved.worker).toBe("commandcode/deepseek/deepseek-v4.1-flash");
       for (const key of ["answersDir", "judgeCacheDir", "writeSnapshot", "seedSnapshot"])
         if (job[key]) expect(moved[key]).toBe(job[key].replace(".cache/memory-bench/219.1/", `.cache/memory-bench/219.1/${MT_DS_KEY}/`));
-      const ingest = (args) => args?.find((arg, i) => /^--(share-ingest|ingest-from)$/.test(args[i - 1] ?? ""));
+      const ingest = (args) => args?.find((_arg, i) => /^--(share-ingest|ingest-from)$/.test(args[i - 1] ?? ""));
       if (ingest(job.args)) expect(ingest(moved.args)).toContain(`/${MT_DS_KEY}/`);
     }
   });

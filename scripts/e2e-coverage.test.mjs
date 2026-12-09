@@ -157,8 +157,9 @@ test("real repo: manifest covers every exports surface in baseline mode", () => 
   // `@arnilo/prism-hosts/host-builder`, so 85. Plan 215 Task 26 added the kernel's `./net` and `./artifacts` subpaths; plan 216
   // Task 3 regenerated the manifest (the knowledge renames keep the count), so 87. Plan 216 Task 5 folded
   // the fabric package into `@arnilo/prism-memory-system`, so 86. Plan 236 Tasks 2, 4 and 5 add
-  // `@arnilo/prism-hosts/a2a`, `./channels/slack` and `./channels/discord`, so 89.
-  assert.equal(summary.total, 89);
+  // `@arnilo/prism-hosts/a2a`, `./channels/slack` and `./channels/discord`, so 89. The Anthropic and
+  // Bedrock providers add `@arnilo/prism-ai/anthropic` and `./bedrock` (in 0.15.0 by owner D3, plan 252), so 91.
+  assert.equal(summary.total, 91);
   assert.equal(summary.pending, 4, "four surfaces are unannotated after the 0.13 regeneration");
 });
 
