@@ -112,12 +112,15 @@ export const SERIAL_LEAF_FILES = {
   "packages/extensions": [
     "governance/src/__tests__/field-policy.test.ts",
     "governance/src/__tests__/claim-grounding.test.ts",
+    "guardrail-packs/src/__tests__/detectors.test.ts",
+    "guardrail-packs/src/__tests__/linear-time.test.ts",
     "store-sqlite/src/__tests__/sqlite-persistence.test.ts",
   ],
   "packages/tools": [
     "coding/src/__tests__/hard-deny.test.ts",
     "work/src/sheets/__tests__/decimal.test.ts",
     "work/src/documents/__tests__/model.test.ts",
+    "work/src/documents/__tests__/zip-bounds.test.ts",
   ],
   "packages/hosts": ["host-builder/src/__tests__/lookup.test.ts"],
   "packages/memory": ["system/src/ltm/__tests__/candidate-enrichment.test.ts"],
