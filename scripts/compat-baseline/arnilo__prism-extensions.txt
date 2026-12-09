@@ -198,7 +198,7 @@
 ./context-engineering selectDisclosedTools	function selectDisclosedTools(options: { readonly tools: readonly ToolDefinition[]; readonly input: ToolSearchInput; readonly queryByteCap?: number; readonly search?: ToolsSearchOptions; readonly activated?: { has(name: string): boolean; }; }): readonly ToolDefinition[]
 ./context-engineering serializeAttentionFoldLedger	function serializeAttentionFoldLedger(ledger: AttentionFoldLedger): PersistedAttentionFoldLedger
 ./context-engineering serializeAttentionStickyFrontier	function serializeAttentionStickyFrontier(frontier: AttentionStickyFrontier): PersistedAttentionStickyFrontier
-./context-engineering toolResultFoldText	function toolResultFoldText(result: unknown, error: unknown, extra?: readonly { readonly type: string; }[]): string
+./context-engineering toolResultFoldText	function toolResultFoldText(result: unknown, error: unknown, extra?: readonly { readonly type: string; }[], metadata?: Readonly<Record<string, unknown>>): string
 ./context-engineering truncateSummarize	function truncateSummarize(input: ToolResultFoldInput): string
 ./context-engineering writeActivatedNames	function writeActivatedNames(names: readonly string[]): JsonObject
 ./context-engineering writeFoldFrontier	function writeFoldFrontier(ids: Iterable<string>): JsonObject

@@ -287,13 +287,14 @@
 ./opencode-go OPENCODE_GO_DEFAULT_API_KEY_REF	const OPENCODE_GO_DEFAULT_API_KEY_REF = "env:OPENCODE_GO_API_KEY"
 ./opencode-go OPENCODE_GO_DEFAULT_BASE_URL	const OPENCODE_GO_DEFAULT_BASE_URL = "https://opencode.ai/zen/go/v1"
 ./opencode-go OPENCODE_GO_MESSAGES_ROUTE	const OPENCODE_GO_MESSAGES_ROUTE: RoutedProviderRoute<"anthropic-messages">
+./opencode-go OPENCODE_GO_RESPONSES_ROUTE	const OPENCODE_GO_RESPONSES_ROUTE: RoutedProviderRoute<"openai-responses">
 ./opencode-go OPENCODE_SESSION_ID_MAX_LENGTH	const OPENCODE_SESSION_ID_MAX_LENGTH = 128
 ./opencode-go OpenCodeGoModelConfig	interface OpenCodeGoModelConfig extends Omit<ModelConfig, "provider" | "compat"> { readonly compat?: JsonObject & { readonly route?: OpenCodeGoRoute; readonly preserveThinking?: boolean; readonly reasoning_effort?: string; readonly thinking?: boolean | JsonObject; readonly reasoning?: JsonObject; }; readonly provider?: "opencode-go"; }
 ./opencode-go OpenCodeGoModelEntry	interface OpenCodeGoModelEntry { readonly capabilities?: { readonly structured_output?: boolean | "json_schema"; }; readonly created?: number; readonly id: string; readonly object?: string; readonly owned_by?: string; }
 ./opencode-go OpenCodeGoProviderConfig	interface OpenCodeGoProviderConfig { readonly apiKey?: string; readonly baseUrl?: string; readonly models?: readonly ModelConfig[]; readonly transport?: ProviderTransportConfig; }
 ./opencode-go OpenCodeGoProviderOptions	interface OpenCodeGoProviderOptions { readonly apiKey?: SecretSource; readonly baseUrl?: string; readonly fetch?: typeof fetch; readonly id?: string; readonly transport?: ProviderTransportConfig; }
 ./opencode-go OpenCodeGoProviderPackageOptions	interface OpenCodeGoProviderPackageOptions { readonly fetch?: typeof fetch; readonly id?: string; }
-./opencode-go OpenCodeGoRoute	type OpenCodeGoRoute = "openai" | "anthropic"
+./opencode-go OpenCodeGoRoute	type OpenCodeGoRoute = "openai" | "anthropic" | "responses"
 ./opencode-go createOpenCodeGoProvider	function createOpenCodeGoProvider(options?: OpenCodeGoProviderOptions): RoutedProvider
 ./opencode-go default	const definition: import("@arnilo/prism").PackageDefinition<OpenCodeGoProviderConfig>
 ./opencode-go defineOpenCodeGoModel	function defineOpenCodeGoModel(config: OpenCodeGoModelConfig): ModelConfig

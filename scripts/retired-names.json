@@ -2532,6 +2532,14 @@
       ]
     },
     {
+      "name": "classifyHost",
+      "from": [
+        "@arnilo/prism-browser",
+        "@arnilo/prism-tools",
+        "@arnilo/prism-web-tools"
+      ]
+    },
+    {
       "name": "classifyHyperError",
       "from": [
         "@arnilo/prism-providers"
@@ -5598,6 +5606,13 @@
       "name": "DEFAULT_FABRIC_MAX_FILE_BYTES",
       "from": [
         "@arnilo/prism-memory"
+      ]
+    },
+    {
+      "name": "DEFAULT_IDLE_RUN_TTL_MS",
+      "from": [
+        "@arnilo/prism-tools",
+        "@arnilo/prism-web-tools"
       ]
     },
     {

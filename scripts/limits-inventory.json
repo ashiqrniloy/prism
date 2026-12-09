@@ -2284,6 +2284,20 @@
       "config": "createAgUiHandler(agent, { limits: { requestTimeoutMs } })"
     },
     {
+      "name": "DEFAULT_IDLE_SESSION_MS",
+      "file": "packages/hosts/ag-ui/src/limits.ts",
+      "class": "policy",
+      "default": 900000,
+      "config": "createAgUiHandler(agent, { limits: { idleSessionMs } })"
+    },
+    {
+      "name": "DEFAULT_MAX_OPEN_SESSIONS",
+      "file": "packages/hosts/ag-ui/src/limits.ts",
+      "class": "policy",
+      "default": 256,
+      "config": "createAgUiHandler(agent, { limits: { maxOpenSessions } })"
+    },
+    {
       "name": "DEFAULT_MAX_APP_REQUEST_BYTES",
       "file": "packages/hosts/ag-ui/src/mcp-apps.ts",
       "class": "policy",
@@ -2690,6 +2704,13 @@
       "reason": "algorithm parameter, not a limit: how long the vendor gets to read a run-ending tool result before its turn is interrupted"
     },
     {
+      "name": "DEFAULT_MAX_BUFFERED_FRAME_BYTES",
+      "file": "packages/hosts/driver-process/src/transports/json-rpc.ts",
+      "class": "ceiling",
+      "default": 8388608,
+      "config": "processDriver(adapter)({ maxBufferedFrameBytes })"
+    },
+    {
       "name": "DEFAULT_CANDIDATE_MAX_BYTES",
       "file": "packages/hosts/evals/src/limits.ts",
       "class": "policy",
@@ -3064,8 +3085,15 @@
       "name": "REMOTE_LIMITS",
       "file": "packages/hosts/remote/src/limits.ts",
       "class": "ceiling",
-      "default": "{ maxFrameBytes: 1024 * 1024, maxConnections: 64, keepAliveMs: 15_000, maxConcurrentRequests: 16, maxPendingRequests: 64, maxQueuedEvents: 1_000, }",
+      "default": "{ maxFrameBytes: 1024 * 1024, maxConnections: 64, keepAliveMs: 15_000, maxConcurrentRequests: 16, maxPendingRequests: 64, maxQueuedEvents: 1_000, idleSession...",
       "config": "serveAgent(agent, { limits }) / connectRemote(endpoint, { limits })"
+    },
+    {
+      "name": "MIN_FRAME_BYTES",
+      "file": "packages/hosts/remote/src/limits.ts",
+      "class": "format",
+      "default": 1024,
+      "reason": "wire format: smallest maxFrameBytes a side may set or announce in initialize, so the smallest run.settled form always fits"
     },
     {
       "name": "DEFAULT_QUEUE",
@@ -5123,6 +5151,13 @@
       "reason": "model metadata: the decision model's context window and output budget, overridden per model with defineTypeSafeModel({ limits })"
     },
     {
+      "name": "MAX_SHIMMED_SCRIPT_BYTES",
+      "file": "packages/tools/browser/src/cdp.ts",
+      "class": "format",
+      "default": 33554432,
+      "reason": "memory bound: a worker script is read whole over CDP to add the WebSocket shim; a larger one is refused"
+    },
+    {
       "name": "DEFAULT_MAX_CHECKPOINT_URL_BYTES",
       "file": "packages/tools/browser/src/checkpoint.ts",
       "class": "policy",
@@ -5169,7 +5204,7 @@
       "file": "packages/tools/browser/src/limits.ts",
       "class": "policy",
       "default": 10000,
-      "config": "packageConfig[\"@arnilo/prism-tools/browser\"].limits.actionTimeoutMs / createBrowserManager({ limits: { actionTimeoutMs } })"
+      "config": "packageConfig[\"@arnilo/prism-tools/browser\"].limits.actionTimeoutMs / createBrowserManager({ limits: { actionTimeoutMs } }); also the default limits.dialogTimeoutMs"
     },
     {
       "name": "DEFAULT_BROWSER_LIMITS",
@@ -5186,11 +5221,11 @@
       "config": "packageConfig[\"@arnilo/prism-tools/browser\"].limits.closeGraceMs / createBrowserManager({ limits: { closeGraceMs } })"
     },
     {
-      "name": "DEFAULT_IDLE_RUN_TTL_MS",
+      "name": "DEFAULT_IDLE_SESSION_TTL_MS",
       "file": "packages/tools/browser/src/limits.ts",
       "class": "policy",
-      "default": 0,
-      "config": "packageConfig[\"@arnilo/prism-tools/browser\"].limits.idleRunTtlMs / createBrowserManager({ limits: { idleRunTtlMs } })"
+      "default": 1800000,
+      "config": "packageConfig[\"@arnilo/prism-tools/browser\"].limits.idleSessionTtlMs / createBrowserManager({ limits: { idleSessionTtlMs } })"
     },
     {
       "name": "DEFAULT_MAX_ACTION_INPUT_BYTES",
@@ -5422,6 +5457,20 @@
       "class": "format",
       "default": 120000,
       "reason": "wire format: Chrome's own range for the CDP throttle latency a model passes"
+    },
+    {
+      "name": "MAX_DIALOG_MESSAGE_BYTES",
+      "file": "packages/tools/browser/src/manager.ts",
+      "class": "format",
+      "default": 512,
+      "reason": "diagnostic text bound: page dialog message reported in browser results"
+    },
+    {
+      "name": "MAX_TRACKED_CHAINS",
+      "file": "packages/tools/browser/src/network.ts",
+      "class": "format",
+      "default": 4096,
+      "reason": "bookkeeping bound: redirect chains tracked at once; the oldest, a chain that ended in a network error, is dropped"
     },
     {
       "name": "MAX_ARG_PREVIEW_BYTES",
@@ -6761,11 +6810,32 @@
       "config": "packageConfig[\"@arnilo/prism-tools/web\"].limits / resolveWebLimits(input)"
     },
     {
+      "name": "MAX_WORKERS",
+      "file": "packages/tools/web/src/native/convert.ts",
+      "class": "format",
+      "default": 2,
+      "reason": "measured pool size: two workers gave the best per-task latency for the work package's worker pool; convertTimeoutMs bounds each conversion"
+    },
+    {
       "name": "META_SCAN_BYTES",
       "file": "packages/tools/web/src/native/convert.ts",
       "class": "format",
       "default": 1024,
       "reason": "wire or storage format invariant"
+    },
+    {
+      "name": "WORKER_IDLE_MS",
+      "file": "packages/tools/web/src/native/convert.ts",
+      "class": "format",
+      "default": 30000,
+      "reason": "not a limit: how long an idle conversion worker is kept before it exits"
+    },
+    {
+      "name": "WORKER_START_TIMEOUT_MS",
+      "file": "packages/tools/web/src/native/convert.ts",
+      "class": "format",
+      "default": 30000,
+      "reason": "safety net for a hung worker start (measured 196–919 ms); a page's own conversion is bounded by convertTimeoutMs"
     },
     {
       "name": "DEFAULT_MAX_REDIRECTS",
@@ -6794,6 +6864,13 @@
       "class": "policy",
       "default": 5000,
       "config": "probeObscuraVersion({ timeoutMs })"
+    },
+    {
+      "name": "STDERR_TAIL_CHARS",
+      "file": "packages/tools/web/src/obscura/cli.ts",
+      "class": "format",
+      "default": 512,
+      "reason": "diagnostic text bound: the ANSI-stripped stderr tail kept on ObscuraError, which no tool result includes"
     },
     {
       "name": "DEFAULT_TIMEOUT_MS",
@@ -7118,6 +7195,13 @@
       "config": "resolveDocumentCaps({ maxCells })"
     },
     {
+      "name": "DEFAULT_MAX_COMPRESSION_RATIO",
+      "file": "packages/tools/work/src/documents/caps.ts",
+      "class": "policy",
+      "default": 200,
+      "config": "resolveDocumentCaps({ maxCompressionRatio })"
+    },
+    {
       "name": "DEFAULT_MAX_DOCUMENT_BYTES",
       "file": "packages/tools/work/src/documents/caps.ts",
       "class": "policy",
@@ -7160,6 +7244,20 @@
       "config": "diffDocument({ maxOps })"
     },
     {
+      "name": "DEFAULT_MAX_UNCOMPRESSED_BYTES",
+      "file": "packages/tools/work/src/documents/caps.ts",
+      "class": "policy",
+      "default": 67108864,
+      "config": "resolveDocumentCaps({ maxUncompressedBytes })"
+    },
+    {
+      "name": "RATIO_EXEMPT_BYTES",
+      "file": "packages/tools/work/src/documents/zip-bounds.ts",
+      "class": "format",
+      "default": 1048576,
+      "reason": "algorithm parameter, not a limit: OOXML parts at or under this declared size skip the compression-ratio check (small XML parts compress past any useful ratio)"
+    },
+    {
       "name": "HARD_FIDELITY_ISSUES",
       "file": "packages/tools/work/src/documents/fidelity.ts",
       "class": "format",
@@ -7171,7 +7269,7 @@
       "file": "packages/tools/work/src/documents/fidelity.ts",
       "class": "format",
       "default": 8192,
-      "reason": "algorithm parameter, not a limit: zip directory entries one fidelity check reads; more set truncated"
+      "reason": "zip directory entries read from one document package; a fidelity report past it sets truncated, and parsing refuses a package that declares more"
     },
     {
       "name": "DEFAULT_MAX_HTML_BYTES",
@@ -7241,6 +7339,27 @@
       "file": "packages/tools/work/src/sandbox/composition.ts",
       "class": "format",
       "default": "Object.freeze({})",
+      "reason": "not a limit"
+    },
+    {
+      "name": "DEFAULT_WORK_EXEC_MAX_OUTPUT_BYTES",
+      "file": "packages/tools/work/src/sandbox/composition.ts",
+      "class": "policy",
+      "default": 65536,
+      "config": "packageConfig work.maxOutputBytes / createWorkComposition({ exec: { maxOutputBytes } })"
+    },
+    {
+      "name": "DEFAULT_WORK_EXEC_TIMEOUT_MS",
+      "file": "packages/tools/work/src/sandbox/composition.ts",
+      "class": "policy",
+      "default": 120000,
+      "config": "packageConfig work.timeoutMs / createWorkComposition({ exec: { timeoutMs } })"
+    },
+    {
+      "name": "DEFAULT_WORK_SKILLS_ROOT",
+      "file": "packages/tools/work/src/skills/load.ts",
+      "class": "format",
+      "default": "\"/opt/prism-work/skills\"",
       "reason": "not a limit"
     },
     {

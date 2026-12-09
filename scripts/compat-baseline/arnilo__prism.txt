@@ -653,7 +653,7 @@
 . estimateTextTokens	function estimateTextTokens(text: string): number
 . filterTools	function filterTools(tools: readonly ToolDefinition[], filter?: ToolFilterInput): readonly ToolDefinition[]
 . formatFileOperations	function formatFileOperations(details: FileOperationDetails): string
-. formatUntrustedToolText	function formatUntrustedToolText(result: Pick<ToolResult, "name" | "content" | "value" | "metadata">): string
+. formatUntrustedToolText	function formatUntrustedToolText(result: Pick<ToolResult, "name" | "content" | "value" | "metadata" | "error">): string
 . getSessionBranchEntries	function getSessionBranchEntries(entries: readonly SessionEntry[], options?: SessionBranchOptions): readonly SessionEntry[]; function getSessionBranchEntries(reader: BranchReader, query: SessionBranchRead, options?: BranchReadOptions): Promise<readonly SessionEntry[]>
 . guardrailRefusalText	function guardrailRefusalText(record: GuardrailRecord, prefix?: string): string | undefined
 . isCompactionEntryData	function isCompactionEntryData(value: unknown): value is CompactionEntryData
@@ -802,7 +802,7 @@
 ./driver-kit InspectedProfile	interface InspectedProfile { readonly acknowledgements: readonly string[]; readonly activeRuns: number; readonly authMethod?: string; readonly binary?: DriverBinary; readonly deployment: "local" | "hosted"; readonly maxConcurrentRuns: number; readonly principal?: string; readonly profile: string; readonly signedIn?: boolean; }
 ./driver-kit JsonRpcError	class JsonRpcError extends Error { constructor(code: number, message: string); readonly code: number; }
 ./driver-kit JsonRpcPeer	interface JsonRpcPeer { notify(method: string, params?: JsonValue): Promise<void>; readonly closed: Promise<void>; request(method: string, params?: JsonValue): Promise<JsonValue>; }
-./driver-kit JsonRpcPeerOptions	interface JsonRpcPeerOptions { readonly maxConcurrentRequests?: number; readonly maxLineBytes?: number; readonly onInvalid?: (item: JsonlItem) => void; readonly onNotification?: (method: string, params: JsonValue | undefined) => void; readonly onRequest?: (method: string, params: JsonValue | undefined) => Promise<JsonValue> | JsonValue; readonly onRequestError?: (method: string, error: unknown) => void; readonly onUnhandled?: (method: string) => void; readonly readable: Readable; readonly writable: Writable; }
+./driver-kit JsonRpcPeerOptions	interface JsonRpcPeerOptions { readonly maxConcurrentRequests?: number; readonly maxLineBytes?: number; readonly onInvalid?: (item: JsonlItem) => void; readonly onNotification?: (method: string, params: JsonValue | undefined) => void | Promise<void>; readonly onRequest?: (method: string, params: JsonValue | undefined) => Promise<JsonValue> | JsonValue; readonly onRequestError?: (method: string, error: unknown) => void; readonly onUnhandled?: (method: string) => void; readonly readable: Readable; readonly writable: Writable; }
 ./driver-kit JsonlItem	type JsonlItem = { readonly kind: "value"; readonly value: JsonValue; } | { readonly kind: "invalid"; readonly raw: string; }
 ./driver-kit LimitSignal	type LimitSignal = { readonly code: "rate_limit" | "quota" | "billing" | "auth"; readonly deferUntil?: string; }
 ./driver-kit MaterializeFs	type MaterializeFs = Pick<typeof nodeFs, "mkdir" | "readFile" | "writeFile" | "rm" | "readdir" | "lstat" | "chmod">
