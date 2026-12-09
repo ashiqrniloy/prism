@@ -299,7 +299,7 @@ async function acquisitionAgent(
         stm: { model: "mock/stm", triggerTokens: 1_000_000, verbatimUserChars: 0 },
         // Episodes are off by default; the cross-session evidence rides on the episode note (a test config, no default change).
         rehearsal: { model: "mock/rehearsal", episodes: true },
-        ltm: { tools: { root } },
+        ltm: { tools: { root }, scopes: { project: { root } } },
       }),
     ],
     hooks: (hooks: { on: (name: "package.event", handler: (payload: unknown) => void) => void }) =>
