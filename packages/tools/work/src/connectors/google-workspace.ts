@@ -168,9 +168,9 @@ export function buildGoogleWorkspaceArgv(op: GoogleWorkspaceOp, args: JsonObject
         "messages",
         "get",
         "--params",
-        paramsJson({ userId: optString(args, "userId") ?? "me", id: reqString(args, "id") }),
+        paramsJson({ userId: optString(args, "userId") ?? "me", id: reqString(args, "id"), format: "full" }),
         "--fields",
-        "id,threadId,snippet,payload/headers,labelIds",
+        "id,threadId,snippet,internalDate,labelIds,payload(mimeType,headers,body/data,parts)",
       ];
     case "mail.send": {
       // Convenience helper avoids model-controlled raw MIME/base64.

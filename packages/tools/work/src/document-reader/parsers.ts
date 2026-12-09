@@ -11,6 +11,7 @@ import type { DocumentParser } from "./index.js";
  */
 
 let parseDocumentModule: Promise<typeof import("../documents/parse.js")> | undefined;
+let zipBoundsModule: Promise<[typeof import("../documents/zip-bounds.js"), typeof import("../documents/caps.js")]> | undefined;
 
 /** `%PDF-` as bytes: a plain `Uint8Array` stringifies to "37,80,68,70,45", so the gate compares bytes. */
 const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46, 0x2d] as const;
@@ -110,6 +111,10 @@ export async function createDocxParser(): Promise<DocumentParser> {
       byteView(bytes).includes("word/document.xml"),
     extract: async (bytes, { maxTextBytes, signal }) => {
       signal?.throwIfAborted();
+      // Bound the package (central directory, verify inflate, paragraph count) before mammoth inflates it.
+      zipBoundsModule ??= Promise.all([import("../documents/zip-bounds.js"), import("../documents/caps.js")]);
+      const [{ assertOoxmlBounds }, { resolveDocumentCaps }] = await zipBoundsModule;
+      assertOoxmlBounds(bytes, "doc", resolveDocumentCaps({ maxBytes: Math.max(1, bytes.byteLength) }));
       const { value } = await mammoth.extractRawText({ buffer: byteView(bytes) });
       const text = value ?? "";
       if (Buffer.byteLength(text, "utf8") > maxTextBytes) {

@@ -3,7 +3,8 @@
  *
  * The default export registers the `office_*` document tools, `work_exec` inside the host-injected
  * `work.sandbox` service, and the `m365_*` / `gws_*` connector tools when a ref-only credential
- * resolves. The bounded document reader is provided as the `work.reader` service, and the vendored
+ * resolves; a connector write tool registers only when the host provides the `work.idempotency`,
+ * `work.approval` or `work.drafts`, and (for mail send and file share) `work.recipients` services. The bounded document reader is provided as the `work.reader` service, and the vendored
  * Hermes productivity skills are added from `vendor/`. A missing optional parser, an unresolved
  * connector credential, or a missing sandbox writes a `warn` status note and registers less.
  *
@@ -31,12 +32,16 @@ import { type ToolsWorkConfig, toolsWorkConfigSchema } from "./config.js";
 import { createGoogleWorkspaceCliAdapter } from "./connectors/google-workspace.js";
 import { type AgentIdentity } from "./connectors/identity.js";
 import { createMicrosoft365CliAdapter } from "./connectors/microsoft365.js";
-import { createWorkTools } from "./connectors/tools.js";
+import { createWorkTools, writeToolRequirements } from "./connectors/tools.js";
 import type {
+  ExternalRecipientPolicy,
   GoogleWorkspaceAdapter,
   GoogleWorkspaceOp,
+  IdempotencyStore,
   Microsoft365Adapter,
   Microsoft365Op,
+  WorkApprovalGate,
+  WorkDraftStore,
   WorkTokenProvider,
   WorkToolsOptions,
 } from "./connectors/types.js";
@@ -164,7 +169,7 @@ async function buildReader(prism: PackageAPI<ToolsWorkConfig>): Promise<Document
 }
 
 /** Build the connector adapters. A provider registers only when its credential resolves. */
-async function buildConnectors(prism: PackageAPI<ToolsWorkConfig>): Promise<WorkToolsOptions | undefined> {
+async function buildConnectors(prism: PackageAPI<ToolsWorkConfig>, services: ConnectorServices): Promise<WorkToolsOptions | undefined> {
   const config = prism.config.connectors;
   if (config === undefined) return undefined;
 
@@ -191,6 +196,7 @@ async function buildConnectors(prism: PackageAPI<ToolsWorkConfig>): Promise<Work
           configDir: m365.configDir,
           identity: identityFrom(m365.identity),
           ...(m365.allowedOps ? { allowedOps: m365.allowedOps as readonly Microsoft365Op[] } : {}),
+          ...(services.drafts ? { draftStore: services.drafts } : {}),
           tokenProvider: tokenProviderFrom("microsoft365", secret),
         });
       }
@@ -214,6 +220,7 @@ async function buildConnectors(prism: PackageAPI<ToolsWorkConfig>): Promise<Work
           configDir: google.configDir,
           identity: identityFrom(google.identity),
           ...(google.allowedOps ? { allowedOps: google.allowedOps as readonly GoogleWorkspaceOp[] } : {}),
+          ...(services.drafts ? { draftStore: services.drafts } : {}),
           tokenProvider: tokenProviderFrom("google-workspace", secret),
         });
       }
@@ -224,7 +231,54 @@ async function buildConnectors(prism: PackageAPI<ToolsWorkConfig>): Promise<Work
   return {
     ...(microsoft365 ? { microsoft365 } : {}),
     ...(googleWorkspace ? { googleWorkspace } : {}),
+    ...(services.approval ? { approval: services.approval } : {}),
+    ...(services.idempotency ? { idempotencyStore: services.idempotency } : {}),
+    ...(services.recipients ? { externalRecipients: services.recipients } : {}),
   };
+}
+
+/** Host services the connector write tools need; consumed at setup. */
+interface ConnectorServices {
+  readonly approval?: WorkApprovalGate;
+  readonly idempotency?: IdempotencyStore;
+  readonly recipients?: ExternalRecipientPolicy;
+  readonly drafts?: WorkDraftStore;
+}
+
+/**
+ * Drop each connector write tool whose host services are missing, so the model is never offered a
+ * write that can only return `pending_approval`, deny every recipient, or fail on idempotency.
+ * Writes one `info` note naming the missing services.
+ */
+function dropUnservedWriteTools(
+  prism: PackageAPI<ToolsWorkConfig>,
+  tools: readonly ToolDefinition[],
+  services: ConnectorServices,
+): ToolDefinition[] {
+  const present = {
+    "work.idempotency": services.idempotency !== undefined,
+    "work.approval_or_drafts": services.approval !== undefined || services.drafts !== undefined,
+    "work.recipients": services.recipients !== undefined,
+  } as const;
+  const missing = new Set<string>();
+  let writes = 0;
+  const kept = tools.filter((tool) => {
+    const needs = writeToolRequirements(tool.name);
+    if (needs === undefined) return true;
+    writes += 1;
+    const unmet = needs.filter((need) => !present[need]);
+    for (const need of unmet) missing.add(need === "work.approval_or_drafts" ? "work.approval or work.drafts" : need);
+    return unmet.length === 0;
+  });
+  const dropped = tools.length - kept.length;
+  if (dropped > 0) {
+    const tail = dropped === writes ? "registering read tools only" : "registering the write tools they allow";
+    prism.status.note(
+      "info",
+      `work: connector write tools need the host services ${[...missing].join(", ")}; ${tail} (${dropped} write tools dropped)`,
+    );
+  }
+  return kept;
 }
 
 const definition = definePackage<ToolsWorkConfig>({
@@ -254,7 +308,13 @@ const definition = definePackage<ToolsWorkConfig>({
     const reader = await buildReader(prism);
     if (reader) prism.services.provide("work.reader", reader);
 
-    const connectors = await buildConnectors(prism);
+    const connectorServices: ConnectorServices = {
+      approval: prism.services.consume<WorkApprovalGate>("work.approval"),
+      idempotency: prism.services.consume<IdempotencyStore>("work.idempotency"),
+      recipients: prism.services.consume<ExternalRecipientPolicy>("work.recipients"),
+      drafts: prism.services.consume<WorkDraftStore>("work.drafts"),
+    };
+    const connectors = await buildConnectors(prism, connectorServices);
     let officeEnabled = officeConfig?.enabled !== false;
     const officePeers = ["@office-open/docx", "@office-open/pptx", "@office-open/xlsx", "@office-open/xml", "ajv", "fast-xml-parser"];
     const missingPeers = officePeers.filter((peer) => {
@@ -277,8 +337,13 @@ const definition = definePackage<ToolsWorkConfig>({
 
     const tools: ToolDefinition[] = [];
     if (sandbox && workEnabled) {
+      const workConfig = prism.config.work;
       const composed = createWorkComposition({
         sandbox,
+        exec: {
+          ...(workConfig?.maxOutputBytes !== undefined ? { maxOutputBytes: workConfig.maxOutputBytes } : {}),
+          ...(workConfig?.timeoutMs !== undefined ? { timeoutMs: workConfig.timeoutMs } : {}),
+        },
         ...(officeEnabled ? { office: officeOptions } : {}),
         ...(connectors ? { connectors } : {}),
         ...(reader ? { reader } : {}),
@@ -294,9 +359,10 @@ const definition = definePackage<ToolsWorkConfig>({
       }
     }
 
-    for (const tool of tools) prism.tools.register(tool);
+    for (const tool of dropUnservedWriteTools(prism, tools, connectorServices)) prism.tools.register(tool);
 
-    for (const skill of loadWorkSkills()) prism.skills.register(skill);
+    const skillsRoot = prism.config.work?.skillsRoot;
+    for (const skill of loadWorkSkills(skillsRoot !== undefined ? { skillsRoot } : {})) prism.skills.register(skill);
 
     prism.onDispose(() => closeWorkerPool());
   },

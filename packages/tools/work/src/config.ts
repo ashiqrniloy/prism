@@ -52,7 +52,15 @@ export interface ToolsWorkConfig {
   /** Office document tools. Default `{ enabled: true }`. */
   readonly office?: ToolsWorkOfficeConfig;
   /** `work_exec` inside the host-injected `work.sandbox` service. Default `{ enabled: true }`. */
-  readonly work?: { readonly enabled?: boolean };
+  readonly work?: {
+    readonly enabled?: boolean;
+    /** Bytes of combined output `work_exec` returns. Default 65,536. The host value is the cap. */
+    readonly maxOutputBytes?: number;
+    /** Wall timeout of one `work_exec` call in milliseconds. Default 120,000. */
+    readonly timeoutMs?: number;
+    /** Absolute path of the vendored skills inside the sandbox image. Default `/opt/prism-work/skills`. */
+    readonly skillsRoot?: string;
+  };
   /** Connector tools; each provider registers only with a resolvable credential. */
   readonly connectors?: ToolsWorkConnectorsConfig;
   /** The `work.reader` service. */
@@ -101,7 +109,12 @@ export const toolsWorkConfigSchema: JsonSchema = {
     },
     work: {
       type: "object",
-      properties: { enabled: { type: "boolean", default: true } },
+      properties: {
+        enabled: { type: "boolean", default: true },
+        maxOutputBytes: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+        timeoutMs: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+        skillsRoot: { type: "string", minLength: 1, maxLength: 4096, pattern: "^/" },
+      },
     },
     connectors: {
       type: "object",

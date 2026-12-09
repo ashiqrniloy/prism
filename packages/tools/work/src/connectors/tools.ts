@@ -30,6 +30,30 @@ export const WORK_MUTATING_TOOL_NAMES: ReadonlySet<string> = new Set([
   "gws_slides_draft_update",
 ]);
 
+/** A host service a connector write tool needs before the package registers it. */
+export type WorkWriteService = "work.idempotency" | "work.approval_or_drafts" | "work.recipients";
+
+const WRITE_BASE: readonly WorkWriteService[] = ["work.idempotency", "work.approval_or_drafts"];
+const WRITE_RECIPIENTS: readonly WorkWriteService[] = [...WRITE_BASE, "work.recipients"];
+/** Write tools that send to or share with addresses: they also need the recipient policy. */
+const RECIPIENT_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "m365_mail_draft_send",
+  "m365_file_draft_share",
+  "gws_mail_draft_send",
+  "gws_file_draft_share",
+]);
+const WRITE_TOOL_REQUIREMENTS: ReadonlyMap<string, readonly WorkWriteService[]> = new Map(
+  [...WORK_MUTATING_TOOL_NAMES].map((name) => [name, RECIPIENT_TOOL_NAMES.has(name) ? WRITE_RECIPIENTS : WRITE_BASE]),
+);
+
+/**
+ * The host services a connector write tool needs to complete, or undefined for a read tool.
+ * `work.approval_or_drafts` is met by either `work.approval` or `work.drafts`.
+ */
+export function writeToolRequirements(name: string): readonly WorkWriteService[] | undefined {
+  return WRITE_TOOL_REQUIREMENTS.get(name);
+}
+
 export function createWorkTools(options: WorkToolsOptions): readonly ToolDefinition[] {
   const tools: ToolDefinition[] = [];
   if (options.microsoft365) pushM365Tools(tools, options, options.microsoft365);

@@ -64,6 +64,8 @@ export interface WorkLimits {
   readonly maxIdempotencyKeyBytes?: number;
   readonly maxJsonDepth?: number;
   readonly maxJsonProperties?: number;
+  /** UTF-8 bytes of mail body text `*_mail_get` returns; longer bodies are cut with `bodyTruncated: true`. */
+  readonly maxMailBodyBytes?: number;
 }
 export type ResolvedWorkLimits = Required<WorkLimits>;
 
@@ -79,7 +81,11 @@ export interface WorkMailMessage extends WorkCitation {
   readonly preview?: string;
   readonly from?: string;
   readonly to?: readonly string[];
+  readonly cc?: readonly string[];
   readonly receivedAt?: string;
+  /** Plain-text body (HTML converted to text), cut at `maxMailBodyBytes`. Only `*_mail_get` returns it. */
+  readonly body?: string;
+  readonly bodyTruncated?: boolean;
   readonly isDraft?: boolean;
   readonly changeKey?: string;
   readonly untrusted: true;

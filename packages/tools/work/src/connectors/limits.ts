@@ -17,6 +17,7 @@ export const DEFAULT_WORK_LIMITS: ResolvedWorkLimits = {
   maxIdempotencyKeyBytes: 256,
   maxJsonDepth: 64,
   maxJsonProperties: 10_000,
+  maxMailBodyBytes: 64 * 1024,
 };
 
 export function resolveWorkLimits(input: WorkLimits = {}): ResolvedWorkLimits {

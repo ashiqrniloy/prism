@@ -70,6 +70,7 @@ the agent's secret set, so it is redacted from events, notes, logs, errors, and 
 
 - Header values never enter tool schemas, results, prompts, telemetry, URLs, or errors. Only refs are accepted in config; a literal fails validation.
 - URL specs go through the kernel's DNS-pinned, redirect-free, byte-bounded fetch; the API calls themselves use the pinned `server` origin.
+- A path argument is one path segment. A value that is empty, `.` or `..` is refused with `ERR_PRISM_OPENAPI_SCHEMA_BOUNDS`, and a built URL whose path is not the template's path under the server's base path is refused the same way; both checks run before credentials are resolved or any request is sent, so the host's credentials never reach a path the allow-list did not name. A `/` in a value is sent encoded (`%2F`) in its one segment.
 - Registration performs one read per spec and no API call.
 
 ## Example

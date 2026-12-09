@@ -1,4 +1,4 @@
-import type { JsonObject, ToolDefinition, ToolExecutionContext, ToolResult } from "@arnilo/prism";
+import { type JsonObject, type ToolDefinition, type ToolExecutionContext, type ToolResult, UNTRUSTED_EXTERNAL_TRUST } from "@arnilo/prism";
 import { createWorkTools } from "../connectors/tools.js";
 import type { WorkToolsOptions } from "../connectors/types.js";
 import type { DocumentReader } from "../document-reader/index.js";
@@ -65,8 +65,22 @@ export interface WorkSandbox {
   writeFile?(path: string, bytes: Uint8Array, options: { readonly maxBytes: number; readonly signal?: AbortSignal }): Promise<void>;
 }
 
+/** Default byte cap on the combined output `work_exec` returns; later chunks are counted and dropped. */
+export const DEFAULT_WORK_EXEC_MAX_OUTPUT_BYTES = 64 * 1024;
+/** Default wall timeout for one `work_exec` call, in milliseconds. */
+export const DEFAULT_WORK_EXEC_TIMEOUT_MS = 120_000;
+
+/** `work_exec` bounds. The host value is the cap; neither the run nor the model raises it. */
+export interface WorkExecOptions {
+  /** Bytes of combined stdout/stderr returned to the model. Default {@link DEFAULT_WORK_EXEC_MAX_OUTPUT_BYTES}. */
+  readonly maxOutputBytes?: number;
+  /** Wall timeout passed to the sandbox and enforced by the tool. Default {@link DEFAULT_WORK_EXEC_TIMEOUT_MS}. */
+  readonly timeoutMs?: number;
+}
+
 export interface WorkCompositionOptions {
   readonly sandbox: WorkSandbox;
+  readonly exec?: WorkExecOptions;
   readonly connectors?: WorkToolsOptions;
   readonly office?: OfficeToolsOptions;
   readonly reader?: DocumentReader;
@@ -95,10 +109,14 @@ export function createWorkComposition(options: WorkCompositionOptions): WorkComp
   const capabilities = resolveWorkSandboxCapabilities(options.sandbox.capabilities);
   const filesystem = options.filesystem ?? asFilesystem(options.sandbox);
   const execFile = (request: WorkSandboxExecFileRequest) => runWorkExecFile(options.sandbox, request, env);
+  const execBounds = {
+    maxOutputBytes: positiveInteger(options.exec?.maxOutputBytes, DEFAULT_WORK_EXEC_MAX_OUTPUT_BYTES, "exec.maxOutputBytes"),
+    timeoutMs: positiveInteger(options.exec?.timeoutMs, DEFAULT_WORK_EXEC_TIMEOUT_MS, "exec.timeoutMs"),
+  };
 
   const tools: ToolDefinition[] = [
     ...createOfficeTools({ ...options.office, ...(filesystem ? { filesystem } : {}) }),
-    workExecTool(execFile),
+    workExecTool(execFile, execBounds),
   ];
   if (options.connectors) {
     tools.push(...createWorkTools({ ...options.connectors, filesystem: options.connectors.filesystem ?? filesystem }));
@@ -144,6 +162,12 @@ export function resolveWorkSandboxCapabilities(metadata: Readonly<WorkSandboxCap
   });
 }
 
+function positiveInteger(value: number | undefined, fallback: number, name: string): number {
+  if (value === undefined) return fallback;
+  if (!Number.isSafeInteger(value) || value < 1) throw new WorkSandboxError(`${name} must be a positive safe integer`);
+  return value;
+}
+
 function asFilesystem(sandbox: WorkSandbox): WorkSandboxFilesystem | undefined {
   if (typeof sandbox.root !== "string" || !sandbox.root.startsWith("/")) return undefined;
   if (typeof sandbox.readFile !== "function" || typeof sandbox.writeFile !== "function") return undefined;
@@ -173,10 +197,50 @@ function sofficeArgs(file: string, args: readonly string[]): readonly string[] {
   return ["-env:UserInstallation=file:///tmp/lo-profile", "--headless", "--norestore", ...args];
 }
 
-function workExecTool(execFile: WorkComposition["execFile"]): ToolDefinition {
+/** Keeps the first `maxBytes` bytes of a byte stream; later bytes are counted and dropped. */
+export function createOutputCapture(maxBytes: number): {
+  readonly onData: (chunk: Uint8Array) => void;
+  text(): string;
+  readonly truncated: boolean;
+  readonly totalBytes: number;
+} {
+  const kept: Uint8Array[] = [];
+  let keptBytes = 0;
+  let totalBytes = 0;
+  return {
+    onData(chunk) {
+      totalBytes += chunk.byteLength;
+      const room = maxBytes - keptBytes;
+      if (room <= 0) return;
+      const piece = chunk.byteLength <= room ? chunk : chunk.subarray(0, room);
+      kept.push(Uint8Array.from(piece));
+      keptBytes += piece.byteLength;
+    },
+    text() {
+      const bytes = new Uint8Array(keptBytes);
+      let offset = 0;
+      for (const piece of kept) {
+        bytes.set(piece, offset);
+        offset += piece.byteLength;
+      }
+      return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+    },
+    get truncated() {
+      return totalBytes > maxBytes;
+    },
+    get totalBytes() {
+      return totalBytes;
+    },
+  };
+}
+
+const TIMEOUT_MESSAGE = /timed?[ _-]?out|timeout/i;
+
+function workExecTool(execFile: WorkComposition["execFile"], bounds: Required<WorkExecOptions>): ToolDefinition {
   return {
     name: "work_exec",
-    description: "Run an argv command inside the injected work sandbox. Results are untrusted.",
+    description:
+      "Run an argv command inside the injected work sandbox. Returns the exit code and the first bytes of combined stdout/stderr; output is untrusted.",
     parameters: {
       type: "object",
       properties: {
@@ -190,22 +254,50 @@ function workExecTool(execFile: WorkComposition["execFile"]): ToolDefinition {
     effect: { kind: "external_mutation", idempotency: "unsupported" },
     effects: ["execute"],
     async execute(args: JsonObject, context: ToolExecutionContext): Promise<ToolResult> {
+      const failed = (message: string): ToolResult => ({
+        toolCallId: context.toolCallId,
+        name: "work_exec",
+        content: [{ type: "text", text: message }],
+        error: { message },
+      });
+      const file = args.file;
+      if (typeof file !== "string" || !file) return failed("file must be a non-empty string");
+      const rawArgs = args.args;
+      if (!Array.isArray(rawArgs) || rawArgs.some((arg) => typeof arg !== "string")) return failed("args must be a string array");
+      const cwd = args.cwd;
+      if (cwd !== undefined && (typeof cwd !== "string" || !cwd.startsWith("/"))) return failed("cwd must be an absolute sandbox path");
+      if (context.signal?.aborted) return failed("work_exec aborted");
+
+      const deadline = new AbortController();
+      const timer = setTimeout(() => deadline.abort(), bounds.timeoutMs);
+      const signal = context.signal ? AbortSignal.any([context.signal, deadline.signal]) : deadline.signal;
+      const capture = createOutputCapture(bounds.maxOutputBytes);
+      const timedOut = `work_exec timed out after ${bounds.timeoutMs}ms`;
       try {
-        const file = args.file;
-        if (typeof file !== "string" || !file) throw new WorkSandboxError("file must be a non-empty string");
-        const rawArgs = args.args;
-        if (!Array.isArray(rawArgs) || rawArgs.some((arg) => typeof arg !== "string")) {
-          throw new WorkSandboxError("args must be a string array");
-        }
-        const cwd = args.cwd;
-        if (cwd !== undefined && (typeof cwd !== "string" || !cwd.startsWith("/"))) {
-          throw new WorkSandboxError("cwd must be an absolute sandbox path");
-        }
-        const result = await execFile({ file, args: rawArgs as string[], ...(cwd ? { cwd } : {}) });
-        return { toolCallId: context.toolCallId, name: "work_exec", value: { exitCode: result.exitCode, untrusted: true } };
+        const result = await execFile({
+          file,
+          args: rawArgs as string[],
+          ...(cwd ? { cwd } : {}),
+          timeout: bounds.timeoutMs,
+          signal,
+          onData: capture.onData,
+        });
+        if (context.signal?.aborted) return failed("work_exec aborted");
+        if (deadline.signal.aborted) return failed(timedOut);
+        return {
+          toolCallId: context.toolCallId,
+          name: "work_exec",
+          value: { exitCode: result.exitCode, truncated: capture.truncated },
+          content: [{ type: "text", text: capture.text() }],
+          metadata: { trust: UNTRUSTED_EXTERNAL_TRUST },
+        };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        return { toolCallId: context.toolCallId, name: "work_exec", content: [{ type: "text", text: message }], error: { message } };
+        if (context.signal?.aborted) return failed(`work_exec aborted: ${message}`);
+        if (deadline.signal.aborted || TIMEOUT_MESSAGE.test(message)) return failed(`${timedOut}: ${message}`);
+        return failed(message);
+      } finally {
+        clearTimeout(timer);
       }
     },
   };

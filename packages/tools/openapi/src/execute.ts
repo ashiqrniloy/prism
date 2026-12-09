@@ -19,30 +19,45 @@ export interface ExecuteOpenApiOperationOptions {
   readonly fetchImpl: typeof globalThis.fetch;
 }
 
-function buildRequestUrl(
-  operation: CompiledOperation,
-  server: string,
-  args: JsonObject,
-  credentialQuery: Readonly<Record<string, string>> | undefined,
-): string {
+const PATH_BOUNDS_MESSAGE = "request path does not match the operation template";
+
+/**
+ * Builds the request URL from the template. A path argument is one segment: empty and
+ * dot-segment values are refused (the URL parser would resolve them out of the operation),
+ * and the built path must stay under the server's base path with the template's segment count.
+ * Credentials are not part of this URL; the caller adds them only after this check passes.
+ */
+function buildRequestUrl(operation: CompiledOperation, server: string, args: JsonObject): URL {
   let path = operation.path;
   for (const name of operation.pathParams) {
     const value = args[name];
     if (value === undefined || value === null) {
       throw new OpenApiToolError("ERR_PRISM_OPENAPI_SCHEMA_BOUNDS", `missing path parameter: ${name}`);
     }
-    path = path.replace(`{${name}}`, encodeURIComponent(String(value)));
+    const text = String(value);
+    if (text === "" || text === "." || text === "..") {
+      throw new OpenApiToolError(
+        "ERR_PRISM_OPENAPI_SCHEMA_BOUNDS",
+        `path parameter ${name} must not be empty or a dot segment`,
+      );
+    }
+    path = path.replace(`{${name}}`, encodeURIComponent(text));
   }
-  const url = new URL(`${server.replace(/\/+$/, "")}${path}`);
+  const base = server.replace(/\/+$/, "");
+  const url = new URL(`${base}${path}`);
+  const basePath = new URL(server).pathname.replace(/\/+$/, "");
+  if (
+    !url.pathname.startsWith(`${basePath}/`) ||
+    url.pathname.split("/").length !== `${basePath}${operation.path}`.split("/").length
+  ) {
+    throw new OpenApiToolError("ERR_PRISM_OPENAPI_SCHEMA_BOUNDS", PATH_BOUNDS_MESSAGE);
+  }
   for (const param of operation.queryParams) {
     const value = args[param.name];
     if (value === undefined || value === null) continue;
     url.searchParams.set(param.name, String(value));
   }
-  if (credentialQuery) {
-    for (const [key, value] of Object.entries(credentialQuery)) url.searchParams.set(key, value);
-  }
-  return url.href;
+  return url;
 }
 
 function buildHeaders(
@@ -148,11 +163,15 @@ export async function executeOpenApiOperation(options: ExecuteOpenApiOperationOp
     { operationId: operation.operationId, method: operation.method, path: operation.path, args: options.args },
     context,
   );
+  const requestUrl = buildRequestUrl(operation, options.server, options.args);
   const credential = await options.credentials?.(
     { operationId: operation.operationId, method: operation.method, path: operation.path },
     context,
   );
-  const url = buildRequestUrl(operation, options.server, options.args, credential?.query);
+  if (credential?.query) {
+    for (const [key, value] of Object.entries(credential.query)) requestUrl.searchParams.set(key, value);
+  }
+  const url = requestUrl.href;
   const headers = buildHeaders(
     operation,
     options.args,

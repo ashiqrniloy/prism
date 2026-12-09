@@ -1,3 +1,4 @@
+import { DEFAULT_WORK_LIMITS } from "./limits.js";
 import type { WorkCalendarEvent, WorkFileItem, WorkMailMessage, WorkPage, WorkProvider, WorkTaskItem } from "./types.js";
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -12,25 +13,204 @@ function num(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
+export interface NormalizeMailOptions {
+  /** Include the body (default true). List results pass false so a page stays small. */
+  readonly body?: boolean;
+  /** UTF-8 byte cap on the returned body (default 65,536, the `maxMailBodyBytes` default). */
+  readonly maxBodyBytes?: number;
+}
+
+function addresses(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out: string[] = [];
+  for (const entry of value) {
+    if (typeof entry === "string") {
+      if (entry) out.push(entry);
+      continue;
+    }
+    const rec = asRecord(entry);
+    const addr = str(asRecord(rec?.emailAddress)?.address) ?? str(rec?.email) ?? str(rec?.address);
+    if (addr) out.push(addr);
+  }
+  return out;
+}
+
+function headerList(value: string | undefined): string[] | undefined {
+  if (!value) return undefined;
+  const parts = value
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  return parts.length > 0 ? parts : undefined;
+}
+
+function gmailHeaders(payload: Record<string, unknown> | undefined): Map<string, string> {
+  const out = new Map<string, string>();
+  if (!payload || !Array.isArray(payload.headers)) return out;
+  for (const header of payload.headers) {
+    const rec = asRecord(header);
+    const name = str(rec?.name)?.toLowerCase();
+    const value = typeof rec?.value === "string" ? rec.value : undefined;
+    if (name && value !== undefined && !out.has(name)) out.set(name, value);
+  }
+  return out;
+}
+
+function decodeBase64Url(data: string): string {
+  return Buffer.from(data.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
+}
+
+/** Depth-first search for the first part of `mimeType` with inline data (iterative; no recursion depth). */
+function findGmailPart(payload: Record<string, unknown>, mimeType: string): string | undefined {
+  const stack: Record<string, unknown>[] = [payload];
+  while (stack.length > 0) {
+    const part = stack.pop() as Record<string, unknown>;
+    const type = str(part.mimeType)?.toLowerCase();
+    const data = str(asRecord(part.body)?.data);
+    if (data && (type === mimeType || (type === undefined && mimeType === "text/plain" && !Array.isArray(part.parts)))) {
+      return decodeBase64Url(data);
+    }
+    if (Array.isArray(part.parts)) {
+      for (let i = part.parts.length - 1; i >= 0; i -= 1) {
+        const child = asRecord(part.parts[i]);
+        if (child) stack.push(child);
+      }
+    }
+  }
+  return undefined;
+}
+
+const NAMED_ENTITIES: Readonly<Record<string, string>> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+};
+
+function decodeEntities(text: string): string {
+  return text.replace(/&(#x[0-9a-f]{1,6}|#[0-9]{1,7}|[a-z]{2,8});/gi, (match, ref: string) => {
+    if (ref[0] === "#") {
+      const code = ref[1] === "x" || ref[1] === "X" ? Number.parseInt(ref.slice(2), 16) : Number.parseInt(ref.slice(1), 10);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
+    }
+    return NAMED_ENTITIES[ref.toLowerCase()] ?? match;
+  });
+}
+
+const BREAK_TAGS = new Set(["br", "p", "div", "li", "tr"]);
+/** Elements whose content is never shown as mail text. */
+const DROP_CONTENT_TAGS = new Set(["script", "style", "head", "title", "template"]);
+
+/**
+ * Linear HTML-to-text: tags removed, `<br>` and the closing `p`/`div`/`li`/`tr` tags become line breaks,
+ * `<script>`/`<style>`/`<head>`/`<title>`/`<template>` content and comments dropped, entities decoded, whitespace collapsed.
+ */
+export function htmlToText(html: string): string {
+  let out = "";
+  let i = 0;
+  while (i < html.length) {
+    const lt = html.indexOf("<", i);
+    if (lt < 0) {
+      out += html.slice(i);
+      break;
+    }
+    out += html.slice(i, lt);
+    if (html.startsWith("<!--", lt)) {
+      const end = html.indexOf("-->", lt + 4);
+      i = end < 0 ? html.length : end + 3;
+      continue;
+    }
+    const gt = html.indexOf(">", lt + 1);
+    if (gt < 0) break;
+    const tag = /^<\s*(\/?)\s*([a-z0-9]+)/i.exec(html.slice(lt, Math.min(gt + 1, lt + 32)));
+    i = gt + 1;
+    if (!tag) continue;
+    const closing = tag[1] === "/";
+    const name = (tag[2] as string).toLowerCase();
+    if (!closing && DROP_CONTENT_TAGS.has(name)) {
+      const closer = new RegExp(`</${name}`, "gi");
+      closer.lastIndex = i;
+      const end = closer.exec(html)?.index ?? -1;
+      if (end < 0) {
+        i = html.length;
+        break;
+      }
+      const endGt = html.indexOf(">", end);
+      i = endGt < 0 ? html.length : endGt + 1;
+      continue;
+    }
+    if (BREAK_TAGS.has(name) && (name === "br" ? !closing : closing)) out += "\n";
+  }
+  return decodeEntities(out)
+    .replace(/[ \t\f\v\r\u00a0]+/g, " ")
+    .replace(/ *\n */g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/** Cut `text` to at most `maxBytes` UTF-8 bytes without splitting a character. */
+function truncateUtf8(text: string, maxBytes: number): { text: string; truncated: boolean } {
+  const bytes = Buffer.from(text, "utf8");
+  if (bytes.byteLength <= maxBytes) return { text, truncated: false };
+  let end = maxBytes;
+  // Step back over continuation bytes (10xxxxxx) so the cut lands on a character boundary.
+  while (end > 0 && ((bytes[end] as number) & 0xc0) === 0x80) end -= 1;
+  return { text: bytes.subarray(0, end).toString("utf8"), truncated: true };
+}
+
+function mailBody(obj: Record<string, unknown>): string | undefined {
+  const graphBody = asRecord(obj.body);
+  if (graphBody && typeof graphBody.content === "string") {
+    const type = str(graphBody.contentType)?.toLowerCase();
+    return type === "html" ? htmlToText(graphBody.content) : graphBody.content;
+  }
+  const payload = asRecord(obj.payload);
+  if (payload) {
+    const plain = findGmailPart(payload, "text/plain");
+    if (plain !== undefined) return plain;
+    const html = findGmailPart(payload, "text/html");
+    if (html !== undefined) return htmlToText(html);
+  }
+  return typeof obj.body === "string" ? obj.body : undefined;
+}
+
+function internalDateIso(value: unknown): string | undefined {
+  const text = str(value);
+  if (!text || !/^\d{1,15}$/.test(text)) return text;
+  return new Date(Number(text)).toISOString();
+}
+
 /** Map provider-specific mail payloads onto the shared WorkMailMessage shape. */
-export function normalizeMailMessage(provider: WorkProvider, raw: unknown, citationId?: string): WorkMailMessage {
+export function normalizeMailMessage(
+  provider: WorkProvider,
+  raw: unknown,
+  citationId?: string,
+  options: NormalizeMailOptions = {},
+): WorkMailMessage {
   const obj = asRecord(raw) ?? {};
+  const headers = gmailHeaders(asRecord(obj.payload));
   const resourceId = str(obj.id) ?? str(obj.messageId) ?? citationId;
+  const rawBody = options.body === false ? undefined : mailBody(obj);
+  const body = rawBody === undefined ? undefined : truncateUtf8(rawBody, options.maxBodyBytes ?? DEFAULT_WORK_LIMITS.maxMailBodyBytes);
   return {
     citationId: citationId ?? resourceId ?? `${provider}:mail`,
     provider,
     resourceId,
-    subject: str(obj.subject) ?? str(obj.Subject),
+    subject: str(obj.subject) ?? str(obj.Subject) ?? str(headers.get("subject")),
     preview: str(obj.preview) ?? str(obj.snippet) ?? str(obj.bodyPreview),
     from: (() => {
       const direct = str(obj.from);
       if (direct) return direct;
       const nested = asRecord(obj.from);
       const addr = asRecord(nested?.emailAddress);
-      return str(addr?.address) ?? str(nested?.email);
+      return str(addr?.address) ?? str(nested?.email) ?? str(headers.get("from"));
     })(),
-    to: Array.isArray(obj.to) ? obj.to.filter((v): v is string => typeof v === "string") : undefined,
-    receivedAt: str(obj.receivedAt) ?? str(obj.receivedDateTime) ?? str(obj.internalDate),
+    to: addresses(obj.to) ?? addresses(obj.toRecipients) ?? headerList(headers.get("to")),
+    cc: addresses(obj.cc) ?? addresses(obj.ccRecipients) ?? headerList(headers.get("cc")),
+    receivedAt: str(obj.receivedAt) ?? str(obj.receivedDateTime) ?? str(headers.get("date")) ?? internalDateIso(obj.internalDate),
+    ...(body ? { body: body.text, ...(body.truncated ? { bodyTruncated: true } : {}) } : {}),
     isDraft: typeof obj.isDraft === "boolean" ? obj.isDraft : undefined,
     changeKey: str(obj.changeKey) ?? str(obj.etag) ?? str(obj.historyId),
     untrusted: true,
@@ -99,7 +279,7 @@ function extractArray(raw: unknown, keys: readonly string[]): unknown[] {
 
 export function normalizeMailPage(provider: WorkProvider, raw: unknown, nextCursor?: string): WorkPage<WorkMailMessage> {
   const items = extractArray(raw, ["messages", "value", "items"]).map((item, i) =>
-    normalizeMailMessage(provider, item, `${provider}:mail:${i}`),
+    normalizeMailMessage(provider, item, `${provider}:mail:${i}`, { body: false }),
   );
   return { items, nextCursor, untrusted: true };
 }

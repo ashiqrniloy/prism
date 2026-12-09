@@ -11,6 +11,7 @@
  */
 
 import type { SecretRedactor } from "@arnilo/prism";
+import { DocumentsCapError, DocumentsParseError } from "../documents/errors.js";
 import { reviveWorkerTaskError, runInPool, shouldOffloadToPool } from "../runtime/worker-pool.js";
 import { DocumentReaderError } from "./errors.js";
 import { createDocxParser, createOoxmlParser, createPdfParser } from "./parsers.js";
@@ -139,7 +140,7 @@ export async function createDocumentReader(options: CreateDocumentReaderOptions 
             payload: { format: parser.format, bytes: input.buffer, maxPages, maxTextBytes },
           });
         } catch (error) {
-          throw reviveWorkerTaskError(error, [DocumentReaderError]) ?? error;
+          throw reviveWorkerTaskError(error, [DocumentReaderError, DocumentsCapError, DocumentsParseError]) ?? error;
         }
       } else {
         result = await parser.extract(input.buffer, { maxPages, maxTextBytes, signal: input.signal });

@@ -1,4 +1,5 @@
-import { pinnedFetch } from "@arnilo/prism/net";
+import { MediaContentError, type MediaHostnameResolver } from "@arnilo/prism";
+import { boundResponse, defaultResolver, pinnedFetch, requestPinned, resolvePinnedAddress } from "@arnilo/prism/net";
 import { WorkToolError } from "./errors.js";
 import { type AgentIdentity } from "./identity.js";
 import type { ResolvedWorkLimits, WorkTokenProvider } from "./types.js";
@@ -10,6 +11,8 @@ interface WorkHttpClientOptions {
   readonly allowedOrigins: readonly string[];
   readonly limits: ResolvedWorkLimits;
   readonly fetch?: typeof globalThis.fetch;
+  /** DNS resolver for requests that follow a redirect; defaults to the system resolver. */
+  readonly resolver?: MediaHostnameResolver;
 }
 
 interface WorkHttpRequest {
@@ -20,6 +23,11 @@ interface WorkHttpRequest {
   readonly responseType?: "bytes";
   readonly maxResponseBytes?: number;
   readonly signal?: AbortSignal;
+  /**
+   * Follow one 3xx to an https URL whose hostname equals or ends with `.` + an entry of `hosts`,
+   * without the `Authorization` header (Graph `/content` answers 302 to a pre-authenticated URL).
+   */
+  readonly followRedirect?: { readonly hosts: readonly string[] };
 }
 
 type WorkHttpClient = (request: WorkHttpRequest) => Promise<unknown>;
@@ -52,19 +60,29 @@ export function createWorkHttpClient(options: WorkHttpClientOptions): WorkHttpCl
     const headers = new Headers(request.headers);
     headers.set("authorization", `Bearer ${token}`);
     headers.set("accept", request.responseType === "bytes" ? "application/octet-stream" : "application/json");
+    const init: RequestInit = {
+      method: request.method ?? "GET",
+      headers,
+      ...(request.body === undefined ? {} : { body: request.body as unknown as BodyInit }),
+      signal: request.signal,
+    };
     let response: Response;
     try {
-      response = await (
-        options.fetch ??
-        ((url: URL, init?: RequestInit) => pinnedFetch(url, init, { errorPrefix: "Work connector HTTP", maxResponseBytes }))
-      )(request.url, {
-        method: request.method ?? "GET",
-        headers,
-        ...(request.body === undefined ? {} : { body: request.body as unknown as BodyInit }),
-        signal: request.signal,
-      });
-    } catch {
-      throw new WorkToolError("ERR_PRISM_WORK_HTTP", "Connector request failed");
+      response = request.followRedirect
+        ? await fetchFollowingOneRedirect(request.url, init, request.followRedirect.hosts, maxResponseBytes, options)
+        : await (
+            options.fetch ??
+            ((url: URL, init?: RequestInit) => pinnedFetch(url, init, { errorPrefix: "Work connector HTTP", maxResponseBytes }))
+          )(request.url, init);
+    } catch (error) {
+      if (error instanceof WorkToolError) throw error;
+      const code = error instanceof MediaContentError ? error.code : undefined;
+      throw new WorkToolError(
+        "ERR_PRISM_WORK_HTTP",
+        code === "redirect" || code === "ssrf_denied" || code === "fetch_timeout"
+          ? `Connector request failed (${code})`
+          : "Connector request failed",
+      );
     }
     if (!response.ok) {
       await response.body?.cancel().catch(() => undefined);
@@ -82,6 +100,77 @@ export function createWorkHttpClient(options: WorkHttpClientOptions): WorkHttpCl
       throw new WorkToolError("ERR_PRISM_WORK_HTTP", "Connector response was not valid JSON");
     }
   };
+}
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const ERROR_PREFIX = "Work connector HTTP";
+
+/**
+ * One request that may follow a single redirect to an allow-listed download host. Both hops are
+ * SSRF-checked and pinned (`resolvePinnedAddress` + `requestPinned`); the hop carries no
+ * `Authorization` header and no body. With a host `fetch`, that fetch carries both hops
+ * (`redirect: "manual"`); the hop's address is still checked first.
+ */
+async function fetchFollowingOneRedirect(
+  url: URL,
+  init: RequestInit,
+  hosts: readonly string[],
+  maxResponseBytes: number,
+  options: WorkHttpClientOptions,
+): Promise<Response> {
+  const resolver = options.resolver ?? defaultResolver;
+  const send = async (target: URL, targetInit: RequestInit, hop: boolean): Promise<Response> => {
+    if (options.fetch) {
+      if (hop) await resolvePinnedAddress(target, resolver, targetInit.signal, false, undefined, ERROR_PREFIX);
+      return options.fetch(target, { ...targetInit, redirect: "manual" });
+    }
+    const address = await resolvePinnedAddress(target, resolver, targetInit.signal, false, undefined, ERROR_PREFIX);
+    const response = await requestPinned(target, address, targetInit, ERROR_PREFIX);
+    return REDIRECT_STATUSES.has(response.status) ? response : boundResponse(response, maxResponseBytes, ERROR_PREFIX);
+  };
+  const first = await send(url, init, false);
+  if (!REDIRECT_STATUSES.has(first.status)) {
+    if (first.status >= 300 && first.status < 400) {
+      await first.body?.cancel().catch(() => undefined);
+      throw redirectRefused(`status ${first.status}`);
+    }
+    return first;
+  }
+  const location = first.headers.get("location");
+  await first.body?.cancel().catch(() => undefined);
+  const target = downloadTarget(location, url, hosts);
+  const headers = new Headers(init.headers);
+  headers.delete("authorization");
+  const second = await send(target, { method: "GET", headers, signal: init.signal }, true);
+  if (second.status >= 300 && second.status < 400) {
+    await second.body?.cancel().catch(() => undefined);
+    throw redirectRefused("a second redirect");
+  }
+  return second;
+}
+
+function downloadTarget(location: string | null, base: URL, hosts: readonly string[]): URL {
+  if (!location) throw redirectRefused("no location");
+  let target: URL;
+  try {
+    target = new URL(location, base);
+  } catch {
+    throw redirectRefused("invalid location");
+  }
+  if (target.protocol !== "https:") throw redirectRefused(`location must use https:, got ${target.protocol}`);
+  if (target.username || target.password) throw redirectRefused("location embeds credentials");
+  const hostname = target.hostname.toLowerCase().replace(/\.$/, "");
+  const allowed = hosts.some((host) => {
+    const entry = host.toLowerCase().replace(/^\.+|\.$/g, "");
+    return entry.length > 0 && (hostname === entry || hostname.endsWith(`.${entry}`));
+  });
+  if (!allowed) throw redirectRefused(`host ${hostname} is not a download host`);
+  target.hash = "";
+  return target;
+}
+
+function redirectRefused(reason: string): WorkToolError {
+  return new WorkToolError("ERR_PRISM_WORK_HTTP", `Connector download redirect refused (${reason})`);
 }
 
 async function readBytes(response: Response, maxBytes: number, signal?: AbortSignal): Promise<Uint8Array> {

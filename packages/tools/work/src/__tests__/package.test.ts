@@ -1,11 +1,24 @@
 import { afterEach, describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createAgent, type JsonObject } from "@arnilo/prism";
-import { packageConformance } from "@arnilo/prism/testing";
+import { createAgent, definePackage, type JsonObject, type ToolDefinition } from "@arnilo/prism";
+import {
+  mockProvider,
+  packageConformance,
+  providerDone,
+  providerTextDelta,
+  providerToolCall,
+  toolCallContent,
+} from "@arnilo/prism/testing";
+import { createMemoryWorkDraftStore } from "../connectors/drafts.js";
+import { createMemoryIdempotencyStore } from "../connectors/idempotency.js";
+import type { AgentIdentity } from "../connectors/identity.js";
+import { WORK_MUTATING_TOOL_NAMES, writeToolRequirements } from "../connectors/tools.js";
+import type { ExternalRecipientPolicy, WorkApprovalGate, WorkDraftStore } from "../connectors/types.js";
 import toolsWork, { createOfficeTools } from "../index.js";
 import { closeWorkerPool, runInPool, workerPoolStats } from "../runtime/worker-pool.js";
 
@@ -14,10 +27,17 @@ const ROOT = tmpdir();
 const M365_ENV = "PRISM_TEST_WORK_M365_TOKEN";
 const MISTRAL_ENV = "PRISM_TEST_WORK_MISTRAL_KEY";
 
+const tempDirs: string[] = [];
+
 afterEach(() => {
+  while (tempDirs.length > 0) rmSync(tempDirs.pop() as string, { recursive: true, force: true });
   delete process.env[M365_ENV];
   delete process.env[MISTRAL_ENV];
 });
+
+function identityFromJson(): AgentIdentity {
+  return { ...identityJson(), verified: true } as unknown as AgentIdentity;
+}
 
 /** An `AgentIdentity` as JSON, for a connector config. */
 function identityJson(): JsonObject {
@@ -28,6 +48,228 @@ function identityJson(): JsonObject {
     issuedAt: new Date(Date.now() - 1000).toISOString(),
   };
 }
+
+/** A fake `m365` binary: logs each argv line and answers `version` and every op with JSON. */
+function fakeM365(): { binary: string; calls: () => string[] } {
+  const dir = mkdtempSync(join(tmpdir(), "prism-work-m365-"));
+  tempDirs.push(dir);
+  const log = join(dir, "calls.log");
+  const binary = join(dir, "m365");
+  writeFileSync(
+    binary,
+    [
+      "#!/bin/sh",
+      `echo "$*" >> '${log}'`,
+      'case "$1" in',
+      '  version) echo \'{"version":"10.0.0"}\' ;;',
+      '  *) echo \'{"id":"sent-1"}\' ;;',
+      "esac",
+      "",
+    ].join("\n"),
+  );
+  chmodSync(binary, 0o755);
+  writeFileSync(log, "");
+  return {
+    binary,
+    calls: () =>
+      readFileSync(log, "utf8")
+        .split("\n")
+        .filter((line) => line.length > 0 && !line.startsWith("version")),
+  };
+}
+
+/** Executable tool definitions, read through the host package's `tools.list()` once the agent is built. */
+let listTools: () => readonly ToolDefinition[] = () => [];
+
+/** A host package that provides the given connector services, listed before toolsWork. */
+function hostServices(services: Record<string, unknown>) {
+  return definePackage({
+    name: "test-work-host-services",
+    version: "0.0.0",
+    requires: { api: 2 },
+    setup: (prism) => {
+      for (const [name, service] of Object.entries(services)) prism.services.provide(name, service);
+      listTools = () => prism.tools.list();
+    },
+  })();
+}
+
+function m365Package(binary: string, allowedOps?: readonly string[]) {
+  process.env[M365_ENV] = "prism-work-m365-token";
+  return toolsWork({
+    root: ROOT,
+    connectors: {
+      microsoft365: {
+        credential: `env:${M365_ENV}`,
+        binary,
+        configDir: ROOT,
+        identity: identityJson(),
+        ...(allowedOps ? { allowedOps: [...allowedOps] } : {}),
+      },
+    },
+  });
+}
+
+function tool(name: string): ToolDefinition {
+  const found = listTools().find((candidate) => candidate.name === name);
+  assert.ok(found, `${name} is registered`);
+  return found;
+}
+
+const MAIL_ARGS = { to: "alice@corp.example", subject: "Q4", bodyContents: "numbers attached" };
+
+function callContext(id: string) {
+  return { toolCallId: id, sessionId: "s", runId: "r", idempotencyKey: `key-${id}`, signal: new AbortController().signal };
+}
+
+describe("@arnilo/prism-tools/work connector write services", () => {
+  it("no_services_registers_read_tools_only", async () => {
+    const fake = fakeM365();
+    const agent = await createAgent({ model: { provider: "mock", model: "m" }, packages: [m365Package(fake.binary)] });
+    try {
+      const names = agent.tools.map((candidate) => candidate.name);
+      assert.ok(names.includes("m365_mail_list"));
+      assert.ok(names.includes("m365_mail_get"));
+      assert.equal(
+        names.some((name) => name.includes("_draft_")),
+        false,
+        "no connector write tool registers without the host services",
+      );
+      const note = agent.inspect().statusNotes.find((entry) => entry.message.includes("connector write tools need"));
+      assert.ok(note, "the dropped write tools are noted");
+      assert.equal(note.level, "info");
+      assert.match(note.message, /work\.idempotency/);
+      assert.match(note.message, /work\.approval or work\.drafts/);
+      assert.match(note.message, /work\.recipients/);
+      assert.match(note.message, /registering read tools only/);
+    } finally {
+      await agent.dispose();
+    }
+  });
+
+  it("recipient_tools_need_the_recipient_policy", async () => {
+    const fake = fakeM365();
+    const agent = await createAgent({
+      model: { provider: "mock", model: "m" },
+      packages: [
+        hostServices({ "work.idempotency": createMemoryIdempotencyStore(), "work.approval": { isApproved: () => false } }),
+        m365Package(fake.binary, ["version", "mail.list", "mail.get", "mail.send", "calendar.add", "file.share", "todo.add"]),
+      ],
+    });
+    try {
+      const names = agent.tools.map((candidate) => candidate.name);
+      assert.ok(names.includes("m365_calendar_draft_add"));
+      assert.ok(names.includes("m365_todo_draft_add"));
+      assert.equal(names.includes("m365_mail_draft_send"), false);
+      assert.equal(names.includes("m365_file_draft_share"), false);
+      const note = agent.inspect().statusNotes.find((entry) => entry.message.includes("connector write tools need"));
+      assert.ok(note);
+      assert.match(note.message, /need the host services work\.recipients;/);
+    } finally {
+      await agent.dispose();
+    }
+  });
+
+  it("approved_mail_send_runs_once_with_services", async () => {
+    const fake = fakeM365();
+    const approvedDigests = new Set<string>();
+    const approval: WorkApprovalGate = {
+      isApproved: (input) => "payloadDigest" in input && approvedDigests.has(input.payloadDigest ?? ""),
+    };
+    const recipients: ExternalRecipientPolicy = { allow: (address) => address.endsWith("@corp.example") };
+    const provider = mockProvider(
+      [
+        [providerToolCall(toolCallContent("c1", "m365_mail_draft_send", MAIL_ARGS)), providerDone()],
+        [providerTextDelta("sent"), providerDone()],
+      ],
+      { id: "mock" },
+    );
+    const agent = await createAgent({
+      model: { provider: "mock", model: "m" },
+      ownership: { tenantId: "local" },
+      packages: [
+        provider,
+        hostServices({
+          "work.idempotency": createMemoryIdempotencyStore(),
+          "work.approval": approval,
+          "work.recipients": recipients,
+          "work.drafts": createMemoryWorkDraftStore({ ephemeral: true }),
+        }),
+        m365Package(fake.binary),
+      ],
+      hooks: (hooks) => hooks.on("tool.call", () => "allow"),
+    });
+    try {
+      const send = tool("m365_mail_draft_send");
+      const pending = (await send.execute(MAIL_ARGS, callContext("c0"))).value as {
+        status: string;
+        draftId: string;
+        payloadDigest: string;
+      };
+      assert.equal(pending.status, "pending_approval");
+      assert.ok(pending.draftId);
+      assert.deepEqual(fake.calls(), [], "nothing is sent before approval");
+
+      // The host approves the payload; the next call, through the kernel with agent ownership, sends once.
+      approvedDigests.add(pending.payloadDigest);
+      const session = await agent.session({ id: "work-send", create: true });
+      await session.run("send it");
+      await session.close();
+      assert.equal(fake.calls().filter((line) => line.startsWith("outlook mail send")).length, 1, "one send through the kernel");
+
+      // A repeat of the same call (same idempotency key) replays the stored result.
+      const first = await send.execute(MAIL_ARGS, callContext("c2"));
+      const repeat = await send.execute(MAIL_ARGS, callContext("c2"));
+      assert.equal(fake.calls().filter((line) => line.startsWith("outlook mail send")).length, 2, "the repeat did not send again");
+      assert.equal((first.value as { resourceId?: string }).resourceId, "sent-1");
+      assert.deepEqual(
+        (repeat.value as { resourceId?: string }).resourceId,
+        (first.value as { resourceId?: string }).resourceId,
+        "the repeat returns the stored result",
+      );
+    } finally {
+      await agent.dispose();
+    }
+  });
+
+  it("drafts_service_reaches_the_cli_adapter", async () => {
+    const fake = fakeM365();
+    const drafts: WorkDraftStore = createMemoryWorkDraftStore({ ephemeral: true });
+    const agent = await createAgent({
+      model: { provider: "mock", model: "m" },
+      packages: [
+        hostServices({ "work.idempotency": createMemoryIdempotencyStore(), "work.drafts": drafts }),
+        m365Package(fake.binary, ["version", "mail.list", "mail.get", "todo.list", "todo.add"]),
+      ],
+    });
+    try {
+      const add = tool("m365_todo_draft_add");
+      const args = { title: "file the report", listName: "Tasks" };
+      const pending = (await add.execute(args, callContext("t0"))).value as { status: string; draftId: string };
+      assert.equal(pending.status, "pending_approval");
+      // The host approves the draft out of band in its own store.
+      const stored = await drafts.getDraft({ draftId: pending.draftId, identity: identityFromJson(), provider: "microsoft365" });
+      assert.ok(stored, "the draft lives in the host store");
+      await drafts.markDraft({ draftId: pending.draftId, identity: identityFromJson(), status: "approved" });
+      const done = (await add.execute({ draftId: pending.draftId }, callContext("t1"))).value as { status?: string; draftId: string };
+      assert.notEqual(done.status, "pending_approval");
+      assert.equal(fake.calls().filter((line) => line.startsWith("todo task add")).length, 1);
+    } finally {
+      await agent.dispose();
+    }
+  });
+
+  it("every_mutating_tool_has_a_requirement_row", () => {
+    for (const name of WORK_MUTATING_TOOL_NAMES) {
+      const needs = writeToolRequirements(name);
+      assert.ok(needs?.includes("work.idempotency") && needs.includes("work.approval_or_drafts"), name);
+    }
+    for (const name of ["m365_mail_draft_send", "gws_mail_draft_send", "m365_file_draft_share", "gws_file_draft_share"]) {
+      assert.ok(writeToolRequirements(name)?.includes("work.recipients"), name);
+    }
+    assert.equal(writeToolRequirements("m365_mail_get"), undefined);
+  });
+});
 
 describe("@arnilo/prism-tools/work package", () => {
   it("tools_work_package_conformance", async () => {
@@ -190,5 +432,48 @@ describe("@arnilo/prism-tools/work package", () => {
     }
     assert.equal(workerPoolStats().workers, 0, "onDispose closes the worker pool");
     await closeWorkerPool();
+  });
+});
+
+describe("@arnilo/prism-tools/work work_exec config (plan 251 Task 6)", () => {
+  it("work_config_bounds_reach_work_exec_and_skills", async () => {
+    const requests: { timeout?: number; signal?: AbortSignal }[] = [];
+    const sandbox = {
+      async execFile(request: { timeout?: number; signal?: AbortSignal; onData?: (chunk: Uint8Array) => void }) {
+        requests.push(request);
+        request.onData?.(new TextEncoder().encode("x".repeat(100)));
+        return { exitCode: 0 };
+      },
+    };
+    let listSkills: () => readonly { name: string; instructions?: string }[] = () => [];
+    const host = definePackage({
+      name: "test-work-sandbox-host",
+      version: "0.0.0",
+      requires: { api: 2 },
+      setup: (prism) => {
+        prism.services.provide("work.sandbox", sandbox);
+        listTools = () => prism.tools.list();
+        listSkills = () => prism.skills.list();
+      },
+    })();
+    const agent = await createAgent({
+      model: { provider: "mock", model: "m" },
+      packages: [host, toolsWork({ root: ROOT, work: { maxOutputBytes: 10, timeoutMs: 5000, skillsRoot: "/srv/skills" } })],
+    });
+    try {
+      const result = await tool("work_exec").execute({ file: "python3", args: [] }, callContext("exec"));
+      assert.deepEqual(result.value, { exitCode: 0, truncated: true });
+      assert.equal((result.content?.[0] as { text: string } | undefined)?.text, "x".repeat(10));
+      assert.equal(requests[0]?.timeout, 5000);
+      assert.ok(requests[0]?.signal);
+      const skills = listSkills().filter((skill) => ["docx", "xlsx", "powerpoint", "pdf"].includes(skill.name));
+      assert.equal(skills.length, 4);
+      for (const skill of skills)
+        assert.ok(
+          (skill.instructions ?? "").startsWith(`Scripts for this skill are in /srv/skills/skills/productivity/${skill.name}/scripts;`),
+        );
+    } finally {
+      await agent.dispose();
+    }
   });
 });

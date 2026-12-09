@@ -1,7 +1,7 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { loadWorkSkills, MAX_SKILL_FILE_BYTES, WORK_SKILL_NAMES, WORK_SKILL_REQUIRES_TOOLS } from "../index.js";
@@ -64,5 +64,34 @@ describe("vendor-hermes-skills", () => {
     const result = spawnSync(process.execPath, [script, "--dry-run", "--source", source], { encoding: "utf8" });
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /missing skills\/productivity\/pdf/);
+  });
+});
+
+describe("work skill script root (plan 251 Task 6)", () => {
+  it("skills_name_their_script_root", () => {
+    for (const skill of loadWorkSkills()) {
+      const first = (skill.instructions ?? "").split("\n")[0] ?? "";
+      assert.ok(
+        first.startsWith(
+          `Scripts for this skill are in /opt/prism-work/skills/skills/productivity/${skill.name}/scripts; run them with work_exec`,
+        ),
+        first,
+      );
+    }
+    const custom = loadWorkSkills({ skillsRoot: "/srv/skills/" });
+    assert.ok(
+      custom.every((skill) =>
+        (skill.instructions ?? "").startsWith(`Scripts for this skill are in /srv/skills/skills/productivity/${skill.name}/scripts;`),
+      ),
+    );
+    assert.throws(() => loadWorkSkills({ skillsRoot: "relative" }), /absolute/);
+  });
+
+  it("example_scripts_exist_in_the_vendored_tree", () => {
+    const vendor = resolve(packageRoot, "vendor/hermes-agent");
+    for (const skill of loadWorkSkills({ skillsRoot: vendor })) {
+      const script = /args: \["([^"]+)"/.exec(skill.instructions ?? "")?.[1];
+      assert.ok(script && existsSync(script), `${skill.name}: ${script}`);
+    }
   });
 });

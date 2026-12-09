@@ -76,6 +76,40 @@ describe("createMicrosoft365HttpAdapter", () => {
     assert.equal(page.items[0]?.preview, "preview");
   });
 
+  it("asks Graph for a text body and returns body and recipients from m365_mail_get", async () => {
+    let url: URL | undefined;
+    let prefer: string | null = null;
+    const adapter = createMicrosoft365HttpAdapter({
+      identity,
+      tokenProvider,
+      accessEnvVar: "M365_ACCESSTOKEN",
+      allowedOps: ["mail.get"],
+      fetch: async (input, init) => {
+        url = urlOf(input);
+        prefer = new Headers(init?.headers).get("prefer");
+        return Response.json({
+          id: "m1",
+          subject: "Q4",
+          body: { contentType: "html", content: "<p>Full <b>body</b></p>" },
+          from: { emailAddress: { address: "a@x" } },
+          toRecipients: [{ emailAddress: { address: "b@x" } }],
+          ccRecipients: [{ emailAddress: { address: "c@x" } }],
+        });
+      },
+    });
+    const get = requireTool(createWorkTools({ microsoft365: adapter }), "m365_mail_get");
+    const result = await get.execute({ id: "m1" }, context());
+    const message = result.value as { body?: string; to?: readonly string[]; cc?: readonly string[]; from?: string; untrusted: boolean };
+
+    assert.equal(url?.pathname, "/v1.0/me/messages/m1");
+    assert.equal(prefer, 'outlook.body-content-type="text"');
+    assert.equal(message.body, "Full body");
+    assert.deepEqual(message.to, ["b@x"]);
+    assert.deepEqual(message.cc, ["c@x"]);
+    assert.equal(message.from, "a@x");
+    assert.equal(message.untrusted, true);
+  });
+
   it("keeps Graph mail sends in the existing draft approval lifecycle", async () => {
     let url: URL | undefined;
     let authorization: string | null = null;
@@ -289,5 +323,126 @@ describe("createMicrosoft365HttpAdapter", () => {
     );
     assert.equal(url?.href, "https://graph.microsoft.com/v1.0/drives/source/items/source-item/copy");
     assert.equal(body, '{"parentReference":{"driveId":"target","id":"target-item"}}');
+  });
+});
+
+describe("Graph file downloads follow one redirect (plan 251 Task 4)", () => {
+  const publicResolver = async () => [{ address: "93.184.216.34", family: 4 as const }];
+
+  function downloadAdapter(
+    respond: (url: URL, init: RequestInit | undefined, index: number) => Response,
+    extra: {
+      resolver?: (hostname: string) => Promise<readonly { address: string; family: 4 | 6 }[]>;
+      downloadHosts?: readonly string[];
+      allowedOps?: readonly ("file.get" | "mail.get")[];
+    } = {},
+  ) {
+    const requests: { url: URL; headers: Headers; redirect?: RequestRedirect }[] = [];
+    const adapter = createMicrosoft365HttpAdapter({
+      identity,
+      tokenProvider,
+      accessEnvVar: "M365_ACCESSTOKEN",
+      allowedOps: extra.allowedOps ?? ["file.get"],
+      resolver: extra.resolver ?? publicResolver,
+      ...(extra.downloadHosts ? { downloadHosts: extra.downloadHosts } : {}),
+      fetch: async (input, init) => {
+        const url = urlOf(input);
+        requests.push({ url, headers: new Headers(init?.headers), ...(init?.redirect ? { redirect: init.redirect } : {}) });
+        return respond(url, init, requests.length - 1);
+      },
+    });
+    return { adapter, requests };
+  }
+
+  const redirectTo = (location: string) => new Response(null, { status: 302, headers: { location } });
+
+  it("graph_content_redirect_is_followed_without_the_token", async () => {
+    const bytes = Buffer.from("sharepoint bytes");
+    const { adapter, requests } = downloadAdapter((_url, _init, index) =>
+      index === 0 ? redirectTo("https://contoso.sharepoint.com/dl?tempauth=x") : new Response(bytes),
+    );
+    const result = (await adapter.runOp("file.get", { id: "item-1" })) as Uint8Array;
+
+    assert.deepEqual(Buffer.from(result), bytes);
+    assert.equal(requests.length, 2);
+    assert.equal(requests[0]?.headers.get("authorization"), "Bearer test-token");
+    assert.equal(requests[0]?.redirect, "manual");
+    assert.equal(requests[1]?.url.href, "https://contoso.sharepoint.com/dl?tempauth=x");
+    assert.equal(requests[1]?.headers.has("authorization"), false);
+  });
+
+  it("redirect_to_an_unlisted_host_is_refused", async () => {
+    const { adapter, requests } = downloadAdapter(() => redirectTo("https://evil.example/dl"));
+    await assert.rejects(
+      () => adapter.runOp("file.get", { id: "item-1" }),
+      (error: WorkToolError) => error.code === "ERR_PRISM_WORK_HTTP" && /redirect refused \(host evil\.example/.test(error.message),
+    );
+    assert.equal(requests.length, 1);
+  });
+
+  it("a suffix lookalike host is refused", async () => {
+    const { adapter } = downloadAdapter(() => redirectTo("https://evilsharepoint.com/dl"));
+    await assert.rejects(() => adapter.runOp("file.get", { id: "item-1" }), /redirect refused/);
+  });
+
+  it("http_location_is_refused", async () => {
+    const { adapter, requests } = downloadAdapter(() => redirectTo("http://contoso.sharepoint.com/dl"));
+    await assert.rejects(() => adapter.runOp("file.get", { id: "item-1" }), /redirect refused \(location must use https:/);
+    assert.equal(requests.length, 1);
+  });
+
+  it("second_redirect_is_refused", async () => {
+    const { adapter, requests } = downloadAdapter((_url, _init, index) =>
+      redirectTo(index === 0 ? "https://contoso.sharepoint.com/a" : "https://contoso.sharepoint.com/b"),
+    );
+    await assert.rejects(() => adapter.runOp("file.get", { id: "item-1" }), /redirect refused \(a second redirect\)/);
+    assert.equal(requests.length, 2);
+  });
+
+  it("download_hop_is_ssrf_checked", async () => {
+    const { adapter, requests } = downloadAdapter(() => redirectTo("https://contoso.sharepoint.com/dl"), {
+      resolver: async () => [{ address: "10.0.0.5", family: 4 }],
+    });
+    await assert.rejects(
+      () => adapter.runOp("file.get", { id: "item-1" }),
+      (error: WorkToolError) => error.code === "ERR_PRISM_WORK_HTTP" && error.message === "Connector request failed (ssrf_denied)",
+    );
+    assert.equal(requests.length, 1);
+  });
+
+  it("downloadHosts replaces the default list", async () => {
+    const { adapter } = downloadAdapter(
+      (_url, _init, index) => (index === 0 ? redirectTo("https://files.corp.example/x") : new Response("ok")),
+      {
+        downloadHosts: ["corp.example"],
+      },
+    );
+    assert.equal(Buffer.from((await adapter.runOp("file.get", { id: "i" })) as Uint8Array).toString(), "ok");
+    const { adapter: defaults } = downloadAdapter(() => redirectTo("https://files.corp.example/x"));
+    await assert.rejects(() => defaults.runOp("file.get", { id: "i" }), /redirect refused/);
+  });
+
+  it("other_ops_still_reject_redirects", async () => {
+    const { adapter, requests } = downloadAdapter(() => redirectTo("https://contoso.sharepoint.com/dl"), { allowedOps: ["mail.get"] });
+    await assert.rejects(
+      () => adapter.runOp("mail.get", { id: "m1" }),
+      (error: WorkToolError) => error.code === "ERR_PRISM_WORK_HTTP" && error.message === "Connector request failed (302)",
+    );
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0]?.redirect, undefined);
+  });
+
+  it("the default pinned fetch reports a refused redirect with its code", async () => {
+    // No host fetch: mail.get goes through pinnedFetch, which rejects every redirect. A loopback
+    // server is not reachable through pinnedFetch's SSRF gate, so this pins the error mapping
+    // with a resolver that maps Graph to a private address instead.
+    const adapter = createMicrosoft365HttpAdapter({
+      identity,
+      tokenProvider,
+      accessEnvVar: "M365_ACCESSTOKEN",
+      allowedOps: ["file.get"],
+      resolver: async () => [{ address: "10.0.0.5", family: 4 }],
+    });
+    await assert.rejects(() => adapter.runOp("file.get", { id: "i" }), /Connector request failed \(ssrf_denied\)/);
   });
 });
