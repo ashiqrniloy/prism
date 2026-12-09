@@ -1,15 +1,15 @@
 import { type JsonObject, type ModelConfig, type ModelCost, redactSecrets, trimTrailingSlashes } from "@arnilo/prism";
-import { readBoundedResponseJson, readBoundedResponseText, type ThinkingCompatFamily, type SecretSource } from "@arnilo/prism/provider-kit";
+import { readBoundedResponseJson, readBoundedResponseText, type SecretSource, type ThinkingCompatFamily } from "@arnilo/prism/provider-kit";
 
 /** Official OpenCode Go API base (`/chat/completions`, `/messages`, `/models`). */
 export const OPENCODE_GO_DEFAULT_BASE_URL = "https://opencode.ai/zen/go/v1";
 
-export type OpenCodeGoRoute = "openai" | "anthropic";
+export type OpenCodeGoRoute = "openai" | "anthropic" | "responses";
 
 export interface OpenCodeGoModelConfig extends Omit<ModelConfig, "provider" | "compat"> {
   readonly provider?: "opencode-go";
   readonly compat?: JsonObject & {
-    /** Dual-route selector: `"anthropic"` → `/messages`; default `"openai"` → `/chat/completions`. */
+    /** Route selector: `"anthropic"` → `/messages`; `"responses"` → `/responses`; default `"openai"` → `/chat/completions`. */
     readonly route?: OpenCodeGoRoute;
     /** Replay prior thinking (Anthropic thinking blocks / OpenAI `reasoning_content`). */
     readonly preserveThinking?: boolean;
@@ -114,8 +114,14 @@ export function defineOpenCodeGoModel(config: OpenCodeGoModelConfig): ModelConfi
  * Go models use OpenAI-compatible Chat Completions.
  * @see https://opencode.ai/docs/go/
  */
+/** Model id prefixes the Go gateway serves on the OpenAI Responses API (models.dev `@ai-sdk/openai`), verified live. */
+export const OPENCODE_GO_RESPONSES_PREFIXES: readonly string[] = Object.freeze(["subq-"]);
+
 export function routeForOpenCodeGoModel(modelId: string): OpenCodeGoRoute {
   const id = modelId.toLowerCase();
+  // OpenAI Responses models (`@ai-sdk/openai` in the models.dev catalog): the gateway's Chat Completions and Messages
+  // conversions reject their tool results upstream (`input/n/output`), while `/responses` carries them (2026-12-09).
+  if (OPENCODE_GO_RESPONSES_PREFIXES.some((prefix) => id.startsWith(prefix))) return "responses";
   if (id.startsWith("minimax-") || id.startsWith("qwen")) return "anthropic";
   return "openai";
 }

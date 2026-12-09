@@ -507,3 +507,16 @@ if (import.meta.main && process.argv.includes("--write-partitions")) {
   writeFileSync(M41_PARTITION_FILE, `${JSON.stringify(m41PartitionFile(), null, 2)}\n`);
   console.log(`wrote ${M41_PARTITION_FILE.pathname}`);
 }
+
+/**
+ * One agent run's ceilings. maxTurns 64, every model (owner, Task 12, 2026-12-09): DeepSeek ran past 16 model turns in
+ * one run where Haiku never did; the cap is a safety bound, not a measured behaviour, so it is set above both. Each row
+ * records its model turns per run (`runTurns`) and the limit that fired, if one did (`runLimit`).
+ */
+export const M41_RUN_LIMITS = Object.freeze({
+  maxTurns: 64,
+  maxInputTokens: 400_000,
+  maxTotalTokens: 450_000,
+  maxOutputTokens: 40_000,
+  maxWallTimeMs: 900_000,
+});

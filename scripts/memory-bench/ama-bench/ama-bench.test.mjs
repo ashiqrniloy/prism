@@ -358,6 +358,44 @@ describe("AMA-Bench job runner (plan 219 Task 7)", () => {
     });
   }, 300_000);
 
+  test(
+    "ama_bench_runs_m41_external_arms_with_mechanism_counters",
+    async () => {
+      // Plan 220.1 Task 11 (decision `m41ExternalSuites`): RT, +all-41, memory off and Mem0 run on one draw; every
+      // report carries the arm's mechanism counters (counts only).
+      await withTemp(async (dir) => {
+        const episodes = miniDataset();
+        const reports = {};
+        for (const arm of ["RT", "+all-41", "memory-off", "mem0"]) {
+          reports[arm] = await runAmaOffline({ episodes, arm, jobId: `m41-${arm}`, storeRoot: join(dir, "stores") });
+          expect(reports[arm].status).toBe("completed");
+          expect(reports[arm].summary.questions).toBe(5);
+          expect(reports[arm].summary.mechanisms.answer.requests).toBeGreaterThan(0);
+          assertAmaReportHasNoText(reports[arm], episodes);
+        }
+        // Memory off keeps nothing: no ingest ran, no memory call, no answer found.
+        expect(amaArmConfig("memory-off", { worker: "w" })).toEqual({ off: true });
+        for (const episode of reports["memory-off"].episodes)
+          expect(episode.ingest).toMatchObject({ skipped: "memory-off", chunks: 0, calls: 0 });
+        expect(reports["memory-off"].summary.mechanisms.answer.memoryToolCalls).toBe(0);
+        expect(reports["memory-off"].summary.accuracy).toBe(0);
+        // The memory arms recall through memory; STM observed the ingest and Rehearsal ran on it.
+        for (const arm of ["RT", "+all-41"]) {
+          expect(reports[arm].summary.mechanisms.answer.recallCalls).toBeGreaterThan(0);
+          expect(reports[arm].summary.mechanisms.ingest.stmObservations).toBeGreaterThan(0);
+          expect(reports[arm].summary.mechanisms.ingest.rehearsalPasses).toBeGreaterThan(0);
+          expect(reports[arm].summary.accuracy).toBeGreaterThan(0);
+        }
+        // +all-41 carries the episode's task line as its scope (no `$session` marker reaches the package).
+        const config = amaArmConfig("+all-41", { worker: "w" });
+        expect(config.scope.text).toBe("$session");
+        expect(config.ltm).toMatchObject({ triggers: true, lessons: { nudge: true } });
+        expect(reports["+all-41"].protocol).not.toBe(reports.RT.protocol);
+      });
+    },
+    { timeout: 300_000 },
+  );
+
   test("ama_bench_refuses_heldout_partitions_live", () => {
     const live = [
       "--job",

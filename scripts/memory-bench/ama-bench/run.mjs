@@ -34,12 +34,20 @@ import { createAgent, createMemorySessionStore, providerDone, providerTextDelta,
 import { providerPackage } from "@arnilo/prism/provider-kit";
 import memorySystem from "@arnilo/prism-memory-system";
 import { memoryProductHash } from "../acceptance.mjs";
+import {
+  addLedgerCounters,
+  countConfirm,
+  createMechanismRecord,
+  mechanismCounters,
+  mechanismObserver,
+  sumMechanismCounters,
+} from "../external/mechanism-counters.mjs";
 import { tokens } from "../injection-log.mjs";
 import { requireAttemptReservation, stableHash } from "../journal.mjs";
 import { isQuotaText, QUOTA_EXIT_CODE, QUOTA_FAILURE, QuotaExhausted } from "../quota.mjs";
 import { liveProviders, loadEnv, missingUsageCount, refOf } from "../run.mjs";
 import { BASELINE_ARM_IDS, baselineArmConfigHash, createBaselineRuntime, mem0Settings } from "../work-outcome/baseline-arms.mjs";
-import { M3_DISPOSE_TIMEOUT_MS, M3_WORK_ARMS, RT_LIVE_ARM_IDS } from "../work-outcome/memory-arms.mjs";
+import { M3_DISPOSE_TIMEOUT_MS, M3_WORK_ARMS, RT_LIVE_ARM_IDS, SESSION_SCOPE } from "../work-outcome/memory-arms.mjs";
 import { AMA_BENCH_DRAW_FILE, AMA_BENCH_PARTITIONS, AMA_BENCH_UPSTREAM } from "./draw.mjs";
 
 export const AMA_BENCH_REPORT_KIND = "219-ama-bench-job";
@@ -214,6 +222,10 @@ export const AMA_ARMS = Object.freeze({
   ...Object.fromEntries(RT_LIVE_ARM_IDS.map((id) => [id, M3_WORK_ARMS[id]])),
   // Plan 219.2 Task 16: the external baselines (`work-outcome/baseline-arms.mjs`): no memory system, their own packages.
   ...Object.fromEntries(BASELINE_ARM_IDS.map((id) => [id, Object.freeze({ baseline: id })])),
+  // Plan 220.1 Task 11 (decision `m41ExternalSuites`): gate M-4.1's treatment arm, each episode scoped by its task line;
+  // and memory off: no memory package at all, so the ingest is skipped (nothing could keep it).
+  "+all-41": M3_WORK_ARMS["+all-41"],
+  "memory-off": Object.freeze({ off: true }),
 });
 export const AMA_ARM_IDS = Object.freeze(Object.keys(AMA_ARMS));
 const hasRehearsal = (config) => config.enabled === true && config.rehearsal !== false && config.rehearsal !== undefined;
@@ -222,6 +234,7 @@ const hasRehearsal = (config) => config.enabled === true && config.rehearsal !==
 export function amaArmConfig(arm, { worker }) {
   if (!Object.hasOwn(AMA_ARMS, arm)) throw new Error(`AmaBenchArguments: unknown arm ${arm}; arms are ${AMA_ARM_IDS.join(", ")}`);
   const config = structuredClone(AMA_ARMS[arm]);
+  if (config.off) return config;
   if (config.baseline) return { ...config, definition: baselineArmConfigHash(arm), worker };
   if (config.stm) config.stm.model = worker;
   if (config.rehearsal) config.rehearsal = { ...config.rehearsal, model: worker, disposeTimeoutMs: M3_DISPOSE_TIMEOUT_MS };
@@ -239,9 +252,16 @@ export const amaProjectId = (episodeId) =>
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")}--${createHash("sha256").update(String(episodeId)).digest("hex").slice(0, 8)}`;
 
-function withStore(config, { dir, episodeId }) {
+/** The episode scope a host would set: the task's first line (`$session` arms only). */
+export const amaScopeText = (task) =>
+  String(task ?? "")
+    .split("\n")[0]
+    .trim();
+
+function withStore(config, { dir, episodeId, task }) {
   return {
     ...structuredClone(config),
+    ...(config.scope?.text === SESSION_SCOPE ? { scope: { ...config.scope, text: amaScopeText(task) } } : {}),
     ltm: {
       ...structuredClone(config.ltm),
       tools: { root: join(dir, "memory") },
@@ -304,7 +324,7 @@ class AmaRunFault extends Error {
 }
 
 /** A run that did not complete: a usage limit stops the job, anything else faults the episode (codes only). */
-function checkRun(result, where, quota) {
+export function checkRun(result, where, quota) {
   const text = `${result?.error?.message ?? ""} ${result?.error?.code ?? ""}`;
   if (quota?.hit || isQuotaText(text)) throw new QuotaExhausted();
   if (result?.status !== "completed")
@@ -315,7 +335,7 @@ function checkRun(result, where, quota) {
 /* Agents                                                                                                            */
 
 /** Background tasks (STM, Rehearsal) of one agent, so a phase waits for them before the next. */
-function watchBackground(agent) {
+export function watchBackground(agent) {
   const active = new Set();
   const failures = [];
   const stream = agent.subscribe();
@@ -423,18 +443,37 @@ async function openBaseline({ routes, config, dir, episodeId }) {
   });
 }
 
-async function makeAgent({ routes, config, instructions, dir, episodeId }) {
+/** The memory workers' requests (STM, Rehearsal): everything else the agent sends is the main model's. */
+const WORKER_TOOLS = new Set(["record_event", "judge", "write_note", "write_episode"]);
+const isMainRequest = (request) => !(request.tools ?? []).some((tool) => WORKER_TOOLS.has(tool.name));
+
+/**
+ * One agent on the episode's store. `record` (plan 220.1 Task 11) observes the mechanisms; every host confirm (rule
+ * capture's activation, a trigger's approval ask) is answered yes and counted, as gate M-4.1's host does.
+ */
+async function makeAgent({ routes, config, instructions, dir, episodeId, task, record = createMechanismRecord(), sessionStore }) {
   const runtime = config.baseline ? await openBaseline({ routes, config, dir, episodeId }) : null;
+  const memory = config.off
+    ? []
+    : runtime
+      ? runtime.packages({ project: episodeId })
+      : [memorySystem(withStore(config, { dir, episodeId, task }))];
   try {
     const agent = await createAgent({
       model: routes.model,
       instructions,
       ...(routes.thinkingLevel ? { thinkingLevel: routes.thinkingLevel } : {}),
-      packages: [
-        providerPackage("ama-bench-providers", routes.providers),
-        ...(runtime ? runtime.packages({ project: episodeId }) : [memorySystem(withStore(config, { dir, episodeId }))]),
-      ],
-      slots: { store: createMemorySessionStore() },
+      packages: [providerPackage("ama-bench-providers", routes.providers), ...memory, mechanismObserver(record, { isMain: isMainRequest })],
+      slots: { store: sessionStore ?? createMemorySessionStore() },
+      host: {
+        ui: {
+          async request(request) {
+            if (request.kind !== "confirm") return { status: "unavailable" };
+            countConfirm(record, request);
+            return { status: "answered", value: true };
+          },
+        },
+      },
       limits: { ...RUN_LIMITS },
     });
     if (runtime) BASELINE_RUNTIMES.set(agent, runtime);
@@ -452,7 +491,15 @@ async function ingestEpisode({ episode, config, routes, dir, quota }) {
   await mkdir(join(dir, "memory"), { recursive: true, mode: 0o700 });
   await mkdir(join(dir, "project"), { recursive: true, mode: 0o700 });
   const { steps, chunks } = chunkTrajectory(episode);
-  const agent = await makeAgent({ routes, config, instructions: AMA_INGEST_INSTRUCTIONS, dir, episodeId });
+  // Memory off keeps nothing, so replaying the trajectory could not change an answer: the ingest is skipped.
+  if (config.off)
+    return {
+      ingest: { steps, chunks: 0, skipped: "memory-off", calls: 0, inputTokens: 0, outputTokens: 0 },
+      rehearsal: null,
+      store: { sqliteSha256: null },
+    };
+  const record = createMechanismRecord();
+  const agent = await makeAgent({ routes, config, instructions: AMA_INGEST_INSTRUCTIONS, dir, episodeId, task: episode.task, record });
   const background = watchBackground(agent);
   const sessionId = `ama-${episodeId}-ingest`;
   const usage = { calls: 0, inputTokens: 0, outputTokens: 0 };
@@ -478,8 +525,9 @@ async function ingestEpisode({ episode, config, routes, dir, quota }) {
   }
   if (quota?.hit || background.failures.some(isQuotaText)) throw new QuotaExhausted();
   if (background.failures.length) throw new AmaRunFault(`episode ${episodeId} ingest: ${background.failures.length} background failures`);
+  addLedgerCounters(record, entries);
   return {
-    ingest: { steps, chunks: chunks.length, ...usage },
+    ingest: { steps, chunks: chunks.length, ...usage, mechanisms: mechanismCounters(record) },
     rehearsal: hasRehearsal(config) ? rehearsalStats(entries) : null,
     store: { sqliteSha256: await fileSha256(join(dir, "memory", "notes.sqlite")) },
   };
@@ -490,7 +538,16 @@ async function answerQuestion({ episode, qa, config, routes, dir, snapshot, quot
   const episodeId = String(episode.episode_id);
   await rm(dir, { recursive: true, force: true });
   await cp(snapshot, dir, { recursive: true });
-  const agent = await makeAgent({ routes, config: answerPhaseConfig(config), instructions: AMA_ANSWER_INSTRUCTIONS, dir, episodeId });
+  const record = createMechanismRecord();
+  const agent = await makeAgent({
+    routes,
+    config: answerPhaseConfig(config),
+    instructions: AMA_ANSWER_INSTRUCTIONS,
+    dir,
+    episodeId,
+    task: episode.task,
+    record,
+  });
   const background = watchBackground(agent);
   try {
     const session = await agent.session({ id: `ama-${episodeId}-q-${qa.question_uuid}`, create: true });
@@ -507,7 +564,9 @@ async function answerQuestion({ episode, qa, config, routes, dir, snapshot, quot
         entry.kind === "message" && entry.message.role === role ? entry.message.content.filter((block) => block.type === type) : [],
       );
     const toolNames = runLimit ? blocks("assistant", "tool_call").map((block) => block.name) : undefined;
+    addLedgerCounters(record, entries);
     return {
+      mechanisms: mechanismCounters(record),
       predicted: extractAnswer(result.text ?? ""),
       answerTokens: usage.totalTokens ?? (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0),
       toolResults: blocks("tool", "tool_result").map((block) => block.result ?? block.value ?? block.content),
@@ -623,6 +682,11 @@ export function summarizeAma(episodes) {
     diagnoses,
     questions: questions.length,
     episodes: episodes.length,
+    // Plan 220.1 Task 11: whether the arm's mechanisms showed, over the ingests and the answers (counts only).
+    mechanisms: {
+      ingest: sumMechanismCounters(episodes.map((episode) => episode.ingest?.mechanisms)),
+      answer: sumMechanismCounters(questions.map((q) => q.mechanisms)),
+    },
   };
 }
 
@@ -679,7 +743,7 @@ export function amaProtocol({ arm, config, model, worker, judges, drawSha256, da
     ...(ingestFrom ? { ingest: "shared" } : {}),
     benchmark: "ama-bench",
     productHash,
-    revision: 4, // Per-question recall counts and diagnosis (plan 219.2 Task 20).
+    revision: 5, // Mechanism counters and the yes-answering host confirm (plan 220.1 Task 11).
     arm,
     config,
     answerConfig: answerPhaseConfig(config),
@@ -780,7 +844,9 @@ export async function runAmaJob({
         await account?.();
         // Plan 219.1 Task 9: arms that differ only at read time answer from one ingested store (`--ingest-from`), the
         // one their producer kept (`--share-ingest`); a missing source fails the episode (unpaired, never re-ingested).
-        const ingested = ingestFrom ? await restoreIngest(ingestFrom, episodeId, dir) : await ingestEpisode({ episode, config, routes, dir, quota });
+        const ingested = ingestFrom
+          ? await restoreIngest(ingestFrom, episodeId, dir)
+          : await ingestEpisode({ episode, config, routes, dir, quota });
         if (shareIngest) await keepIngest(shareIngest, episodeId, dir, ingested);
         await rm(snapshot, { recursive: true, force: true });
         await cp(dir, snapshot, { recursive: true });
@@ -1123,7 +1189,7 @@ export function parseAmaArgs(argv) {
   return options;
 }
 
-async function usageRows(proxies) {
+export async function usageRows(proxies) {
   const rows = [];
   for (const { proxy, usageLog } of proxies) {
     await proxy.drain();

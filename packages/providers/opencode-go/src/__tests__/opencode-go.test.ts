@@ -63,7 +63,52 @@ describe("@arnilo/prism-ai/opencode-go", () => {
     assert.equal(routeForOpenCodeGoModel("minimax-m2.7"), "anthropic");
     assert.equal(routeForOpenCodeGoModel("qwen3.6-plus"), "anthropic");
     assert.equal(routeForOpenCodeGoModel("deepseek-v4-flash"), "openai");
-    assert.ok(openCodeGoModels.every((m) => m.compat?.route === "openai" || m.compat?.route === "anthropic"));
+    assert.ok(openCodeGoModels.every((m) => ["openai", "anthropic", "responses"].includes(String(m.compat?.route))));
+  });
+
+  it("opencode_go_responses_route_carries_tool_results_for_responses_models", async () => {
+    // subq-savant-1.4-free is an `@ai-sdk/openai` (Responses) model on Go: the gateway's conversion from Chat Completions
+    // and Messages rejects every tool result upstream (`input/2/output: must be string`, 2026-12-09); /responses works.
+    assert.equal(routeForOpenCodeGoModel("subq-savant-1.4-free"), "responses");
+    assert.equal(mapOpenCodeGoModel({ id: "subq-savant-1.4-free" }).compat?.route, "responses");
+    assert.equal(routeForOpenCodeGoModel("deepseek-v4.1-flash"), "openai");
+    let url = "";
+    let body: Record<string, unknown> = {};
+    let headers: Headers | undefined;
+    const provider = createOpenCodeGoProvider({
+      apiKey: async () => "fake-key",
+      fetch: (async (input, init) => {
+        url = String(input);
+        headers = new Headers(init?.headers);
+        body = JSON.parse(String(init?.body));
+        return ok(
+          sse([
+            { type: "response.output_text.delta", delta: "42" },
+            { type: "response.completed", response: { status: "completed", usage: { input_tokens: 10, output_tokens: 1 } } },
+          ]),
+        );
+      }) as typeof fetch,
+    });
+    const savant = mapOpenCodeGoModel({ id: "subq-savant-1.4-free" });
+    const request: ProviderRequest = {
+      model: savant,
+      messages: [
+        { role: "user", content: [{ type: "text", text: "add 17 and 25" }] },
+        { role: "assistant", content: [{ type: "tool_call", id: "call_1", name: "lookup", arguments: { a: 17, b: 25 } }] },
+        { role: "tool", content: [{ type: "tool_result", toolCallId: "call_1", name: "lookup", result: "42" }] },
+      ],
+      tools: baseRequest.tools,
+      options: { sessionId: "sess-r" },
+    };
+    const events = await collectProviderEvents(provider, request);
+    assert.equal(url, "https://opencode.ai/zen/go/v1/responses");
+    assert.equal(headers?.get("x-opencode-session"), "sess-r");
+    const input = body.input as Array<Record<string, unknown>>;
+    const output = input.find((item) => item.type === "function_call_output");
+    assert.ok(output, "tool result travels as function_call_output");
+    assert.equal(output.call_id, "call_1");
+    assert.equal(typeof output.output === "string" || Array.isArray(output.output), true);
+    assert.ok(events.some((event) => event.type === "done"));
   });
 
   it("opencode_go_defaults_to_official_zen_go_v1_base_url", async () => {

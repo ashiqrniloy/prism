@@ -2,7 +2,7 @@
   "kind": "memory-model-baselines",
   "plan": 216,
   "task": 2,
-  "memoryModelCriteriaHash": "a430a7980549c87f09b517ba792bfeed14f1d80c2d3f6f69332f34437fc44b04",
+  "memoryModelCriteriaHash": "108ab43c2081d343c8fcc19452145cd13c3a6d2ad0616fa945a0230c55cc5382",
   "P": {
     "record": "docs/_evidence/memory-bench/210/slimmed/record.json",
     "productHash": "867f82771643fe716c4d214c0ff26250cd842d1da6ee44dac5aabfdefed8759c",

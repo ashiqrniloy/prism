@@ -69,7 +69,25 @@ const ALL41_BEFORE_28 =
 const M41_FAMILIES_BEFORE_28 = "4786ef0b2898ee20ed88e56987b1ce3baaa7d4a52f0fd583d76df79b15f581b3";
 /** Amendment 29 (plan 220.1 Task 10, owner decision m41ExternalSuites) undone: L4 waits for MemoryArena or STATE-Bench. */
 const L4_AWAITING_BEFORE_29 = { for: "MemoryArena or STATE-Bench, when adopted", decision: "qaSuitesRemoved" };
+/** Amendment 31 (plan 220.1 Task 12, owner decision m41GateModels) undone: the decision out; no row or fixture moved. */
+/** Amendment 32 (plan 220.1 Task 12) undone: the second-leg decision out. */
+const beforeThirtySecond = (c) => {
+  c.amendments = c.amendments.slice(0, 31);
+  delete c.ownerDecisions.m41SecondLeg;
+};
+const beforeThirtyFirst = (c) => {
+  beforeThirtySecond(c);
+  c.amendments = c.amendments.slice(0, 30);
+  delete c.ownerDecisions.m41GateModels;
+};
+/** Amendment 30 (plan 220.1 Task 11) undone: the FrontierMemory pins out of fixtures.index. */
+const beforeThirtieth = (c) => {
+  beforeThirtyFirst(c);
+  c.amendments = c.amendments.slice(0, 29);
+  c.fixtures.index = c.fixtures.index.filter((entry) => entry.id !== "frontiermemory");
+};
 const beforeTwentyNinth = (c) => {
+  beforeThirtieth(c);
   c.amendments = c.amendments.slice(0, 28);
   c.rows.L4.scope.awaitingSuite = { ...L4_AWAITING_BEFORE_29 };
   delete c.ownerDecisions.m41ExternalSuites;
@@ -1601,9 +1619,11 @@ test("criteria_amendment_adopts_m41_external_suites", () => {
     ["220.1", 10, "owner-decision", "m41ExternalSuites", false],
   );
   const atTwentyEighth = edited(beforeTwentyNinth);
+  // (Compared with the file amendment 29 left: amendment 30 adds a fixture after it.)
+  const atTwentyNinth = edited(beforeThirtieth);
   assert.equal(memoryModelCriteriaHash(atTwentyEighth), amendment.previousHash);
   for (const key of Object.keys(atTwentyEighth).filter((key) => !["amendments", "rows", "ownerDecisions"].includes(key)))
-    assert.deepEqual(MEMORY_MODEL_CRITERIA[key], atTwentyEighth[key], key);
+    assert.deepEqual(atTwentyNinth[key], atTwentyEighth[key], key);
   for (const [id, row] of Object.entries(atTwentyEighth.rows)) if (id !== "L4") assert.deepEqual(MEMORY_MODEL_CRITERIA.rows[id], row, id);
   const { awaitingSuite, ...scope } = MEMORY_MODEL_CRITERIA.rows.L4.scope;
   const { awaitingSuite: _before, ...scopeBefore } = atTwentyEighth.rows.L4.scope;
@@ -1615,7 +1635,92 @@ test("criteria_amendment_adopts_m41_external_suites", () => {
   const record = repoJson(RECORD);
   assert.deepEqual(
     [record.amendments[28].previousHash, record.amendments[28].hash, record.amendments[28].task],
-    [amendment.previousHash, memoryModelCriteriaHash(), 10],
+    [amendment.previousHash, memoryModelCriteriaHash(atTwentyNinth), 10],
+  );
+});
+
+test("criteria_amendment_pins_frontiermemory", () => {
+  // Plan 220.1 Task 11: the FrontierMemory pins join fixtures.index before any run reads them. Nothing else moves.
+  const amendment = MEMORY_MODEL_CRITERIA.amendments[29];
+  assert.deepEqual([amendment.plan, amendment.task, amendment.changesThresholds, amendment.kind], ["220.1", 11, false, undefined]);
+  const atTwentyNinth = edited(beforeThirtieth);
+  assert.equal(memoryModelCriteriaHash(atTwentyNinth), amendment.previousHash);
+  // (Compared with the file amendment 30 left: amendment 31 adds an owner decision after it.)
+  const atThirtieth = edited(beforeThirtyFirst);
+  for (const key of Object.keys(atTwentyNinth).filter((key) => !["amendments", "fixtures"].includes(key)))
+    assert.deepEqual(atThirtieth[key], atTwentyNinth[key], key);
+  const added = MEMORY_MODEL_CRITERIA.fixtures.index.filter(
+    (entry) => !atTwentyNinth.fixtures.index.some((before) => before.id === entry.id),
+  );
+  assert.deepEqual(
+    added.map((entry) => entry.id),
+    ["frontiermemory"],
+  );
+  for (const entry of atTwentyNinth.fixtures.index)
+    assert.deepEqual(
+      MEMORY_MODEL_CRITERIA.fixtures.index.find((now) => now.id === entry.id),
+      entry,
+      entry.id,
+    );
+  // The fixture hashes the committed pin manifest, whose pins are fetch.mjs's (frontiermemory.test.mjs checks that).
+  assert.equal(assertMemoryModelFixture("frontiermemory"), added[0].hash);
+  const manifest = repoJson(added[0].hashOf);
+  assert.deepEqual(
+    [manifest.pin.code.commit, manifest.pin.tasks.dataset, manifest.pin.corpus.digest],
+    [added[0].codeRevision, added[0].tasksDataset, added[0].sha256sums],
+  );
+  const record = repoJson(RECORD);
+  assert.deepEqual(
+    [record.amendments[29].previousHash, record.amendments[29].hash, record.amendments[29].task],
+    [amendment.previousHash, memoryModelCriteriaHash(edited(beforeThirtyFirst)), 11],
+  );
+});
+
+test("criteria_amendment_records_m41_second_leg", () => {
+  // Plan 220.1 Task 12 (owner, 2026-12-09): Savant answers the second leg in place of DeepSeek, which stays the panel's
+  // third judge. Only the decision is added: no row, gate, arm or fixture moves.
+  const amendment = MEMORY_MODEL_CRITERIA.amendments[31];
+  assert.deepEqual(
+    [amendment.plan, amendment.task, amendment.kind, amendment.decision, amendment.changesThresholds],
+    ["220.1", 12, "owner-decision", "m41SecondLeg", false],
+  );
+  const atThirtyFirst = edited(beforeThirtySecond);
+  assert.equal(memoryModelCriteriaHash(atThirtyFirst), amendment.previousHash);
+  for (const key of Object.keys(atThirtyFirst).filter((key) => !["amendments", "ownerDecisions"].includes(key)))
+    assert.deepEqual(MEMORY_MODEL_CRITERIA[key], atThirtyFirst[key], key);
+  assert.deepEqual(
+    Object.keys(MEMORY_MODEL_CRITERIA.ownerDecisions).filter((key) => !(key in atThirtyFirst.ownerDecisions)),
+    ["m41SecondLeg"],
+  );
+  assert.match(MEMORY_MODEL_CRITERIA.ownerDecisions.m41SecondLeg.decision, /opencode-go\/subq-savant-1\.4-free/);
+  const record = repoJson(RECORD);
+  assert.deepEqual(
+    [record.amendments[31].previousHash, record.amendments[31].hash, record.amendments[31].decision],
+    [amendment.previousHash, memoryModelCriteriaHash(), "m41SecondLeg"],
+  );
+});
+
+test("criteria_amendment_records_m41_gate_models", () => {
+  // Plan 220.1 Task 12 (owner, 2026-12-09): terra out; DeepSeek v4.1 flash and Claude Haiku 5.5 answer, the panel is
+  // Haiku, Ergo and DeepSeek, the gate sizes are Task 9.1's. Only the decision is added: no row, gate, arm or fixture moves.
+  const amendment = MEMORY_MODEL_CRITERIA.amendments[30];
+  assert.deepEqual(
+    [amendment.plan, amendment.task, amendment.kind, amendment.decision, amendment.changesThresholds],
+    ["220.1", 12, "owner-decision", "m41GateModels", false],
+  );
+  const atThirtieth = edited(beforeThirtyFirst);
+  assert.equal(memoryModelCriteriaHash(atThirtieth), amendment.previousHash);
+  for (const key of Object.keys(atThirtieth).filter((key) => !["amendments", "ownerDecisions"].includes(key)))
+    assert.deepEqual(MEMORY_MODEL_CRITERIA[key], atThirtieth[key], key);
+  assert.deepEqual(
+    Object.keys(edited(beforeThirtySecond).ownerDecisions).filter((key) => !(key in atThirtieth.ownerDecisions)),
+    ["m41GateModels"],
+  );
+  assert.match(MEMORY_MODEL_CRITERIA.ownerDecisions.m41GateModels.decision, /opencode-go\/deepseek-v4\.1-flash/);
+  const record = repoJson(RECORD);
+  assert.deepEqual(
+    [record.amendments[30].previousHash, record.amendments[30].hash, record.amendments[30].decision],
+    [amendment.previousHash, memoryModelCriteriaHash(edited(beforeThirtySecond)), "m41GateModels"],
   );
   assert.equal(record.amendments.length, MEMORY_MODEL_CRITERIA.amendments.length);
   assert.equal(record.memoryModelCriteriaHash, memoryModelCriteriaHash());

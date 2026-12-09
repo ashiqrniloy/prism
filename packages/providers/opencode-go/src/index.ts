@@ -21,15 +21,14 @@ import {
   baseUrlProperty,
   defineProviderPackage,
   modelsProperty,
-  providerPackageInstance,
   type ProviderTransportConfig,
+  providerPackageInstance,
   refSource,
   secretRefProperty,
   transportProperty,
 } from "@arnilo/prism/provider-kit";
-
-import { createOpenCodeGoProvider } from "./provider.js";
 import { listOpenCodeGoModels } from "./models.js";
+import { createOpenCodeGoProvider } from "./provider.js";
 
 /** The `apiKey` ref used when config names none. */
 export const OPENCODE_GO_DEFAULT_API_KEY_REF = "env:OPENCODE_GO_API_KEY";
@@ -109,14 +108,6 @@ export function opencodeGo(options: OpenCodeGoProviderPackageOptions & OpenCodeG
 }
 
 export {
-  createOpenCodeGoProvider,
-  type OpenCodeGoProviderOptions,
-  OPENCODE_GO_CHAT_ROUTE,
-  OPENCODE_GO_MESSAGES_ROUTE,
-  opencodeSession,
-  OPENCODE_SESSION_ID_MAX_LENGTH,
-} from "./provider.js";
-export {
   defineOpenCodeGoModel,
   type ListOpenCodeGoModelsOptions,
   listOpenCodeGoModels,
@@ -130,3 +121,12 @@ export {
   openCodeGoThinkingLevels,
   routeForOpenCodeGoModel,
 } from "./models.js";
+export {
+  createOpenCodeGoProvider,
+  OPENCODE_GO_CHAT_ROUTE,
+  OPENCODE_GO_MESSAGES_ROUTE,
+  OPENCODE_GO_RESPONSES_ROUTE,
+  OPENCODE_SESSION_ID_MAX_LENGTH,
+  type OpenCodeGoProviderOptions,
+  opencodeSession,
+} from "./provider.js";

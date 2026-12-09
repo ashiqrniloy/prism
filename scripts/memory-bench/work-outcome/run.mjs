@@ -69,7 +69,8 @@ const SIMULATOR_TIMEOUT_MS = 300_000;
 const SESSION_ATTEMPTS = 3;
 /** Session failures that are the agent's own outcome and are scored as they are. */
 export const SCORED_SESSION_FAILURES = new Set(["ERR_PRISM_RUN_LIMIT"]);
-const sessionFailureCode = (result) => result.error?.code ?? result.finalResult?.error?.code ?? result.finalResult?.status ?? "unknown";
+export const sessionFailureCode = (result) =>
+  result.error?.code ?? result.finalResult?.error?.code ?? result.finalResult?.status ?? "unknown";
 const QUESTION_RULE =
   "Before writing, if a field value is not known from this conversation or from memory, ask the user on one line starting `QUESTION:` that names each missing field in backticks, and do not write yet.";
 

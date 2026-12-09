@@ -4,8 +4,8 @@ import {
   type ProviderTransportConfig,
   type RoutedProvider,
   type RoutedProviderRoute,
-  sanitizeCacheKey,
   type SecretSource,
+  sanitizeCacheKey,
 } from "@arnilo/prism/provider-kit";
 import { OPENCODE_GO_DEFAULT_BASE_URL, type OpenCodeGoRoute, routeForOpenCodeGoModel } from "./models.js";
 
@@ -38,6 +38,15 @@ export const OPENCODE_GO_MESSAGES_ROUTE: RoutedProviderRoute<"anthropic-messages
   affinity: opencodeSession,
 };
 
+/** OpenAI Responses models on Go (`routeForOpenCodeGoModel` → `"responses"`); stateless, as OpenCode's own client sends. */
+export const OPENCODE_GO_RESPONSES_ROUTE: RoutedProviderRoute<"openai-responses"> = {
+  format: "openai-responses",
+  path: "/responses",
+  auth: "bearer",
+  affinity: opencodeSession,
+  codec: { store: false },
+};
+
 export interface OpenCodeGoProviderOptions {
   /** Wire ceilings (SSE event/buffer bytes, non-streamed body bytes); the host sets them. */
   readonly transport?: ProviderTransportConfig;
@@ -60,6 +69,7 @@ export function createOpenCodeGoProvider(options: OpenCodeGoProviderOptions = {}
     routes: {
       openai: OPENCODE_GO_CHAT_ROUTE,
       anthropic: OPENCODE_GO_MESSAGES_ROUTE,
+      responses: OPENCODE_GO_RESPONSES_ROUTE,
     },
   });
 }

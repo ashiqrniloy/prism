@@ -3243,6 +3243,55 @@ timeout 86400 bun scripts/memory-bench/campaign.mjs --plan memory-model --gate M
   ledger records and the Rehearsal reports; `PRISM_MEMORY_BENCH_KEEP_STORES` keeps the stores.
 - **Evidence** holds counts, ids and hashes only (`assertM41ReportHasNoText`).
 
+### External suites for gate M-4.1: FrontierMemory and AMA-Bench (plan 220.1 Task 11)
+
+Owner decision `m41ExternalSuites` (criteria amendment 29) reads gate M-4.1 beside two general memory suites. They give
+a general-memory reading, never a row verdict. Each suite runs the arms `RT`, `+all-41`, `memory-off` and `mem0`; Mem0
+comes from `work-outcome/baseline-arms.mjs`. Row L4 stays missing. Both adapters share one shape:
+
+- `fetch` pins the data by hash and refuses a changed file on re-fetch;
+- `adapter` drives Prism through `createAgent`;
+- `run` scores with the suite's own scorer or a ported copy of it.
+
+Both report the same mechanism counters (`external/mechanism-counters.mjs`):
+
+- requests, and requests with a memory block;
+- trigger blocks, fires, raises and cautions;
+- procedures delivered, primed items, rules items;
+- `memory.*` tool calls, recalls and lesson writes;
+- approval asks and capture asks;
+- STM observations and errors;
+- Rehearsal passes and writes by kind.
+
+Datasets stay in `~/.cache/prism/`. Evidence holds hashes, counts and scores only.
+
+```sh
+# FrontierMemory: code + locked env + 15 tasks (the gated corpus needs HF_TOKEN: --corpus).
+timeout 3600 bun scripts/memory-bench/external/frontiermemory/fetch.mjs
+timeout 1800 bun scripts/memory-bench/external/frontiermemory/run.mjs --offline --arms RT,+all-41,memory-off,mem0
+timeout 1800 bun scripts/memory-bench/external/frontiermemory/run.mjs --offline --arms RT --mode nothing
+# AMA-Bench: the existing adapter, now with the M-4.1 arms.
+timeout 1800 bun scripts/memory-bench/ama-bench/run.mjs --offline --arm +all-41
+timeout 1800 bun scripts/memory-bench/ama-bench/run.mjs --offline --arm memory-off
+```
+
+| Suite | Pins | Scoring | Offline validation |
+| --- | --- | --- | --- |
+| FrontierMemory (`external/frontiermemory/`, its README has licences and files) | Fixture `frontiermemory` (amendment 30) hashes `work-outcome-frontiermemory.json`, which records: the code commit `e3fb91b7…` with its `LICENSE`, notices and `tasks.json` hashes; the 15 Harbor task dirhashes; the corpus tag `v1.2` and SHA256SUMS digest `5ae336b7…`; the smoke corpus digest; and the uv lock of Harbor 0.24.0. | Each task's own verifier, run in Harbor, with a strict pass at reward 1. `score.py` is ported (`scoreFrontierMemoryJobs`) and the test checks it against upstream's output. A trial without a reward is an infrastructure failure and is kept apart. | The learn stage runs on the one-trajectory smoke corpus with scripted models. Then the reference steps of two sample tasks are played through the Prism agent in Harbor, on rootless Podman: `automationbench-marketing-content-gap-analysis` replays MCP calls, and `build-word2vec-pipeline` uses shell. `--mode oracle` must reach reward 1 and `--mode nothing` reward 0. The three APEX tasks use an LLM judge and never run offline. |
+| AMA-Bench (`ama-bench/`) | Fixture `ama-bench` (plan 219), unchanged. | Upstream's scorer, as plan 219 ported it. | The scripted run of each arm (`ama-bench.test.mjs`, `ama_bench_runs_m41_external_arms_with_mechanism_counters`). `memory-off` skips ingest and gives the agent no memory. `+all-41` reads the gate's own arm config. The protocol revision moves to 5. |
+
+- **FrontierMemory's trust split.** The Prism agent runs in the host process (`run.mjs`), which holds the model keys.
+  Harbor runs with a scrubbed environment, because several task compose files forward provider keys into containers.
+  `prism_harbor_agent.py` (`PrismTaskAgent`, declaring ATIF and MCP capabilities) relays the agent's `bash` and MCP
+  tool calls over a Unix socket, and writes the ATIF trajectory the APEX graders read.
+- **Podman traps.** Set `PODMAN_COMPOSE_PROVIDER=/nonexistent`, so that Harbor falls back to
+  `podman-compose --in-pod=false`. Harbor's 600 s environment start does not cover a first image build: `run.mjs` passes
+  `--environment-build-timeout-multiplier 6`. Harbor truncates trial names, so the seam reads the task from the trial's
+  `config.json`. Harbor names results `letta-ai/<task>`, the same as upstream `score.py`.
+- **Live runs** wait for the gate M-4.1 record (Task 12). That record fixes: the corpus fetch (an owner `HF_TOKEN` with
+  the terms accepted), the APEX judge (`OPENAI_API_KEY` in the verifier environment, or the three tasks dropped), the
+  answer models and n.
+
 ## Offline retrieval bench (plan 219.1 Task 2)
 
 `retrieval-bench.mjs` measures retrieval with no model call, for gate M-T rows T1, T2, T4, T5, T6 and T8. The question is the query, and the real `memory.recall` tool runs as the agent would call it, at its default 1,200-token budget. A row records:

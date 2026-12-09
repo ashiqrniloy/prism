@@ -1006,13 +1006,14 @@ export async function memoryModelReport({ gate, partition, evidencePath, write =
   if (build) {
     if (gate === "M-2")
       throw new Error("MemoryBenchArguments: gate M-2 was dropped (plan 218.4): working memory was removed; its evidence is not rebuilt");
-    if (gate !== "M-1" && gate !== "M-3" && gate !== "M-T" && gate !== "M-4")
+    if (gate !== "M-1" && gate !== "M-3" && gate !== "M-T" && gate !== "M-4" && gate !== "M-4.1")
       throw new Error(
-        `MemoryBenchArguments: --build is gate M-1's (plan 217), M-3's (plan 219), M-T's (plan 219.1) and M-4's (plan 220); gate ${gate} has no builder yet`,
+        `MemoryBenchArguments: --build is gate M-1's (plan 217), M-3's (plan 219), M-T's (plan 219.1), M-4's (plan 220) and M-4.1's (plan 220.1); gate ${gate} has no builder yet`,
       );
     if (evidencePath) throw new Error(`MemoryBenchArguments: --build writes ${gate}/evidence.json; it takes no --evidence`);
     // Plan 219 Task 7: gate M-3's evidence from its run reports (rehearsal-gate.mjs).
-    if (gate === "M-4") await (await import("./non-declarative-gate.mjs")).writeM4LiveEvidence();
+    if (gate === "M-4.1") await (await import("./m41-evidence.mjs")).writeM41Evidence();
+    else if (gate === "M-4") await (await import("./non-declarative-gate.mjs")).writeM4LiveEvidence();
     else if (gate === "M-T") await (await import("./retrieval-gate.mjs")).writeMTLiveEvidence();
     else if (gate === "M-3") await (await import("./rehearsal-gate.mjs")).writeM3Evidence();
     else await (await import("./stm-gate.mjs")).writeM1Evidence();

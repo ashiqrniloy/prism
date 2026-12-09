@@ -16,7 +16,7 @@ import { openClaimJudges } from "../ontology-audit.mjs";
 import { QUOTA_EXIT_CODE, QUOTA_FAILURE, QuotaExhausted } from "../quota.mjs";
 import { liveProviders, loadEnv, refOf } from "../run.mjs";
 import { missingUsageCount } from "../usage.mjs";
-import { M41_FAMILIES } from "./m41-families.mjs";
+import { M41_FAMILIES, M41_RUN_LIMITS } from "./m41-families.mjs";
 import { workOutcomeManifestPin } from "./metrics.mjs";
 import { runWorkOutcome, SCORED_SESSION_FAILURES as SCORED_FAILURES } from "./run.mjs";
 import { assertScreen209Partition, SCREEN209_CHECKPOINTS, SCREEN209_WIRE } from "./screen.mjs";
@@ -53,7 +53,8 @@ export function workOutcomeProtocol(options, productHash) {
     // Gate M-4.1's N10 jobs read the same way (plan 220.1 Task 8).
     ...(options.gate === "M-4" || options.gate === "M-4.1" ? { anyWrongAction: true } : {}),
     // A gate M-4.1 family job also pins its personas count and the gate (its metric version is in the product of the run).
-    ...(options.gate === "M-4.1" ? { gate: options.gate, personaLimit: options.personaLimit ?? null } : {}),
+    // Its per-run ceilings too (Task 12, maxTurns 16 → 64): a persona run under the old cap never resumes.
+    ...(options.gate === "M-4.1" ? { gate: options.gate, personaLimit: options.personaLimit ?? null, runLimits: M41_RUN_LIMITS } : {}),
   });
 }
 

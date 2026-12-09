@@ -52,3 +52,6 @@ dist-bin/
 
 # context-rot task workspaces (temporary fixture copies)
 scripts/context-rot/.work/
+
+# Python bytecode (memory-bench external harnesses)
+__pycache__/

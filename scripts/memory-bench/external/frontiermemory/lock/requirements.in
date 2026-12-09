@@ -1,0 +1,8 @@
+# FrontierMemory's environment (plan 220.1 Task 11): upstream's own dependency (harbor[modal]==0.24.0 less the Modal
+# extra: runs are local), huggingface_hub for the gated corpus fetch, and podman-compose (Harbor's podman environment
+# drives it when no Compose V2 provider is installed). Resolved with:
+#   uv pip compile --python-version 3.12 --generate-hashes --exclude-newer 2026-12-08T00:31:59Z requirements.in -o requirements.lock
+# (the pinned commit's date). A new lock is a new environment directory.
+harbor==0.24.0
+huggingface_hub>=1.0
+podman-compose

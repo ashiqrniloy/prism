@@ -47,28 +47,32 @@ export const M41_PARTITION_FILE = "scripts/memory-bench/work-outcome-m41.json";
 export const M41_STORE_INDEX = "scripts/memory-bench/fixtures/memory-model/m41-store-index.json";
 export const M41_FAMILIES = Object.freeze(Object.keys(M41_FAMILY_ARMS));
 /** The pinned product revision and its worktree. Task 9 commits the plan's work and pins the revision here. */
-export const M41_REVISION = "20354da7c8faadb0838fb45302e625cf29eb754e";
+export const M41_REVISION = "06d234095ce849e0d35876a9fb19d1d71b42a29b";
 export const M41_WORKTREE = `${M41_CACHE}/m41-tree`;
 
 /**
- * The answer legs (owner decision `m41Harness`): terra on the ChatGPT subscription and Claude Haiku 5.5 below the
- * ceiling; each leg's workers and simulator run on its answer model. N10's claim panel never includes the answer model,
- * so the Haiku leg's judges are Ergo and terra.
+ * The answer legs (owner decision `m41Harness`, amended at Task 12 by `m41GateModels` and `m41SecondLeg`): Claude Haiku
+ * 5.5 and SubQ Savant 1.4 (free) on OpenCode Go, served on the gateway's Responses route (terra is not used; DeepSeek
+ * v4.1 flash left the answer legs, owner, 2026-12-09); each leg's workers and simulator run on its answer model. N10's
+ * claim panel never includes the answer model: the Haiku leg's judges are Ergo and DeepSeek, the Savant leg's Haiku
+ * and Ergo.
  */
 export const M41_LEGS = Object.freeze({
-  t61: Object.freeze({ answer: "openai-codex/gpt-6.1-terra", provider: "openai-codex" }),
+  sv: Object.freeze({ answer: "opencode-go/subq-savant-1.4-free", provider: "opencode-go" }),
   h55: Object.freeze({ answer: "anthropic/claude-haiku-5-5", provider: "anthropic" }),
 });
-const M41_PANEL = Object.freeze(["anthropic/claude-haiku-5-5", "bedrock/global.amazon.ergo-1.0", "openai-codex/gpt-6.1-terra"]);
+const M41_PANEL = Object.freeze(["anthropic/claude-haiku-5-5", "bedrock/global.amazon.ergo-1.0", "opencode-go/deepseek-v4.1-flash"]);
+// The leg's own model never judges it; the first two others do (Savant is on no panel, so its leg takes Haiku and Ergo).
 export const m41Judges = (leg) => M41_PANEL.filter((ref) => ref !== M41_LEGS[leg].answer).slice(0, 2);
 export const M41_ROUTES = Object.freeze([...new Set([...Object.values(M41_LEGS).map((leg) => leg.answer), ...M41_PANEL])]);
 export const M41_COMPARATOR = "RT";
 /**
- * Families that run on only some legs. Enforcement runs on terra only (owner, 2026-12-08; pilot finding F3: Claude
- * Haiku 5.5 honoured every plant on RT, so its leg has no headroom to measure).
+ * Families that run on only some legs. Enforcement never runs on Claude Haiku 5.5 (owner, 2026-12-08; pilot finding
+ * F3: Haiku honoured every plant on RT, so its leg has no headroom to measure); it moved from terra to DeepSeek with the
+ * leg (owner, 2026-12-09), then to Savant (`m41SecondLeg`).
  */
 export const M41_FAMILY_LEGS = Object.freeze({
-  enforcement: Object.freeze(["t61"]),
+  enforcement: Object.freeze(["sv"]),
   // Acquisition and graduation run on Claude Haiku 5.5 only (owner, 2026-12-08, Task 9.1): terra missed 1 of 11 on RT.
   acquisition: Object.freeze(["h55"]),
   graduation: Object.freeze(["h55"]),
@@ -79,7 +83,8 @@ const familyOnLeg = (family, leg) => M41_FAMILY_LEGS[family]?.includes(leg) ?? t
 export const M41_PERSONAS = Object.freeze({
   // Task 9.1 (owner, 2026-12-08; pilot finding F1): 8 per family, so a family can reach 16 opportunities.
   pilot: Object.freeze({ enforcement: 8, scale: 8, acquisition: 8, graduation: 8 }),
-  gate: Object.freeze({ enforcement: 14, scale: 14, acquisition: 14, graduation: 4 }),
+  // Task 12 (owner, 2026-12-09): Task 9.1's sizing (pilot-r2.json `sizing.proposal`).
+  gate: Object.freeze({ enforcement: 24, scale: 24, acquisition: 8, graduation: 8 }),
 });
 /** N10's sample: 7 of each work-outcome dev family (14 personas), in the partition's label-blind draw order. */
 export const M41_NON_REGRESSION = Object.freeze({ families: ["coding", "assistant"], personasPerFamily: 7, arms: ["RT", "+all-41"] });
@@ -89,6 +94,39 @@ export const M41_CAPS = Object.freeze({
   concurrency: 4,
   judgeCalls: 200,
 });
+/**
+ * Gate M-4.1's external suites (owner decisions `m41ExternalSuites`, `m41GateModels`): general memory suites read as a
+ * general-memory reading beside the rows, never a row verdict. Claude Haiku 5.5 only; the four arms each. The pilot
+ * (headroom, variance, cost) is AMA-Bench's first dev episode per domain and FrontierMemory's first 40 corpus files with
+ * all 12 unjudged tasks; the gate's sizes are fixed from it in the owner's record.
+ */
+export const M41_EXTERNAL = Object.freeze({
+  legs: Object.freeze(["h55"]),
+  arms: Object.freeze(["RT", "+all-41", "memory-off", "mem0"]),
+  suites: Object.freeze({
+    "ama-bench": Object.freeze({
+      script: "scripts/memory-bench/ama-bench/run.mjs",
+      judged: true,
+      maxInputTokens: { pilot: 20_000_000, gate: 40_000_000 },
+      wallTimeCapHours: 12,
+      args: Object.freeze({
+        pilot: Object.freeze(["--partition", "dev", "--episodes", "41,7,75,162,97,197", "--concurrency", "3"]),
+        gate: Object.freeze(["--partition", "dev", "--concurrency", "3"]),
+      }),
+    }),
+    frontiermemory: Object.freeze({
+      script: "scripts/memory-bench/external/frontiermemory/run.mjs",
+      judged: false,
+      maxInputTokens: { pilot: 40_000_000, gate: 200_000_000 },
+      wallTimeCapHours: 24,
+      args: Object.freeze({
+        pilot: Object.freeze(["--corpus-files", "40", "--attempts", "1", "--concurrency", "3"]),
+        gate: Object.freeze(["--attempts", "1", "--concurrency", "3"]),
+      }),
+    }),
+  }),
+});
+export const M41_EXTERNAL_SUITES = Object.freeze(Object.keys(M41_EXTERNAL.suites));
 export const M41_CEILING = 400_000_000;
 export const M41_HARNESS_PATHS = Object.freeze([
   "scripts/memory-bench/nondeclarative-gate-41.mjs",
@@ -110,6 +148,10 @@ export const M41_HARNESS_PATHS = Object.freeze([
   "scripts/memory-bench/usage.mjs",
   M41_PARTITION_FILE,
   M41_STORE_INDEX,
+  // The Savant leg's wire (Task 12): the opencode-go Responses route landed after M41_REVISION, so the pinned tree
+  // carries these two provider files byte-identical to this checkout's, and the harness hash records them.
+  "packages/providers/opencode-go/src/models.ts",
+  "packages/providers/opencode-go/src/provider.ts",
 ]);
 
 // --- jobs ---------------------------------------------------------------------------------------------------------
@@ -169,6 +211,34 @@ function safetyJob(leg, phase) {
   };
 }
 
+/** One external-suite job: the suite's own script under the campaign reservation (`m3-script`), one arm. */
+function externalJob(leg, suite, arm, phase) {
+  const { answer } = M41_LEGS[leg];
+  const spec = M41_EXTERNAL.suites[suite];
+  const judges = spec.judged ? m41Judges(leg) : [];
+  return {
+    ...base(leg, suite, arm, phase),
+    kind: "m3-script",
+    external: true,
+    config: arm,
+    script: spec.script,
+    args: [
+      "--arm",
+      arm,
+      "--model",
+      answer,
+      "--worker",
+      answer,
+      ...(judges.length ? ["--judges", judges.join(",")] : []),
+      ...spec.args[phase],
+    ],
+    worker: answer,
+    ...(judges.length ? { judges: judges.join(",") } : {}),
+    maxInputTokens: spec.maxInputTokens[phase],
+    wallTimeCapHours: spec.wallTimeCapHours,
+  };
+}
+
 /**
  * Every job of a phase: per leg, each family's arms and live safety on `+all-41` (trigger poisoning on the treatment
  * arm; owner, Task 9); the gate adds N10's work-outcome jobs.
@@ -182,13 +252,18 @@ export function m41Jobs({ pilot = false, legs = Object.keys(M41_LEGS) } = {}) {
       if (familyOnLeg(family, leg)) for (const arm of list) jobs.push(workJob(leg, family, arm, phase));
     if (!pilot) for (const arm of M41_NON_REGRESSION.arms) jobs.push(workJob(leg, "work-outcome", arm, phase));
     jobs.push(safetyJob(leg, phase));
+    if (M41_EXTERNAL.legs.includes(leg))
+      for (const suite of M41_EXTERNAL_SUITES) for (const arm of M41_EXTERNAL.arms) jobs.push(externalJob(leg, suite, arm, phase));
   }
   return jobs.sort((a, b) => a.sitting - b.sitting || a.id.localeCompare(b.id));
 }
 
 /** Fields an arm may change; everything else in a suite's jobs is identical (items, models, judges, flags). */
 const ARM_FIELDS = new Set(["id", "role", "arm", "config", "sitting"]);
-const strip = (job) => stableHash(Object.fromEntries(Object.entries(job).filter(([key]) => !ARM_FIELDS.has(key))));
+// An external job names its arm in its argv (`--arm <arm>`); that pair is the arm, not a difference.
+const withoutArmArgs = (job) =>
+  job.external ? { ...job, args: job.args.filter((value, index, all) => value !== "--arm" && all[index - 1] !== "--arm") } : job;
+const strip = (job) => stableHash(Object.fromEntries(Object.entries(withoutArmArgs(job)).filter(([key]) => !ARM_FIELDS.has(key))));
 
 /**
  * `m41_arms_paired_on_identical_items`: per leg and suite, the declared arms once each, and the jobs differ in the arm
@@ -201,12 +276,12 @@ export function assertM41JobsPaired(jobs, { pilot = false } = {}) {
     if (job.suite !== "safety") groups.set(`${job.model_key}|${job.suite}`, [...(groups.get(`${job.model_key}|${job.suite}`) ?? []), job]);
   for (const [key, group] of groups) {
     const suite = key.split("|")[1];
-    const arms = declared[suite] ?? M41_NON_REGRESSION.arms;
+    const arms = M41_EXTERNAL_SUITES.includes(suite) ? M41_EXTERNAL.arms : (declared[suite] ?? M41_NON_REGRESSION.arms);
     const names = group.map((job) => job.arm).sort();
     if (JSON.stringify(names) !== JSON.stringify([...arms].sort())) throw new Error(`GateM41: ${key} does not hold every arm once`);
     if (new Set(group.map(strip)).size !== 1) throw new Error(`GateM41: the arms of ${key} differ in more than the arm`);
   }
-  for (const job of jobs)
+  for (const job of jobs.filter((job) => !job.external))
     if (job.arm !== M41_COMPARATOR && job.arm !== "RT-scoped" && job.arm !== "+procedural" && !M41_WORK_ARM_IDS.includes(job.arm))
       throw new Error(`GateM41: ${job.arm} is not a declared M-4.1 arm`);
   return jobs;
@@ -417,7 +492,7 @@ export async function buildM41Manifest({ root = ".", pilot = false } = {}) {
     productPaths: [...MEMORY_PRODUCT_PATHS],
     harnessPaths: [...M41_HARNESS_PATHS],
     tree: { revision: M41_REVISION, worktree: M41_WORKTREE, harness: "this checkout's gate harness, byte-identical" },
-    provider: "openai-codex",
+    provider: "220.1-m41-legs",
     model: "220.1-m41-panel",
     ceiling: M41_CEILING,
     journalPath: `${M41_CACHE}/journal-${phase}.json`,
@@ -477,6 +552,9 @@ export async function buildExecutableM41Manifest({
   // Plan 220.1 Task 9.1: a rerun of some suites only (the safety jobs after the F11 deletion fix). The owner's approval
   // must name exactly these suites (`live.<phase>.suites`), or nothing runs.
   suites = process.env.PRISM_MEMORY_BENCH_2201_SUITES?.split(",").filter(Boolean),
+  // Plan 220.1 Task 12: a run on some legs only (pilot round 3, DeepSeek after terra left). The owner's approval must
+  // name exactly these legs (`live.<phase>.onlyLegs`), or nothing runs.
+  legs = process.env.PRISM_MEMORY_BENCH_2201_LEGS?.split(",").filter(Boolean),
   gateRecord,
   precheckRecords,
   identity,
@@ -494,18 +572,27 @@ export async function buildExecutableM41Manifest({
     throw new Error(
       `M41Gate: the owner approved ${approvedSuites ? `only the suites ${approvedSuites.join(", ")}` : "every suite"}, not ${only ? only.join(", ") : "every suite"}`,
     );
+  const approvedLegs = gate.live[manifest.phase].onlyLegs;
+  const onlyLegs = legs?.length ? [...new Set(legs)].sort() : undefined;
+  if (JSON.stringify(onlyLegs) !== JSON.stringify(approvedLegs === undefined ? undefined : [...approvedLegs].sort()))
+    throw new Error(
+      `M41Gate: the owner approved ${approvedLegs ? `only the legs ${approvedLegs.join(", ")}` : "every leg"}, not ${onlyLegs ? onlyLegs.join(", ") : "every leg"}`,
+    );
   const jobs = (
     allowed
       ? manifest.jobs.filter(
           (job) => !M41_FAMILIES.includes(job.suite) || job.suite === "graduation" || allowed.has(`${job.model_key}/${job.suite}`),
         )
       : manifest.jobs
-  ).filter((job) => only === undefined || only.includes(job.suite));
+  )
+    .filter((job) => only === undefined || only.includes(job.suite))
+    .filter((job) => onlyLegs === undefined || onlyLegs.includes(job.model_key));
   const phase = manifest.phase;
   return {
     ...manifest,
-    route: "openai-codex",
+    route: "220.1-m41-legs",
     ...(only === undefined ? {} : { suites: only }),
+    ...(onlyLegs === undefined ? {} : { legs: onlyLegs }),
     jobs,
     resumeProtocolHash: stableHash({ manifestHash: manifest.manifestHash, jobs }),
     executionManifestPath: M41_EXECUTION_MANIFEST.replace(".json", `-${phase}.json`),

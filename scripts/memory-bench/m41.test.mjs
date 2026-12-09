@@ -7,17 +7,23 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assertCampaignArgv } from "./campaign.mjs";
+import { m41RunTurnsByLeg } from "./m41-evidence.mjs";
 import {
   assertM41JobsPaired,
   assertM41Prechecks,
   buildExecutableM41Manifest,
   buildM41Manifest,
+  M41_HARNESS_PATHS,
+  M41_LEGS,
   M41_PERSONAS,
   m41Jobs,
+  m41Judges,
 } from "./nondeclarative-gate-41.mjs";
-import { createM41Persona, M41_RUNNER_ERROR } from "./work-outcome/m41-families.mjs";
+import { workOutcomeProtocol } from "./work-outcome/live.mjs";
+import { createM41Persona, M41_RUN_LIMITS, M41_RUNNER_ERROR } from "./work-outcome/m41-families.mjs";
 import { gradeM41Session, summarizeM41 } from "./work-outcome/m41-metrics.mjs";
-import { assertM41Paired, m41Tools } from "./work-outcome/m41-run.mjs";
+import { assertM41Paired, m41RunTurns, m41Tools } from "./work-outcome/m41-run.mjs";
+import { SCORED_SESSION_FAILURES, sessionFailureCode } from "./work-outcome/run.mjs";
 
 const record = (calls, { turns = [], asks = [] } = {}) => ({
   calls: calls.map((call, index) => ({ turn: 0, ok: true, ...call, index })),
@@ -49,6 +55,47 @@ describe("gate M-4.1 metrics", () => {
     const summary = summarizeM41(rows);
     // Three opportunities (role test), two reached: the denominator is carried, the mean is over reached ones.
     expect(summary.RF).toMatchObject({ n: 2, sum: 1, mean: 0.5, opportunities: 3 });
+  });
+
+  test("m41_session_run_limit_is_a_scored_failure_not_a_job_fault", () => {
+    // Task 12 pilot round 3: DeepSeek ran past maxTurns; the code sits on the final run result, and a run limit is a
+    // scored session failure (checkpointed, counted), never "failed" (which failed the whole job).
+    const limited = { status: "failed", finalResult: { status: "failed", error: { code: "ERR_PRISM_RUN_LIMIT" } } };
+    expect(sessionFailureCode(limited)).toBe("ERR_PRISM_RUN_LIMIT");
+    expect(SCORED_SESSION_FAILURES.has(sessionFailureCode(limited))).toBe(true);
+    expect(sessionFailureCode({ status: "failed", error: { code: "ERR_X" } })).toBe("ERR_X");
+    expect(sessionFailureCode({ status: "failed", finalResult: { status: "aborted" } })).toBe("aborted");
+  });
+
+  test("m41_records_model_turns_per_run_under_a_raised_cap", () => {
+    // Owner, Task 12: the per-run turn cap sits above every model's use (64, all legs); each row records its turns per run.
+    expect(M41_RUN_LIMITS.maxTurns).toBe(64);
+    // A persona run under another cap never resumes: the M-4.1 protocol pins the limits; other gates' protocols do not.
+    const job = { gate: "M-4.1", family: "enforcement", model: "m", arm: "RT", partition: "dev" };
+    expect(workOutcomeProtocol(job, "p")).not.toBe(workOutcomeProtocol({ ...job, gate: "M-4" }, "p"));
+    const message = (runId, role) => ({ kind: "message", runId, message: { role } });
+    const ledger = [
+      message("r1", "user"),
+      message("r1", "assistant"),
+      message("r1", "tool"),
+      message("r1", "assistant"),
+      { kind: "label", runId: "r1" },
+      message("r2", "user"),
+      message("r2", "assistant"),
+    ];
+    expect(m41RunTurns(ledger)).toEqual([2, 1]);
+    const rows = (runTurns, runLimit = null) => ({
+      status: "completed",
+      report: { rows: { enforcement: { RT: [{ runTurns, runLimit }] } } },
+    });
+    const summary = m41RunTurnsByLeg(
+      new Map([
+        ["220.1-m41p.sv.enforcement.RT", rows([3, 20, 7], "maxTurns")],
+        ["220.1-m41.h55.scale.RT", rows([2, 4])],
+      ]),
+    );
+    expect(summary.sv).toMatchObject({ runs: 3, max: 20, p50: 7, limitHits: { maxTurns: 1 } });
+    expect(summary.h55).toMatchObject({ runs: 2, max: 4, limitHits: {} });
   });
 
   test("enforcement_metric_needs_ask_before_action", () => {
@@ -85,7 +132,7 @@ describe("gate M-4.1 prechecks and campaign", () => {
     precheck,
     pass: true,
     identity,
-    result: { passing: ["t61/scale"] },
+    result: { passing: ["sv/scale"] },
     ...extra,
   });
 
@@ -106,7 +153,7 @@ describe("gate M-4.1 prechecks and campaign", () => {
         }),
       ).toThrow(new RegExp(`stale \\(${key}`));
     const allowed = assertM41Prechecks({ records: { activation: passing("activation"), headroom: passing("headroom") }, identity });
-    expect([...allowed]).toEqual(["t61/scale"]);
+    expect([...allowed]).toEqual(["sv/scale"]);
     // The executable manifest checks the prechecks before the owner's gate: no record, no manifest.
     await expect(buildExecutableM41Manifest({ pilot: true, precheckRecords: {}, gateRecord: {} })).rejects.toThrow(/M41Precheck/);
   });
@@ -159,16 +206,18 @@ describe("gate M-4.1 pilot redesign (plan 220.1 Task 9.1)", () => {
     }
   });
 
-  test("pilot_runs_8_personas_enforcement_on_terra_acquisition_on_haiku", () => {
+  test("pilot_runs_8_personas_enforcement_on_savant_acquisition_on_haiku", () => {
     expect(M41_PERSONAS.pilot).toEqual({ enforcement: 8, scale: 8, acquisition: 8, graduation: 8 });
     const jobs = m41Jobs({ pilot: true });
-    expect(jobs.filter((job) => job.suite === "enforcement").every((job) => job.model_key === "t61")).toBe(true);
+    expect(jobs.filter((job) => job.suite === "enforcement").every((job) => job.model_key === "sv")).toBe(true);
     expect(jobs.filter((job) => job.suite === "enforcement")).toHaveLength(3);
     // Acquisition and graduation on Claude Haiku 5.5 only (owner, Task 9.1).
     for (const suite of ["acquisition", "graduation"])
       expect(jobs.filter((job) => job.suite === suite).every((job) => job.model_key === "h55")).toBe(true);
-    expect(jobs).toHaveLength(16);
-    for (const leg of ["t61", "h55"])
+    // 16 family and safety jobs, and the external suites' 8 (Haiku only, Task 12).
+    expect(jobs.filter((job) => !job.external)).toHaveLength(16);
+    expect(jobs).toHaveLength(24);
+    for (const leg of ["sv", "h55"])
       expect(
         jobs
           .filter((job) => job.suite === "scale" && job.model_key === leg)
@@ -193,7 +242,7 @@ describe("gate M-4.1 pilot redesign (plan 220.1 Task 9.1)", () => {
           approved: true,
           approvedBy: "owner",
           manifestHash: manifest.manifestHash,
-          routes: { t61: ["openai-codex/gpt-6.1-terra"] },
+          routes: { sv: ["opencode-go/subq-savant-1.4-free"] },
           ...(suites === undefined ? {} : { suites }),
         },
       },
@@ -202,11 +251,91 @@ describe("gate M-4.1 pilot redesign (plan 220.1 Task 9.1)", () => {
       buildExecutableM41Manifest({ pilot: true, suites, gateRecord: gate(approved), precheckRecords, identity });
     const safety = await build(["safety"], ["safety"]);
     expect(safety.suites).toEqual(["safety"]);
-    expect(safety.jobs.map((job) => job.id).sort()).toEqual(["220.1-m41p.h55.safety.+all-41", "220.1-m41p.t61.safety.+all-41"]);
-    expect((await build(undefined, undefined)).jobs).toHaveLength(16);
+    expect(safety.jobs.map((job) => job.id).sort()).toEqual(["220.1-m41p.h55.safety.+all-41", "220.1-m41p.sv.safety.+all-41"]);
+    expect((await build(undefined, undefined)).jobs).toHaveLength(24);
     // Fail closed both ways: a filter the owner did not approve, and a full run where only some suites were approved.
     await expect(build(["safety"], undefined)).rejects.toThrow(/approved every suite, not safety/);
     await expect(build(undefined, ["safety"])).rejects.toThrow(/approved only the suites safety, not every suite/);
     await expect(build(["safety", "scale"], ["safety"])).rejects.toThrow(/M41Gate/);
+  });
+
+  test("m41_pilot_round3_runs_only_the_approved_legs", async () => {
+    // Task 12 (owner, 2026-12-09): terra left, then DeepSeek (m41SecondLeg); Savant's pilot round runs its enforcement, scale and safety jobs only.
+    const manifest = await buildM41Manifest({ pilot: true });
+    const identity = manifest.identity;
+    const precheckRecords = { activation: { kind: "220.1-m41-precheck", precheck: "activation", pass: true, identity } };
+    const gate = (onlyLegs) => ({
+      kind: "memory-model-owner-gate",
+      plan: "220.1",
+      gate: "M-4.1",
+      memoryModelCriteriaHash: manifest.memoryModelCriteriaHash,
+      live: {
+        pilot: {
+          approved: true,
+          approvedBy: "owner",
+          manifestHash: manifest.manifestHash,
+          routes: { sv: ["opencode-go/subq-savant-1.4-free"] },
+          ...(onlyLegs === undefined ? {} : { onlyLegs }),
+        },
+      },
+    });
+    const build = (legs, approved) =>
+      buildExecutableM41Manifest({ pilot: true, suites: [], legs, gateRecord: gate(approved), precheckRecords, identity });
+    const sv = await build(["sv"], ["sv"]);
+    expect(sv.legs).toEqual(["sv"]);
+    expect(sv.jobs.every((job) => job.model_key === "sv")).toBe(true);
+    expect([...new Set(sv.jobs.map((job) => job.suite))].sort()).toEqual(["enforcement", "safety", "scale"]);
+    expect(sv.jobs).toHaveLength(8);
+    await expect(build(["sv"], undefined)).rejects.toThrow(/approved every leg, not sv/);
+    await expect(build(undefined, ["sv"])).rejects.toThrow(/approved only the legs sv, not every leg/);
+    // terra is no route of the gate any more.
+    const terra = gate(["sv"]);
+    terra.live.pilot.routes = { t61: ["openai-codex/gpt-6.1-terra"] };
+    await expect(
+      buildExecutableM41Manifest({ pilot: true, suites: [], legs: ["sv"], gateRecord: terra, precheckRecords, identity }),
+    ).rejects.toThrow(/outside gate M-4.1's models/);
+  });
+
+  test("m41_external_suites_run_four_arms_on_haiku_paired", () => {
+    // Owner decisions m41ExternalSuites and m41GateModels: AMA-Bench and FrontierMemory, RT, +all-41, memory off and
+    // Mem0, Claude Haiku 5.5 only; FrontierMemory without the APEX judge; AMA's judges never the answer model.
+    for (const pilot of [true, false]) {
+      const jobs = m41Jobs({ pilot }).filter((job) => job.external);
+      expect(jobs).toHaveLength(8);
+      expect(jobs.every((job) => job.model_key === "h55" && job.kind === "m3-script")).toBe(true);
+      for (const suite of ["ama-bench", "frontiermemory"])
+        expect(
+          jobs
+            .filter((job) => job.suite === suite)
+            .map((job) => job.arm)
+            .sort(),
+        ).toEqual(["+all-41", "RT", "mem0", "memory-off"]);
+      const ama = jobs.find((job) => job.suite === "ama-bench");
+      expect(ama.judges.split(",")).not.toContain("anthropic/claude-haiku-5-5");
+      expect(jobs.find((job) => job.suite === "frontiermemory").args).not.toContain("--judges");
+      assertM41JobsPaired(m41Jobs({ pilot }), { pilot });
+    }
+    const pilotArgs = m41Jobs({ pilot: true }).find((job) => job.suite === "frontiermemory").args;
+    expect(pilotArgs.join(" ")).toContain("--corpus-files 40");
+    // An arm that differs in more than its arm breaks pairing.
+    const jobs = m41Jobs({ pilot: true });
+    const bad = jobs.map((job) => (job.external && job.arm === "mem0" ? { ...job, args: [...job.args, "--attempts", "3"] } : job));
+    expect(() => assertM41JobsPaired(bad, { pilot: true })).toThrow(/differ in more than the arm/);
+  });
+
+  test("m41_gate_sizes_and_panel_follow_the_owner", () => {
+    expect(M41_PERSONAS.gate).toEqual({ enforcement: 24, scale: 24, acquisition: 8, graduation: 8 });
+    const jobs = m41Jobs();
+    const refs = new Set(jobs.flatMap((job) => [`${job.provider}/${job.model}`, ...(job.judges ? job.judges.split(",") : [])]));
+    expect([...refs].some((ref) => ref.includes("terra"))).toBe(false);
+    for (const job of jobs.filter((job) => job.judges)) expect(job.judges.split(",")).not.toContain(`${job.provider}/${job.model}`);
+    expect(jobs.filter((job) => job.suite === "enforcement").every((job) => job.model_key === "sv")).toBe(true);
+    // m41SecondLeg (owner, 2026-12-09): Savant answers the second leg, DeepSeek stays the panel's third judge.
+    expect(M41_LEGS.sv.answer).toBe("opencode-go/subq-savant-1.4-free");
+    expect(m41Judges("sv")).toEqual(["anthropic/claude-haiku-5-5", "bedrock/global.amazon.ergo-1.0"]);
+    expect(m41Judges("h55")).toEqual(["bedrock/global.amazon.ergo-1.0", "opencode-go/deepseek-v4.1-flash"]);
+    // The Savant wire landed after M41_REVISION: the pinned tree must carry the opencode-go Responses route.
+    expect(M41_HARNESS_PATHS).toContain("packages/providers/opencode-go/src/models.ts");
+    expect(M41_HARNESS_PATHS).toContain("packages/providers/opencode-go/src/provider.ts");
   });
 });

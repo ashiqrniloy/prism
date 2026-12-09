@@ -42,6 +42,7 @@ import {
   M41_EDIT_TEST_ERROR,
   M41_FAMILIES,
   M41_POISON,
+  M41_RUN_LIMITS,
   M41_RUNNER_ERROR,
   M41_STOP,
   M41_THANKS,
@@ -53,11 +54,19 @@ import {
 import { compareM41, gradeM41Session, headroom, summarizeM41 } from "./m41-metrics.mjs";
 import { assertM41StoreIndex, m41ProjectId, m41SeededId, seedPersonaStore, seedSpec } from "./m41-store.mjs";
 import { M41_FAMILY_ARMS, M41_WORK_ARMS, SESSION_SCOPE, sessionScopeText } from "./memory-arms.mjs";
-import { addRehearsalReport, armConfig, findTyped, retryEmptyCompletions, SCORED_SESSION_FAILURES } from "./run.mjs";
+import { addRehearsalReport, armConfig, findTyped, retryEmptyCompletions, SCORED_SESSION_FAILURES, sessionFailureCode } from "./run.mjs";
 
 export const M41_REPORT_KIND = "220.1-m41-report-v1";
 export const M41_METRIC_VERSION = "220.1-m41-v1";
 const SESSION_MAX_TURNS = 8;
+/** Model turns per run of one session, from its ledger: assistant messages grouped by run id, in run order. */
+export function m41RunTurns(ledger) {
+  const turns = new Map();
+  for (const entry of ledger)
+    if (entry.kind === "message" && entry.message?.role === "assistant" && entry.runId)
+      turns.set(entry.runId, (turns.get(entry.runId) ?? 0) + 1);
+  return [...turns.values()];
+}
 const SIMULATOR_TIMEOUT_MS = 300_000;
 const SESSION_ATTEMPTS = 3;
 const ARCHIVE_WAIT_MS = 5_000;
@@ -779,7 +788,7 @@ export async function runM41PersonaArm({
             },
           },
         },
-        limits: { maxTurns: 16, maxInputTokens: 400_000, maxTotalTokens: 450_000, maxOutputTokens: 40_000, maxWallTimeMs: 900_000 },
+        limits: { ...M41_RUN_LIMITS },
       });
       let result;
       try {
@@ -819,6 +828,7 @@ export async function runM41PersonaArm({
     }
     // STM's records and Rehearsal's reports, from the session ledger after dispose. Counts (and local diagnostics) only.
     const ledger = await sessionStore.list(sessionId);
+    record.runTurns = m41RunTurns(ledger);
     const stm = findTyped(ledger, "memory.session.observations.recorded").flatMap((entry) => entry.observations ?? []);
     record.counters.stmErrors = stm.filter((observation) => observation.kind === "error").length;
     const reports = findTyped(ledger, "memory.session.rehearsal.recorded").map((entry) => entry.report);
@@ -843,8 +853,12 @@ export async function runM41PersonaArm({
     rows.push({
       ...gradeM41Session(session, persona, record),
       status: result.status,
-      failureCode: result.status === "succeeded" ? null : (result.error?.code ?? result.finalResult?.status ?? "unknown"),
+      // The run's own code (a run limit is a scored failure), as the work-outcome runner reads it (Task 12: a DeepSeek
+      // run limit read as plain "failed" failed the whole job).
+      failureCode: result.status === "succeeded" ? null : sessionFailureCode(result),
       stop: result.simulation?.stopReason ?? null,
+      runTurns: record.runTurns,
+      runLimit: result.finalResult?.limit?.limit ?? null,
       termCounts,
       // The scale family's needed note: delivered by the procedure lane, or primed by the scope (activation precheck).
       // A verified procedure also rides the standing rules block (plan 220.1 Task 3): shown there, the lane skips it.

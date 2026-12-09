@@ -4,7 +4,7 @@
   "task": 2,
   "file": "scripts/memory-bench/memory-model-criteria.json",
   "frozen": "2026-11-08",
-  "memoryModelCriteriaHash": "a430a7980549c87f09b517ba792bfeed14f1d80c2d3f6f69332f34437fc44b04",
+  "memoryModelCriteriaHash": "108ab43c2081d343c8fcc19452145cd13c3a6d2ad0616fa945a0230c55cc5382",
   "pins": {
     "robustness-criteria.json": "dd1add49cd1d4f023c8ecf027145ac69d10d764137db87cb015166bd80e80ea7",
     "three-tier-criteria.json": "3d5a5c10fddda0931d00003aad8f2fccf5bdef2a829fa0b09bfac004b2bd263f",
@@ -263,6 +263,34 @@
       "kind": "owner-decision",
       "decision": "m41ExternalSuites",
       "reason": "owner decision m41ExternalSuites (plan 220.1 Task 10): external suites AMA-Bench and FrontierMemory (MemoryArena chosen, then dropped); arms memory off and Mem0 beside RT and +all-41; row L4 stays missing explicitly; no other row, gate, threshold or fixture changes"
+    },
+    {
+      "previousHash": "a430a7980549c87f09b517ba792bfeed14f1d80c2d3f6f69332f34437fc44b04",
+      "hash": "405e81893108feb4e7731776cdb9a5228b9b29a76c80185e2b097b61115ec258",
+      "plan": "220.1",
+      "task": 11,
+      "date": "2026-12-09",
+      "reason": "fixture frontiermemory (plan 220.1 Task 11): gate M-4.1's FrontierMemory pins (code, licence, notices, 15 task checksums, corpus digest, environment lock) hashed before any run; no row, gate, arm, threshold or other fixture changes"
+    },
+    {
+      "previousHash": "405e81893108feb4e7731776cdb9a5228b9b29a76c80185e2b097b61115ec258",
+      "hash": "775edb9ff1877c0d52f6e0db7e14f4fcf2439b2e0fbd22dcc8f3000a96d64bef",
+      "plan": "220.1",
+      "task": 12,
+      "date": "2026-12-09",
+      "kind": "owner-decision",
+      "decision": "m41GateModels",
+      "reason": "owner decision m41GateModels (plan 220.1 Task 12): gate M-4.1's legs are Claude Haiku 5.5 and DeepSeek v4.1 flash (terra out), panel Haiku/Ergo/DeepSeek, sizes 24/24/8/8; no row, gate, arm, threshold or fixture changes"
+    },
+    {
+      "previousHash": "775edb9ff1877c0d52f6e0db7e14f4fcf2439b2e0fbd22dcc8f3000a96d64bef",
+      "hash": "108ab43c2081d343c8fcc19452145cd13c3a6d2ad0616fa945a0230c55cc5382",
+      "plan": "220.1",
+      "task": 12,
+      "date": "2026-12-09",
+      "kind": "owner-decision",
+      "decision": "m41SecondLeg",
+      "reason": "owner decision m41SecondLeg (plan 220.1 Task 12): gate M-4.1's second leg is SubQ Savant 1.4 free on OpenCode Go (Responses route) in place of DeepSeek v4.1 flash; panel Haiku/Ergo/DeepSeek; no row, gate, arm, threshold or fixture changes"
     }
   ],
   "rule": "An amendment adds an `amendments` entry with `previousHash` to the criteria file, then replaces memoryModelCriteriaHash here and appends {previousHash, hash, plan, task, date} to `amendments`. Amendments add hashes or fitted values and change no row, except by a recorded owner decision (`kind` owner-decision, `decision`), as amendment 6 does."
