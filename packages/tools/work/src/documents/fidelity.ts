@@ -2,7 +2,8 @@ import type { DocumentKind } from "./types.js";
 
 /** Cap on reported lost-structure issues (truncated after this). */
 export const HARD_FIDELITY_ISSUES = 256;
-const HARD_ZIP_ENTRIES = 8192;
+/** Most ZIP entries read from a document package. */
+export const HARD_ZIP_ENTRIES = 8192;
 
 export type ImportFidelityLost = "dropped" | "approximated";
 
@@ -55,29 +56,67 @@ function findEocd(bytes: Uint8Array): number {
   return -1;
 }
 
-/** Local-file names from the ZIP central directory — no inflate. */
-export function listZipEntryNames(bytes: Uint8Array): { readonly names: readonly string[]; readonly zip64: boolean } {
+/** One central-directory entry (sizes as declared by the archive: attacker-written). */
+export interface ZipCentralEntry {
+  readonly name: string;
+  readonly method: number;
+  readonly compressedSize: number;
+  readonly uncompressedSize: number;
+  readonly localHeaderOffset: number;
+}
+
+export interface ZipCentralDirectory {
+  readonly entries: readonly ZipCentralEntry[];
+  /** Entry count the end-of-central-directory record declares. */
+  readonly declaredEntries: number;
+  /** The archive uses ZIP64 (EOCD or entry fields at their 0xffff/0xffffffff markers); entries are not read. */
+  readonly zip64: boolean;
+}
+
+/**
+ * Reads the ZIP central directory without inflating anything. Reads at most
+ * {@link HARD_ZIP_ENTRIES} entries and stops at the first malformed header.
+ */
+export function readCentralDirectory(bytes: Uint8Array): ZipCentralDirectory {
   const eocd = findEocd(bytes);
-  if (eocd < 0) return { names: [], zip64: false };
-  const entries = u16(bytes, eocd + 10);
+  if (eocd < 0) return { entries: [], declaredEntries: 0, zip64: false };
+  const declaredEntries = u16(bytes, eocd + 10);
   const cdOffset = u32(bytes, eocd + 16);
-  if (cdOffset === 0xffffffff || entries === 0xffff) return { names: [], zip64: true };
-  const names: string[] = [];
+  if (cdOffset === 0xffffffff || declaredEntries === 0xffff) return { entries: [], declaredEntries, zip64: true };
+  const entries: ZipCentralEntry[] = [];
   let off = cdOffset;
-  const n = Math.min(entries, HARD_ZIP_ENTRIES);
+  const n = Math.min(declaredEntries, HARD_ZIP_ENTRIES);
   const decoder = new TextDecoder("utf-8", { fatal: false });
   for (let i = 0; i < n; i += 1) {
     if (off + 46 > bytes.length || u32(bytes, off) !== CDFH) break;
+    const compressedSize = u32(bytes, off + 20);
+    const uncompressedSize = u32(bytes, off + 24);
+    const localHeaderOffset = u32(bytes, off + 42);
+    if (compressedSize === 0xffffffff || uncompressedSize === 0xffffffff || localHeaderOffset === 0xffffffff) {
+      return { entries: [], declaredEntries, zip64: true };
+    }
     const nameLen = u16(bytes, off + 28);
     const extraLen = u16(bytes, off + 30);
     const commentLen = u16(bytes, off + 32);
     const nameStart = off + 46;
     const nameEnd = nameStart + nameLen;
     if (nameEnd > bytes.length) break;
-    names.push(decoder.decode(bytes.subarray(nameStart, nameEnd)));
+    entries.push({
+      name: decoder.decode(bytes.subarray(nameStart, nameEnd)),
+      method: u16(bytes, off + 10),
+      compressedSize,
+      uncompressedSize,
+      localHeaderOffset,
+    });
     off = nameEnd + extraLen + commentLen;
   }
-  return { names, zip64: false };
+  return { entries, declaredEntries, zip64: false };
+}
+
+/** Local-file names from the ZIP central directory — no inflate. */
+export function listZipEntryNames(bytes: Uint8Array): { readonly names: readonly string[]; readonly zip64: boolean } {
+  const { entries, zip64 } = readCentralDirectory(bytes);
+  return { names: entries.map((entry) => entry.name), zip64 };
 }
 
 export function reportImportFidelity(bytes: Uint8Array, kind: DocumentKind): ImportFidelityReport {

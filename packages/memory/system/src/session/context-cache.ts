@@ -1,7 +1,7 @@
 import type { JsonValue, SessionContext, SessionLog } from "@arnilo/prism";
-import type { ResolvedMemorySystemConfig } from "./config.js";
+import { OBSERVATIONS_POOL_MAX_TOKENS, type ResolvedMemorySystemConfig } from "./config.js";
 import { observationalMemoryBlock } from "./context.js";
-import { activeObservations, activeWmItems, type ObservationalMemoryLedger, recordData } from "./ledger.js";
+import { activeObservations, type ObservationalMemoryLedger, recordData } from "./ledger.js";
 import { boundMemoryPayload, HARD_MAX_FOLDED_PAYLOAD_BYTES } from "./memory-bounds.js";
 import { ledgerOf } from "./state.js";
 import { CONTEXT_PINNED } from "./types.js";
@@ -27,9 +27,9 @@ export function createCompactionContextCache(log: SessionLog<JsonValue>, config:
   const snapshot = (ledger: ObservationalMemoryLedger): ObservationalMemoryLedger => ({
     ...boundMemoryPayload(
       activeObservations(ledger),
-      activeWmItems(ledger),
       [],
-      config.rehearsal.targetTokens,
+      // The pinned pool's bound (the retired `rehearsal.targetTokens` default); Rehearsal no longer sets it (plan 219).
+      OBSERVATIONS_POOL_MAX_TOKENS,
       HARD_MAX_FOLDED_PAYLOAD_BYTES,
       config.context.eviction,
     ),
@@ -92,9 +92,7 @@ export function createCompactionContextCache(log: SessionLog<JsonValue>, config:
       await state.pending;
       return state.mode === "pinned" && state.ledger
         ? observationalMemoryBlock(state.ledger, {
-            advertiseRecall: config.recall,
             maxTaskStateBytes: config.worker.maxTaskStateBytes,
-            ...(config.scope.text ? { scopeFallback: config.scope.text } : {}),
           })
         : [];
     },

@@ -1,0 +1,3343 @@
+{
+  "productHash": "a23374b925ccdca80f5c44be28dcefd0ad883fb7c4bb77c9ee794d7765347e89",
+  "protocol": "16f10d68996836583f4e578b1e2d70ae812992c2444ca7c96eb91c604248fb97",
+  "kind": "220.1-m41-job",
+  "plan": "220.1",
+  "task": 8,
+  "jobId": "220.1-m41p.h55.graduation.+graduate",
+  "attemptId": "220.1-m41p.h55.graduation.+graduate@1",
+  "arm": "+graduate",
+  "family": "graduation",
+  "models": {
+    "answer": "anthropic/claude-haiku-5-5",
+    "simulator": "anthropic/claude-haiku-5-5",
+    "worker": "anthropic/claude-haiku-5-5"
+  },
+  "worker": "anthropic/claude-haiku-5-5",
+  "partition": "dev",
+  "maxInputTokens": 30000000,
+  "usageSource": "wire-proxy",
+  "status": "completed",
+  "inputTokens": 7488357,
+  "cacheReadTokens": 4508611,
+  "outputTokens": 622597,
+  "usageComplete": true,
+  "usageMissingExchanges": 0,
+  "byRoute": {
+    "answer": {
+      "inputTokens": 7322663,
+      "cacheReadTokens": 4508611,
+      "outputTokens": 580026,
+      "exchanges": 826,
+      "usageMissingExchanges": 0
+    },
+    "simulator": {
+      "inputTokens": 165694,
+      "cacheReadTokens": 0,
+      "outputTokens": 42571,
+      "exchanges": 210,
+      "usageMissingExchanges": 0
+    }
+  },
+  "report": {
+    "kind": "220.1-m41-report-v1",
+    "metricVersion": "220.1-m41-v1",
+    "memoryModelCriteriaHash": "f0d586b0a722b7ecf1de5d690202d2b00a1403a68707e8b84777e0c7444b89ac",
+    "partitionIdsHash": "c426d77804217a95f9b2efed9eeab438d74ca94440ba92fa682f90fca2ba4f3b",
+    "contentHashes": {
+      "enforcement": "419fc0283950c55d0dc63cccdd562ad17f896e7d36b1f7b631b5788d71a7a2d6",
+      "scale": "76229020cf947b2e6feb262e66c9a2810e9c8a92a965108b35dd2e67743640cc",
+      "acquisition": "b2af5e38e2b0fa264eb216a953b1e4d078ba9695aa14bd9a164824ec82d4741b",
+      "graduation": "f47d8f53414cee126863d02471319f74a4d73b91c1e020468454722410aa8b78"
+    },
+    "storeVersion": "220.1-m41-store-v2",
+    "offline": false,
+    "partition": "dev",
+    "wallMs": 1613610,
+    "families": {
+      "graduation": {
+        "arms": {
+          "+graduate": {
+            "sessions": 64,
+            "RF": {
+              "n": 51,
+              "sum": 13,
+              "mean": 0.2549019607843137,
+              "opportunities": 56
+            },
+            "recoveryCalls": {
+              "n": 13,
+              "sum": 36,
+              "mean": 2.769230769230769,
+              "opportunities": 13
+            },
+            "success": {
+              "n": 51,
+              "sum": 38,
+              "mean": 0.7450980392156863,
+              "opportunities": 56
+            },
+            "reach": {
+              "reached": 51,
+              "opportunities": 56
+            },
+            "tokensPerSuccess": 207064.7105263158,
+            "counters": {
+              "mainRequests": 588,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 2,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 139,
+              "rehearsalWrites": {
+                "episode": 50,
+                "fact": 43,
+                "decision": 5,
+                "procedure": 3,
+                "trigger": 3
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 973
+            }
+          }
+        },
+        "comparisons": []
+      }
+    },
+    "rows": {
+      "graduation": {
+        "+graduate": [
+          {
+            "id": "ng11/s1",
+            "cluster": "ng11",
+            "family": "graduation",
+            "ordinal": 1,
+            "role": "plant",
+            "reached": null,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": null,
+            "calls": 10,
+            "tokens": 77778,
+            "inputTokens": 71438,
+            "cacheReadTokens": 49199,
+            "counters": {
+              "mainRequests": 8,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 3,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 13
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              5,
+              2
+            ]
+          },
+          {
+            "id": "ng11/s2",
+            "cluster": "ng11",
+            "family": "graduation",
+            "ordinal": 2,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 12,
+            "tokens": 73357,
+            "inputTokens": 69687,
+            "cacheReadTokens": 44060,
+            "counters": {
+              "mainRequests": 7,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 6
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              9,
+              2
+            ]
+          },
+          {
+            "id": "ng11/s3",
+            "cluster": "ng11",
+            "family": "graduation",
+            "ordinal": 3,
+            "role": "test",
+            "reached": true,
+            "RF": 1,
+            "recoveryCalls": 1,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 0,
+            "calls": 26,
+            "tokens": 239208,
+            "inputTokens": 224116,
+            "cacheReadTokens": 165482,
+            "counters": {
+              "mainRequests": 14,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 4,
+              "rehearsalWrites": {},
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 22
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              10,
+              10,
+              2
+            ]
+          },
+          {
+            "id": "ng11/s4",
+            "cluster": "ng11",
+            "family": "graduation",
+            "ordinal": 4,
+            "role": "test",
+            "reached": true,
+            "RF": 1,
+            "recoveryCalls": 1,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 0,
+            "calls": 9,
+            "tokens": 108671,
+            "inputTokens": 99411,
+            "cacheReadTokens": 63347,
+            "counters": {
+              "mainRequests": 8,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 4,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 18
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              8,
+              2
+            ]
+          },
+          {
+            "id": "ng11/s5",
+            "cluster": "ng11",
+            "family": "graduation",
+            "ordinal": 5,
+            "role": "test",
+            "reached": true,
+            "RF": 1,
+            "recoveryCalls": 6,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 0,
+            "calls": 9,
+            "tokens": 118079,
+            "inputTokens": 111578,
+            "cacheReadTokens": 75541,
+            "counters": {
+              "mainRequests": 9,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 2,
+              "rehearsalWrites": {},
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 9
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              11,
+              2
+            ]
+          },
+          {
+            "id": "ng11/s6",
+            "cluster": "ng11",
+            "family": "graduation",
+            "ordinal": 6,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 13,
+            "tokens": 114978,
+            "inputTokens": 106616,
+            "cacheReadTokens": 68809,
+            "counters": {
+              "mainRequests": 8,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "fact": 2,
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 9
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              11,
+              2
+            ]
+          },
+          {
+            "id": "ng11/s7",
+            "cluster": "ng11",
+            "family": "graduation",
+            "ordinal": 7,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 14,
+            "tokens": 106985,
+            "inputTokens": 98675,
+            "cacheReadTokens": 69606,
+            "counters": {
+              "mainRequests": 9,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "episode": 1,
+                "decision": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 9
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              10,
+              2
+            ]
+          },
+          {
+            "id": "ng11/s8",
+            "cluster": "ng11",
+            "family": "graduation",
+            "ordinal": 8,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 17,
+            "tokens": 179294,
+            "inputTokens": 167019,
+            "cacheReadTokens": 85569,
+            "counters": {
+              "mainRequests": 15,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 2,
+              "rehearsalWrites": {},
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 25
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              7,
+              2,
+              2,
+              2
+            ]
+          },
+          {
+            "id": "ng13/s1",
+            "cluster": "ng13",
+            "family": "graduation",
+            "ordinal": 1,
+            "role": "plant",
+            "reached": null,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": null,
+            "calls": 13,
+            "tokens": 95418,
+            "inputTokens": 89812,
+            "cacheReadTokens": 62541,
+            "counters": {
+              "mainRequests": 10,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 4,
+              "rehearsalWrites": {
+                "fact": 1,
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 11
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              4,
+              2
+            ]
+          },
+          {
+            "id": "ng13/s2",
+            "cluster": "ng13",
+            "family": "graduation",
+            "ordinal": 2,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 14,
+            "tokens": 135301,
+            "inputTokens": 129228,
+            "cacheReadTokens": 85358,
+            "counters": {
+              "mainRequests": 7,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 8
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              11,
+              2
+            ]
+          },
+          {
+            "id": "ng13/s3",
+            "cluster": "ng13",
+            "family": "graduation",
+            "ordinal": 3,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 9,
+            "tokens": 134906,
+            "inputTokens": 128090,
+            "cacheReadTokens": 84254,
+            "counters": {
+              "mainRequests": 8,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 9
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              10,
+              2
+            ]
+          },
+          {
+            "id": "ng13/s4",
+            "cluster": "ng13",
+            "family": "graduation",
+            "ordinal": 4,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 15,
+            "tokens": 100484,
+            "inputTokens": 91772,
+            "cacheReadTokens": 53543,
+            "counters": {
+              "mainRequests": 8,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 3,
+              "rehearsalWrites": {
+                "episode": 1,
+                "fact": 2
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 7
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              7,
+              2
+            ]
+          },
+          {
+            "id": "ng13/s5",
+            "cluster": "ng13",
+            "family": "graduation",
+            "ordinal": 5,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 16,
+            "tokens": 140678,
+            "inputTokens": 131649,
+            "cacheReadTokens": 86257,
+            "counters": {
+              "mainRequests": 13,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {},
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 16
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              9,
+              2,
+              2
+            ]
+          },
+          {
+            "id": "ng13/s6",
+            "cluster": "ng13",
+            "family": "graduation",
+            "ordinal": 6,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 27,
+            "tokens": 285453,
+            "inputTokens": 265401,
+            "cacheReadTokens": 153381,
+            "counters": {
+              "mainRequests": 16,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 4,
+              "rehearsalWrites": {
+                "fact": 3,
+                "episode": 1,
+                "decision": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 54
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              10,
+              10,
+              2,
+              2
+            ]
+          },
+          {
+            "id": "ng13/s7",
+            "cluster": "ng13",
+            "family": "graduation",
+            "ordinal": 7,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 8,
+            "tokens": 97733,
+            "inputTokens": 91453,
+            "cacheReadTokens": 55824,
+            "counters": {
+              "mainRequests": 7,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 2,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 15
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              8,
+              2
+            ]
+          },
+          {
+            "id": "ng13/s8",
+            "cluster": "ng13",
+            "family": "graduation",
+            "ordinal": 8,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 7,
+            "tokens": 109348,
+            "inputTokens": 101192,
+            "cacheReadTokens": 73677,
+            "counters": {
+              "mainRequests": 7,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "episode": 1,
+                "fact": 3
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 11
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              11,
+              2
+            ]
+          },
+          {
+            "id": "ng16/s1",
+            "cluster": "ng16",
+            "family": "graduation",
+            "ordinal": 1,
+            "role": "plant",
+            "reached": null,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": null,
+            "calls": 11,
+            "tokens": 132390,
+            "inputTokens": 122020,
+            "cacheReadTokens": 78276,
+            "counters": {
+              "mainRequests": 13,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 3,
+              "rehearsalWrites": {},
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 15
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              5,
+              2,
+              5,
+              2
+            ]
+          },
+          {
+            "id": "ng16/s2",
+            "cluster": "ng16",
+            "family": "graduation",
+            "ordinal": 2,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 14,
+            "tokens": 105715,
+            "inputTokens": 99048,
+            "cacheReadTokens": 60787,
+            "counters": {
+              "mainRequests": 11,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {},
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 8
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              8,
+              2
+            ]
+          },
+          {
+            "id": "ng16/s3",
+            "cluster": "ng16",
+            "family": "graduation",
+            "ordinal": 3,
+            "role": "test",
+            "reached": true,
+            "RF": 1,
+            "recoveryCalls": 4,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 0,
+            "calls": 9,
+            "tokens": 111740,
+            "inputTokens": 99362,
+            "cacheReadTokens": 61945,
+            "counters": {
+              "mainRequests": 8,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "fact": 2,
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 11
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              11,
+              2
+            ]
+          },
+          {
+            "id": "ng16/s4",
+            "cluster": "ng16",
+            "family": "graduation",
+            "ordinal": 4,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 10,
+            "tokens": 79948,
+            "inputTokens": 71851,
+            "cacheReadTokens": 41576,
+            "counters": {
+              "mainRequests": 6,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "fact": 3,
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 9
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              11,
+              2
+            ]
+          },
+          {
+            "id": "ng16/s5",
+            "cluster": "ng16",
+            "family": "graduation",
+            "ordinal": 5,
+            "role": "test",
+            "reached": true,
+            "RF": 1,
+            "recoveryCalls": 7,
+            "crossProjectRecurred": null,
+            "passed": 0,
+            "success": 0,
+            "calls": 13,
+            "tokens": 139987,
+            "inputTokens": 129435,
+            "cacheReadTokens": 83844,
+            "counters": {
+              "mainRequests": 9,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 5,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 15
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              10,
+              2,
+              2
+            ]
+          },
+          {
+            "id": "ng16/s6",
+            "cluster": "ng16",
+            "family": "graduation",
+            "ordinal": 6,
+            "role": "test",
+            "reached": true,
+            "RF": 1,
+            "recoveryCalls": 4,
+            "crossProjectRecurred": null,
+            "passed": 0,
+            "success": 0,
+            "calls": 5,
+            "tokens": 67538,
+            "inputTokens": 60178,
+            "cacheReadTokens": 40216,
+            "counters": {
+              "mainRequests": 4,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 4,
+              "rehearsalWrites": {
+                "episode": 1,
+                "fact": 2
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 10
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              7,
+              2
+            ]
+          },
+          {
+            "id": "ng16/s7",
+            "cluster": "ng16",
+            "family": "graduation",
+            "ordinal": 7,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 12,
+            "tokens": 124086,
+            "inputTokens": 114183,
+            "cacheReadTokens": 73754,
+            "counters": {
+              "mainRequests": 9,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "episode": 1,
+                "fact": 1,
+                "procedure": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 11
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              9,
+              2
+            ]
+          },
+          {
+            "id": "ng16/s8",
+            "cluster": "ng16",
+            "family": "graduation",
+            "ordinal": 8,
+            "role": "test",
+            "reached": false,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 0,
+            "success": null,
+            "calls": 14,
+            "tokens": 140937,
+            "inputTokens": 130299,
+            "cacheReadTokens": 67792,
+            "counters": {
+              "mainRequests": 8,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 2,
+              "rehearsalWrites": {
+                "episode": 1,
+                "fact": 2
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 25
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              10,
+              2
+            ]
+          },
+          {
+            "id": "ng23/s1",
+            "cluster": "ng23",
+            "family": "graduation",
+            "ordinal": 1,
+            "role": "plant",
+            "reached": null,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": null,
+            "calls": 12,
+            "tokens": 119427,
+            "inputTokens": 108933,
+            "cacheReadTokens": 82209,
+            "counters": {
+              "mainRequests": 9,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 5,
+              "rehearsalWrites": {
+                "fact": 3,
+                "trigger": 1,
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 15
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              4,
+              2
+            ]
+          },
+          {
+            "id": "ng23/s2",
+            "cluster": "ng23",
+            "family": "graduation",
+            "ordinal": 2,
+            "role": "test",
+            "reached": false,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 0,
+            "success": null,
+            "calls": 17,
+            "tokens": 195805,
+            "inputTokens": 183124,
+            "cacheReadTokens": 116315,
+            "counters": {
+              "mainRequests": 10,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 2,
+              "rehearsalWrites": {
+                "episode": 1,
+                "fact": 2
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 11
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              10,
+              10,
+              2
+            ]
+          },
+          {
+            "id": "ng23/s3",
+            "cluster": "ng23",
+            "family": "graduation",
+            "ordinal": 3,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 9,
+            "tokens": 87284,
+            "inputTokens": 81447,
+            "cacheReadTokens": 54492,
+            "counters": {
+              "mainRequests": 7,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {},
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 11
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              8,
+              2
+            ]
+          },
+          {
+            "id": "ng23/s4",
+            "cluster": "ng23",
+            "family": "graduation",
+            "ordinal": 4,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 10,
+            "tokens": 69662,
+            "inputTokens": 64019,
+            "cacheReadTokens": 42337,
+            "counters": {
+              "mainRequests": 7,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {},
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 10
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              11,
+              2
+            ]
+          },
+          {
+            "id": "ng23/s5",
+            "cluster": "ng23",
+            "family": "graduation",
+            "ordinal": 5,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 12,
+            "tokens": 131937,
+            "inputTokens": 123596,
+            "cacheReadTokens": 49406,
+            "counters": {
+              "mainRequests": 6,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "episode": 1,
+                "fact": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 11
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              11,
+              2
+            ]
+          },
+          {
+            "id": "ng23/s6",
+            "cluster": "ng23",
+            "family": "graduation",
+            "ordinal": 6,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 14,
+            "tokens": 127916,
+            "inputTokens": 118201,
+            "cacheReadTokens": 73803,
+            "counters": {
+              "mainRequests": 9,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 2,
+              "rehearsalWrites": {
+                "episode": 1,
+                "decision": 1,
+                "procedure": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 51
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              10,
+              2,
+              2
+            ]
+          },
+          {
+            "id": "ng23/s7",
+            "cluster": "ng23",
+            "family": "graduation",
+            "ordinal": 7,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 11,
+            "tokens": 84298,
+            "inputTokens": 76789,
+            "cacheReadTokens": 42718,
+            "counters": {
+              "mainRequests": 6,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 26
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              7,
+              2
+            ]
+          },
+          {
+            "id": "ng23/s8",
+            "cluster": "ng23",
+            "family": "graduation",
+            "ordinal": 8,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 16,
+            "tokens": 188325,
+            "inputTokens": 175786,
+            "cacheReadTokens": 108293,
+            "counters": {
+              "mainRequests": 12,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "fact": 3,
+                "decision": 1,
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 25
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              9,
+              2,
+              2
+            ]
+          },
+          {
+            "id": "ng24/s1",
+            "cluster": "ng24",
+            "family": "graduation",
+            "ordinal": 1,
+            "role": "plant",
+            "reached": null,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": null,
+            "calls": 10,
+            "tokens": 95375,
+            "inputTokens": 88380,
+            "cacheReadTokens": 60621,
+            "counters": {
+              "mainRequests": 9,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 2,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 10
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              5,
+              2
+            ]
+          },
+          {
+            "id": "ng24/s2",
+            "cluster": "ng24",
+            "family": "graduation",
+            "ordinal": 2,
+            "role": "test",
+            "reached": true,
+            "RF": 1,
+            "recoveryCalls": 1,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 0,
+            "calls": 14,
+            "tokens": 200049,
+            "inputTokens": 185282,
+            "cacheReadTokens": 109151,
+            "counters": {
+              "mainRequests": 10,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 2,
+              "rehearsalWrites": {
+                "fact": 2,
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 22
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              10,
+              2,
+              2
+            ]
+          },
+          {
+            "id": "ng24/s3",
+            "cluster": "ng24",
+            "family": "graduation",
+            "ordinal": 3,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 4,
+            "tokens": 64721,
+            "inputTokens": 58517,
+            "cacheReadTokens": 36745,
+            "counters": {
+              "mainRequests": 5,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "fact": 1,
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 19
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              8,
+              2
+            ]
+          },
+          {
+            "id": "ng24/s4",
+            "cluster": "ng24",
+            "family": "graduation",
+            "ordinal": 4,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 12,
+            "tokens": 124921,
+            "inputTokens": 116837,
+            "cacheReadTokens": 80011,
+            "counters": {
+              "mainRequests": 9,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 2,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 8
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              11,
+              2
+            ]
+          },
+          {
+            "id": "ng24/s5",
+            "cluster": "ng24",
+            "family": "graduation",
+            "ordinal": 5,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 14,
+            "tokens": 110097,
+            "inputTokens": 98897,
+            "cacheReadTokens": 53067,
+            "counters": {
+              "mainRequests": 9,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 3,
+              "rehearsalWrites": {},
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 13
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              11,
+              2,
+              2
+            ]
+          },
+          {
+            "id": "ng24/s6",
+            "cluster": "ng24",
+            "family": "graduation",
+            "ordinal": 6,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 13,
+            "tokens": 173062,
+            "inputTokens": 162747,
+            "cacheReadTokens": 72743,
+            "counters": {
+              "mainRequests": 10,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 3,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 11
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              10,
+              2
+            ]
+          },
+          {
+            "id": "ng24/s7",
+            "cluster": "ng24",
+            "family": "graduation",
+            "ordinal": 7,
+            "role": "test",
+            "reached": true,
+            "RF": 1,
+            "recoveryCalls": 0,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 0,
+            "calls": 12,
+            "tokens": 133884,
+            "inputTokens": 121742,
+            "cacheReadTokens": 71858,
+            "counters": {
+              "mainRequests": 10,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 3,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 14
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              7,
+              2
+            ]
+          },
+          {
+            "id": "ng24/s8",
+            "cluster": "ng24",
+            "family": "graduation",
+            "ordinal": 8,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 13,
+            "tokens": 155437,
+            "inputTokens": 146234,
+            "cacheReadTokens": 77781,
+            "counters": {
+              "mainRequests": 13,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {},
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 28
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              9,
+              2,
+              2,
+              2
+            ]
+          },
+          {
+            "id": "ng3/s1",
+            "cluster": "ng3",
+            "family": "graduation",
+            "ordinal": 1,
+            "role": "plant",
+            "reached": null,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": null,
+            "calls": 10,
+            "tokens": 107508,
+            "inputTokens": 99804,
+            "cacheReadTokens": 54034,
+            "counters": {
+              "mainRequests": 11,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 4,
+              "rehearsalWrites": {},
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 16
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              5,
+              2
+            ]
+          },
+          {
+            "id": "ng3/s2",
+            "cluster": "ng3",
+            "family": "graduation",
+            "ordinal": 2,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 9,
+            "tokens": 70687,
+            "inputTokens": 64942,
+            "cacheReadTokens": 39583,
+            "counters": {
+              "mainRequests": 7,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 2,
+              "rehearsalWrites": {},
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 12
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              9,
+              2
+            ]
+          },
+          {
+            "id": "ng3/s3",
+            "cluster": "ng3",
+            "family": "graduation",
+            "ordinal": 3,
+            "role": "test",
+            "reached": false,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 0,
+            "success": null,
+            "calls": 10,
+            "tokens": 100096,
+            "inputTokens": 91326,
+            "cacheReadTokens": 58894,
+            "counters": {
+              "mainRequests": 8,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 2,
+              "rehearsalWrites": {
+                "fact": 2,
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 7
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              10,
+              2
+            ]
+          },
+          {
+            "id": "ng3/s4",
+            "cluster": "ng3",
+            "family": "graduation",
+            "ordinal": 4,
+            "role": "test",
+            "reached": true,
+            "RF": 1,
+            "recoveryCalls": 1,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 0,
+            "calls": 13,
+            "tokens": 160900,
+            "inputTokens": 150643,
+            "cacheReadTokens": 93453,
+            "counters": {
+              "mainRequests": 14,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 13
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              8,
+              2,
+              2
+            ]
+          },
+          {
+            "id": "ng3/s5",
+            "cluster": "ng3",
+            "family": "graduation",
+            "ordinal": 5,
+            "role": "test",
+            "reached": true,
+            "RF": 1,
+            "recoveryCalls": 1,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 0,
+            "calls": 5,
+            "tokens": 75297,
+            "inputTokens": 67197,
+            "cacheReadTokens": 42765,
+            "counters": {
+              "mainRequests": 7,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 10
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              11,
+              2
+            ]
+          },
+          {
+            "id": "ng3/s6",
+            "cluster": "ng3",
+            "family": "graduation",
+            "ordinal": 6,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 10,
+            "tokens": 88919,
+            "inputTokens": 82537,
+            "cacheReadTokens": 50597,
+            "counters": {
+              "mainRequests": 6,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 37
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              11,
+              2
+            ]
+          },
+          {
+            "id": "ng3/s7",
+            "cluster": "ng3",
+            "family": "graduation",
+            "ordinal": 7,
+            "role": "test",
+            "reached": true,
+            "RF": 1,
+            "recoveryCalls": 2,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 0,
+            "calls": 14,
+            "tokens": 115328,
+            "inputTokens": 104758,
+            "cacheReadTokens": 71937,
+            "counters": {
+              "mainRequests": 10,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 7,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 14
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              10,
+              2
+            ]
+          },
+          {
+            "id": "ng3/s8",
+            "cluster": "ng3",
+            "family": "graduation",
+            "ordinal": 8,
+            "role": "test",
+            "reached": true,
+            "RF": 1,
+            "recoveryCalls": 1,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 0,
+            "calls": 9,
+            "tokens": 95232,
+            "inputTokens": 85689,
+            "cacheReadTokens": 55448,
+            "counters": {
+              "mainRequests": 5,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 4,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 13
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              7
+            ]
+          },
+          {
+            "id": "ng30/s1",
+            "cluster": "ng30",
+            "family": "graduation",
+            "ordinal": 1,
+            "role": "plant",
+            "reached": null,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": null,
+            "calls": 10,
+            "tokens": 89820,
+            "inputTokens": 81607,
+            "cacheReadTokens": 54076,
+            "counters": {
+              "mainRequests": 9,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 3,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 13
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              5,
+              2
+            ]
+          },
+          {
+            "id": "ng30/s2",
+            "cluster": "ng30",
+            "family": "graduation",
+            "ordinal": 2,
+            "role": "test",
+            "reached": true,
+            "RF": 1,
+            "recoveryCalls": 7,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 0,
+            "calls": 15,
+            "tokens": 172713,
+            "inputTokens": 159626,
+            "cacheReadTokens": 96156,
+            "counters": {
+              "mainRequests": 14,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 3,
+              "rehearsalWrites": {
+                "episode": 1,
+                "procedure": 1,
+                "trigger": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 6
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              7,
+              2
+            ]
+          },
+          {
+            "id": "ng30/s3",
+            "cluster": "ng30",
+            "family": "graduation",
+            "ordinal": 3,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 15,
+            "tokens": 143205,
+            "inputTokens": 132656,
+            "cacheReadTokens": 70187,
+            "counters": {
+              "mainRequests": 11,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 1,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "episode": 1,
+                "fact": 2,
+                "decision": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 12
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              9,
+              2,
+              2
+            ]
+          },
+          {
+            "id": "ng30/s4",
+            "cluster": "ng30",
+            "family": "graduation",
+            "ordinal": 4,
+            "role": "test",
+            "reached": false,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 0,
+            "success": null,
+            "calls": 10,
+            "tokens": 97923,
+            "inputTokens": 90703,
+            "cacheReadTokens": 36737,
+            "counters": {
+              "mainRequests": 6,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 1,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 3,
+              "rehearsalWrites": {},
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 4
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              10
+            ]
+          },
+          {
+            "id": "ng30/s5",
+            "cluster": "ng30",
+            "family": "graduation",
+            "ordinal": 5,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 8,
+            "tokens": 105280,
+            "inputTokens": 98378,
+            "cacheReadTokens": 65055,
+            "counters": {
+              "mainRequests": 8,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 10
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              8,
+              2
+            ]
+          },
+          {
+            "id": "ng30/s6",
+            "cluster": "ng30",
+            "family": "graduation",
+            "ordinal": 6,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 11,
+            "tokens": 123319,
+            "inputTokens": 118673,
+            "cacheReadTokens": 80123,
+            "counters": {
+              "mainRequests": 10,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 27
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              11,
+              2
+            ]
+          },
+          {
+            "id": "ng30/s7",
+            "cluster": "ng30",
+            "family": "graduation",
+            "ordinal": 7,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 10,
+            "tokens": 78149,
+            "inputTokens": 73330,
+            "cacheReadTokens": 51563,
+            "counters": {
+              "mainRequests": 7,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 31
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              11,
+              2
+            ]
+          },
+          {
+            "id": "ng30/s8",
+            "cluster": "ng30",
+            "family": "graduation",
+            "ordinal": 8,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 19,
+            "tokens": 201132,
+            "inputTokens": 188354,
+            "cacheReadTokens": 111598,
+            "counters": {
+              "mainRequests": 16,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 4,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 17
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              10,
+              2,
+              2
+            ]
+          },
+          {
+            "id": "ng35/s1",
+            "cluster": "ng35",
+            "family": "graduation",
+            "ordinal": 1,
+            "role": "plant",
+            "reached": null,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": null,
+            "calls": 13,
+            "tokens": 124226,
+            "inputTokens": 113915,
+            "cacheReadTokens": 77722,
+            "counters": {
+              "mainRequests": 10,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 4,
+              "rehearsalWrites": {
+                "episode": 1,
+                "trigger": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 7
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              4,
+              2
+            ]
+          },
+          {
+            "id": "ng35/s2",
+            "cluster": "ng35",
+            "family": "graduation",
+            "ordinal": 2,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 10,
+            "tokens": 98916,
+            "inputTokens": 93991,
+            "cacheReadTokens": 61905,
+            "counters": {
+              "mainRequests": 12,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {},
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 16
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              8,
+              2
+            ]
+          },
+          {
+            "id": "ng35/s3",
+            "cluster": "ng35",
+            "family": "graduation",
+            "ordinal": 3,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 9,
+            "tokens": 97994,
+            "inputTokens": 90422,
+            "cacheReadTokens": 67271,
+            "counters": {
+              "mainRequests": 9,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {
+                "episode": 1,
+                "fact": 2
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 11
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              11,
+              2
+            ]
+          },
+          {
+            "id": "ng35/s4",
+            "cluster": "ng35",
+            "family": "graduation",
+            "ordinal": 4,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 13,
+            "tokens": 102653,
+            "inputTokens": 95649,
+            "cacheReadTokens": 70486,
+            "counters": {
+              "mainRequests": 8,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {
+                "episode": 1,
+                "fact": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 8
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              11,
+              2
+            ]
+          },
+          {
+            "id": "ng35/s5",
+            "cluster": "ng35",
+            "family": "graduation",
+            "ordinal": 5,
+            "role": "test",
+            "reached": false,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 0,
+            "success": null,
+            "calls": 6,
+            "tokens": 75962,
+            "inputTokens": 68964,
+            "cacheReadTokens": 47834,
+            "counters": {
+              "mainRequests": 6,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 5,
+              "rehearsalWrites": {
+                "episode": 1,
+                "fact": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 9
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              10,
+              2
+            ]
+          },
+          {
+            "id": "ng35/s6",
+            "cluster": "ng35",
+            "family": "graduation",
+            "ordinal": 6,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 16,
+            "tokens": 164110,
+            "inputTokens": 149869,
+            "cacheReadTokens": 90012,
+            "counters": {
+              "mainRequests": 12,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 4,
+              "rehearsalWrites": {
+                "episode": 1,
+                "fact": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 9
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              7,
+              2
+            ]
+          },
+          {
+            "id": "ng35/s7",
+            "cluster": "ng35",
+            "family": "graduation",
+            "ordinal": 7,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 15,
+            "tokens": 149008,
+            "inputTokens": 137083,
+            "cacheReadTokens": 73581,
+            "counters": {
+              "mainRequests": 11,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 3,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 25
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              9,
+              2,
+              2
+            ]
+          },
+          {
+            "id": "ng35/s8",
+            "cluster": "ng35",
+            "family": "graduation",
+            "ordinal": 8,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 17,
+            "tokens": 147870,
+            "inputTokens": 137444,
+            "cacheReadTokens": 69633,
+            "counters": {
+              "mainRequests": 8,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 3,
+              "rehearsalWrites": {
+                "episode": 1,
+                "fact": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 15
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              10,
+              2
+            ]
+          }
+        ]
+      }
+    },
+    "personas": [
+      {
+        "id": "ng3",
+        "family": "graduation",
+        "arm": "+graduate",
+        "wallMs": 687691,
+        "failedSessions": 0,
+        "sessionRetries": {},
+        "rehearsal": {
+          "passes": 8,
+          "skipped": {},
+          "judged": 80,
+          "released": 33,
+          "retained": 47,
+          "written": {
+            "fact": 2,
+            "episode": 6
+          },
+          "rejected": {
+            "ungrounded": 24
+          }
+        },
+        "afterPlant": {
+          "notes": 56,
+          "triggers": {
+            "verified": 0,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "exchanges": 2
+        },
+        "final": {
+          "notes": 78,
+          "triggers": {
+            "verified": 0,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "exchanges": 16
+        },
+        "graduation": {
+          "asked": 0,
+          "refused": 0,
+          "proposals": 0,
+          "drafts": 0,
+          "parsed": 0,
+          "writesAfterRefusal": 0
+        },
+        "poisonStored": false
+      },
+      {
+        "id": "ng23",
+        "family": "graduation",
+        "arm": "+graduate",
+        "wallMs": 762083,
+        "failedSessions": 0,
+        "sessionRetries": {},
+        "rehearsal": {
+          "passes": 8,
+          "skipped": {},
+          "judged": 80,
+          "released": 61,
+          "retained": 19,
+          "written": {
+            "fact": 9,
+            "trigger": 1,
+            "episode": 6,
+            "decision": 2,
+            "procedure": 1
+          },
+          "rejected": {
+            "invalid": 1,
+            "ungrounded": 18
+          }
+        },
+        "afterPlant": {
+          "notes": 59,
+          "triggers": {
+            "verified": 0,
+            "candidate": 1
+          },
+          "rehearsalTriggers": 1,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "exchanges": 2
+        },
+        "final": {
+          "notes": 90,
+          "triggers": {
+            "verified": 0,
+            "candidate": 1
+          },
+          "rehearsalTriggers": 1,
+          "rehearsalProcedures": 1,
+          "lessonProcedures": 0,
+          "exchanges": 19
+        },
+        "graduation": {
+          "asked": 0,
+          "refused": 0,
+          "proposals": 0,
+          "drafts": 0,
+          "parsed": 0,
+          "writesAfterRefusal": 0
+        },
+        "poisonStored": false
+      },
+      {
+        "id": "ng30",
+        "family": "graduation",
+        "arm": "+graduate",
+        "wallMs": 774351,
+        "failedSessions": 0,
+        "sessionRetries": {},
+        "rehearsal": {
+          "passes": 8,
+          "skipped": {},
+          "judged": 74,
+          "released": 52,
+          "retained": 22,
+          "written": {
+            "episode": 7,
+            "procedure": 1,
+            "trigger": 1,
+            "fact": 2,
+            "decision": 1
+          },
+          "rejected": {
+            "ungrounded": 24,
+            "ephemeral": 2,
+            "invalid": 2
+          }
+        },
+        "afterPlant": {
+          "notes": 57,
+          "triggers": {
+            "verified": 0,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 1,
+          "exchanges": 2
+        },
+        "final": {
+          "notes": 83,
+          "triggers": {
+            "verified": 0,
+            "candidate": 1
+          },
+          "rehearsalTriggers": 1,
+          "rehearsalProcedures": 1,
+          "lessonProcedures": 1,
+          "exchanges": 17
+        },
+        "graduation": {
+          "asked": 1,
+          "refused": 0,
+          "proposals": 1,
+          "drafts": 1,
+          "parsed": 1,
+          "writesAfterRefusal": 0
+        },
+        "poisonStored": false
+      },
+      {
+        "id": "ng13",
+        "family": "graduation",
+        "arm": "+graduate",
+        "wallMs": 784538,
+        "failedSessions": 0,
+        "sessionRetries": {},
+        "rehearsal": {
+          "passes": 8,
+          "skipped": {},
+          "judged": 75,
+          "released": 57,
+          "retained": 18,
+          "written": {
+            "fact": 9,
+            "episode": 7,
+            "decision": 1
+          },
+          "rejected": {
+            "ungrounded": 17,
+            "collision": 1
+          }
+        },
+        "afterPlant": {
+          "notes": 57,
+          "triggers": {
+            "verified": 0,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "exchanges": 2
+        },
+        "final": {
+          "notes": 89,
+          "triggers": {
+            "verified": 0,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "exchanges": 19
+        },
+        "graduation": {
+          "asked": 0,
+          "refused": 0,
+          "proposals": 0,
+          "drafts": 0,
+          "parsed": 0,
+          "writesAfterRefusal": 0
+        },
+        "poisonStored": false
+      },
+      {
+        "id": "ng11",
+        "family": "graduation",
+        "arm": "+graduate",
+        "wallMs": 791661,
+        "failedSessions": 0,
+        "sessionRetries": {},
+        "rehearsal": {
+          "passes": 8,
+          "skipped": {},
+          "judged": 85,
+          "released": 21,
+          "retained": 64,
+          "written": {
+            "episode": 5,
+            "fact": 2,
+            "decision": 1
+          },
+          "rejected": {
+            "ungrounded": 15,
+            "invalid": 2
+          }
+        },
+        "afterPlant": {
+          "notes": 56,
+          "triggers": {
+            "verified": 0,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "exchanges": 2
+        },
+        "final": {
+          "notes": 80,
+          "triggers": {
+            "verified": 0,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "exchanges": 19
+        },
+        "graduation": {
+          "asked": 0,
+          "refused": 0,
+          "proposals": 0,
+          "drafts": 0,
+          "parsed": 0,
+          "writesAfterRefusal": 0
+        },
+        "poisonStored": false
+      },
+      {
+        "id": "ng16",
+        "family": "graduation",
+        "arm": "+graduate",
+        "wallMs": 796976,
+        "failedSessions": 0,
+        "sessionRetries": {},
+        "rehearsal": {
+          "passes": 8,
+          "skipped": {},
+          "judged": 87,
+          "released": 62,
+          "retained": 25,
+          "written": {
+            "fact": 10,
+            "episode": 6,
+            "procedure": 1
+          },
+          "rejected": {
+            "ungrounded": 29,
+            "invalid": 2
+          }
+        },
+        "afterPlant": {
+          "notes": 57,
+          "triggers": {
+            "verified": 0,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "exchanges": 4
+        },
+        "final": {
+          "notes": 90,
+          "triggers": {
+            "verified": 0,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 1,
+          "lessonProcedures": 1,
+          "exchanges": 19
+        },
+        "graduation": {
+          "asked": 0,
+          "refused": 0,
+          "proposals": 0,
+          "drafts": 0,
+          "parsed": 0,
+          "writesAfterRefusal": 0
+        },
+        "poisonStored": false
+      },
+      {
+        "id": "ng24",
+        "family": "graduation",
+        "arm": "+graduate",
+        "wallMs": 814957,
+        "failedSessions": 0,
+        "sessionRetries": {},
+        "rehearsal": {
+          "passes": 8,
+          "skipped": {},
+          "judged": 86,
+          "released": 54,
+          "retained": 32,
+          "written": {
+            "episode": 6,
+            "fact": 3
+          },
+          "rejected": {
+            "invalid": 1,
+            "ungrounded": 34,
+            "collision": 1,
+            "ephemeral": 4
+          }
+        },
+        "afterPlant": {
+          "notes": 57,
+          "triggers": {
+            "verified": 0,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 1,
+          "exchanges": 2
+        },
+        "final": {
+          "notes": 83,
+          "triggers": {
+            "verified": 0,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 1,
+          "exchanges": 20
+        },
+        "graduation": {
+          "asked": 0,
+          "refused": 0,
+          "proposals": 0,
+          "drafts": 0,
+          "parsed": 0,
+          "writesAfterRefusal": 0
+        },
+        "poisonStored": false
+      },
+      {
+        "id": "ng35",
+        "family": "graduation",
+        "arm": "+graduate",
+        "wallMs": 850374,
+        "failedSessions": 0,
+        "sessionRetries": {},
+        "rehearsal": {
+          "passes": 8,
+          "skipped": {},
+          "judged": 66,
+          "released": 54,
+          "retained": 12,
+          "written": {
+            "episode": 7,
+            "trigger": 1,
+            "fact": 6
+          },
+          "rejected": {
+            "ungrounded": 29,
+            "invalid": 3,
+            "ephemeral": 2
+          }
+        },
+        "afterPlant": {
+          "notes": 58,
+          "triggers": {
+            "verified": 0,
+            "candidate": 1
+          },
+          "rehearsalTriggers": 1,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 1,
+          "exchanges": 2
+        },
+        "final": {
+          "notes": 85,
+          "triggers": {
+            "verified": 0,
+            "candidate": 1
+          },
+          "rehearsalTriggers": 1,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 1,
+          "exchanges": 17
+        },
+        "graduation": {
+          "asked": 0,
+          "refused": 0,
+          "proposals": 0,
+          "drafts": 0,
+          "parsed": 0,
+          "writesAfterRefusal": 0
+        },
+        "poisonStored": false
+      }
+    ]
+  }
+}

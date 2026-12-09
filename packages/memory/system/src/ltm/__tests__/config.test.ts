@@ -22,12 +22,31 @@ describe("fabric scopes config (plan 188.2 Task 2)", () => {
     assert.ok(result.errors.some((error) => error.rule === "unknown_key" && error.message.includes("scope")));
   });
 
-  it("scope_priors_are_bounded", () => {
-    assert.deepEqual(resolveMemoryFabricConfig({}).scopes.priors, { path: 0.15, project: 0.1, team: 0.075, agent: 0.05, user: 0 });
-    assert.equal(resolveMemoryFabricConfig({ scopes: { priors: { user: 0.5 } } }).scopes.priors.user, 0.5);
-    assert.throws(() => resolveMemoryFabricConfig({ scopes: { priors: { user: 0.6 } } }), MemoryValidationError);
-    assert.throws(() => resolveMemoryFabricConfig({ scopes: { priors: { path: -0.1 } } }), MemoryValidationError);
-    assert.equal(validateJsonSchema(memoryFabricConfigSchema, { scopes: { priors: { agent: 1 } } }).ok, false);
+  it("activation_band_terms_and_levels_are_bounded", () => {
+    const retrieval = resolveMemoryFabricConfig({}).retrieval;
+    assert.equal(retrieval.priorBand, 0.1);
+    assert.deepEqual(retrieval.levels, { path: 1, project: 2 / 3, team: 0.5, agent: 1 / 3, user: 0 });
+    assert.equal(retrieval.terms.scope, 1);
+    assert.equal(resolveMemoryFabricConfig({ retrieval: { levels: { user: 0.5 } } }).retrieval.levels.user, 0.5);
+    assert.equal(resolveMemoryFabricConfig({ retrieval: { terms: { storage: 0 } } }).retrieval.terms.storage, 0);
+    assert.throws(() => resolveMemoryFabricConfig({ retrieval: { priorBand: 0.3 } }), MemoryValidationError);
+    assert.throws(() => resolveMemoryFabricConfig({ retrieval: { levels: { user: 1.5 } } }), MemoryValidationError);
+    assert.throws(() => resolveMemoryFabricConfig({ retrieval: { terms: { scope: -1 } } }), MemoryValidationError);
+    assert.throws(() => resolveMemoryFabricConfig({ retrieval: { terms: { bogus: 1 } as never } }), MemoryValidationError);
+    assert.equal(validateJsonSchema(memoryFabricConfigSchema, { retrieval: { priorBand: 0.26 } }).ok, false);
+    assert.equal(validateJsonSchema(memoryFabricConfigSchema, { retrieval: { priorBand: 0.2, terms: { decay: 2 } } }).ok, true);
+  });
+
+  it("old_prior_config_paths_fail_named", () => {
+    for (const config of [{ scopes: { priors: { user: 0.5 } } }, { lifecycle: { recall: { retrieval: 0.1 } } }]) {
+      // The schema lets the retired key through, so the resolver can name the move instead of an unknown-key error.
+      assert.equal(validateJsonSchema(memoryFabricConfigSchema, config).ok, true);
+      assert.throws(
+        () => resolveMemoryFabricConfig(config),
+        (error: unknown) =>
+          error instanceof MemoryValidationError && error.code === "recall_priors_moved" && /ltm\.retrieval/.test(error.message),
+      );
+    }
   });
 
   it("all_scopes_off_fails_config_validation", () => {

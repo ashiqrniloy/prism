@@ -15,7 +15,9 @@ import {
   createPersistenceSchemaModel,
   getPersistencePaginationCursors,
   PERSISTENCE_SCHEMA_VERSION,
+  LEGAL_HOLDS_RESOURCE_INDEX,
   SESSION_ENTRIES_SEQ_INDEX,
+  SESSIONS_OWNER_UPDATED_INDEX,
   tenantScopedUniqueKey,
 } from "../persistence-schema.js";
 
@@ -116,15 +118,34 @@ void describe("persistence schema model", () => {
       { name: "seq", type: "bigint", dialects: ["postgres"] },
     );
     assert.deepEqual(model.indexes.find((index) => index.name === SESSION_ENTRIES_SEQ_INDEX)?.dialects, ["postgres"]);
-    const step = createPersistenceMigrationContract().steps.at(-1);
+    const step = createPersistenceMigrationContract().steps.find((candidate) => candidate.version === 13);
     assert.equal(step?.name, "013_session_entry_seq");
-    assert.equal(step?.version, PERSISTENCE_SCHEMA_VERSION);
     const withoutSeq = model.indexes.filter((index) => index.name !== SESSION_ENTRIES_SEQ_INDEX).map((index) => index.name);
     const tables = model.tables.map((table) => table.name);
     // A SQLite adapter (no dialect named) needs no seq index; a PostgreSQL adapter does.
     assert.doesNotThrow(() => assertAdapterSchemaMatchesModel(tables, withoutSeq, model));
     assert.doesNotThrow(() => assertAdapterSchemaMatchesModel(tables, withoutSeq, model, "sqlite"));
     assert.throws(() => assertAdapterSchemaMatchesModel(tables, withoutSeq, model, "postgres"), /prism_session_entries_session_seq_idx/);
+  });
+
+  it("legal_hold_resource_index_is_migration_014: an owner-free hold lookup for every dialect", () => {
+    const model = createPersistenceSchemaModel();
+    const index = model.indexes.find((candidate) => candidate.name === LEGAL_HOLDS_RESOURCE_INDEX);
+    assert.deepEqual(index?.columns, ["resource_kind", "resource_id"]);
+    assert.equal(index?.dialects, undefined);
+    const step = createPersistenceMigrationContract().steps.find((candidate) => candidate.version === 14);
+    assert.equal(step?.name, "014_legal_hold_resource_index");
+  });
+
+  it("session_owner_columns_is_migration_015: an owner-scoped session page index for every dialect", () => {
+    const model = createPersistenceSchemaModel();
+    const index = model.indexes.find((candidate) => candidate.name === SESSIONS_OWNER_UPDATED_INDEX);
+    assert.deepEqual(index?.columns, ["tenant_id", "account_id", "user_id", "updated_at", "id"]);
+    assert.equal(index?.dialects, undefined);
+    const step = createPersistenceMigrationContract().steps.at(-1);
+    assert.equal(step?.name, "015_session_owner_columns");
+    assert.equal(step?.version, PERSISTENCE_SCHEMA_VERSION);
+    assert.equal(PERSISTENCE_SCHEMA_VERSION, 15);
   });
 
   it("adapter schema matcher requires canonical tables and indexes", () => {
@@ -189,6 +210,21 @@ it("evaluation migration preserves shipped checksums for steps 1–10", () => {
       "f4b7bb20e97dcadfbf3dd921f3c762659c1f4f8271fea15290adbaaa22d85f99",
       "4e0cd1848160a1209f7de80141d1dcd400ee5aa625a22942a8f6b5a95d5a1e6b",
       "871434bf1c688a29f8d0e437ccfd2f213b5ca360df267215fad0642d07eac7f5",
+    ],
+  );
+});
+
+it("migration_history_checksums_1_to_14_unchanged: indexes added later never leak into an earlier step", () => {
+  // Pinned before plan 246 Task 2 added step 015 and its index (excluded from step 001's content filter).
+  assert.deepEqual(
+    createPersistenceMigrationContract()
+      .steps.slice(10, 14)
+      .map((step) => step.checksum),
+    [
+      "c5246a4fe37400b0263d4845010c7b5c6311adcaaef280b8667c4abec737c865",
+      "7af62dddcf47cb896693a8dd81785bc1b0c207ec12449ed9e1a42f51f0a0a39f",
+      "937f41738ce5e2f439cd2fbf9bff1c103bc740a0f93e8ee19ecc4bb27bd9529b",
+      "67fc6c4e867882554ec35271f6d09ebadfa68d67f22baed2646e9daa54d143cd",
     ],
   );
 });

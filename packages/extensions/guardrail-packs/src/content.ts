@@ -19,7 +19,9 @@ import {
 import type { GuardrailRule, GuardrailRuleStage } from "./contracts.js";
 import { CONTENT_DETECTOR_IDS, CONTENT_DETECTORS, type ContentDetector } from "./detectors/index.js";
 import { type JudgeRunner, type JudgeVerdict, type ResolvedJudge, resolveJudge } from "./judge.js";
+import { type NormalizedText, normalizeForScan, originalSpan } from "./normalize.js";
 import { GuardrailPackError } from "./packs/errors.js";
+import { boundTexts } from "./scan-bound.js";
 
 /** Content transforms run before every priority-0 handler on the same hook, whatever the load order. */
 export const GUARDRAIL_CONTENT_PRIORITY = 10_000;
@@ -161,13 +163,23 @@ function detectorMatchers(where: string, detector: unknown): readonly ContentDet
   });
 }
 
-/** One fired rule on one item. */
+/** One fired rule on one item, or one rule's record of a truncated scan that found nothing. */
 export interface ContentHit {
   readonly rule: ContentRule;
   readonly count: number;
   readonly truncated: boolean;
-  /** What was applied, when not the rule's action: a judge failure under `onError: "allow"` is `allow`. */
-  readonly outcome?: ContentAction | "allow";
+  /**
+   * What was applied, when not the rule's action: a judge failure under `onError: "allow"` is `allow`;
+   * a truncated scan that found nothing is `truncated` (plan 244 Task 5).
+   */
+  readonly outcome?: ContentAction | "allow" | "truncated";
+  /** The record's reason, when not the rule's: a `deny` past the scan bound names the bound. */
+  readonly reason?: string;
+  /** Characters scanned and in the item, on a truncated scan. */
+  readonly scannedChars?: number;
+  readonly totalChars?: number;
+  /** Characters a `redact` rule withheld unscanned. */
+  readonly unscannedChars?: number;
   /** A judge rule's answer: never the raw reply, never the content. */
   readonly judge?: Pick<JudgeVerdict, "path" | "probability" | "error">;
 }
@@ -177,76 +189,136 @@ export interface ContentScanResult {
   readonly texts: readonly string[];
   readonly changed: boolean;
   readonly hits: readonly ContentHit[];
-  /** The first `deny` rule that matched; nothing else is applied when set. */
+  /** The first `deny` rule that matched, or failed closed past the bound; nothing else is applied when set. */
   readonly denied?: ContentHit;
+  /** The `redact` rule whose marker replaced the unscanned part; the caller withholds what it did not collect. */
+  readonly withheldBy?: ContentRule;
+}
+
+export interface ApplyContentRulesOptions {
+  /** The caller stopped collecting texts at a limit (a value walk's depth or string count). */
+  readonly truncated?: boolean;
+}
+
+/** `[redacted:<rule id>:unscanned <n> chars]`: what a `redact` rule puts in place of unscanned content. */
+export function unscannedMarker(rule: ContentRule, chars: number): string {
+  return `[redacted:${rule.ruleId}:unscanned ${chars} chars]`;
 }
 
 /**
- * The shared "apply rules to text" routine. Scans at most `maxChars` characters across `texts` (the
- * rest passes through untouched, and every hit says `truncated`). `deny` rules run first on the
- * original text, then `flag` rules, then `redact` rules in order.
+ * The shared "apply rules to text" routine. Scans at most `maxChars` characters across `texts`
+ * (`boundTexts`). `deny` rules run first, then `flag` rules, then `redact` rules in order. Matching runs
+ * on the normalized text (`normalizeForScan`); a redaction replaces the original characters of each match.
+ *
+ * Past the bound (plan 244 Task 5) nothing passes unrecorded: a `deny` rule with no hit in the scanned
+ * part denies the item, the first `redact` rule replaces each unscanned tail with `unscannedMarker`,
+ * and every other rule that found nothing returns a `truncated` hit, so each emits a record.
  */
-export function applyContentRules(rules: readonly ContentRule[], texts: readonly string[], maxChars: number): ContentScanResult {
-  const scanned: string[] = [];
-  const tails: string[] = [];
-  let remaining = maxChars;
-  let truncated = false;
-  for (const text of texts) {
-    const take = Math.min(text.length, remaining);
-    scanned.push(text.slice(0, take));
-    tails.push(text.slice(take));
-    if (take < text.length) truncated = true;
-    remaining -= take;
-  }
+export function applyContentRules(
+  rules: readonly ContentRule[],
+  texts: readonly string[],
+  maxChars: number,
+  options: ApplyContentRulesOptions = {},
+): ContentScanResult {
+  const bound = boundTexts(texts, maxChars, options.truncated === true);
+  const { truncated } = bound;
+  const scanned = [...bound.scanned];
+  const sizes = truncated ? { scannedChars: bound.scannedChars, totalChars: bound.totalChars } : {};
+  const nothingFound = (rule: ContentRule): ContentHit => ({ rule, count: 0, truncated: true, outcome: "truncated", ...sizes });
+  // Every rule matches the normalized text (plan 244 Task 4); a redaction maps back to the original span.
+  const normalized: NormalizedText[] = scanned.map((text) => normalizeForScan(text));
   const hits: ContentHit[] = [];
-  for (const rule of rules) {
-    if (rule.action !== "deny") continue;
-    const count = countAll(rule, scanned);
-    if (count > 0) return { texts, changed: false, hits: [{ rule, count, truncated }], denied: { rule, count, truncated } };
+  const denyRules = rules.filter((rule) => rule.action === "deny");
+  for (const rule of denyRules) {
+    const count = countAll(rule, normalized);
+    if (count > 0) {
+      const hit: ContentHit = { rule, count, truncated, ...sizes };
+      return { texts, changed: false, hits: [hit], denied: hit };
+    }
+  }
+  const failClosed = truncated ? denyRules[0] : undefined;
+  if (failClosed) {
+    const hit: ContentHit = {
+      rule: failClosed,
+      count: 0,
+      truncated: true,
+      reason: `content exceeds the guardrail scan bound (maxScanChars ${maxChars})`,
+      ...sizes,
+    };
+    return { texts, changed: false, hits: [hit], denied: hit };
   }
   for (const rule of rules) {
     if (rule.action !== "flag") continue;
-    const count = countAll(rule, scanned);
-    if (count > 0) hits.push({ rule, count, truncated });
+    const count = countAll(rule, normalized);
+    if (count > 0) hits.push({ rule, count, truncated, ...sizes });
+    else if (truncated) hits.push(nothingFound(rule));
   }
   let changed = false;
+  let withheldBy: ContentRule | undefined;
   for (const rule of rules) {
     if (rule.action !== "redact") continue;
     let count = 0;
     for (let index = 0; index < scanned.length; index += 1) {
-      let text = scanned[index] ?? "";
       for (const matcher of rule.matchers) {
-        text = text.replace(matcher.pattern, (match) => {
-          if (match.length === 0 || (matcher.accept && !matcher.accept(match))) return match;
-          count += 1;
-          return rule.marker;
-        });
+        const text = scanned[index] ?? "";
+        const view = normalized[index] ?? normalizeForScan(text);
+        const spans = matchSpans(matcher, view);
+        if (spans.length === 0) continue;
+        count += spans.length;
+        let out = "";
+        let cursor = 0;
+        for (const [from, to] of spans) {
+          out += text.slice(cursor, from) + rule.marker;
+          cursor = to;
+        }
+        scanned[index] = out + text.slice(cursor);
+        normalized[index] = normalizeForScan(scanned[index] as string);
       }
-      scanned[index] = text;
     }
-    if (count > 0) {
+    const withholds = truncated && withheldBy === undefined;
+    if (withholds) withheldBy = rule;
+    if (count > 0 || withholds) {
       changed = true;
-      hits.push({ rule, count, truncated });
-    }
+      const unscannedChars = withholds ? bound.totalChars - bound.scannedChars : 0;
+      hits.push({ rule, count, truncated, ...sizes, ...(unscannedChars > 0 ? { unscannedChars } : {}) });
+    } else if (truncated) hits.push(nothingFound(rule));
   }
-  return { texts: changed ? scanned.map((text, index) => text + (tails[index] ?? "")) : texts, changed, hits };
+  const out = !changed
+    ? texts
+    : scanned.map((text, index) => {
+        const tail = bound.tails[index] ?? "";
+        if (!tail) return text;
+        return withheldBy ? text + unscannedMarker(withheldBy, tail.length) : text + tail;
+      });
+  return { texts: out, changed, hits, ...(withheldBy ? { withheldBy } : {}) };
 }
 
-function countAll(rule: ContentRule, texts: readonly string[]): number {
-  let count = 0;
-  for (const text of texts) {
-    if (!text) continue;
-    for (const matcher of rule.matchers) {
-      const regex = matcher.pattern;
-      regex.lastIndex = 0;
-      for (let match = regex.exec(text); match !== null; match = regex.exec(text)) {
-        if (match[0].length === 0) {
-          regex.lastIndex += 1;
-          continue;
-        }
-        if (!matcher.accept || matcher.accept(match[0])) count += 1;
-      }
+/** Accepted, non-empty matches of `matcher` in the normalized view, as original-text spans in order. */
+function matchSpans(matcher: ContentDetector, view: NormalizedText): readonly (readonly [number, number])[] {
+  const spans: (readonly [number, number])[] = [];
+  const regex = matcher.pattern;
+  regex.lastIndex = 0;
+  let last = 0;
+  for (let match = regex.exec(view.text); match !== null; match = regex.exec(view.text)) {
+    if (match[0].length === 0) {
+      regex.lastIndex += 1;
+      continue;
     }
+    if (matcher.accept && !matcher.accept(match[0])) continue;
+    const [from, to] = originalSpan(view, match.index, match.index + match[0].length);
+    // Two normalized matches can share one original character (an NFKC expansion); never overlap.
+    if (from < last) continue;
+    spans.push([from, to]);
+    last = to;
+  }
+  return spans;
+}
+
+function countAll(rule: ContentRule, texts: readonly NormalizedText[]): number {
+  let count = 0;
+  for (const view of texts) {
+    if (!view.text) continue;
+    for (const matcher of rule.matchers) count += matchSpans(matcher, view).length;
   }
   return count;
 }
@@ -259,7 +331,7 @@ function hitRecord(hit: ContentHit, version: number): GuardrailRecord {
     stage: RECORD_STAGE[rule.stage],
     // A `redact` or `flag` must not read as a denial in the timeline or the `guardrail_pack` scorer.
     action: outcome === "deny" ? "block" : "allow",
-    reason: rule.reason,
+    reason: hit.reason ?? rule.reason,
     metadata: {
       pack: rule.packId,
       rule: rule.ruleId,
@@ -267,6 +339,9 @@ function hitRecord(hit: ContentHit, version: number): GuardrailRecord {
       outcome,
       count: hit.count,
       ...(hit.truncated ? { truncated: true } : {}),
+      ...(hit.scannedChars !== undefined ? { scannedChars: hit.scannedChars } : {}),
+      ...(hit.totalChars !== undefined ? { totalChars: hit.totalChars } : {}),
+      ...(hit.unscannedChars !== undefined ? { unscannedChars: hit.unscannedChars } : {}),
       ...(hit.judge
         ? {
             judge: {
@@ -308,7 +383,12 @@ async function judgeItem(
   let denied: ContentHit | undefined;
   verdicts.forEach((verdict, index) => {
     const { rule, judge: config } = judged[index] ?? {};
-    if (!rule || !config || verdict.answer === "no") return;
+    if (!rule || !config) return;
+    if (verdict.answer === "no") {
+      // The judge saw only the first `maxInputChars`: the record makes that window visible (plan 244 Task 5).
+      if (verdict.truncated) hits.push({ rule, count: 0, truncated: true, outcome: "truncated", judge: { path: verdict.path } });
+      return;
+    }
     const judge = {
       path: verdict.path,
       ...(verdict.probability !== undefined ? { probability: verdict.probability } : {}),
@@ -384,17 +464,24 @@ function collectValueStrings(value: unknown, walk: ValueWalk, depth: number): vo
   if (value && typeof value === "object") for (const item of Object.values(value)) collectValueStrings(item, walk, depth + 1);
 }
 
-/** Rebuilds `value` in the same traversal order as `collectValueStrings`, swapping in `texts`. */
-function rebuildValue(value: unknown, texts: readonly string[], cursor: { index: number }, depth: number): unknown {
-  if (depth > MAX_VALUE_SCAN_DEPTH) return value;
+/**
+ * Rebuilds `value` in the same traversal order as `collectValueStrings`, swapping in `texts`. With
+ * `withhold`, a string or subtree the walk did not collect becomes that rule's unscanned marker.
+ */
+function rebuildValue(value: unknown, texts: readonly string[], cursor: { index: number }, depth: number, withhold?: ContentRule): unknown {
+  const unscanned = (): unknown => {
+    if (!withhold || (typeof value !== "string" && (value === null || typeof value !== "object"))) return value;
+    return unscannedMarker(withhold, typeof value === "string" ? value.length : (JSON.stringify(value)?.length ?? 0));
+  };
+  if (depth > MAX_VALUE_SCAN_DEPTH) return unscanned();
   if (typeof value === "string") {
-    if (cursor.index >= texts.length) return value;
+    if (cursor.index >= texts.length) return unscanned();
     return texts[cursor.index++];
   }
-  if (Array.isArray(value)) return value.map((item) => rebuildValue(item, texts, cursor, depth + 1));
+  if (Array.isArray(value)) return value.map((item) => rebuildValue(item, texts, cursor, depth + 1, withhold));
   if (value && typeof value === "object") {
     const out: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(value)) out[key] = rebuildValue(item, texts, cursor, depth + 1);
+    for (const [key, item] of Object.entries(value)) out[key] = rebuildValue(item, texts, cursor, depth + 1, withhold);
     return out;
   }
   return value;
@@ -503,9 +590,11 @@ export function installContentStages(prism: PackageAPI<unknown>, options: Conten
         for (const block of result.content ?? []) if (block.type === "text") blockTexts.push(block.text);
         const walk: ValueWalk = { out: [], truncated: false };
         collectValueStrings(result.value, walk, 0);
-        const texts = [...blockTexts, ...walk.out];
+        // An error result's text (an MCP `isError` body) reaches the model too, so it is scanned last.
+        const errorText = typeof result.error?.message === "string" && result.error.message ? [result.error.message] : [];
+        const texts = [...blockTexts, ...walk.out, ...errorText];
         if (texts.length === 0) return undefined;
-        const scan = applyContentRules(patternRules(rules), texts, maxScanChars);
+        const scan = applyContentRules(patternRules(rules), texts, maxScanChars, { truncated: walk.truncated });
         const markTruncated = (hit: ContentHit): ContentHit => (walk.truncated && !hit.truncated ? { ...hit, truncated: true } : hit);
         const tool = { toolCallId: result.toolCallId, toolName: result.name };
         const judged = scan.denied ? { hits: [] } : await judgeItem(judge, judgeRules(rules), scan.texts, context);
@@ -529,11 +618,15 @@ export function installContentStages(prism: PackageAPI<unknown>, options: Conten
         const content = result.content?.map(
           (block): ContentBlock => (block.type === "text" ? { ...block, text: scan.texts[cursor++] ?? "" } : block),
         );
-        const value = rebuildValue(result.value, scan.texts.slice(blockTexts.length), { index: 0 }, 0);
+        const valueTexts = scan.texts.slice(blockTexts.length, blockTexts.length + walk.out.length);
+        const value = rebuildValue(result.value, valueTexts, { index: 0 }, 0, scan.withheldBy);
+        const error =
+          result.error && errorText.length > 0 ? { ...result.error, message: scan.texts[texts.length - 1] ?? "" } : result.error;
         return {
           ...result,
           ...(result.content !== undefined ? { content } : {}),
           ...(result.value !== undefined ? { value } : {}),
+          ...(error !== undefined ? { error } : {}),
         };
       },
       priority,

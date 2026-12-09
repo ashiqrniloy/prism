@@ -20,6 +20,7 @@ Create the profile first through `createProfiles({ driver: adapterDriver(adapter
 | `cwd` | current directory | Working directory when no workspace is bound |
 | `capture` | `mapped` | Mapped accounting or raw frame events |
 | `graceMs` | `5000` | Cleanup signal grace budget |
+| `maxBufferedFrameBytes` | `8388608` (8 MiB) | `json-rpc`: frame bytes buffered while an opening reply or a stdin drain is awaited (minimum 1024) |
 | `vendor` | `{}` | Adapter-specific JSON Schema options; unknown keys fail closed |
 | `isolation` | `strict` | Workspace-file adapters require a bound worktree |
 | `prismTools`, `skills` | none | Selected tool and skill names (`skills` also accepts `all`) |
@@ -107,7 +108,7 @@ The default `capture: "mapped"` counts unmapped frames and emits one `unmapped_f
 
 `open(ctx)` frames run sequentially before the first prompt. Each request waits for its reply and applies decoded session/turn IDs before the next opening frame or prompt. Prompt, steer, and continuation requests keep the reader running while replies are outstanding, so approval callbacks and turn-completion notifications cannot deadlock a pending request. A decoded result can also end a turn without a completion notification.
 
-Both transports share capture, steering, stop/continue, redaction, and process cleanup. JSON-RPC lines retain the 1 MiB cap. At most 256 notification/result frames may wait for consumption; exceeding this bound fails the run rather than dropping frames.
+Both transports share capture, steering, stop/continue, redaction, and process cleanup. JSON-RPC lines retain the 1 MiB cap. Notification frames apply backpressure: once the run consumes frames, reading stdout pauses at 256 waiting frames and resumes at 128, so a vendor that floods stdout blocks on a full pipe instead of failing the run. While an opening request waits for its reply (which sits behind earlier notifications) or a stdin write waits for `drain` (a vendor blocked on stdout may stop reading stdin), reading does not pause; frames buffer up to `maxBufferedFrameBytes` (8 MiB), and past that the run fails with `vendor_request_failed: pending frame limit exceeded` rather than dropping frames.
 
 ## Server-to-client requests
 

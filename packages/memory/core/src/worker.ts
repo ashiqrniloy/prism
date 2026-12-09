@@ -179,6 +179,8 @@ export interface MemoryWorkerLoopOptions extends MemoryWorkerLimitOptions {
    * Default `false`.
    */
   readonly endAfterCleanTurn?: boolean;
+  /** Optionally end after the current turn's tool calls have run and their results have been validated. */
+  readonly shouldStopAfterTurn?: () => boolean;
 }
 
 /** The error result of a call `onToolCallLimit: "refuse"` did not run. */
@@ -337,7 +339,7 @@ export async function runMemoryWorkerLoop(options: MemoryWorkerLoopOptions): Pro
     }
     // Past the total limit nothing more can run: the calls within the limits keep their effect and the loop ends.
     if (refuse && totalCalls >= limits.maxToolCalls) return { endedAtOutputCap: false };
-    if (options.endAfterCleanTurn && clean) return { endedAtOutputCap: false };
+    if ((options.endAfterCleanTurn && clean) || options.shouldStopAfterTurn?.()) return { endedAtOutputCap: false };
   }
   return { endedAtOutputCap: false };
 }

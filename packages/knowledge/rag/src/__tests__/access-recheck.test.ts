@@ -173,8 +173,19 @@ describe("mid-turn source-grant recheck", () => {
         input.onDeniedSources?.([{ sourceId: input.threadId === scope.corpusId ? "doc:b" : "doc:c", reason: "no_grant" }]);
         return snapshots.get(input.threadId) ?? [];
       },
+      // The lexical contract (plan 219.1 Task 3): candidates with analyzed fields, ranked by the shared scorer.
       async lexicalQuery(input) {
-        return snapshots.get(input.threadId) ?? [];
+        return (snapshots.get(input.threadId) ?? []).map((hit) => ({
+          ...hit,
+          fields: { body: input.terms.join(" "), keys: "", cues: "" },
+        }));
+      },
+      async lexicalStats(_scope, terms) {
+        return {
+          n: 100,
+          length: { body: 100 * Math.max(1, terms.length), keys: 0, cues: 0 },
+          df: Object.fromEntries(terms.map((term) => [term, 1])),
+        };
       },
     };
     const result = await retrieveContext("policy", {

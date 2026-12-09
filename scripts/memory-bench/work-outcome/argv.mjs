@@ -28,8 +28,11 @@ export function screen209WorkArgv(job, { output, maxInput }) {
     output,
     ...(job.personaLimit ? ["--personas", String(job.personaLimit)] : []),
     ...(job.freeOnly ? ["--free-only"] : []),
-    ...(job.simulatorPaid ? ["--simulator-paid"] : []),
-    ...(job.judgesPaid ? ["--judges-paid"] : []),
     ...(job.fabricOverlay ? ["--fabric-overlay", JSON.stringify(job.fabricOverlay)] : []),
+    ...(job.worker ? ["--worker", job.worker] : []),
+    ...(job.rehearsalModel ? ["--rehearsal-model", job.rehearsalModel] : []),
+    ...(job.gate ? ["--gate", job.gate] : []),
+    // Plan 220 Task 8: gate M-4's recurring-failure jobs name their persona family.
+    ...(job.workFamily ? ["--family", job.workFamily] : []),
   ];
 }

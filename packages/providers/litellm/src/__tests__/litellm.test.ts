@@ -1,8 +1,16 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import type { JsonObject, ModelConfig, ModelProvider, ProviderEvent, ProviderRequest } from "@arnilo/prism";
-import { collectProviderEvents, replayFetch } from "@arnilo/prism/provider-kit";
 import { readFileSync } from "node:fs";
+import {
+  createDefaultRetryPolicy,
+  errorToErrorInfo,
+  type JsonObject,
+  type ModelConfig,
+  type ModelProvider,
+  type ProviderEvent,
+  type ProviderRequest,
+} from "@arnilo/prism";
+import { collectProviderEvents, replayFetch } from "@arnilo/prism/provider-kit";
 import {
   createLiteLLMProvider,
   groupLiteLLMModelInfo,
@@ -207,6 +215,22 @@ describe("LiteLLM Chat route", () => {
     assert.equal(anthropic?.cacheWriteTokens, undefined, "an absent field stays undefined, never 0");
     const reasoning = mapLiteLLMUsage({ prompt_tokens: 10, completion_tokens: 4 }, { completion_tokens_details: { reasoning_tokens: 3 } });
     assert.equal((reasoning?.metadata?.litellm as JsonObject)?.reasoningTokens, 3);
+  });
+
+  it("litellm_429_retry_after_is_honored", async () => {
+    // Plan 245 Task 2 (providers P1): the hint reaches the policy as a property, not only as message text.
+    const provider = createLiteLLMProvider({
+      apiKey: async () => secret,
+      fetch: (async () =>
+        new Response('{"error":{"message":"rate limit exceeded"}}', {
+          status: 429,
+          headers: { "content-type": "application/json", "retry-after": "30" },
+        })) as typeof fetch,
+    });
+    const info = errorToErrorInfo(errorEvent(await collectProviderEvents(provider, request())));
+    assert.equal(info.retryAfterMs, 30_000);
+    const decision = createDefaultRetryPolicy({ random: () => 0.5 }).decide({ sessionId: "s", runId: "r", attempt: 1, error: info });
+    assert.deepEqual(decision, { retry: true, delayMs: 30_000 });
   });
 
   it("litellm_error_mapping", async () => {

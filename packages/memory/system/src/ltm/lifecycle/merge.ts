@@ -4,7 +4,7 @@
  * `create.ts` only performs the writes the plan names.
  */
 
-import { lexicalDice, lexicalTerms } from "@arnilo/prism-memory-system/core";
+import { lexicalDice, analyzeLexical } from "@arnilo/prism-memory-system/core";
 import { unionStrings } from "../consolidate.js";
 import { mergeNoteLinks } from "../links.js";
 import type { MemoryNoteLink, MemoryNoteMetadata, MemoryNotePromotionStamp } from "../types.js";
@@ -79,7 +79,7 @@ export function duplicateGroups(
     const peers = alive().filter(
       (other) => other.id !== note.id && scopeIdentity(other) === scopeIdentity(note) && other.metadata.key === undefined,
     );
-    const similar = peers.filter((other) => lexicalDice(lexicalTerms(note.text!), lexicalTerms(other.text!)) >= dice);
+    const similar = peers.filter((other) => lexicalDice(analyzeLexical(note.text!), analyzeLexical(other.text!)) >= dice);
     if (similar.length === 0) continue;
     const members = [note, ...similar];
     const [survivor, ...others] = byStrength(members, options.weights);

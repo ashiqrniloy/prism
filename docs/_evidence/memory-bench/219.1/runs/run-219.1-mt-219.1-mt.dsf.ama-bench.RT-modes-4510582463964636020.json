@@ -1,0 +1,44 @@
+{
+  "kind": "219-ama-bench-job",
+  "plan": 219,
+  "task": 7,
+  "jobId": "219.1-mt.dsf.ama-bench.RT-modes",
+  "attemptId": "219.1-mt.dsf.ama-bench.RT-modes@1",
+  "arm": "RT-modes",
+  "models": {
+    "answer": "commandcode/deepseek/deepseek-v4.1-flash",
+    "worker": "commandcode/deepseek/deepseek-v4.1-flash"
+  },
+  "partition": "dev",
+  "maxInputTokens": 60000000,
+  "usageSource": "wire-proxy",
+  "ingest": "shared",
+  "protocol": "700c1519146817aae38c0c6dd5dc635d1ab9c3c5217297345b41b0292b2ae42d",
+  "productHash": "4f71fd9ff3c7ef5b0785229781ed5c627196531b3b79a963caa63db8abf02f28",
+  "status": "failed",
+  "inputTokens": 2644958,
+  "cacheReadTokens": 675072,
+  "outputTokens": 112340,
+  "usageComplete": true,
+  "usageMissingExchanges": 0,
+  "byRoute": {
+    "answer": {
+      "inputTokens": 2595977,
+      "cacheReadTokens": 675072,
+      "outputTokens": 96681,
+      "exchanges": 154,
+      "usageMissingExchanges": 0
+    },
+    "judges": {
+      "inputTokens": 48981,
+      "cacheReadTokens": 0,
+      "outputTokens": 15659,
+      "exchanges": 86,
+      "usageMissingExchanges": 0
+    }
+  },
+  "failure": {
+    "name": "QuotaExhausted",
+    "message": "Provider usage limit reached"
+  }
+}

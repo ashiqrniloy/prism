@@ -1,9 +1,9 @@
 import { releaseDownload } from "../downloads.js";
 import { BrowserError } from "../errors.js";
 import type { BrowserActRequest, BrowserActResult } from "../types.js";
-import type { ActionContext, RunSession } from "./types.js";
+import type { ActionContext, BrowserSession } from "./types.js";
 
-export async function downloadRelease(ctx: ActionContext, session: RunSession, request: BrowserActRequest): Promise<BrowserActResult> {
+export async function downloadRelease(ctx: ActionContext, session: BrowserSession, request: BrowserActRequest): Promise<BrowserActResult> {
   if (!ctx.downloads) {
     throw new BrowserError("ERR_PRISM_BROWSER_INPUT", "downloads are not configured");
   }

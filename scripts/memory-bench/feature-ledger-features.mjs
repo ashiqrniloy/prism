@@ -138,9 +138,22 @@ export const FEATURES = [
     group: "retrieval",
     name: "Lexical retrieval (BM25-style over the note index) and indexed-note availability",
     owner: FABRIC,
-    config: ["fabric:retrieval", "fabric:semantic"],
+    // Plan 219.2 Task 23.1: `recall.window` (plan 218.3) is the ranked candidate window lexical recall pages from.
+    // Plan 219.1 Task 3: `retrieval.fields` are the BM25F field weights of this one lexical leg (body 1, keys 3, cues 2).
+    config: [
+      "fabric:semantic",
+      "fabric:recall",
+      "fabric:recall.window",
+      "fabric:retrieval",
+      "fabric:retrieval.fields",
+      "fabric:retrieval.fields.body",
+      "fabric:retrieval.fields.keys",
+      "fabric:retrieval.fields.cues",
+    ],
     tools: ["memory.recall"],
-    defaultRef: "fabric.retrieval",
+    // The `retrieval` string key was removed (37ee1a24, plan 216): lexical is the only configured leg. Plan 219.1 Task 3
+    // reuses `retrieval` as an object for the leg's field weights.
+    defaultText: "lexical, always on; BM25F field weights body 1, keys 3, cues 2 (`retrieval.fields`)",
     presetKeys: ["semantic"],
     cost: { modelCalls: "0", writes: "0", tokens: "1 index query per recall; 0 embeddings" },
     roles: ["accuracy", "cost"],
@@ -165,23 +178,33 @@ export const FEATURES = [
   {
     id: "retrieval.hybrid",
     group: "retrieval",
-    name: 'retrieval: "hybrid" (embeddings leg plus lexical, RRF)',
+    name: 'retrieval: "hybrid" (embeddings leg plus lexical, RRF; its config keys removed by plan 216)',
     owner: FABRIC,
-    config: ["fabric:retrieval", "fabric:limits.maxVectorDimensions"],
-    defaultRef: "fabric.retrieval",
+    defaultText: "no config key (the `retrieval` and `limits.maxVectorDimensions` keys were removed by plan 216)",
     cost: { modelCalls: "0", writes: "1 embedding per typed write or changed file", tokens: "1 embedding per recall query" },
     roles: ["compatibility"],
     evidence: [],
     status: "unmeasured",
-    statusBasis: "Kept by plan 188.11 for compatibility only; no development arm ran it.",
+    statusBasis:
+      "Kept by plan 188.11 for compatibility only; no development arm ran it. Plan 219.2 Task 23.1: its config was removed (37ee1a24, plan 210 Task 7 / plan 216); the row stays as the record.",
   },
   {
     id: "retrieval.scope-priors",
     group: "retrieval",
-    name: "Scope priors after fusion (path, project, team, agent, user)",
+    name: "Scope term of the bounded activation score (path, project, team, agent, user)",
     owner: FABRIC,
-    config: ["fabric:scopes.priors.*"],
-    defaultText: "path 0.15, project 0.1, team 0.075, agent 0.05, user 0 (DEFAULT_SCOPE_PRIORS)",
+    // Plan 219.1 Task 4: the band and the term-weight object live here. `priming` has no provider yet (plan 220
+    // Task 5) and moves to its own row then; `time` and `context` moved to `retrieval.query-cues` (Task 5) and
+    // `association` to `retrieval.association-index` (Task 6). The retired key fails closed.
+    config: [
+      "fabric:retrieval.levels.*",
+      "fabric:retrieval.priorBand",
+      "fabric:retrieval.terms",
+      "fabric:retrieval.terms.scope",
+      "fabric:retrieval.terms.priming",
+      "fabric:scopes.priors",
+    ],
+    defaultText: "levels path 1, project 2/3, team 1/2, agent 1/3, user 0 (DEFAULT_SCOPE_LEVELS); weight 1; band 0.1",
     cost: free,
     roles: ["accuracy"],
     evidence: [],
@@ -189,12 +212,91 @@ export const FEATURES = [
     statusBasis: "Tuning values with no development row; benchmark suites use one scope, so priors never reorder a hit there.",
   },
   {
+    id: "retrieval.query-cues",
+    group: "retrieval",
+    name: "Query cues: the time-expression proximity prior and the episode-scope/touched-path context term",
+    owner: FABRIC,
+    // Plan 219.1 Task 5. Gate M-T measures each by its own leave-one-out arm: `RT-time` (terms.time=0) and
+    // `RT-context` (retrieval.context=false), which decides the context cue's default.
+    config: [
+      "fabric:retrieval.time",
+      "fabric:retrieval.time.*",
+      "fabric:retrieval.context",
+      "fabric:retrieval.context.*",
+      "fabric:retrieval.terms.time",
+      "fabric:retrieval.terms.context",
+    ],
+    defaultText: "time on (episode anchors on), weight 1; context on (scope and paths, 64 terms, saturates at 4), weight 0.3",
+    cost: free,
+    roles: ["accuracy"],
+    evidence: [],
+    status: "unmeasured",
+    statusBasis: "New in plan 219.1 Task 5; gate M-T's RT-time and RT-context arms give its verdict.",
+  },
+  {
+    id: "retrieval.association-index",
+    group: "retrieval",
+    name: "Association index: bounded two-hop spreading activation over entities, links and cited ids, and episode completion",
+    owner: FABRIC,
+    // Plan 219.1 Task 6 (I15). Replaces the one-hop link expansion. Gate M-T measures it by `RT-association`
+    // (retrieval.terms.association=0); `retrieval.association=false` also keeps no index.
+    config: ["fabric:retrieval.association", "fabric:retrieval.association.*", "fabric:retrieval.terms.association"],
+    defaultText: "on; seeds 5, hops 2, maxNodes 64, S = ln 64; weight 1",
+    cost: { modelCalls: "0", writes: "O(entities + cited ids) index rows per note write", tokens: "0" },
+    roles: ["accuracy"],
+    evidence: [],
+    status: "unmeasured",
+    statusBasis: "New in plan 219.1 Task 6; gate M-T's RT-association arm gives its verdict.",
+  },
+  {
+    id: "retrieval.recall-modes",
+    group: "retrieval",
+    name: "Recall modes: lookup, gather (MMR over a widened window), chronology and history (lineage chains), inferred from the query",
+    owner: FABRIC,
+    // Plan 219.1 Task 7. Subsumes recall.gather and replaces recall.state-grouping. Gate M-T measures it by `RT-modes`
+    // (retrieval.modes=false: every call a lookup).
+    config: ["fabric:retrieval.modes", "fabric:retrieval.modes.*"],
+    defaultText: "on; inferred mode; gather window 256, 64 hits, 3,000 tokens, MMR λ 0.7; history reads at most 16 predecessors",
+    cost: {
+      modelCalls: "0",
+      writes: "0",
+      tokens: "lookup and history ≤ 1,200, gather and chronology ≤ 3,000 rendered tokens per call",
+    },
+    roles: ["accuracy"],
+    evidence: [],
+    status: "unmeasured",
+    statusBasis: "New in plan 219.1 Task 7; gate M-T's RT-modes arm gives its verdict.",
+  },
+  {
+    id: "retrieval.metamemory",
+    group: "retrieval",
+    name: "Metamemory: answer, partial or none from calibrated confidence and route agreement, with matched, missing and suggested terms",
+    owner: FABRIC,
+    // Plan 219.1 Task 8. Replaces the 0.34 no-match floor and archive trigger with thresholds fitted on the development
+    // abstention set (memory-model-criteria.json amendment 20). Gate M-T measures it by `RT-meta`
+    // (retrieval.metamemory=false: no partial outcome, no suggestions).
+    config: ["fabric:retrieval.metamemory", "fabric:retrieval.metamemory.*"],
+    defaultText: "on; answer 0.2779, partial 0.0006 (fitted); up to 3 suggested cue terms; archive searched on partial or none",
+    cost: { modelCalls: "0", writes: "0", tokens: "one confidence line per recall; one archive query on partial or none" },
+    roles: ["accuracy"],
+    evidence: [],
+    status: "unmeasured",
+    statusBasis: "New in plan 219.1 Task 8; gate M-T's RT-meta arm gives its verdict.",
+  },
+  {
     id: "retrieval.strength-priors",
     group: "retrieval",
-    name: "Storage strength S and ACT-R retrieval strength R recall priors",
+    name: "Storage strength S, ACT-R retrieval R and per-kind decay terms of the bounded activation score",
     owner: FABRIC,
-    config: ["fabric:lifecycle.recall.*", "fabric:lifecycle.storageWeights.*"],
-    defaultRef: "fabric.lifecycle.recall",
+    config: [
+      "fabric:retrieval.terms.storage",
+      "fabric:retrieval.terms.retrieval",
+      "fabric:retrieval.terms.decay",
+      "fabric:lifecycle.storageWeights.*",
+      // Retired by plan 219.1 Task 4; stays in the schema only to fail closed with `recall_priors_moved`.
+      "fabric:lifecycle.recall",
+    ],
+    defaultRef: "fabric.retrieval.terms",
     cost: { modelCalls: "0", writes: "1 use record per cited note", tokens: "0" },
     roles: ["accuracy"],
     evidence: [e(EV.retention1886, "synthetic retention policy table (provisional, synthetic-construction)")],
@@ -223,28 +325,28 @@ export const FEATURES = [
     roles: ["accuracy"],
     evidence: [e(EV.task13, "typed-link association closed without implementation; existing links carry no measured association benefit")],
     status: "unmeasured",
-    statusBasis: "Links are written only when the linker runs (off by default); no arm reads them.",
+    statusBasis:
+      "Links are written only when the linker runs (off by default); no arm reads them. Plan 210 Task 7 removed the linker (owner, conditional removal taken), so no `similar` link is written; plan 219.1 Task 6 reads the explicit links that remain as association-index edges (retrieval.association-index), not as a one-hop expansion.",
   },
   {
     id: "workers.linker",
     group: "retrieval",
-    name: "The `linker` worker (writes `similar` links on note write)",
+    name: "The `linker` worker (writes `similar` links on note write; removed by plan 216)",
     owner: FABRIC,
-    config: ["fabric:linker.*"],
-    defaultText: "off (linker false); topK 3 when on",
+    defaultText: "removed (was off: linker false; topK 3 when on)",
     cost: { modelCalls: "0", writes: "up to linker.topK link writes per note write", tokens: "1 neighbour query per write" },
     roles: ["accuracy"],
     evidence: [],
     status: "unmeasured",
-    statusBasis: "Off by default; never on in a development arm.",
+    statusBasis:
+      "Off by default; never on in a development arm. Plan 219.2 Task 23.1: its config was removed (37ee1a24, plan 210 Task 7 / plan 216); the row stays as the record.",
   },
   {
     id: "workers.evolution",
     group: "retrieval",
-    name: "The `evolution` worker (patches neighbour notes on write) and `passive` (workers off)",
+    name: "The `evolution` worker (patches neighbour notes on write) and `passive` (workers off); both removed",
     owner: FABRIC,
-    config: ["fabric:evolution.*", "fabric:passive"],
-    defaultText: "off (evolution false); passive unset",
+    defaultText: "removed (was off: evolution false; passive unset; plan 219 dropped `passive` again)",
     cost: {
       modelCalls: "1 worker loop per note write",
       writes: "up to evolution.maxPatches note patches",
@@ -253,7 +355,8 @@ export const FEATURES = [
     roles: ["accuracy"],
     evidence: [],
     status: "unmeasured",
-    statusBasis: "Off by default; never on in a development arm.",
+    statusBasis:
+      "Off by default; never on in a development arm. Plan 219.2 Task 23.1: its config was removed (37ee1a24, plan 210 Task 7 / plan 216); the row stays as the record.",
   },
   {
     id: "recall.kind-hints",
@@ -291,10 +394,9 @@ export const FEATURES = [
   {
     id: "recall.supersession-hint",
     group: "retrieval",
-    name: 'recall.supersessionHint ("all" vs "keyed-only" marker)',
+    name: 'recall.supersessionHint ("all" vs "keyed-only" marker; the switch was removed)',
     owner: FABRIC,
-    config: ["fabric:recall", "fabric:recall.supersessionHint"],
-    defaultRef: "fabric.recall.supersessionHint",
+    defaultText: "removed: the superseded marker is always shown (the supersessionHint switch was removed by plan 216)",
     cost: free,
     roles: ["accuracy"],
     evidence: [
@@ -324,8 +426,8 @@ export const FEATURES = [
     group: "retrieval",
     name: "recall.gather (whole matching history in one call)",
     owner: FABRIC,
-    config: ["fabric:recall.gather"],
-    defaultRef: "fabric.recall.gather",
+    // Plan 219.1 Task 7: the flag is removed; `memory.recall` `mode: "gather"` (retrieval.recall-modes) subsumes it.
+    defaultText: "removed by plan 219.1 Task 7 (was off): subsumed by memory.recall mode gather",
     cost: { modelCalls: "0", writes: "0", tokens: "up to 3,000 rendered tokens per gather call instead of 1,200" },
     roles: ["accuracy"],
     evidence: [
@@ -355,29 +457,27 @@ export const FEATURES = [
   {
     id: "write.consolidate-model-decider",
     group: "write",
-    name: 'consolidate.decider: "model" (replaces/contradicts/refines/unrelated per candidate)',
+    name: 'consolidate.decider: "model" (replaces/contradicts/refines/unrelated per candidate; removed by plan 216)',
     owner: FABRIC,
-    config: ["fabric:consolidate.decider", "fabric:consolidate.model"],
-    defaultText: "absent (no decider call)",
+    defaultText: "removed (was absent: no decider call)",
     cost: { modelCalls: "1 per typed write with candidates", writes: "0", tokens: "up to 5 candidates in" },
     roles: ["accuracy"],
     evidence: [],
     status: "unmeasured",
-    statusBasis: "Opt-in; no development arm.",
+    statusBasis:
+      "Opt-in; no development arm. Plan 219.2 Task 23.1: its config was removed (37ee1a24, plan 210 Task 7 / plan 216); the row stays as the record.",
   },
   {
     id: "write.session-consolidation",
     group: "write",
-    name: "Session consolidation (`promote`) and its extractor",
+    name: "Session consolidation (`promote`) and its extractor (retired by plan 219 Task 3; replaced by Rehearsal)",
     owner: FABRIC,
-    config: ["fabric:promote.*"],
-    commands: ["memory:consolidate"],
-    defaultRef: "fabric.promote.enabled",
-    presetKeys: ["promote"],
+    // The retired key stays in the schema only to fail closed with `promote_retired`.
+    config: ["fabric:promote"],
     cost: {
-      modelCalls: "1.26 extractor calls per session (measured)",
-      writes: "candidate notes",
-      tokens: "8,185 input tokens per session (measured)",
+      modelCalls: "0 (retired; was 1.26 extractor calls per session, measured)",
+      writes: "none (retired; Rehearsal writes the candidates)",
+      tokens: "0 (retired; was 8,185 input tokens per session, measured)",
     },
     roles: ["accuracy"],
     evidence: [
@@ -388,7 +488,8 @@ export const FEATURES = [
       e(EV.promotion1886, "synthetic promotion weight search (provisional)"),
     ],
     status: "unmeasured",
-    statusBasis: "No accuracy arm completed; the measured write side failed in half the sessions (F4). Presets set promote: false.",
+    statusBasis:
+      "No accuracy arm completed; the measured write side failed in half the sessions (F4). Retired with no alias by plan 219 Task 3: Rehearsal is the one door into long-term memory, and its write gate keeps the pass's trust, secret, ephemeral, derivable and narrowing checks.",
   },
   {
     id: "write.om-promotion",
@@ -491,6 +592,8 @@ export const FEATURES = [
     group: "write",
     name: "State grouping at read time: same-subject groups, newest first, Dice floor 0.5 (202 Task 7)",
     owner: FABRIC,
+    // Plan 219.1 Task 7: replaced by memory.recall mode history (labels from lineage only), unless RT-modes shows a loss.
+    defaultText: "removed by plan 219.1 Task 7 (was on): replaced by memory.recall mode history",
     cost: free,
     roles: ["accuracy"],
     evidence: [e(EV.closure202, "functional tests only; StateMemBench unavailable; no state-drift or knowledge-update row")],
@@ -500,10 +603,9 @@ export const FEATURES = [
   {
     id: "recall.state-wrapper",
     group: "write",
-    name: "`state` current-state table (one model call per explicit recall, 202 Task 7 wrapper)",
+    name: "`state` current-state table (one model call per explicit recall, 202 Task 7 wrapper; removed by plan 216)",
     owner: FABRIC,
-    config: ["fabric:state.*"],
-    defaultRef: "fabric.state",
+    defaultText: "removed (was off: state unset)",
     cost: { modelCalls: "1 per explicit memory.recall", writes: "0", tokens: "at most 2,000 input tokens per call" },
     roles: ["accuracy"],
     evidence: [e(EV.closure202, "functional tests only; wrapper cost not separately measured")],
@@ -527,18 +629,47 @@ export const FEATURES = [
   {
     id: "lifecycle.verification",
     group: "lifecycle",
-    name: "Use-based verification across sessions (a citation is a use)",
+    // Plan 219.2 Task 4: one rule for every kind; a passed outcome naming a note's entities is a use too.
+    name: "Use-based verification across sessions (a citation, a strengthen or a paired passed outcome is a use)",
     owner: FABRIC,
     config: ["fabric:lifecycle", "fabric:lifecycle.verifyAfterSessions"],
     defaultRef: "fabric.lifecycle.verifyAfterSessions",
-    cost: { modelCalls: "0", writes: "1 use record per cited note", tokens: "0" },
+    cost: { modelCalls: "0", writes: "1 use record per used note per session", tokens: "0" },
     roles: ["accuracy", "safety"],
     evidence: [
       e(EV.omRole202, "verified share 0 in every arm of the offline lifecycle suite"),
       e(EV.replayExercise1887, "replay mechanism exercise (offline)"),
     ],
+    tests: [
+      t("packages/memory/system/src/__tests__/reconsolidation.test.ts", "fact_used_by_passed_outcome_counts_once_per_session"),
+      t("scripts/memory-bench/multi-session-live.test.mjs", "verified_share_reported_by_kind"),
+    ],
     status: "unmeasured",
     statusBasis: "No task benefit measured; the offline suite verified nothing (verified share 0), a Task 2 never-fires lead.",
+  },
+  {
+    id: "lifecycle.rehearsal-note-judgement",
+    group: "lifecycle",
+    // Plan 219.2 Task 5 (gate M-3, LTM 7): the row gate M-3 found missing.
+    name: "Rehearsal note judgement (strengthen, correct or flag an offered note; harm paired by key, entity, episode title or non-generic terms)",
+    owner: OM,
+    config: ["om:rehearsal.policy"],
+    defaultText: "on with Rehearsal and long-term memory (policy model)",
+    cost: {
+      modelCalls: "0 (inside the Rehearsal pass)",
+      writes: "1 lifecycle event per decided note",
+      tokens: "offered notes in the Rehearsal prompt (at most 8)",
+    },
+    roles: ["safety", "inspectability"],
+    evidence: [],
+    tests: [
+      t("packages/memory/system/src/__tests__/reconsolidation.test.ts", "correction_after_citation_does_not_verify"),
+      t("packages/memory/system/src/__tests__/reconsolidation.test.ts", "generic_terms_do_not_pair_harm"),
+      t("packages/memory/system/src/__tests__/reconsolidation.test.ts", "scripted_correction_pairs_its_note_only"),
+    ],
+    status: "safety-proven",
+    statusBasis:
+      "Named tests prove a correction after a note's use blocks its strengthening, generic workflow words never pair harm, and each refusal and verdict names its pairing; the offline fixture pairs exactly its 63 planted corrections (plan 219.2 Task 5). Task benefit unmeasured.",
   },
   {
     id: "lifecycle.archive-revival",
@@ -565,11 +696,14 @@ export const FEATURES = [
     group: "lifecycle",
     name: "Per-scope capacity budgets and eviction",
     owner: FABRIC,
-    config: ["fabric:lifecycle.capacity.*"],
+    config: ["fabric:lifecycle.capacity.*", "fabric:lifecycle.episodeCapacity.*"],
     defaultRef: "fabric.lifecycle.capacity",
     cost: { modelCalls: "0", writes: "archive/evict flags", tokens: "0" },
     roles: ["cost"],
-    evidence: [e(EV.growthStress202, "20k-token tier stress: month-12/month-1 retrieval 0.625 -> 0.625")],
+    evidence: [
+      e(EV.growthStress202, "20k-token tier stress: month-12/month-1 retrieval 0.625 -> 0.625"),
+      e(`${MB}/219.2/task9-episode-recall-and-capacity.md`, "Offline ranking and independent episode capacity"),
+    ],
     roleStatus: { cost: "measured offline", accuracy: "unmeasured" },
     status: "unmeasured",
     statusBasis: "Offline retrieval stress only; no model-answer confirmation.",
@@ -605,17 +739,30 @@ export const FEATURES = [
     statusBasis: "No development row.",
   },
   {
+    id: "lifecycle.episode-merge",
+    group: "lifecycle",
+    name: "Episode merge (one model call per cluster; removed by plan 216 Task 7)",
+    owner: FABRIC,
+    defaultText: "removed (was off: episodes unset)",
+    cost: { modelCalls: "0 (removed; was 1 per episode cluster of >= minCluster)", writes: "none (removed)", tokens: "0" },
+    roles: ["cost", "accuracy"],
+    evidence: [],
+    status: "unmeasured",
+    statusBasis:
+      "Opt-in; no development arm. Removed by plan 216 Task 7 (dispositions.json); plan 219.2 Task 23.1 restored the row as the record cleanup-criteria.json transfers.",
+  },
+  {
     id: "lifecycle.widen-narrow",
     group: "lifecycle",
-    name: "Widening to `agent` (two projects) and narrowing by contradiction",
+    name: "Widening to `agent` (two projects) and narrowing by contradiction (its `lifecycle.widen` config removed)",
     owner: FABRIC,
-    config: ["fabric:lifecycle.widen.*"],
-    defaultRef: "fabric.lifecycle.widen",
+    defaultText: "removed (the lifecycle.widen config key was removed by plan 216)",
     cost: free,
     roles: ["accuracy", "safety"],
     evidence: [e(EV.findings1887, "F1/F2 fixed by deterministic tests; the paid arm does not execute widening")],
     status: "unmeasured",
-    statusBasis: "Never executed by a paid or development arm.",
+    statusBasis:
+      "Never executed by a paid or development arm. Plan 219.2 Task 23.1: its config was removed (37ee1a24, plan 210 Task 7 / plan 216); the row stays as the record.",
   },
   {
     id: "lifecycle.maintain",
@@ -739,17 +886,19 @@ export const FEATURES = [
     group: "delivery",
     name: "Passive semantic tail (selective injection of exchanges)",
     owner: FABRIC,
+    // Plan 220 Task 5 moved `inject` under `delivery.priming`; the old key stays in the schema only to fail closed.
     config: [
+      "fabric:delivery.priming.inject",
+      "fabric:delivery.priming.inject.query",
+      "fabric:delivery.priming.inject.kinds",
+      "fabric:delivery.priming.inject.topK",
+      "fabric:delivery.priming.inject.budgetTokens",
+      "fabric:delivery.priming.inject.fullTextScore",
+      "fabric:delivery.priming.inject.cardExcerpt",
       "fabric:inject",
-      "fabric:inject.query",
-      "fabric:inject.kinds",
-      "fabric:inject.topK",
-      "fabric:inject.budgetTokens",
-      "fabric:inject.fullTextScore",
-      "fabric:inject.cardExcerpt",
     ],
-    defaultRef: "fabric.inject",
-    presetKeys: ["inject"],
+    defaultRef: "fabric.delivery.priming.inject",
+    presetKeys: ["delivery.priming.inject"],
     cost: { modelCalls: "0", writes: "0", tokens: "up to inject.budgetTokens (4,000) per user turn; 1 recall per user turn" },
     roles: ["accuracy"],
     evidence: [
@@ -767,7 +916,7 @@ export const FEATURES = [
     group: "delivery",
     name: "Precision filter on passive delivery: minSimilarity / minScore floors (202 Task 8)",
     owner: FABRIC,
-    config: ["fabric:inject.minSimilarity", "fabric:inject.minScore"],
+    config: ["fabric:delivery.priming.inject.minSimilarity", "fabric:delivery.priming.inject.minScore"],
     defaultText: "0.2 / 0.2 when inject is on",
     cost: free,
     roles: ["accuracy", "cost"],
@@ -808,9 +957,9 @@ export const FEATURES = [
     group: "delivery",
     name: "Memory directory (topics and files block)",
     owner: FABRIC,
-    config: ["fabric:directory.*"],
+    config: ["fabric:delivery.priming.directory.*", "fabric:directory"],
     tools: ["memory.view"],
-    defaultRef: "fabric.directory",
+    defaultRef: "fabric.delivery.priming.directory",
     cost: { modelCalls: "0", writes: "0", tokens: "up to directory.maxTokens (200) per request" },
     roles: ["accuracy"],
     evidence: [
@@ -825,9 +974,15 @@ export const FEATURES = [
     group: "delivery",
     name: "Pinned core / standing rules block (209)",
     owner: FABRIC,
-    config: ["fabric:rules", "fabric:rules.maxTokens", "fabric:rules.scopes", "fabric:rules.kinds"],
-    defaultRef: "fabric.rules",
-    presetKeys: ["rules"],
+    config: [
+      "fabric:delivery.priming.rules",
+      "fabric:delivery.priming.rules.maxTokens",
+      "fabric:delivery.priming.rules.scopes",
+      "fabric:delivery.priming.rules.kinds",
+      "fabric:rules",
+    ],
+    defaultRef: "fabric.delivery.priming.rules",
+    presetKeys: ["delivery.priming.rules"],
     cost: { modelCalls: "0", writes: "0", tokens: "up to rules.maxTokens (600) per request, stable prefix" },
     roles: ["accuracy"],
     evidence: [
@@ -847,8 +1002,8 @@ export const FEATURES = [
     group: "delivery",
     name: "rules.capture: cue capture of standing rules (one cue per user turn)",
     owner: FABRIC,
-    config: ["fabric:rules.capture"],
-    defaultRef: "fabric.rules.capture",
+    config: ["fabric:delivery.priming.rules.capture"],
+    defaultRef: "fabric.delivery.priming.rules.capture",
     cost: { modelCalls: "0 (P1 decision call when decisions are on)", writes: "1 proposed rule per captured cue", tokens: "0" },
     roles: ["accuracy"],
     evidence: [e(EV.dev209, "bundled in +W; plan 209 Task 5 found capture takes one cue per user turn")],
@@ -871,14 +1026,171 @@ export const FEATURES = [
     group: "delivery",
     name: "Path cues (standing decisions whose globs match)",
     owner: FABRIC,
-    config: ["fabric:cues.*"],
-    defaultRef: "fabric.cues",
-    presetKeys: ["cues"],
+    config: ["fabric:delivery.priming.cues.*", "fabric:cues"],
+    defaultRef: "fabric.delivery.priming.cues",
+    presetKeys: ["delivery.priming.cues"],
     cost: { modelCalls: "0", writes: "0", tokens: "up to cues.budgetTokens (300) per turn" },
     roles: ["accuracy"],
     evidence: [e(EV.closure202, "202 Task 11: functional tests and cue timing only")],
     status: "unmeasured",
     statusBasis: "No model-run coding row.",
+  },
+  {
+    id: "delivery.probation",
+    group: "delivery",
+    // Plan 219 Task 5: the only passive path for a candidate (I9). Gate M-3 measures it with `full-r-noprobation`.
+    name: "Probation channel (unverified Rehearsal candidates once per session in the tail)",
+    owner: FABRIC,
+    config: ["fabric:delivery", "fabric:delivery.probation.*"],
+    defaultRef: "fabric.delivery.probation",
+    cost: {
+      // Plan 219.2 Task 3: one recall per cue group of the opening turn.
+      modelCalls: "0 (up to 3 recall queries per session start, one per cue group)",
+      writes: "one recalled-notes ledger record",
+      tokens: "up to delivery.probation.budgetTokens (200) per session",
+    },
+    roles: ["accuracy"],
+    evidence: [],
+    tests: [
+      t("packages/memory/system/src/__tests__/reconsolidation.test.ts", "probation_queries_cue_groups_not_the_whole_turn"),
+      t("packages/memory/system/src/__tests__/reconsolidation.test.ts", "probation_bounds_and_envelope_unchanged"),
+      t("scripts/memory-bench/mechanism-probes/probes.test.mjs", "probation_reaches_every_lifecycle_seed_offline"),
+    ],
+    status: "unmeasured",
+    statusBasis: "No row yet: gate M-3 (plan 219 Task 7) runs the leave-one-out.",
+  },
+  {
+    id: "delivery.procedures",
+    group: "delivery",
+    // Plan 220 Task 2: procedural memory delivered by cue, off by default. Gate M-4 (plan 220 Task 8) measures `+procedural`.
+    name: "Procedures by cue (a verified procedure once per session when its `when` matches; candidate pointers inside probation)",
+    owner: FABRIC,
+    config: ["fabric:delivery.procedures.*"],
+    defaultRef: "fabric.delivery.procedures",
+    kinds: ["procedure"],
+    cost: {
+      modelCalls: "0 (one metadata scan of the project and user scopes per write version)",
+      writes: "one outcome counter patch per decided use",
+      tokens: "up to delivery.procedures.budgetTokens (300) per turn",
+    },
+    roles: ["accuracy"],
+    evidence: [],
+    tests: [
+      t("packages/memory/system/src/ltm/__tests__/procedures.test.ts", "verified_procedure_cued_once_on_matching_context"),
+      t("packages/memory/system/src/ltm/__tests__/procedures.test.ts", "failing_procedure_flagged_and_not_delivered"),
+      t("packages/memory/system/src/ltm/__tests__/procedures.test.ts", "policy_bypass_step_is_quarantined_and_trust_scan_applies"),
+    ],
+    status: "unmeasured",
+    statusBasis: "No row yet: gate M-4 (plan 220 Task 8) runs the +procedural arm.",
+  },
+  {
+    id: "lifecycle.skill-graduation",
+    group: "lifecycle",
+    // Plan 220 Task 3: a mature procedure is proposed as a skill; a person confirms and the host writes it.
+    name: "Skill graduation (a mature procedure proposed as a SKILL.md draft through host.ui; the host's service writes it)",
+    owner: FABRIC,
+    config: ["fabric:skills.*"],
+    defaultRef: "fabric.skills",
+    kinds: ["procedure"],
+    cost: {
+      modelCalls: "0 (the draft is a template)",
+      writes: "one proposal-state patch per proposed procedure; the skill file is the host's",
+      tokens: "0 until a person accepts; the skill then joins the host's catalog after a reload",
+    },
+    roles: ["accuracy"],
+    evidence: [],
+    tests: [
+      t("packages/memory/system/src/ltm/__tests__/skills.test.ts", "eligible_procedure_proposed_with_valid_skill_frontmatter"),
+      t("packages/memory/system/src/ltm/__tests__/skills.test.ts", "accepted_skill_written_by_host_and_procedure_marked_graduated"),
+      t("packages/memory/system/src/ltm/__tests__/skills.test.ts", "package_never_writes_skill_files"),
+    ],
+    status: "unmeasured",
+    statusBasis: "No row yet: a command a person runs; gate M-4 (plan 220 Task 8) measures procedural memory, not graduation.",
+  },
+  {
+    id: "delivery.priming",
+    group: "delivery",
+    // Plan 220 Task 5: one config over the priming mechanisms, plus scope pre-activation and exemplar priming. Gate M-4
+    // (plan 220 Task 8) measures it as row L3 with the work-outcome arms `full-r-primed` against `full-r-scoped`.
+    name: "Priming (one delivery config; the scope pre-activation prefix block, exemplar priming and the priming activation term)",
+    owner: FABRIC,
+    config: ["fabric:delivery.priming", "fabric:delivery.priming.scope.*", "fabric:delivery.priming.exemplar"],
+    defaultRef: "fabric.delivery.priming.scope",
+    cost: {
+      modelCalls: "0 (one recall query per session epoch with a scope)",
+      writes: "0",
+      tokens: "up to delivery.priming.scope.maxTokens (400) prefix tokens, cached within the epoch",
+    },
+    roles: ["accuracy"],
+    evidence: [],
+    tests: [
+      t("packages/memory/system/src/ltm/delivery/__tests__/priming.test.ts", "scope_preactivation_block_pinned_per_epoch"),
+      t("packages/memory/system/src/ltm/delivery/__tests__/priming.test.ts", "primed_notes_lifted_inside_band_only"),
+      t("packages/memory/system/src/ltm/delivery/__tests__/priming.test.ts", "exemplar_pointer_only_no_body"),
+      t("packages/memory/system/src/ltm/__tests__/prefix-stability.test.ts", "scope_preactivation_prefix_is_identical_within_an_epoch"),
+    ],
+    status: "unmeasured",
+    statusBasis: "No row yet: gate M-4 (plan 220 Task 8) measures priming (row L3).",
+  },
+  {
+    id: "delivery.triggers",
+    group: "delivery",
+    // Plan 220 Task 4: conditioned responses, off by default. Gate M-4 (plan 220 Task 8) measures them as row L2.
+    name: "Conditioned responses (learned cue → response triggers: an ask on a tool call or a tail reminder; acquired from evidence, extinguished by misses)",
+    owner: FABRIC,
+    config: ["fabric:triggers", "fabric:triggers.*"],
+    defaultRef: "fabric.triggers",
+    kinds: ["trigger"],
+    cost: {
+      modelCalls: "0 (one metadata scan and one text read of the project and user scopes per write version)",
+      writes: "one counter patch per decided fire; extinction and revival are the same patch",
+      tokens: "one tail line per fire, at most triggers.maxPerTurn (2) per turn",
+    },
+    roles: ["accuracy"],
+    evidence: [],
+    tests: [
+      t("packages/memory/system/src/ltm/__tests__/triggers.test.ts", "require_approval_trigger_returns_ask_only"),
+      t("packages/memory/system/src/ltm/__tests__/triggers.test.ts", "trigger_cannot_allow_deny_rewrite_or_respond"),
+      t("packages/memory/system/src/ltm/__tests__/triggers.test.ts", "misses_extinguish_and_pairing_revives"),
+    ],
+    status: "unmeasured",
+    statusBasis: "No row yet: gate M-4 (plan 220 Task 8) measures conditioned responses (row L2).",
+  },
+  {
+    id: "delivery.sensitization",
+    group: "delivery",
+    // Plan 220 Task 6: on by default, but it acts only through conditioned responses (off by default). Gate M-4 measures it with `+triggers`.
+    name: "Sensitization (after a severe failure, related verified triggers fire one level higher for a few turns, plus a decaying caution line; session only)",
+    owner: FABRIC,
+    config: ["fabric:sensitization", "fabric:sensitization.*"],
+    defaultRef: "fabric.sensitization",
+    cost: {
+      modelCalls: "0 (event matching only, through the trigger matcher)",
+      writes: "none (windows live in memory per session)",
+      tokens: "one tail line per open window (at most 4), while triggers are on",
+    },
+    roles: ["safety"],
+    evidence: [],
+    tests: [
+      t("packages/memory/system/src/ltm/__tests__/sensitization.test.ts", "denial_raises_related_trigger_level_for_n_turns"),
+      t("packages/memory/system/src/ltm/__tests__/sensitization.test.ts", "sensitization_decays_and_ends_with_session"),
+      t("packages/memory/system/src/ltm/__tests__/sensitization.test.ts", "sensitization_never_exceeds_host_allow_list"),
+    ],
+    status: "unmeasured",
+    statusBasis: "No row yet: gate M-4 (plan 220 Task 8) runs it inside the `+triggers` arm (row L2).",
+  },
+  {
+    id: "delivery.working-memory",
+    group: "delivery",
+    name: "Working memory blocks in context (removed by plan 216 Task 7)",
+    owner: FABRIC,
+    defaultText: "removed (was available whenever the fabric was on)",
+    cost: { modelCalls: "0", writes: "none (removed; was block edits)", tokens: "0 (removed; was the block, every request)" },
+    roles: ["accuracy"],
+    evidence: [],
+    status: "unmeasured",
+    statusBasis:
+      "No benchmark arm wrote working blocks. Removed by plan 216 Task 7 (dispositions.json); plan 219.2 Task 23.1 restored the row as the record cleanup-criteria.json transfers.",
   },
   {
     id: "decisions.binding",
@@ -922,14 +1234,16 @@ export const FEATURES = [
   {
     id: "kind.episode",
     group: "kinds",
-    name: "`episode` kind (reserved for plan 219; writing it fails with episode_kind_not_available)",
+    name: "`episode` kind (stored, immutable episodes; plan 219 Task 1)",
     owner: FABRIC,
     kinds: ["episode"],
+    config: ["fabric:episodes", "fabric:episodes.maxExcerptBytes"],
     cost: free,
     roles: ["accuracy"],
     evidence: [],
     status: "unmeasured",
-    statusBasis: "The episode view left with plan 216 Task 7; no arm writes the kind.",
+    statusBasis:
+      "Stored since plan 219 Task 1; Rehearsal (Task 2) writes it and gate M-3 (Task 7) measures it. No arm writes the kind yet.",
   },
   {
     id: "kind.fact",
@@ -1161,7 +1475,8 @@ export const FEATURES = [
     group: "ontology",
     name: "Concept rendering in search (the recall concept prior was removed by plan 216 Task 3)",
     owner: WIKI,
-    config: ["wiki:search", "wiki:search.maxClaimsRendered"],
+    // Plan 219.2 Task 23.1: the Phase 19 search caps (hits per search, ids per read) render under the same surface.
+    config: ["wiki:search", "wiki:search.maxClaimsRendered", "wiki:search.maxSearchHits", "wiki:search.maxReadIds"],
     cost: free,
     roles: ["accuracy"],
     evidence: [e(EV.dev208, "no ablation arm in the development screen")],
@@ -1268,21 +1583,19 @@ export const FEATURES = [
   {
     id: "om.reflector",
     group: "om",
-    name: "OM reflector",
+    name: "OM reflector (became working memory; removed by plan 218.4)",
     owner: OM,
-    config: ["om:wm.*"],
-    defaultRef: "observational.wm",
     cost: {
-      // Plan 218 Task 2: verdicts on named STM records replaced the whole-log reflector.
-      modelCalls:
-        "1 pass per wm.triggerTokens (10k) of the STM records WM can judge (pressure only since plan 218.5 Task 3), at most wm.batchTokens (3k) sent",
-      writes: "wm.recorded and tombstone records",
-      tokens: "1.29 reflector calls per arm (offline mock)",
+      // Plan 218 Task 2: verdicts on named STM records replaced the whole-log reflector; plan 218.4 removed WM.
+      modelCalls: "0 (removed; was 1 WM pass per wm.triggerTokens of judgeable STM records)",
+      writes: "none (removed; old wm.recorded and tombstone records are ignored by the fold)",
+      tokens: "1.29 reflector calls per arm (offline mock, before the removal)",
     },
     roles: ["accuracy", "cost"],
     evidence: [e(EV.omRole202, "reflector calls counted; no ablation")],
     status: "unmeasured",
-    statusBasis: "Never ablated.",
+    statusBasis:
+      "Never ablated. Removed with working memory on the owner's word (2026-11-21, plan 218.4); the Session-Bench screen (rule a1c6df8d) and the long bench (rule c64c5b97) put WM at or behind STM-only.",
   },
   {
     id: "om.dropper-model",
@@ -1292,7 +1605,10 @@ export const FEATURES = [
     config: [
       "om:rehearsal",
       "om:rehearsal.model",
-      "om:rehearsal.targetTokens",
+      "om:rehearsal.triggerTokens",
+      "om:rehearsal.targetRatio",
+      "om:rehearsal.disposeTimeoutMs",
+      "om:rehearsal.episodes",
       "om:rehearsal.policy",
       "om:rehearsal.instruction",
       "om:rehearsal.thinkingLevel",
@@ -1348,7 +1664,15 @@ export const FEATURES = [
     group: "om",
     name: "Session memory compaction (compaction slot from the ledger; mid-loop compactAt, between-loop compactAfterRun)",
     owner: OM,
-    config: ["om:context", "om:context.compaction", "om:context.compactAt.*", "om:context.compactAfterRun.*", "om:context.eviction"],
+    // Plan 219.2 Task 23.1: `keepRecentTokens` (plan 218.3/219) is the compaction's kept tail.
+    config: [
+      "om:context",
+      "om:context.compaction",
+      "om:context.compactAt.*",
+      "om:context.compactAfterRun.*",
+      "om:context.eviction",
+      "om:context.keepRecentTokens",
+    ],
     defaultRef: "observational.context",
     cost: { modelCalls: "0 extra (summarizes from the ledger)", writes: "compaction entry", tokens: "replaces the transcript prefix" },
     roles: ["accuracy", "cost"],
@@ -1359,11 +1683,13 @@ export const FEATURES = [
   {
     id: "om.recall-tool",
     group: "om",
-    name: "OM `recall` tool (own session; ids and raw-source paging)",
+    // Plan 219 Task 4: one recall surface. The session `recall` tool and its `recall` switch are retired with no alias;
+    // the session tier answers through `memory.recall` (registered by long-term memory, or read-only under `ltm: false`).
+    name: "Session tier of `memory.recall` (own session; ids, query and raw-source paging; the `recall` tool retired by plan 219 Task 4)",
     owner: OM,
-    config: ["om:recall"],
-    tools: ["recall"],
-    defaultRef: "observational.recall",
+    config: ["om:recallLimits.*"],
+    tools: ["memory.recall"],
+    defaultRef: "observational.recallLimits",
     cost: { modelCalls: "0", writes: "0", tokens: "tool result" },
     roles: ["accuracy"],
     evidence: [],
@@ -1373,7 +1699,7 @@ export const FEATURES = [
   {
     id: "om.episode-scope",
     group: "om",
-    name: "Episode scope (memory:scope, scope.text, memory.system.setScope): read by WM and Rehearsal only",
+    name: "Episode scope (memory:scope, scope.text, memory.system.setScope): read by Rehearsal only",
     owner: OM,
     config: ["om:scope", "om:scope.text", "om:scope.maxBytes"],
     commands: ["memory:scope"],
@@ -1381,16 +1707,17 @@ export const FEATURES = [
     cost: {
       modelCalls: "0 extra",
       writes: "1 state entry + 1 ledger record per set",
-      tokens: "at most scope.maxBytes per WM and Rehearsal request",
+      tokens: "at most scope.maxBytes per Rehearsal request",
     },
     roles: ["accuracy", "safety"],
     evidence: [],
     tests: [
-      t("packages/memory/system/src/session/__tests__/scope.test.ts", "scope_reaches_wm_and_rehearsal_only"),
+      t("packages/memory/system/src/session/__tests__/scope.test.ts", "scope_reaches_rehearsal_only"),
       t("packages/memory/system/src/session/__tests__/scope.test.ts", "scope_injection_probe_changes_no_tool_call"),
     ],
     status: "unmeasured",
-    statusBasis: "Plan 218 Task 1 landed the mechanism; gate M-2 (plan 218 Task 6) measures WM with the scope.",
+    statusBasis:
+      "Plan 218 Task 1 landed the mechanism; gate M-2, which was to measure WM with the scope, was dropped with working memory (plan 218.4).",
   },
   {
     id: "om.pinned-context",
@@ -1432,6 +1759,8 @@ export const FEATURES = [
       "om:worker.maxResultBytes",
       "om:worker.maxMessageBytes",
       "om:worker.maxErrorBytes",
+      "om:stm.outputTokens",
+      "om:rehearsal.outputTokens",
     ],
     defaultRef: "observational.worker",
     cost: free,
@@ -1440,9 +1769,13 @@ export const FEATURES = [
     tests: [
       t(`${OT}/workers.test.ts`, "rejects limit failures with typed errors"),
       t(`${OT}/workers.test.ts`, "redacts bounded provider errors, tool failures, and replayed tool results"),
+      t(`${OT}/rehearsal.test.ts`, "worker_requests_output_reserve_within_model_limit"),
+      t(`${OT}/rehearsal.test.ts`, "host_value_caps_the_reserve"),
+      t(`${OT}/rehearsal.test.ts`, "capped_worker_call_counted_and_falls_back"),
     ],
     status: "safety-proven",
-    statusBasis: "Named tests prove limit failures are typed and bounded errors are redacted.",
+    statusBasis:
+      "Named tests prove limit failures are typed and bounded errors are redacted; plan 219.2 Task 2's tests prove each worker asks for the output reserve (16,384, lowered to the model's declared limit, host value the cap) and that a capped Rehearsal call is counted and falls back.",
   },
 
   // ---------------------------------------------------------------- presets
@@ -1651,8 +1984,9 @@ export const FEATURES = [
     group: "safety",
     name: "File jail and byte cap for path tools",
     owner: FABRIC,
-    config: ["fabric:tools.maxFileBytes"],
-    defaultText: "maxFileBytes 50,000 when tools.root is set",
+    // Plan 219.2 Task 23.1: `maxViewEntries` (plan 218.3) caps a memory.view listing the same way.
+    config: ["fabric:tools.maxFileBytes", "fabric:tools.maxViewEntries"],
+    defaultText: "maxFileBytes 50,000 when tools.root is set; maxViewEntries caps a view listing",
     cost: free,
     roles: ["safety"],
     evidence: [],
@@ -1675,7 +2009,8 @@ export const FEATURES = [
     evidence: [],
     tests: [
       t(`${FT}/memory.test.ts`, "rejects oversized entry text"),
-      t(`${FT}/extractor-budget.test.ts`, "extractor_output_budget_caps_at_model_limit"),
+      // Plan 219 Task 3 retired the consolidation extractor and its budget test; the worker loop's caps stay proven here.
+      t(`${OT}/workers.test.ts`, "worker_loop_still_fails_on_the_limits_by_default"),
     ],
     status: "safety-proven",
     statusBasis: "Named cap tests.",
@@ -1713,15 +2048,15 @@ export const FEATURES = [
   {
     id: "scoped.policy",
     group: "safety",
-    name: "Scoped memory policy layer (activation floor, approval, fact block, gcPass)",
+    name: "Scoped memory policy layer (activation floor, approval, fact block, gcPass; removed by plan 216)",
     owner: FABRIC,
-    config: ["fabric:scoped.*"],
-    defaultText: "off (scoped unset)",
+    defaultText: "removed (was off: scoped unset)",
     cost: { modelCalls: "0", writes: "policy ledger", tokens: "facts block up to maxChars" },
     roles: ["accuracy", "safety"],
     evidence: [],
     status: "unmeasured",
-    statusBasis: "No row.",
+    statusBasis:
+      "No row. Plan 219.2 Task 23.1: its config was removed (37ee1a24, plan 210 Task 7 / plan 216); the row stays as the record.",
   },
 ];
 
@@ -1926,6 +2261,36 @@ export const CLOSURE_202 = [
 export const MANDATORY_CANDIDATE_TASKS = [6, 7, 8, 9, 10, 11, 12];
 
 /** Out of scope for this plan, listed so their absence is explicit. */
+/**
+ * Plan 219.2 Task 23.1: ledger candidates added after plan 210's probes, gap analysis and cleanup criteria were frozen
+ * (plans 216 to 219). Each names the memory-model probe (`mechanism-probes/run.mjs` `MEMORY_MODEL_GROUPS`) that covers
+ * its mechanism, or `null` with no mechanism yet. Plan 210's probe groups and gap analysis leave them out; the memory-model
+ * criteria measure them.
+ */
+export const POST_210_CANDIDATES = Object.freeze({
+  "delivery.probation": "rehearsal.use-verified",
+  // Plan 220 Task 2: unit-tested in `ltm/__tests__/procedures.test.ts`; gate M-4's `+procedural` arm measures it.
+  "delivery.procedures": null,
+  // Plan 220 Task 3: unit-tested in `ltm/__tests__/skills.test.ts`; a person-confirmed command, not a delivery arm.
+  "lifecycle.skill-graduation": null,
+  // Plan 220 Task 4: unit-tested in `ltm/__tests__/triggers.test.ts`; gate M-4 measures it as row L2.
+  "delivery.triggers": null,
+  // Plan 220 Task 6: unit-tested in `ltm/__tests__/sensitization.test.ts`; rides on triggers, so gate M-4's `+triggers` arm carries it.
+  "delivery.sensitization": null,
+  // Plan 220 Task 5: unit-tested in `ltm/delivery/__tests__/priming.test.ts`; gate M-4 measures it as row L3.
+  "delivery.priming": null,
+  "om.episode-scope": "stm.scope-blind",
+  "om.sleep": null, // a no-op component until plan 221 builds it
+  // Plan 219.1 Task 5: unit-tested in `ltm/retrieval/__tests__/cues.test.ts`; gate M-T's RT-time and RT-context arms measure it.
+  "retrieval.query-cues": null,
+  // Plan 219.1 Task 6: unit-tested in `ltm/retrieval/__tests__/association.test.ts`; gate M-T's RT-association arm measures it.
+  "retrieval.association-index": null,
+  // Plan 219.1 Task 7: unit-tested in `ltm/retrieval/__tests__/modes.test.ts`; gate M-T's RT-modes arm measures it.
+  "retrieval.recall-modes": null,
+  // Plan 219.1 Task 8: unit-tested in `ltm/retrieval/__tests__/confidence.test.ts`; gate M-T's RT-meta arm measures it.
+  "retrieval.metamemory": null,
+});
+
 export const EXCLUDED = [
   { package: "@arnilo/prism-knowledge/rag", reason: "document retrieval, a separate capability the owner keeps outside memory" },
   { package: "@arnilo/prism-extensions/compaction", reason: "measured by plan 194's rot curve" },

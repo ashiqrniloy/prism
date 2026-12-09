@@ -21,6 +21,8 @@ serveAcp(agent, { stream, authorize? });
 
 `authorize` returning false is a JSON-RPC error. No session is created. The default allows the peer.
 
+Each `session/new` or `session/load` holds one handle per session id. A `session/load` of an id that is already open aborts and closes the old handle. When the connection ends, from either side or through `close()`, every handle is aborted and closed.
+
 `session/new` and `session/load` accept `mcpServers: []`. A non-empty list is a JSON-RPC error and creates no session. This library does not advertise `mcpCapabilities`.
 
 ## Outputs / response / events

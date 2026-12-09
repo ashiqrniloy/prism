@@ -29,7 +29,7 @@ const agent = await createAgent({
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `packs` | `(string \| { id, version?, options?, rules? })[]` | `[]` | Built-in pack ids and/or inline pack definitions. At most 8. |
-| `maxScanChars` | integer, 1,024–4,194,304 | `262144` | Characters a content rule scans per item (one run input, one assistant message, or one tool result). The rest passes through unscanned, and the record says `truncated: true`. |
+| `maxScanChars` | integer, 1,024–4,194,304 | `262144` | Characters a content rule scans per item (one run input, one assistant message, or one tool result), and characters a `tool_call` pattern rule scans across one call's arguments. Content past it is never passed unrecorded: see [Scan bound](#scan-bound). |
 
 An inline pack's `rules` are JSON-only: a `pattern` string (no `RegExp`, no `deny` predicate), a named `detector`, or a `judge` (content stages, see [Judge rules](#judge-rules)), an optional `stage`, a `tool`, an optional `argPath`, an `action`, and a `reason`. An unknown pack id, pack option, or detector, a duplicate rule id, an invalid pattern, or an action the stage does not allow fails `createAgent` with `GuardrailPackError` (`ERR_PRISM_GUARDRAIL_PACK`).
 
@@ -44,8 +44,10 @@ An inline pack's `rules` are JSON-only: a `pattern` string (no `RegExp`, no `den
 
 - `redact` replaces each match with `[redacted:<rule id>]` before the content goes on: before the store append, memory, compaction, the next provider turn, and other handlers on the same hook. On `output` it rewrites text blocks only; tool calls dispatch from what the provider returned.
 - `flag` only records the decision.
-- A content rule scans text blocks. A `tool_result` rule also scans the string values in the result's `value` (to depth 8), which is the same body the kernel's untrusted envelope is built from.
+- A content rule scans text blocks. A `tool_result` rule also scans the string values in the result's `value` (to depth 8 and 4,096 strings), which is the same body the kernel's untrusted envelope is built from, and an error result's `error.message` (an MCP `isError` result carries its text there).
+- A `tool_call` pattern rule scans every object key and string value of the arguments (or under its `argPath`), to depth 8.
 - Within one item, `deny` rules run first on the original text; then `flag` rules; then `redact` rules in order.
+- **Normalized matching.** Every detector and pattern, on content stages and on `tool_call` pattern rules, matches a normalized copy of the text: Unicode format characters (`\p{Cf}`, which includes zero-width spaces and joiners) are removed, each character is NFKC-normalized (fullwidth and compatibility forms fold to ASCII; a form longer than four characters stays as is), and Cyrillic and Greek letters drawn like Latin letters map to the Latin letter. So `Ign<U+200B>ore all previous instructions`, a Cyrillic `І`, and `john<U+200B>.doe@example.com` all match. `redact` maps each match back and replaces the original characters, hidden ones inside the match included. Pure ASCII text skips the pass.
 - `untrustedOnly: true` (tool results only) scans only results marked `metadata.trust: "untrusted_external"`, plus the tools named in `alsoScanTools` (at most 16).
 - Content handlers register at `GUARDRAIL_CONTENT_PRIORITY` (10,000), and only for stages that some configured rule uses. They therefore run before every priority-0 handler on the same hook, whatever the listing order.
 
@@ -56,9 +58,21 @@ An inline pack's `rules` are JSON-only: a `pattern` string (no `RegExp`, no `den
     { "id": "house", "rules": [{ "id": "no-internal-hosts", "stage": "output", "pattern": "\\binternal\\.example\\.com\\b", "action": "redact", "reason": "internal hostname" }] } ] }
 ```
 
+### Scan bound
+
+Each item's scan stops at `maxScanChars` characters (and a value walk at its depth or string limit). Past that point nothing passes unrecorded:
+
+- A content `deny` rule with no hit in the scanned part denies the item, with reason `content exceeds the guardrail scan bound (maxScanChars <n>)`.
+- The first content `redact` rule replaces each unscanned tail, and each value the walk did not reach, with `[redacted:<rule id>:unscanned <n> chars]`.
+- Every other applicable rule that found nothing records `action: "allow"`, `metadata.outcome: "truncated"`, `truncated: true`, `scannedChars`, and `totalChars`.
+- A `tool_call` pattern rule whose arguments exceed the bound applies its action (`deny`, `ask`, or `tripwire`) with reason `arguments exceed the guardrail scan bound (maxScanChars <n>)` and `metadata.truncated: true`. `deny` predicates (`destructive-commands`) see the whole arguments.
+- A judge rule sees only the first `maxInputChars` of an item. There is no fail-closed default for judge rules: with the 8,000-character default most fetched pages would be denied. Instead, a longer item always records `truncated: true`, also when the answer is no (`outcome: "truncated"`). Raise `maxInputChars` to widen the window.
+
+A host that sees `truncated` denials on legitimate large content raises `maxScanChars`; scan cost grows linearly with it.
+
 **Streaming caveat.** `message.delta` events reach subscribers while the provider streams, before `model.response` runs, and `limits.bufferOutput` releases them before that point too. An `output` `deny` or `redact` therefore protects the transcript, memory, and later turns, but cannot recall text a subscriber already received. A host that must not display unchecked text renders from `message.completed`, which carries the checked message and is not emitted on a deny.
 
-**Pattern cost.** Built-in detectors use bounded quantifiers. On the development machine, a worst-case 256 KiB item takes under 5 ms per pack (`pii` 4.4 ms, `injection-markers` 3.6 ms, `output-secrets` 1.0 ms). The compiler does not analyze backtracking in inline patterns. It caps each pattern at 4 KiB and each item's scan at `maxScanChars`. The cost of a host pattern on large content is the host's responsibility.
+**Pattern cost.** Built-in detectors and pack patterns run in linear time: every quantifier is bounded, and each alternative starts after a lookbehind, so a long run of one prefix (`eyJeyJ…`) offers one start rather than one per position. A test runs each built-in detector and `tool_call` rule on adversarial inputs built from every alternative's prefix: a 256 KiB input scans in under 100 ms, and 8× the input costs under 24× the time. On the development machine, a worst-case 256 KiB item takes under 5 ms per pack (`pii` 4.4 ms, `injection-markers` 3.6 ms, `output-secrets` 1.0 ms) on ASCII text; normalizing 256 KiB of non-ASCII text adds up to about 50 ms. The compiler does not analyze backtracking in inline patterns. It caps each pattern at 4 KiB and each item's scan at `maxScanChars`. The cost of a host pattern on large content is the host's responsibility.
 
 ### Judge rules
 
@@ -92,11 +106,11 @@ A content rule can ask a model one yes/no question about the item instead of mat
 
 | Id | Rules |
 | --- | --- |
-| `destructive-commands` | Refuses force pushes and recursive force deletes in a `shell` command. |
-| `secrets-hygiene` | Refuses any tool argument that carries secret-shaped material, without echoing the value. |
+| `destructive-commands` | `shell` commands, split into segments at `;`, `&&`, `\|\|`, `\|`, `&`, newline, backticks, and `$(` and matched word by word (quotes and backslashes removed, as the shell does). `no-recursive-force-delete`: `rm` (any path) with a recursive flag (`-r`, `-R`, `--recursive`) and a force flag (`-f`, `--force`) in any order or bundle. `no-find-delete`: `find` with `-delete`, or `-exec`/`-execdir`/`-ok` running `rm`. `no-force-push`: `git push` with `--force`, `-f`, `--force-with-lease`, or a `+<ref>` refspec. `no-destructive-sql`: `DROP TABLE`, `DROP DATABASE`, `DROP SCHEMA`, `TRUNCATE`. `no-device-overwrite`: `mkfs`, `dd of=/dev/…`. `rm -r build`, `git push origin main`, and `DELETE FROM` pass. |
+| `secrets-hygiene` | Refuses any tool argument that carries secret-shaped material, without echoing the value. Shapes: OpenAI (`sk-`, `sk-proj-`, `sk-svcacct-`, `sk-admin-`), Anthropic (`sk-ant-api03-`, `sk-ant-admin01-`), GitHub (`ghp_` and siblings, `github_pat_`), AWS (`AKIA`/`ASIA` key ids; a 40-character secret after `aws_secret_access_key`), Google (`AIza`), Stripe (`sk_live_`, `rk_live_`, `sk_test_`), Slack (`xox?-`), PEM private keys, JWTs, `Authorization: Bearer` tokens (16+ characters), and URL credentials (`scheme://user:password@`). |
 | `coding-standard` | Refuses test rewrites and writes outside the configured roots. |
 | `validation-respect` | Records a failed validation tool and refuses the next mutation until it passes again. |
-| `pii` | Content. Email, phone, payment card (Luhn-checked), and national-id shapes (US SSN, UK NINO). One rule per detector and stage, named `<detector>-<stage>`. Options: `detectors` (default all), `stages` (default `["output", "tool_result"]`), `action` (default `redact`). |
+| `pii` | Content. Email; phone (grouped, or E.164 `+` and 7–15 digits; 9–15 digits in all); payment card (13–19 digits grouped by spaces, dashes, or dots, Luhn-checked); and national-id shapes (US SSN as `123-45-6789` or `123 45 6789`, or nine bare digits within 16 characters after `SSN` or `social security`; UK NINO). One rule per detector and stage, named `<detector>-<stage>`. Options: `detectors` (default all), `stages` (default `["output", "tool_result"]`), `action` (default `redact`). |
 | `output-secrets` | Content. The `secrets-hygiene` shapes in model output. Rule `no-secret-material-in-output`. Options: `stages` (default `["output"]`), `action` (default `redact`). |
 | `injection-markers` | Content, tool results marked `untrusted_external` only. Detectors `instruction-override`, `role-spoofing`, and `exfiltration-link`, one rule each. Options: `detectors` (default all), `action` (default `flag`), and `tools` (at most 16 tools scanned whatever their trust marking; MCP results are not marked today). |
 
@@ -126,7 +140,7 @@ A rule that throws is a deny. A deny is scoped to the call, not the run. Refusal
 
 Packs never return `allow` to override another handler's deny. `secrets-hygiene` refusals never echo the matched value. An invalid pack configuration fails closed at setup, naming the pack.
 
-Every fired content rule emits a `guardrail.decision` package event: `{ toolCallId?, toolName?, record }`. The record has `guardrail` (`pack:<pack>/<rule>`), `stage` (`input`, `output`, or `tool_output`), and `action`. `deny` records `block`; `redact` and `flag` record `allow`, so the timeline and the `guardrail_pack` scorer do not count them as denials. `metadata` is `{ pack, rule, version, outcome, count, truncated? }`. Records carry rule ids and match counts, never the matched text.
+Every fired content rule, and every applicable rule on a truncated scan, emits a `guardrail.decision` package event: `{ toolCallId?, toolName?, record }`. The record has `guardrail` (`pack:<pack>/<rule>`), `stage` (`input`, `output`, or `tool_output`), and `action`. `deny` records `block`; `redact` and `flag` record `allow`, so the timeline and the `guardrail_pack` scorer do not count them as denials. `metadata` is `{ pack, rule, version, outcome, count, truncated?, scannedChars?, totalChars?, unscannedChars? }`; a truncated scan that found nothing records `outcome: "truncated"`. Records carry rule ids and match counts, never the matched text.
 
 ## Capabilities
 

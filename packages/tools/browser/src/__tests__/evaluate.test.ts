@@ -9,6 +9,9 @@ import { boundedJson, evaluateInPage } from "../evaluate.js";
 import { BrowserError, createBrowserManager, createBrowserTools } from "../index.js";
 import { FakeBrowser, FakeCdpSession } from "./fake-playwright.js";
 
+/** One id for both: each test case is one session with one run. */
+const own = (id: string) => ({ sessionId: id, runId: id });
+
 const testNetwork = { requireContainedProxy: false as const };
 
 function _mgr(browser: FakeBrowser, limits: Record<string, number> = { closeGraceMs: 1 }) {
@@ -132,12 +135,12 @@ describe("manager.evaluate", () => {
         hooks.push(info.action);
       },
     });
-    await manager.open("run-1");
-    const result = await manager.evaluate("run-1", { expression: '{"ok":true}' });
+    await manager.open(own("run-1"));
+    const result = await manager.evaluate(own("run-1"), { expression: '{"ok":true}' });
     assert.deepEqual(result.value, { ok: true });
     assert.ok(result.pageId);
     assert.deepEqual(hooks, ["evaluate"]);
-    await manager.closeRun("run-1");
+    await manager.closeSession("run-1");
     await manager.close();
   });
 
@@ -149,15 +152,15 @@ describe("manager.evaluate", () => {
       limits: { closeGraceMs: 1 },
       networkPolicy: testNetwork,
     });
-    await manager.open("run-1");
+    await manager.open(own("run-1"));
     await assert.rejects(
-      () => manager.evaluate("run-1", { expression: "1" }),
+      () => manager.evaluate(own("run-1"), { expression: "1" }),
       (error: unknown) => error instanceof BrowserError && error.code === "ERR_PRISM_BROWSER_CDP_UNAVAILABLE",
     );
     // Playwright-only tools keep working with CDP off.
-    const snap = await manager.snapshot("run-1");
+    const snap = await manager.snapshot(own("run-1"));
     assert.ok(snap.ariaSnapshot.length > 0);
-    await manager.closeRun("run-1");
+    await manager.closeSession("run-1");
     await manager.close();
   });
 
@@ -179,5 +182,46 @@ describe("manager.evaluate", () => {
     const missing = await evaluate.execute({}, context);
     assert.match(missing.error?.message ?? "", /expression is required/);
     await tools[3]?.execute({}, context);
+  });
+});
+
+describe("evaluate cannot hold the queue (plan 250 Task 7)", () => {
+  it("never_settling_evaluate_times_out", async () => {
+    const session = new FakeCdpSession();
+    session.hang.add("Runtime.evaluate");
+    const started = Date.now();
+    await assert.rejects(
+      () => evaluateInPage(session, { expression: "new Promise(()=>{})", awaitPromise: true, timeoutMs: 50 }, BOUNDS),
+      (error: unknown) =>
+        error instanceof BrowserError &&
+        error.code === "ERR_PRISM_BROWSER_TIMEOUT" &&
+        error.message === "evaluate did not settle within 50 ms",
+    );
+    assert.ok(Date.now() - started < 1_000);
+    assert.ok(session.sent.some((sent) => sent.method === "Runtime.terminateExecution"));
+  });
+
+  it("evaluate_abort_terminates_execution", async () => {
+    const session = new FakeCdpSession();
+    session.hang.add("Runtime.evaluate");
+    const controller = new AbortController();
+    const pending = evaluateInPage(session, { expression: "new Promise(()=>{})", awaitPromise: true }, BOUNDS, controller.signal);
+    controller.abort();
+    await assert.rejects(pending, /Operation aborted/);
+    assert.ok(session.sent.some((sent) => sent.method === "Runtime.terminateExecution"));
+  });
+
+  it("a never-settling evaluate releases the session queue", async () => {
+    const browser = new FakeBrowser();
+    const manager = createBrowserManager({ browser, limits: { closeGraceMs: 1, actionTimeoutMs: 100 }, networkPolicy: testNetwork });
+    await manager.open(own("run-1"));
+    await manager.evaluate(own("run-1"), { expression: "1" });
+    const cdp = [...browser.contexts[0]!.cdpSessions.values()][0]!;
+    cdp.hang.add("Runtime.evaluate");
+    const hung = manager.evaluate(own("run-1"), { expression: "new Promise(()=>{})", awaitPromise: true, timeoutMs: 50 });
+    const snapshot = manager.snapshot(own("run-1"));
+    await assert.rejects(hung, /evaluate did not settle within 50 ms/);
+    assert.ok((await snapshot).snapshotId);
+    await manager.close();
   });
 });

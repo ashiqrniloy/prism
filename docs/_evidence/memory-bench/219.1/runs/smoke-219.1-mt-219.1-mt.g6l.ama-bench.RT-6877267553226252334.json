@@ -1,0 +1,490 @@
+{
+  "kind": "219-ama-bench-job",
+  "plan": 219,
+  "task": 7,
+  "jobId": "219.1-mt.g6l.ama-bench.RT",
+  "attemptId": "219.1-mt.g6l.ama-bench.RT@1",
+  "arm": "RT",
+  "models": {
+    "answer": "openai-codex/gpt-6-luna",
+    "worker": "openai-codex/gpt-6-luna"
+  },
+  "partition": "dev",
+  "maxInputTokens": 60000000,
+  "usageSource": "wire-proxy",
+  "ingest": "producer",
+  "protocol": "4a1590ae2399f37b2af9ecbe97e1597345017b36435b8e33c86f606d8e628a84",
+  "productHash": "4f71fd9ff3c7ef5b0785229781ed5c627196531b3b79a963caa63db8abf02f28",
+  "status": "completed",
+  "inputTokens": 340243,
+  "cacheReadTokens": 181760,
+  "outputTokens": 13752,
+  "usageComplete": true,
+  "usageMissingExchanges": 0,
+  "byRoute": {
+    "answer": {
+      "inputTokens": 311162,
+      "cacheReadTokens": 181760,
+      "outputTokens": 13656,
+      "exchanges": 112,
+      "usageMissingExchanges": 0
+    },
+    "judges": {
+      "inputTokens": 29081,
+      "cacheReadTokens": 0,
+      "outputTokens": 96,
+      "exchanges": 24,
+      "usageMissingExchanges": 0
+    }
+  },
+  "episodes": [
+    {
+      "episode_id": "97",
+      "domain": "TEXT2SQL",
+      "ingest": {
+        "steps": 27,
+        "chunks": 2,
+        "calls": 2,
+        "inputTokens": 27835,
+        "outputTokens": 798
+      },
+      "rehearsal": {
+        "passes": 1,
+        "writes": 0,
+        "writtenByKind": {},
+        "judged": 1,
+        "retained": 1,
+        "released": 0,
+        "durableSkipped": 1,
+        "durableSkippedByReason": {
+          "one_off": 1
+        },
+        "durableUndecided": 0,
+        "rejected": 0,
+        "rejectedByReason": {},
+        "invalidByCause": {},
+        "modelCalls": 1
+      },
+      "store": {
+        "sqliteSha256": "b5aa1cfa190492d2e1c466dda2654cc5929e23cab49ca7337194b9811a49ff1a"
+      },
+      "questions": [
+        {
+          "question_uuid": "ee0bf1d3-c797-49f8-adac-34e37abd524b",
+          "type": "A",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 36113,
+          "recall": {
+            "toolResults": 12,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 23,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 2
+          },
+          "diagnosis": "retrieval"
+        },
+        {
+          "question_uuid": "0b3e54ff-aca5-45f3-b394-b531ed40f290",
+          "type": "A",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 33266,
+          "recall": {
+            "toolResults": 11,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 85,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 9
+          },
+          "diagnosis": "retrieval"
+        },
+        {
+          "question_uuid": "2e8d5a51-f402-46b8-b736-1c9a815a2b7e",
+          "type": "A",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": false,
+          "answerTokens": 14258,
+          "recall": {
+            "toolResults": 5,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 123,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 19
+          },
+          "diagnosis": "judge-split"
+        },
+        {
+          "question_uuid": "adef77bf-708a-450f-bd51-fb55ff3d036d",
+          "type": "A",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": false,
+          "answerTokens": 20867,
+          "recall": {
+            "toolResults": 7,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 93,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 22
+          },
+          "diagnosis": "judge-split"
+        },
+        {
+          "question_uuid": "ecbd4b94-442b-4af6-8d23-a18279ac5059",
+          "type": "A",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 25240,
+          "recall": {
+            "toolResults": 9,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 47,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 4
+          },
+          "diagnosis": "retrieval"
+        },
+        {
+          "question_uuid": "15c3a6ed-4629-44f0-926f-985833d84391",
+          "type": "B",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 17060,
+          "recall": {
+            "toolResults": 7,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 128,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 0
+          },
+          "diagnosis": "retrieval",
+          "runLimit": true,
+          "toolNames": [
+            "memory.recall",
+            "memory.recall",
+            "memory.recall",
+            "memory.recall",
+            "memory.recall",
+            "memory.recall",
+            "memory.recall"
+          ]
+        },
+        {
+          "question_uuid": "760c7b41-a6c3-4abd-95a0-e4c5b36580ca",
+          "type": "B",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 20415,
+          "recall": {
+            "toolResults": 7,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 163,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 28
+          },
+          "diagnosis": "retrieval"
+        },
+        {
+          "question_uuid": "7154a7e2-d0a5-4ab1-9dd6-722f46cb315e",
+          "type": "B",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 20163,
+          "recall": {
+            "toolResults": 7,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 127,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 17
+          },
+          "diagnosis": "retrieval"
+        },
+        {
+          "question_uuid": "bf9595c7-29b2-46e2-9884-d5c7204c6441",
+          "type": "C",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 22789,
+          "recall": {
+            "toolResults": 8,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 65,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 0
+          },
+          "diagnosis": "retrieval"
+        },
+        {
+          "question_uuid": "f288487e-90cd-4dc4-b7a2-d4bf237b40ea",
+          "type": "C",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 17698,
+          "recall": {
+            "toolResults": 7,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 88,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 0
+          },
+          "diagnosis": "retrieval",
+          "runLimit": true,
+          "toolNames": [
+            "memory.recall",
+            "memory.recall",
+            "memory.recall",
+            "memory.recall",
+            "memory.recall",
+            "memory.recall",
+            "memory.recall"
+          ]
+        },
+        {
+          "question_uuid": "db6f3c5a-d7e1-4acc-b2e0-9fbc319ebedd",
+          "type": "D",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 20422,
+          "recall": {
+            "toolResults": 8,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 49,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 0
+          },
+          "diagnosis": "retrieval",
+          "runLimit": true,
+          "toolNames": [
+            "memory.recall",
+            "memory.recall",
+            "memory.recall",
+            "memory.recall",
+            "memory.recall",
+            "memory.recall",
+            "memory.recall",
+            "memory.recall"
+          ]
+        },
+        {
+          "question_uuid": "5dfdc827-85f9-4d8e-9b96-330681cb4477",
+          "type": "D",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 26301,
+          "recall": {
+            "toolResults": 9,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 92,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 2
+          },
+          "diagnosis": "retrieval"
+        }
+      ]
+    }
+  ],
+  "summary": {
+    "accuracy": 0.083333,
+    "byType": {
+      "A": {
+        "n": 5,
+        "accuracy": 0.2
+      },
+      "B": {
+        "n": 3,
+        "accuracy": 0
+      },
+      "C": {
+        "n": 2,
+        "accuracy": 0
+      },
+      "D": {
+        "n": 2,
+        "accuracy": 0
+      }
+    },
+    "byDomain": {
+      "TEXT2SQL": {
+        "n": 12,
+        "accuracy": 0.083333
+      }
+    },
+    "judgeAgreement": 0.833333,
+    "judgeDisagreements": 2,
+    "diagnoses": {
+      "retrieval": 10,
+      "answer": 0,
+      "judge-split": 2
+    },
+    "questions": 12,
+    "episodes": 1
+  }
+}

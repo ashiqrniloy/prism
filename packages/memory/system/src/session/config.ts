@@ -14,7 +14,7 @@ import {
 import { DEFAULT_MAX_RECALL_PAGE_LIMIT, DEFAULT_RECALL_PAGE_BYTES, DEFAULT_RECALL_PAGE_LIMIT, MIN_RECALL_PAGE_BYTES } from "./limits.js";
 import { DEFAULT_SCOPE_MAX_BYTES, type EpisodeScope, prepareScope } from "./scope.js";
 
-/** `recallLimits`: the `recall` tool's host bounds. */
+/** `recallLimits`: `memory.recall`'s session-tier host bounds. */
 export interface RecallLimitsConfig {
   /** The page size when the call carries none. Default 20. */
   readonly pageLimit?: number;
@@ -26,11 +26,17 @@ export interface RecallLimitsConfig {
 
 export const DEFAULT_STM_TRIGGER_TOKENS = 10_000;
 /**
- * The reasoning level of the STM, WM and Rehearsal worker calls when a section names none (plan 218 Task 6, gate M-2):
+ * The reasoning level of the STM and Rehearsal worker calls when a section names none (plan 218 Task 6, gate M-2):
  * recording and judging records needs little reasoning, and a model's own default (`high` on some) spends the output
- * limit before any verdict. A model without reasoning levels ignores it.
+ * limit before any answer. A model without reasoning levels ignores it.
  */
 export const DEFAULT_MEMORY_WORKER_THINKING_LEVEL = "low";
+/**
+ * The output tokens each STM and Rehearsal worker call asks for (plan 219.2 Task 2, gate M-3): at 4,096 a reasoning
+ * model spent all of it reasoning in every Rehearsal call and wrote nothing. A model's declared
+ * `limits.maxOutputTokens` lowers it; the worker section's `outputTokens` replaces it.
+ */
+export const DEFAULT_MEMORY_WORKER_OUTPUT_TOKENS = 16_384;
 /** Token budget of the recent-record index an STM request carries (plan 217 Task 1). */
 export const DEFAULT_STM_CONTEXT_TOKENS = 4_000;
 /** Characters (whitespace collapsed) up to which STM keeps a user message word for word (plan 218.5 Task 1, fix 1). */
@@ -39,28 +45,12 @@ export const DEFAULT_STM_VERBATIM_USER_CHARS = 2_000;
 export const DEFAULT_STM_HABITUATION_WINDOW = 50;
 /** Minutes of silence before a user turn that make it an event boundary (plan 217 Task 3). */
 export const DEFAULT_STM_BOUNDARY_GAP_MINUTES = 10;
-/** STM surface tokens (records WM has not given a verdict) that trigger a WM pass (plan 218 Task 2). */
-export const DEFAULT_WM_TRIGGER_TOKENS = 10_000;
-/**
- * STM record tokens one WM pass is sent. Sized so a batch's verdicts (one `judge` call, about 40-75 output tokens per
- * record on the plan 218.2 Task 5 replay) fit one model's output cap: gate M-1 saw two answer models write nothing on
- * about 22k tokens.
- */
-export const DEFAULT_WM_BATCH_TOKENS = 3_000;
-/** The share of a batch's surface tokens WM's items aim at (plan 218 Task 3): pressure after relevance, never a cut of protected records. */
-export const DEFAULT_WM_TARGET_RATIO = 0.2;
-/** Tombstoned STM record tokens the first WM pass after a scope change is also sent for re-judgment (plan 218 Task 4). */
-export const DEFAULT_WM_REJUDGE_TOKENS = 8_000;
-/** Earlier records one WM pass is offered for the scope's remaining steps (plan 218.3 Task 1 decision 5). */
-export const DEFAULT_WM_LOOKAHEAD_RECORDS = 12;
-/** Record tokens one WM pass is offered for the scope's remaining steps (plan 218.3 Task 1 decision 5). */
-export const DEFAULT_WM_LOOKAHEAD_TOKENS = 3_000;
-/**
- * Newer user requests a request or error stays protected by link without a resolving outcome (plan 218.2 Task 3;
- * counted in tasks since plan 218.5 Task 7: counted in WM passes, it outlived every task of a long session).
- */
-export const DEFAULT_WM_PROTECT_REQUEST_TASKS = 3;
-export const DEFAULT_REHEARSAL_TARGET_TOKENS = 20_000;
+/** The STM-surface backstop (plan 219 Task 2): active STM tokens at which a mid-episode Rehearsal pass runs. */
+export const DEFAULT_REHEARSAL_TRIGGER_TOKENS = 80_000;
+/** The share of the active STM surface a Rehearsal pass aims to leave. */
+export const DEFAULT_REHEARSAL_TARGET_RATIO = 0.2;
+/** How long the best-effort pass on dispose may take before it is recorded as skipped. */
+export const DEFAULT_REHEARSAL_DISPOSE_TIMEOUT_MS = 20_000;
 /** The mid-loop trigger: the share of the model's input cap a request may reach inside an agentic loop (plan 218.3 Task 2). */
 export const DEFAULT_COMPACT_AT_RATIO = 0.8;
 /** The between-loop trigger: the request size at which a run that starts after a completed loop compacts first. */
@@ -92,8 +82,6 @@ export type MemorySystemRehearsalPolicy = "model" | "lowest-relevance";
  * relevance, then oldest), and no durable record or user statement while one of those remains.
  */
 export type MemorySystemEviction = "relevance" | "protect-user";
-/** `"model"` asks the WM model for verdicts; `"deterministic"` keeps protected records and outcomes and discards the lowest-relevance oldest to the target, with no call. */
-export type MemorySystemWmPolicy = "model" | "deterministic";
 
 /** The mid-loop trigger: compact inside an agentic loop when the request reaches `ratio` of the model's input cap. */
 export interface MemorySystemCompactAt {
@@ -121,6 +109,11 @@ export interface MemorySystemWorkerConfig {
   readonly instruction?: string;
   /** Reasoning level for the worker's model calls (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). Default `low`. */
   readonly thinkingLevel?: string;
+  /**
+   * Output tokens each worker call asks for (`parameters.maxTokens`), lowered to the model's declared
+   * `limits.maxOutputTokens`. It replaces the model ref's own `maxTokens`. Default 16,384.
+   */
+  readonly outputTokens?: number;
 }
 
 /**
@@ -128,8 +121,8 @@ export interface MemorySystemWorkerConfig {
  * the package registers everything, stays off until `memory:session` turns it on, and runs its workers
  * on the session's own model.
  *
- * `stm` records events (plan 217); `wm` gives verdicts on them (plan 218); `rehearsal` runs today's dropper,
- * unchanged, until plan 219 redesigns it.
+ * `stm` records events (plan 217); `rehearsal` judges them into long-term memory (plan 219). Working memory was
+ * removed by plan 218.4.
  */
 export interface MemorySessionConfig {
   /** Starting value of the per-session toggle. Default `false`; `memory:session` flips it per session. */
@@ -160,32 +153,21 @@ export interface MemorySessionConfig {
      */
     readonly verbatimUserChars?: number;
   };
-  readonly wm?: MemorySystemWorkerConfig & {
-    /** STM surface tokens (records without a WM verdict) that trigger a working-memory pass. Default 10_000. */
-    readonly triggerTokens?: number;
-    /** STM record tokens one WM pass is sent, oldest first; the rest waits for the next pass. Default 3_000. */
-    readonly batchTokens?: number;
-    /** Items' tokens over the processed records' tokens a pass aims at, as pressure (protected records are never cut). Default 0.2. */
-    readonly targetRatio?: number;
-    /** Tombstoned record tokens the first WM pass after a scope change re-judges (discarded records). Default 8_000. */
-    readonly rejudgeTokens?: number;
-    /** Earlier STM records (discarded or dropped) matching the scope's remaining steps one WM pass is offered to keep. 0 turns look-ahead off. Default 12. */
-    readonly lookAheadRecords?: number;
-    /** Tokens of those look-ahead records one WM pass is offered. Default 3_000. */
-    readonly lookAheadTokens?: number;
-    /**
-     * Newer user requests a user request (or an error) stays protected through without an outcome naming it in
-     * `resolves`; then the next WM pass records `protection_lapsed` and may discard it. Read only when the recorder
-     * writes `resolves`. Default 3.
-     */
-    readonly protectRequestTasks?: number;
-    /** `"model"` (default) or `"deterministic"` (no model call). */
-    readonly policy?: MemorySystemWmPolicy;
-  };
+  /**
+   * Rehearsal (plan 219 Task 2): the only door into long-term memory. At an episode end (and on the backstop, the
+   * command, the API, and once on dispose) it judges every active STM record against the episode scope and the
+   * project, writes what should persist as LTM candidates, and releases what it judged done.
+   */
   readonly rehearsal?: MemorySystemWorkerConfig & {
-    /** Active-observation token budget rehearsal approaches. Default 20_000. */
-    readonly targetTokens?: number;
-    /** `"model"` asks the rehearsal model; `"lowest-relevance"` drops deterministically. Default `"model"`. */
+    /** Active STM surface tokens at which a mid-episode pass runs (the backstop). Default 80_000. */
+    readonly triggerTokens?: number;
+    /** The share of the active STM surface a pass aims to leave, under the protections. Default 0.2. */
+    readonly targetRatio?: number;
+    /** Milliseconds the best-effort pass on dispose may take; past it the pass is recorded as skipped. Default 20_000. */
+    readonly disposeTimeoutMs?: number;
+    /** Let Rehearsal write `episode` notes at an episode end. Default `false` (no episode growth). */
+    readonly episodes?: boolean;
+    /** `"model"` asks the Rehearsal model; `"lowest-relevance"` releases deterministically and writes nothing. Default `"model"`. */
     readonly policy?: MemorySystemRehearsalPolicy;
   };
   readonly context?: {
@@ -215,12 +197,10 @@ export interface MemorySessionConfig {
   };
   /** Worker loop ceilings. Defaults and hard caps are the package's own (`limits.ts`). */
   readonly worker?: MemoryWorkerLimitOptions;
-  /** Expose the `recall` tool while the session's toggle is on. Default `true`. */
-  readonly recall?: boolean;
-  /** The `recall` tool's bounds. The model picks `limit`; these are the host's. */
+  /** `memory.recall`'s session-tier bounds. The model picks `limit`; these are the host's. */
   readonly recallLimits?: RecallLimitsConfig;
   /**
-   * The episode scope (plan 218 Task 1): what the current body of work must achieve, read by WM and Rehearsal only.
+   * The episode scope (plan 218 Task 1): what the current body of work must achieve, read by Rehearsal only.
    * `text` is every session's scope until `memory:scope` or `memory.system.setScope()` replaces or clears it.
    */
   readonly scope?: {
@@ -299,85 +279,42 @@ const memorySystemSchema: JsonSchema = {
         },
       },
     },
-    wm: {
-      type: "object",
-      additionalProperties: false,
-      description: "Working-memory pass: verdicts on STM records, what triggers it and which model runs it.",
-      properties: {
-        ...workerProperties("WM"),
-        triggerTokens: {
-          type: "integer",
-          minimum: 1,
-          default: DEFAULT_WM_TRIGGER_TOKENS,
-          description: "STM surface tokens (records without a WM verdict) that trigger a working-memory pass.",
-        },
-        batchTokens: {
-          type: "integer",
-          minimum: 1,
-          default: DEFAULT_WM_BATCH_TOKENS,
-          description: "STM record tokens one WM pass is sent, oldest first; the rest waits for the next pass.",
-        },
-        targetRatio: {
-          type: "number",
-          minimum: 0.01,
-          maximum: 1,
-          default: DEFAULT_WM_TARGET_RATIO,
-          description:
-            "Items' tokens over the processed records' tokens a WM pass aims at: pressure after relevance; protected records are never cut.",
-        },
-        rejudgeTokens: {
-          type: "integer",
-          minimum: 0,
-          default: DEFAULT_WM_REJUDGE_TOKENS,
-          description:
-            "Tokens of discarded STM records the first WM pass after a scope change is also sent, so it may keep them back; 0 turns re-judgment off.",
-        },
-        lookAheadRecords: {
-          type: "integer",
-          minimum: 0,
-          default: DEFAULT_WM_LOOKAHEAD_RECORDS,
-          description:
-            "Earlier STM records (discarded or dropped) matching the scope's remaining steps one WM pass is offered to keep; 0 turns look-ahead off.",
-        },
-        lookAheadTokens: {
-          type: "integer",
-          minimum: 0,
-          default: DEFAULT_WM_LOOKAHEAD_TOKENS,
-          description: "Tokens of earlier STM records one WM pass is offered for the scope's remaining steps.",
-        },
-        protectRequestTasks: {
-          type: "integer",
-          minimum: 1,
-          default: DEFAULT_WM_PROTECT_REQUEST_TASKS,
-          description:
-            "Newer user requests a user request or error stays protected through without an outcome naming it in resolves; then the next WM pass records protection_lapsed.",
-        },
-        policy: {
-          type: "string",
-          enum: ["model", "deterministic"],
-          default: "deterministic",
-          description:
-            '"model" asks the WM model; "deterministic" keeps protected records and outcomes and discards the lowest-relevance oldest to the target, with no model call.',
-        },
-      },
-    },
     rehearsal: {
       type: "object",
       additionalProperties: false,
-      description: "Rehearsal pass (today's dropper): the active-observation budget and which model trims it.",
+      description:
+        "Rehearsal: judges the active STM records at an episode end (and on the backstop), writes LTM candidates and releases what is done.",
       properties: {
         ...workerProperties("Rehearsal"),
-        targetTokens: {
+        triggerTokens: {
           type: "integer",
           minimum: 1,
-          default: DEFAULT_REHEARSAL_TARGET_TOKENS,
-          description: "Active-observation token budget rehearsal approaches.",
+          default: DEFAULT_REHEARSAL_TRIGGER_TOKENS,
+          description: "Active STM surface tokens at which a mid-episode Rehearsal pass runs (the backstop).",
+        },
+        targetRatio: {
+          type: "number",
+          minimum: 0,
+          maximum: 1,
+          default: DEFAULT_REHEARSAL_TARGET_RATIO,
+          description: "The share of the active STM surface a pass aims to leave, under the protections.",
+        },
+        disposeTimeoutMs: {
+          type: "integer",
+          minimum: 1,
+          default: DEFAULT_REHEARSAL_DISPOSE_TIMEOUT_MS,
+          description: "Milliseconds the best-effort pass on dispose may take before it is recorded as skipped.",
+        },
+        episodes: {
+          type: "boolean",
+          default: false,
+          description: "Let Rehearsal write episode notes at an episode end. Off, write_episode answers episodes_off.",
         },
         policy: {
           type: "string",
           enum: ["model", "lowest-relevance"],
           default: "model",
-          description: '"model" asks the rehearsal model; "lowest-relevance" drops deterministically.',
+          description: '"model" asks the Rehearsal model; "lowest-relevance" releases deterministically and writes nothing.',
         },
       },
     },
@@ -494,15 +431,11 @@ const memorySystemSchema: JsonSchema = {
         },
       },
     },
-    recall: {
-      type: "boolean",
-      default: true,
-      description: "Expose the recall tool while the session's toggle is on.",
-    },
     recallLimits: {
       type: "object",
       additionalProperties: false,
-      description: "The recall tool's bounds: the default page size, the bytes one answer may carry, and the most a call may ask for.",
+      description:
+        "memory.recall's session-tier bounds: the default page size, the bytes one answer may carry, and the most a call may ask for.",
       properties: {
         pageLimit: { type: "integer", minimum: 1, default: DEFAULT_RECALL_PAGE_LIMIT },
         pageBytes: { type: "integer", minimum: MIN_RECALL_PAGE_BYTES, default: DEFAULT_RECALL_PAGE_BYTES },
@@ -512,7 +445,7 @@ const memorySystemSchema: JsonSchema = {
     scope: {
       type: "object",
       additionalProperties: false,
-      description: "The episode scope: what the current body of work must achieve. Read by WM and Rehearsal only, never STM.",
+      description: "The episode scope: what the current body of work must achieve. Read by Rehearsal only, never STM.",
       properties: {
         text: {
           type: "string",
@@ -553,6 +486,12 @@ function workerProperties(label: string): Record<string, JsonSchema> {
       default: DEFAULT_MEMORY_WORKER_THINKING_LEVEL,
       description: `Reasoning level for the ${label} worker's model calls. Default low; a model without reasoning levels ignores it.`,
     },
+    outputTokens: {
+      type: "integer",
+      minimum: 1,
+      default: DEFAULT_MEMORY_WORKER_OUTPUT_TOKENS,
+      description: `Output tokens each ${label} worker call asks for, lowered to the model's declared output limit. Default 16384.`,
+    },
   };
 }
 
@@ -563,16 +502,12 @@ const TUNING_CONFIG_FIELDS: ReadonlySet<string> = new Set([
   "stm.boundaryGapMinutes",
   "stm.verbatimUserChars",
   "stm.thinkingLevel",
-  "wm.triggerTokens",
-  "wm.batchTokens",
-  "wm.targetRatio",
-  "wm.rejudgeTokens",
-  "wm.lookAheadRecords",
-  "wm.lookAheadTokens",
-  "wm.protectRequestTasks",
-  "wm.thinkingLevel",
-  "rehearsal.targetTokens",
+  "stm.outputTokens",
+  "rehearsal.triggerTokens",
+  "rehearsal.targetRatio",
+  "rehearsal.disposeTimeoutMs",
   "rehearsal.thinkingLevel",
+  "rehearsal.outputTokens",
   "context.compactAt.ratio",
   "context.compactAfterRun.maxTokens",
   "context.compactAfterRun.ratio",
@@ -621,12 +556,13 @@ export interface ResolvedWorkerSettings {
   readonly model?: ModelRef;
   readonly instruction?: string;
   readonly thinkingLevel?: string;
+  /** Output tokens a worker call asks for, before the model's declared limit lowers it. */
+  readonly outputTokens: number;
 }
 
 /** {@link MemorySessionConfig} with every default applied, so `setup` reads one shape. */
 export interface ResolvedMemorySystemConfig {
   readonly enabled: boolean;
-  readonly recall: boolean;
   readonly recallLimits: RecallLimitsConfig;
   readonly stm: ResolvedWorkerSettings & {
     readonly triggerTokens: number;
@@ -637,22 +573,13 @@ export interface ResolvedMemorySystemConfig {
     readonly boundaryGapMinutes: number;
     readonly verbatimUserChars: number;
   };
-  /** `enabled` is the `wm` component: off, no WM pass runs. */
-  readonly wm: ResolvedWorkerSettings & {
-    readonly enabled: boolean;
-    readonly triggerTokens: number;
-    readonly batchTokens: number;
-    readonly targetRatio: number;
-    readonly rejudgeTokens: number;
-    readonly lookAheadRecords: number;
-    readonly lookAheadTokens: number;
-    readonly protectRequestTasks: number;
-    readonly policy: MemorySystemWmPolicy;
-  };
-  /** `enabled` is the `rehearsal` component: off, no dropper pass runs. */
+  /** `enabled` is the `rehearsal` component: off, no Rehearsal pass runs. */
   readonly rehearsal: ResolvedWorkerSettings & {
     readonly enabled: boolean;
-    readonly targetTokens: number;
+    readonly triggerTokens: number;
+    readonly targetRatio: number;
+    readonly disposeTimeoutMs: number;
+    readonly episodes: boolean;
     readonly policy: MemorySystemRehearsalPolicy;
   };
   readonly context: {
@@ -682,28 +609,48 @@ export interface ResolvedCompactAfterRun {
 }
 
 /** {@link MemorySessionConfig} whose component sections may also be `false` or `null`. */
-export type MemorySessionConfigInput = Omit<MemorySessionConfig, "stm" | "wm" | "rehearsal"> & {
+export type MemorySessionConfigInput = Omit<MemorySessionConfig, "stm" | "rehearsal"> & {
   readonly stm?: MemorySessionConfig["stm"] | false | null;
-  readonly wm?: MemorySessionConfig["wm"] | false | null;
   readonly rehearsal?: MemorySessionConfig["rehearsal"] | false | null;
 };
 
 /** Config keys the 2026-11-08 rename retired, with their successors (no alias is kept). */
 const RETIRED_CONFIG_KEYS: Readonly<Record<string, string>> = {
   observer: "stm (observer.messageTokens is stm.triggerTokens)",
-  reflector: "wm",
+  reflector: "stm",
   dropper: "rehearsal",
 };
 
-/** Section keys plan 218 Task 2 retired, with their successors. */
+/** Config keys retired with no successor: the plan that retired each, and why (no alias is kept). */
+const REMOVED_CONFIG_KEYS: Readonly<Record<string, { readonly plan: string; readonly why: string }>> = {
+  wm: { plan: "218.4", why: "session memory is STM-only" },
+  // Plan 219 Task 4: one recall surface. `memory.recall` reaches the session tier whenever STM is on.
+  recall: {
+    plan: "219",
+    why: "option_retired: the session recall tool is retired; memory.recall resolves session ids and queries whenever stm is on (recallLimits still bounds it)",
+  },
+};
+
+/** The error a removed key fails with: `"<key>" was retired (plan <n>); <why>`. */
+export function retiredMemorySystemKeyError(key: string): TypeError {
+  const removed = REMOVED_CONFIG_KEYS[key];
+  return new TypeError(
+    `memory-system config: "${key}" was retired (plan ${removed?.plan ?? "218.4"}); ${removed?.why ?? "it has no successor"}`,
+  );
+}
+
+/** Section keys plan 218.3 retired, with their successors. */
 const RETIRED_SECTION_KEYS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  wm: { observationTokens: "wm.triggerTokens (STM surface tokens; default 10_000)" },
   // Plan 218.3 Task 4: no chunk store; recall reads the original entries from the session store.
   stm: {
-    maxChunksPerEvent: 'recall { id, detail: "full" } or recall { entry } (originals from the session store)',
-    maxChunkBytes: "recall { entry, offset } (pages inside one original entry)",
-    autoChunkBytes: 'recall { id, detail: "full" } (a record\'s cited entries, verbatim)',
+    maxChunksPerEvent: 'memory.recall { ids, detail: "full" } or memory.recall { entry } (originals from the session store)',
+    maxChunkBytes: "memory.recall { entry, offset } (pages inside one original entry)",
+    autoChunkBytes: 'memory.recall { ids, detail: "full" } (a record\'s cited entries, verbatim)',
     chunkStore: "the session store (recall reads the original entries; nothing is copied)",
+  },
+  // Plan 219 Task 2: Rehearsal runs at an episode end, with a backstop on the STM surface.
+  rehearsal: {
+    targetTokens: "rehearsal.triggerTokens (when a mid-episode pass runs) and rehearsal.targetRatio (how far a pass compresses)",
   },
   // Plan 218.3 Task 2: session memory compacts on two triggers only.
   context: {
@@ -717,6 +664,7 @@ export function assertNoRetiredMemorySystemKeys(config: object): void {
   for (const [key, successor] of Object.entries(RETIRED_CONFIG_KEYS)) {
     if (key in config) throw new TypeError(`memory-system config: "${key}" was renamed; use "${successor}"`);
   }
+  for (const key of Object.keys(REMOVED_CONFIG_KEYS)) if (key in config) throw retiredMemorySystemKeyError(key);
   for (const [section, keys] of Object.entries(RETIRED_SECTION_KEYS)) {
     const value = (config as Record<string, unknown>)[section];
     if (typeof value !== "object" || value === null) continue;
@@ -733,41 +681,47 @@ function workerSettings(value: MemorySystemWorkerConfig | undefined): ResolvedWo
     ...(value?.model === undefined ? {} : { model: value.model }),
     ...(value?.instruction === undefined || value.instruction.trim() === "" ? {} : { instruction: value.instruction }),
     thinkingLevel: value?.thinkingLevel ?? DEFAULT_MEMORY_WORKER_THINKING_LEVEL,
+    outputTokens: workerOutputTokens(value?.outputTokens),
   };
+}
+
+function workerOutputTokens(value: number | undefined): number {
+  if (value === undefined) return DEFAULT_MEMORY_WORKER_OUTPUT_TOKENS;
+  if (!Number.isSafeInteger(value) || value < 1) throw new TypeError("outputTokens must be a positive safe integer");
+  return value;
+}
+
+/**
+ * The output tokens a worker call asks for (plan 219.2 Task 2): the section's `outputTokens`, lowered to the model's
+ * declared `limits.maxOutputTokens` (a missing or zero limit lowers nothing). The host value is the cap (plan 239).
+ */
+export function resolveWorkerOutputTokens(outputTokens: number, model: ModelConfig | undefined): number {
+  const declared = model?.limits?.maxOutputTokens;
+  return Number.isSafeInteger(declared) && (declared as number) > 0 ? Math.min(outputTokens, declared as number) : outputTokens;
 }
 
 /** The session-tier components a resolved config runs (`components.ts` resolves them for the package). */
 export interface MemorySessionComponents {
-  readonly wm: boolean;
   readonly rehearsal: boolean;
 }
 
 /**
  * Applies the session tiers' defaults. A component section may be `false` or `null` (the system config's component
- * values): its fields then take their defaults, and `components` says whether it runs (default: both run).
+ * values): its fields then take their defaults, and `components` says whether it runs (default: Rehearsal runs).
  */
 export function resolveMemorySystemConfig(
   input: MemorySessionConfigInput = {},
-  components: MemorySessionComponents = { wm: true, rehearsal: true },
+  components: MemorySessionComponents = { rehearsal: true },
 ): ResolvedMemorySystemConfig {
   assertNoRetiredMemorySystemKeys(input);
   const section = <T>(value: T | false | null | undefined): T | undefined => (value === false || value === null ? undefined : value);
   const config: MemorySessionConfig = {
     ...input,
     stm: section(input.stm),
-    wm: section(input.wm),
     rehearsal: section(input.rehearsal),
   };
-  if ((config.rehearsal?.targetTokens ?? DEFAULT_REHEARSAL_TARGET_TOKENS) < (config.wm?.triggerTokens ?? DEFAULT_WM_TRIGGER_TOKENS)) {
-    throw new Error("rehearsal.targetTokens must be >= wm.triggerTokens");
-  }
-  const targetRatio = config.wm?.targetRatio;
-  if (targetRatio !== undefined && !(Number.isFinite(targetRatio) && targetRatio >= 0.01 && targetRatio <= 1)) {
-    throw new Error("wm.targetRatio must be a number from 0.01 to 1");
-  }
   return {
     enabled: config.enabled === true,
-    recall: config.recall !== false,
     recallLimits: { ...config.recallLimits },
     stm: {
       ...workerSettings(config.stm),
@@ -781,22 +735,16 @@ export function resolveMemorySystemConfig(
       boundaryGapMinutes: config.stm?.boundaryGapMinutes ?? DEFAULT_STM_BOUNDARY_GAP_MINUTES,
       verbatimUserChars: config.stm?.verbatimUserChars ?? DEFAULT_STM_VERBATIM_USER_CHARS,
     },
-    wm: {
-      ...workerSettings(config.wm),
-      enabled: components.wm,
-      triggerTokens: config.wm?.triggerTokens ?? DEFAULT_WM_TRIGGER_TOKENS,
-      batchTokens: config.wm?.batchTokens ?? DEFAULT_WM_BATCH_TOKENS,
-      targetRatio: config.wm?.targetRatio ?? DEFAULT_WM_TARGET_RATIO,
-      rejudgeTokens: config.wm?.rejudgeTokens ?? DEFAULT_WM_REJUDGE_TOKENS,
-      lookAheadRecords: config.wm?.lookAheadRecords ?? DEFAULT_WM_LOOKAHEAD_RECORDS,
-      lookAheadTokens: config.wm?.lookAheadTokens ?? DEFAULT_WM_LOOKAHEAD_TOKENS,
-      protectRequestTasks: config.wm?.protectRequestTasks ?? DEFAULT_WM_PROTECT_REQUEST_TASKS,
-      policy: config.wm?.policy === "model" ? "model" : "deterministic",
-    },
     rehearsal: {
       ...workerSettings(config.rehearsal),
       enabled: components.rehearsal,
-      targetTokens: config.rehearsal?.targetTokens ?? DEFAULT_REHEARSAL_TARGET_TOKENS,
+      triggerTokens: positiveInteger(config.rehearsal?.triggerTokens ?? DEFAULT_REHEARSAL_TRIGGER_TOKENS, "rehearsal.triggerTokens"),
+      targetRatio: ratioOf(config.rehearsal?.targetRatio ?? DEFAULT_REHEARSAL_TARGET_RATIO, "rehearsal.targetRatio"),
+      disposeTimeoutMs: positiveInteger(
+        config.rehearsal?.disposeTimeoutMs ?? DEFAULT_REHEARSAL_DISPOSE_TIMEOUT_MS,
+        "rehearsal.disposeTimeoutMs",
+      ),
+      episodes: config.rehearsal?.episodes === true,
       policy: config.rehearsal?.policy === "lowest-relevance" ? "lowest-relevance" : "model",
     },
     context: {
@@ -857,6 +805,16 @@ export function resolveKeepRecentTokens(
   if (context.keepRecentTokens !== undefined) return context.keepRecentTokens;
   const base = inputCapTokens ?? context.compactAfterRun.maxTokens;
   return base === undefined ? 0 : Math.floor(base * DEFAULT_KEEP_RECENT_RATIO);
+}
+
+function positiveInteger(value: number, path: string): number {
+  if (!Number.isSafeInteger(value) || value < 1) throw new TypeError(`${path} must be a positive safe integer`);
+  return value;
+}
+
+function ratioOf(value: number, path: string): number {
+  if (!isRatio(value)) throw new TypeError(`${path} must be a number in (0, 1]`);
+  return value;
 }
 
 function isRatio(value: number): boolean {

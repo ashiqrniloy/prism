@@ -69,7 +69,7 @@ describe("fabric lexical retrieval", () => {
     assert.equal(hybridUnrelated.id, hybridAnchor.id, "cosine 1 clears the hybrid threshold, so the path is refreshed in place");
   });
 
-  it("inject_floor_uses_coverage_in_lexical_mode", async () => {
+  it("inject_floor_reads_term_share_in_lexical_mode", async () => {
     const memory = lexicalMemory();
     const fabric = createLongTermMemory({ memory, consolidate: false });
     await fabric.remember({ kind: "fact", content: "canary rollout protects deploys" });
@@ -88,17 +88,59 @@ describe("fabric lexical retrieval", () => {
       reject() {},
     } as unknown as HookContext;
     const draft: ContextDraft = { messages: [user.message] };
-    const high = await createFabricContext(memory, fabric.recall, { minSimilarity: 0.9 }).build(draft, context);
-    assert.equal(JSON.stringify(high).includes("fabric-semantic"), false, "coverage 0.5 is below the 0.9 floor");
-    const low = await createFabricContext(memory, fabric.recall, { minSimilarity: 0.4 }).build(draft, context);
-    assert.equal(JSON.stringify(low).includes("fabric-semantic"), true, "coverage 0.5 clears the 0.4 floor");
-    const blocks = low.messages.flatMap((message) => message.metadata?.contextBlocks ?? []) as Array<{
+    // The floors read the unweighted term share (gate M-T): the note holds one of the query's two terms, 0.5. Its
+    // IDF-weighted confidence is far lower, because "billing" is in no note (df 0), but a store-dependent number is
+    // what the floors must not read.
+    const confidence = Math.log(4 / 3) / (Math.log(4 / 3) + Math.log(4));
+    const high = await createFabricContext(memory, fabric.recall, { minSimilarity: 0.6 }).build(draft, context);
+    assert.equal(JSON.stringify(high).includes("fabric-semantic"), false, "share 0.5 is below the 0.6 floor");
+    const at = await createFabricContext(memory, fabric.recall, { minSimilarity: 0.5 }).build(draft, context);
+    assert.equal(JSON.stringify(at).includes("fabric-semantic"), true, "share 0.5 clears the 0.5 floor");
+    // The citation record keeps the IDF-weighted confidence (metamemory's reading), not the floor's share.
+    const blocks = at.messages.flatMap((message) => message.metadata?.contextBlocks ?? []) as Array<{
       coverageById?: Record<string, number>;
     }>;
-    assert.deepEqual(
-      blocks.flatMap((block) => Object.values(block.coverageById ?? {})),
-      [0.5],
+    const shown = blocks.flatMap((block) => Object.values(block.coverageById ?? {}));
+    assert.equal(shown.length, 1);
+    assert.ok(Math.abs(shown[0]! - confidence) < 1e-9, String(shown[0]));
+  });
+
+  it("small_store_injects_the_exchange_that_holds_the_value_in_full", async () => {
+    // Gate M-T: in a small store every note shares the task's words, so their IDF is near zero and an IDF-weighted
+    // floor dropped the exchange that held the answer while the previous session's templated opening won.
+    const memory = lexicalMemory();
+    const fabric = createLongTermMemory({ memory, consolidate: false });
+    const opening = (session: number) =>
+      `Assistant task. Context home, session ${session}. Write the draft record with fields: tone, signoff, meeting. Then send the update.`;
+    await fabric.remember({ kind: "fact", content: opening(1) });
+    const answer = await fabric.remember({
+      kind: "fact",
+      content: "No, the update recipient is team-ef05, not all-staff: send the draft record update to team-ef05 with the meeting field.",
+    });
+    await fabric.remember({ kind: "fact", content: opening(3) });
+    const hits = (await fabric.recall(opening(4), { minSimilarity: 0, topK: 8 })).hits;
+    const hit = hits.find((candidate) => candidate.id === answer.id);
+    assert.ok(hit, "the answer note is a candidate");
+    assert.ok((hit.coverage ?? 1) < 0.2, `IDF-weighted confidence ${hit.coverage} would fail the 0.2 injection floor`);
+    assert.ok((hit.termShare ?? 0) >= 0.35, `term share ${hit.termShare} clears the full-text floor`);
+    const user = {
+      id: "u4",
+      sessionId: "s4",
+      timestamp: "2026-10-17T12:00:00Z",
+      kind: "message" as const,
+      message: { role: "user" as const, content: [{ type: "text" as const, text: opening(4) }] },
+    };
+    const context = {
+      runId: "",
+      sessionId: "s4",
+      session: { id: "s4", entries: async () => [user] },
+      emit() {},
+      reject() {},
+    } as unknown as HookContext;
+    const built = JSON.stringify(
+      (await createFabricContext(memory, fabric.recall, {}).build({ messages: [user.message] }, context)).messages,
     );
+    assert.ok(built.includes("recipient is team-ef05, not all-staff: send the draft record update"), "shown in full, not as a card");
   });
 
   it("multisession_query_retrieves_complementary_evidence", async () => {
@@ -115,15 +157,15 @@ describe("fabric lexical retrieval", () => {
     const current = await fabric.remember({ kind: "fact", content: "region = us-east", tRef: "2026-01-01T00:00:00Z" });
     const hits = (
       await fabric.recall("region", {
-        tRef: { from: "2026-01-01T00:00:00Z", to: "2027-01-01T00:00:00Z" },
+        time: { from: "2026-01-01T00:00:00Z", to: "2027-01-01T00:00:00Z" },
         topK: 2,
       })
     ).hits;
+    // The time cue is a prior (plan 219.1 Task 5): the current value ranks first, the historical one stays reachable.
     assert.deepEqual(
       hits.map((hit) => hit.id),
-      [current.id],
+      [current.id, old.id],
     );
-    assert.ok(!hits.some((hit) => hit.id === old.id), "a historical value is not returned as current");
   });
 });
 
@@ -173,18 +215,21 @@ describe("memory.recall tool: multi-query, snippets, budget", () => {
     assert.equal((tight.value as { hits: unknown[] }).hits.length, 1, "the best hit is always returned");
   });
 
-  it("memory_recall_empty_and_weak_results_abstain", async () => {
+  it("memory_recall_empty_abstains_and_weak_result_is_partial", async () => {
     const memory = lexicalMemory();
     const fabric = createLongTermMemory({ memory, consolidate: false });
     await fabric.remember({ kind: "fact", content: "canary rollout protects deploys" });
     const recall = fabric.tools().find((definition) => definition.name === "memory.recall")!;
     const empty = (await recall.execute({ query: "kubernetes helm" } as JsonObject, toolContext)) as ToolResult;
-    assert.match(okText(empty), /^no matching memory/);
+    assert.match(okText(empty), /^mode=lookup \(inferred\)\nconfidence=none\nno matching memory/);
     assert.deepEqual((empty.value as { unmatchedTerms: string[] }).unmatchedTerms, ["kubernete", "helm"]);
+    // Plan 219.1 Task 8: a weak match is shown as `partial` with its matched and missing terms, so the agent rephrases
+    // rather than concludes; only `none` (below the fitted floor) abstains.
     const weak = (await recall.execute({ query: "canary billing auth" } as JsonObject, toolContext)) as ToolResult;
-    assert.equal((weak.value as { hits: unknown[] }).hits.length, 0, "a weak-only result is an abstention, not a guess");
-    assert.match(okText(weak), /^no matching memory for: canary billing auth; scopes: project$/);
-    assert.deepEqual((weak.value as { unmatchedTerms: string[] }).unmatchedTerms, ["canary", "bill", "auth"]);
+    assert.equal((weak.value as { hits: unknown[] }).hits.length, 1);
+    assert.equal((weak.value as { confidence: string }).confidence, "partial");
+    assert.match(okText(weak), /^mode=lookup \(inferred\)\nconfidence=partial matched=\[canary\] missing=\[bill, auth\]\n/);
+    assert.deepEqual((weak.value as { unmatchedTerms: string[] }).unmatchedTerms, ["bill", "auth"]);
   });
 
   it("recall_summary_counts_sessions_and_pages", async () => {
@@ -204,7 +249,7 @@ describe("memory.recall tool: multi-query, snippets, budget", () => {
     const firstText = okText(first);
     assert.match(
       firstText,
-      /^7 matches in 3 sessions \(2026-01-01…2026-01-07\); showing 2; 5 more not shown; page with \{ query: "needle", page: 1 \}\./,
+      /^mode=lookup \(inferred\)\nconfidence=answer\n7 matches in 3 sessions \(2026-01-01…2026-01-07\); showing 2; 5 more not shown; page with \{ query: "needle", page: 1 \}\./,
     );
     assert.match(firstText, /Sessions: s0×3 \(2026-01-01…2026-01-07\), s1×2 \(2026-01-02…2026-01-05\), s2×2 \(2026-01-03…2026-01-06\)\./);
     const firstIds = (first.value as { hits: Array<{ id: string }> }).hits.map((hit) => hit.id);
@@ -253,6 +298,9 @@ describe("memory.recall tool: multi-query, snippets, budget", () => {
     });
     const recall = fabric.tools().find((definition) => definition.name === "memory.recall")!;
     const output = okText((await recall.execute({ query: "kubernetes helm" } as JsonObject, toolContext)) as ToolResult);
-    assert.equal(output, "no matching memory for: kubernetes helm; scopes: project, user");
+    assert.equal(
+      output,
+      "mode=lookup (inferred)\nconfidence=none\nno matching memory for: kubernetes helm; scopes: project, user; archive: searched",
+    );
   });
 });

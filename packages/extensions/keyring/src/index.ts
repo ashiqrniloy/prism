@@ -21,8 +21,9 @@
  * records a `warn` status note, still claims the slot, and every `keyring:` read answers `undefined`
  * while `store`/`delete` throw `KeyringUnavailableError`. There is never a plaintext fallback.
  *
- * Cost: one backend read per `resolve` for the OS backend (no cache); the file backend decrypts once
- * at setup and serves reads from memory.
+ * Cost: one backend read per `resolve` for the OS backend (no cache); the file backend decrypts at
+ * setup and serves reads from memory, with one `stat` per read and a re-decrypt only when another
+ * writer changed the file. Writes take `<path>.lock` (see `createEncryptedCredentialStore`).
  */
 
 import {

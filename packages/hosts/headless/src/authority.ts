@@ -16,7 +16,9 @@ export interface ResumeAuthority {
   readonly ownership: OwnershipScope;
   /** The agent's run-state bounds (from its ceilings), so a raised `ceilings.runStateBytes` still reads its suspensions. */
   readonly runStateBounds?: RunStateBounds;
+  /** Opens a handle on a stored session; the caller owns it and closes it. */
   session(id: string): Promise<Session>;
+  /** Resumes on a handle of its own and closes that handle when the event stream ends. */
   resume(id: string, decisions: readonly Decision[], options?: RunOptions): AsyncIterable<AgentEvent>;
 }
 
@@ -36,7 +38,12 @@ export function createResumeAuthority(agent: Agent): ResumeAuthority {
       if (resuming.has(id)) throw new HeadlessError("resume_busy");
       resuming.add(id);
       try {
-        yield* (await session(id)).resume(decisions, options);
+        const opened = await session(id);
+        try {
+          yield* opened.resume(decisions, options);
+        } finally {
+          await opened.close();
+        }
       } finally {
         resuming.delete(id);
       }

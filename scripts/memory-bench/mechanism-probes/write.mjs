@@ -1,80 +1,9 @@
-/** Plan 210 Task 2: write-path probes (consolidation, promotion, exchange archive, timeline, state). */
+/** Plan 210 Task 2: write-path probes (write-time consolidation, exchange archive, timeline, state). Plan 219 Task 3 retired the
+ * session-consolidation probe with the pass. */
 import { join } from "node:path";
 import { digest, events, fabricAgent, lastValue, packages, receivedText, resultText, scripted } from "./harness.mjs";
 import { lib } from "./lifecycle.mjs";
 import { toolArm } from "./retrieval.mjs";
-
-const NOTE = (text, extra = {}) => ({
-  text,
-  kind: "fact",
-  scope: "project",
-  keywords: [],
-  aliases: [],
-  evidence: ["c1"],
-  explicit: true,
-  correction: false,
-  generality: 1,
-  ephemerality: 0,
-  derivable: false,
-  ...extra,
-});
-
-/** A host package that appends WM items to the session ledger, as working memory would (plan 218 Task 2). */
-async function reflections(items) {
-  const { prism } = await packages();
-  return prism.definePackage({
-    name: "@probe/observations",
-    version: "0.0.0",
-    requires: { api: 2 },
-    capabilities: ["session-state"],
-    setup(api) {
-      const log = api.state.log("ledger");
-      api.hooks.on(
-        "turn.completed",
-        async (_event, context) => {
-          if (items.length === 0) return;
-          await log.append(context.session, { type: "memory.session.wm.recorded", items: items.splice(0) });
-        },
-        { priority: 100 },
-      );
-    },
-  })();
-}
-
-/** Promotion arm: one turn, optional OM reflections, the extractor answering `record_notes`. */
-async function promotionArm(dir, { promote, ledger = [], text = "Remember that the release train leaves on thursdays.", command = false }) {
-  const ev = await events();
-  let extractorCalls = 0;
-  let sawReflection = false;
-  const h = await fabricAgent(dir, {
-    config: { rules: false, ...(promote ? { promote: { model: "worker/main", minTurnsBetween: 1, derivableFrom: [], minScore: 0 } } : {}) },
-    respond: scripted().respond,
-    worker: (request, ctx) => {
-      if (ctx.toolTurn) return ev.say("");
-      extractorCalls++;
-      const body = receivedText({ messages: request.messages });
-      if (/orchard keys stay in the shed/.test(body)) sawReflection = true;
-      return ev.call(
-        "record_notes",
-        { notes: [NOTE(sawReflection ? "orchard keys stay in the shed" : "the release train leaves on thursdays")] },
-        `x${extractorCalls}`,
-      );
-    },
-    extraPackages: ledger.length ? [await reflections(ledger)] : [],
-  });
-  try {
-    await h.run("probe", text);
-    await h.run("probe", "and one more thing");
-    const consolidated = command ? await h.command("memory:consolidate", {}, "probe") : undefined;
-    await h.settle();
-    const promoted = (await h.notes()).filter(
-      (note) => note.metadata?.generated?.by === "promotion" || note.metadata?.promotion !== undefined,
-    );
-    return { extractorCalls, sawReflection, promoted: promoted.length, consolidated, d: digest(promoted.map((note) => note.text)) };
-  } finally {
-    await h.close();
-  }
-}
 
 export const probes = [
   {
@@ -161,52 +90,6 @@ export const probes = [
         on: on.d,
         off: off.d,
         counts: { modelCalls: on.calls, hitsOn: on.hits, hitsOff: off.hits },
-      };
-    },
-  },
-  {
-    id: "write.session-consolidation",
-    async run(root) {
-      const on = await promotionArm(join(root, "on"), { promote: true, command: true });
-      const off = await promotionArm(join(root, "off"), { promote: false, command: true });
-      return {
-        surface: "stored-note",
-        property:
-          "with promote on, a consolidation pass gathers the session's sources, makes one extractor call and writes candidate notes",
-        fires: on.extractorCalls,
-        reaches: on.d !== off.d,
-        correct: on.extractorCalls >= 1 && on.promoted >= 1 && off.extractorCalls === 0 && off.promoted === 0,
-        on: on.d,
-        off: off.d,
-        counts: { extractorCalls: on.extractorCalls, promoted: on.promoted },
-      };
-    },
-  },
-  {
-    id: "write.om-promotion",
-    async run(root) {
-      const reflection = () => [
-        {
-          id: "cccccccccccc",
-          kind: "summary",
-          text: "orchard keys stay in the shed",
-          relevance: "medium",
-          citedIds: ["aaaaaaaaaaaa"],
-          tokenCount: 7,
-        },
-      ];
-      const on = await promotionArm(join(root, "on"), { promote: true, ledger: reflection(), text: "ok thanks" });
-      const off = await promotionArm(join(root, "off"), { promote: true, text: "ok thanks" });
-      return {
-        surface: "stored-note",
-        property:
-          "observational-memory reflections are consolidation sources: fresh OM material triggers the pass and the reflection reaches the extractor",
-        fires: on.sawReflection ? 1 : 0,
-        reaches: on.d !== off.d,
-        correct: on.sawReflection && on.promoted >= 1 && off.extractorCalls === 0,
-        on: on.d,
-        off: off.d,
-        counts: { extractorCallsOn: on.extractorCalls, extractorCallsOff: off.extractorCalls },
       };
     },
   },
@@ -351,7 +234,8 @@ export const probes = [
           ...(keyed ? { key: "office.floor" } : {}),
           tRef: "2025-06-01T00:00:00.000Z",
         });
-        const hits = (await l.fabric.recall("office floor", { minSimilarity: 0 })).hits;
+        // Plan 219.1 Task 7: grouping became the `history` recall mode (lineage only: here, the shared key).
+        const hits = (await l.fabric.recall("office floor", { minSimilarity: 0, mode: "history" })).hits;
         return {
           marked: hits.filter((hit) => hit.supersededBy).length,
           first: hits[0]?.content ?? "",

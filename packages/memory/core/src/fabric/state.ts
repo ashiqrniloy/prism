@@ -115,7 +115,10 @@ export class FileIndex {
   readonly #entries = new Map<string, IndexedFile>();
   readonly #byId = new Map<string, Set<string>>();
   readonly #dirty = new Set<string>();
+  readonly #changed = new Set<string>();
   #journalOps = 0;
+  /** An entry left the map since the last snapshot. */
+  #textDropped = false;
 
   private constructor(snapshotPath: string, journalPath: string) {
     this.#snapshotPath = snapshotPath;
@@ -181,23 +184,43 @@ export class FileIndex {
     this.#dirty.add(path);
   }
 
+  /**
+   * The paths set or removed since the last call, a loaded map's included. For a reader that mirrors the map
+   * (`index.md`): unlike the journal's dirty set, a flush does not empty it.
+   */
+  takeChanged(): string[] {
+    const paths = [...this.#changed];
+    this.#changed.clear();
+    return paths;
+  }
+
   /** Drops every entry; the next flush rewrites the snapshot. */
   clear(): void {
-    for (const path of this.#entries.keys()) this.#dirty.add(path);
+    for (const path of this.#entries.keys()) {
+      this.#dirty.add(path);
+      this.#changed.add(path);
+    }
     this.#entries.clear();
     this.#byId.clear();
     this.#journalOps = Number.POSITIVE_INFINITY;
   }
 
-  /** Persists dirty entries: a journal append, or a snapshot rewrite when `compact` or the journal outgrew the map. */
+  /**
+   * Persists dirty entries: a journal append, or a snapshot rewrite when `compact`, when the journal outgrew the map, or
+   * when an entry was removed. An entry's title and description come from the note's text, so a removal rewrites the
+   * snapshot and drops the journal (plan 220.1 Task 9.1): an append would keep a deleted note's text in the old snapshot
+   * and the journal's earlier `set` line. An edit appends (plan 210's write budget); its old text goes at the next
+   * rewrite, and `memory.forget` redacts quotes before it removes the note, so the forget's rewrite takes them too.
+   */
   async flush(options: { readonly compact?: boolean } = {}): Promise<void> {
     if (options.compact !== true && this.#dirty.size === 0) return;
     const ops = this.#journalOps + this.#dirty.size;
-    if (options.compact === true || ops > Math.max(JOURNAL_COMPACT_FLOOR, this.#entries.size)) {
+    if (options.compact === true || this.#textDropped || ops > Math.max(JOURNAL_COMPACT_FLOOR, this.#entries.size)) {
       await atomicWriteFile(this.#snapshotPath, `${JSON.stringify(Object.fromEntries(this.#entries), null, 2)}\n`);
       await rm(this.#journalPath, { force: true });
       this.#journalOps = 0;
       this.#dirty.clear();
+      this.#textDropped = false;
       return;
     }
     let text = "";
@@ -216,6 +239,7 @@ export class FileIndex {
     const previous = this.#entries.get(path);
     if (previous !== undefined && previous.id !== entry.id) this.#unlinkId(previous.id, path);
     this.#entries.set(path, entry);
+    this.#changed.add(path);
     let paths = this.#byId.get(entry.id);
     if (paths === undefined) {
       paths = new Set();
@@ -227,7 +251,9 @@ export class FileIndex {
   #remove(path: string): void {
     const previous = this.#entries.get(path);
     if (previous === undefined) return;
+    this.#textDropped = true;
     this.#entries.delete(path);
+    this.#changed.add(path);
     this.#unlinkId(previous.id, path);
   }
 

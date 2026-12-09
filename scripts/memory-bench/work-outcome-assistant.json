@@ -9,17 +9,78 @@
       3
     ]
   },
-  "part": "dev | heldout-a | heldout-b; dev is plan 209 Task 6's; heldout-a and heldout-b are plan 210 Task 9's (heldout-b only for its single remediation round)",
+  "part": "dev | heldout-a | heldout-b; dev is plan 209 Task 6's (extended for W1 power by plan 219.2 Task 15); heldout-a and heldout-b are plan 210 Task 9's / gate A's and stay untouched",
   "residualPool": {
     "assistant-work": 0
   },
-  "idsHash": "bfb4907b13aa27c2e1148a0939371f220550948de2f6f9ba9cec4ee962ea0984",
+  "extension": {
+    "decision": "plan 219.2 Task 15 (T2, W1 power; awaiting owner approval)",
+    "rule": "wa9-wa35 all join dev, in the draw's seed order; the three-way draw of the first 9 and heldout-a/heldout-b are unchanged",
+    "dev": [
+      "wa18",
+      "wa9",
+      "wa33",
+      "wa19",
+      "wa15",
+      "wa23",
+      "wa34",
+      "wa17",
+      "wa22",
+      "wa26",
+      "wa28",
+      "wa35",
+      "wa12",
+      "wa16",
+      "wa27",
+      "wa32",
+      "wa31",
+      "wa25",
+      "wa10",
+      "wa24",
+      "wa13",
+      "wa30",
+      "wa11",
+      "wa14",
+      "wa21",
+      "wa29",
+      "wa20"
+    ],
+    "baseIdsHash": "bfb4907b13aa27c2e1148a0939371f220550948de2f6f9ba9cec4ee962ea0984"
+  },
+  "idsHash": "13da54ddf7ad32b6175f5337b73da97a74f276e66968b149bab6650a84bf6b98",
   "abilities": {
     "dev": {
       "assistant-work": [
         "wa5",
         "wa3",
-        "wa7"
+        "wa7",
+        "wa18",
+        "wa9",
+        "wa33",
+        "wa19",
+        "wa15",
+        "wa23",
+        "wa34",
+        "wa17",
+        "wa22",
+        "wa26",
+        "wa28",
+        "wa35",
+        "wa12",
+        "wa16",
+        "wa27",
+        "wa32",
+        "wa31",
+        "wa25",
+        "wa10",
+        "wa24",
+        "wa13",
+        "wa30",
+        "wa11",
+        "wa14",
+        "wa21",
+        "wa29",
+        "wa20"
       ]
     },
     "heldout-a": {

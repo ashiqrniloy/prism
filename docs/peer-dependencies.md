@@ -33,7 +33,7 @@ One row per declaration. `Unlocks` names the subpath whose import reaches the pe
 | `@office-open/xlsx` | `0.14.5` | yes | `@arnilo/prism-tools` | `./work`, `./work/sheets` | `bun add @office-open/xlsx@0.14.5` | no |
 | `@office-open/xml` | `0.14.5` | yes | `@arnilo/prism-tools` | `./work`, `./work/diagrams` | `bun add @office-open/xml@0.14.5` | no |
 | `ajv` | `^8.17.1` | yes | `@arnilo/prism-tools` | `./work`, `./work/documents` validation | `bun add ajv` | no |
-| `fast-xml-parser` | `5.11.1` | yes | `@arnilo/prism-tools` | `./work`, `./work/diagrams` | `bun add fast-xml-parser@5.11.1` | no |
+| `fast-xml-parser` | `5.12.1` | yes | `@arnilo/prism-tools` | `./work`, `./work/diagrams` | `bun add fast-xml-parser@5.12.1` | no |
 | `@firecrawl/anydoc` | `0.2.4` | yes | `@arnilo/prism-tools` | `./work/document-extraction` | `bun add @firecrawl/anydoc@0.2.4` | no |
 | `mammoth` | `^1.8.0` | yes | `@arnilo/prism-tools` | `./work/document-reader` | `bun add mammoth` | no |
 | `pdf-parse` | `^2.4.5` | yes | `@arnilo/prism-tools` | `./work/document-reader` | `bun add pdf-parse` | no |
@@ -46,10 +46,10 @@ One row per declaration. `Unlocks` names the subpath whose import reaches the pe
 
 Exact pins preserve the integration versions verified for this release:
 
-- **`playwright-core@1.63.0`** (`@arnilo/prism-tools/browser`, `@arnilo/prism-tools/web`). Browser automation rides Playwright's CDP transport and accessibility snapshot shapes, which move between minors. Prism never launches, downloads, or bundles a browser: the host supplies the binary, the image, and the cache, and must match the pinned client. See [Browser automation](../packages/tools/browser/README.md).
+- **`playwright-core@1.63.0`** (`@arnilo/prism-tools/browser`, `@arnilo/prism-tools/web`). Browser automation rides Playwright's CDP transport and accessibility snapshot shapes, which move between minors. Prism never downloads or bundles a browser: the browser package launches the host-installed Chromium, the host supplies the binary, the image, and the cache, and the binary must match the pinned client. See [Browser automation](../packages/tools/browser/README.md).
 - **`e2b@2.49.1`** (`@arnilo/prism-tools/coding`). Pause `keepMemory`, `Sandbox.connect` auto-resume, and `ServiceBusyError` 503 semantics are version-specific. Hosts may inject `{ client }` instead of installing the peer. See [Hosted sandboxes](../packages/tools/coding/README.md).
 - **`@firecrawl/anydoc@0.2.4`** (`@arnilo/prism-tools/work/document-extraction`). Error codes and the wrapper's optional third argument were checked against this release. The wrapper can upload a PDF when `ocr` is `'hosted'`; the Prism subpath never passes that argument and does not read an API key.
-- **Office peers and XML parser** stay on the versions measured and tested for the bundle: `@office-open/{docx,pptx,xlsx,xml}@0.14.5` and `fast-xml-parser@5.11.1`. See the [tools dependency table](../packages/tools/README.md#dependencies-and-footprint).
+- **Office peers and XML parser** stay on the versions measured and tested for the bundle: `@office-open/{docx,pptx,xlsx,xml}@0.14.5` and `fast-xml-parser@5.12.1`. See the [tools dependency table](../packages/tools/README.md#dependencies-and-footprint).
 - **Protocol peers** `@agentclientprotocol/sdk@1.4.0` and `@ag-ui/core@1.0.4` match the host protocol implementations checked for this release. AG-UI handler validation also needs `zod@^4.6.6`. See the [hosts dependency table](../packages/hosts/README.md).
 
 ## Peers that touch the network

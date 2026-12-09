@@ -80,6 +80,8 @@ export async function createFault(options: { hostUi: HostUi; stateDirectory: str
       const session = await agent.session(...args);
       return {
         ...session,
+        close: () => session.close(),
+        abort: (reason?: unknown) => session.abort(reason),
         async *stream(...input: Parameters<typeof session.stream>) {
           for await (const event of session.stream(...input))
             yield { ...event, origin: { kind: "prism" as const, agent: "broken", agentId: "broken", depth: 0, remote: "" } };

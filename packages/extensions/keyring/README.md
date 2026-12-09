@@ -54,8 +54,18 @@ cannot come from a manifest.
   throw `KeyringUnavailableError` (`code: "keyring_unavailable"`). Nothing silently writes a
   plaintext file.
 - **Cost.** The OS backend makes one native read per `resolve`; there is no cache. The file backend
-  decrypts the vault once at setup and serves reads from memory, so a writer that changes the file
-  afterwards is seen on the next agent load.
+  decrypts the vault at setup and serves reads from memory; each read makes one `stat` of the file and
+  decrypts again only when another writer changed it (device, inode, size, or `mtimeMs` differ), so a
+  rotated OAuth token written by another process is seen on the next read.
+- **Concurrent writes keep every entry.** Writes on one encrypted store run one at a time. Every
+  write on the encrypted or plaintext file store (and `rotateEncryptedCredentialStorePassphrase`)
+  takes an exclusive lock file `<path>.lock` (`0600`, holding the writer's pid and the time, no
+  credential data), reloads the vault if another handle or process changed the file, applies its
+  change to that vault, writes atomically, and removes the lock. Waiting for the lock is bounded by
+  the store option `lockTimeoutMs` (default 10,000 ms; the plaintext store waits with a synchronous
+  sleep); past it the write fails with `CredentialStoreError` code `credential_store_busy` and the
+  file is unchanged. A lock file older than 60 s was left by a writer that died and is replaced. The
+  lock serializes writers on one host; it is not a network-filesystem lock.
 - **Two claimants fail closed.** Two packages providing `credentials` fail the load with
   `SlotConflictError` until `AgentConfig.slots.credentials` names an owner.
 - **Secrets never surface.** A value the kernel stores joins the agent's redaction set, so it is

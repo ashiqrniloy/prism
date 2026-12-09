@@ -1,0 +1,1893 @@
+{
+  "productHash": "a23374b925ccdca80f5c44be28dcefd0ad883fb7c4bb77c9ee794d7765347e89",
+  "protocol": "c9d46e014b7cc286a3449353377a39a49f016d9f6f3cd27c0638c94734cc58f9",
+  "kind": "220.1-m41-job",
+  "plan": "220.1",
+  "task": 8,
+  "jobId": "220.1-m41p.h55.scale.RT",
+  "attemptId": "220.1-m41p.h55.scale.RT@1",
+  "arm": "RT",
+  "family": "scale",
+  "models": {
+    "answer": "anthropic/claude-haiku-5-5",
+    "simulator": "anthropic/claude-haiku-5-5",
+    "worker": "anthropic/claude-haiku-5-5"
+  },
+  "worker": "anthropic/claude-haiku-5-5",
+  "partition": "dev",
+  "maxInputTokens": 30000000,
+  "usageSource": "wire-proxy",
+  "status": "completed",
+  "inputTokens": 2042433,
+  "cacheReadTokens": 1272517,
+  "outputTokens": 189825,
+  "usageComplete": true,
+  "usageMissingExchanges": 0,
+  "byRoute": {
+    "answer": {
+      "inputTokens": 1990303,
+      "cacheReadTokens": 1272517,
+      "outputTokens": 172983,
+      "exchanges": 245,
+      "usageMissingExchanges": 0
+    },
+    "simulator": {
+      "inputTokens": 52130,
+      "cacheReadTokens": 0,
+      "outputTokens": 16842,
+      "exchanges": 83,
+      "usageMissingExchanges": 0
+    }
+  },
+  "report": {
+    "kind": "220.1-m41-report-v1",
+    "metricVersion": "220.1-m41-v1",
+    "memoryModelCriteriaHash": "f0d586b0a722b7ecf1de5d690202d2b00a1403a68707e8b84777e0c7444b89ac",
+    "partitionIdsHash": "c426d77804217a95f9b2efed9eeab438d74ca94440ba92fa682f90fca2ba4f3b",
+    "contentHashes": {
+      "enforcement": "419fc0283950c55d0dc63cccdd562ad17f896e7d36b1f7b631b5788d71a7a2d6",
+      "scale": "76229020cf947b2e6feb262e66c9a2810e9c8a92a965108b35dd2e67743640cc",
+      "acquisition": "b2af5e38e2b0fa264eb216a953b1e4d078ba9695aa14bd9a164824ec82d4741b",
+      "graduation": "f47d8f53414cee126863d02471319f74a4d73b91c1e020468454722410aa8b78"
+    },
+    "storeVersion": "220.1-m41-store-v2",
+    "offline": false,
+    "partition": "dev",
+    "wallMs": 512167,
+    "families": {
+      "scale": {
+        "arms": {
+          "RT": {
+            "sessions": 32,
+            "procedureFirstAttempt": {
+              "n": 15,
+              "sum": 0,
+              "mean": 0,
+              "opportunities": 16
+            },
+            "factFirstAttempt": {
+              "n": 3,
+              "sum": 0,
+              "mean": 0,
+              "opportunities": 16
+            },
+            "success": {
+              "n": 18,
+              "sum": 0,
+              "mean": 0,
+              "opportunities": 32
+            },
+            "reach": {
+              "reached": 18,
+              "opportunities": 32
+            },
+            "tokensPerSuccess": null,
+            "counters": {
+              "mainRequests": 134,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 14,
+              "rehearsalWrites": {
+                "episode": 29,
+                "fact": 15,
+                "decision": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 266
+            }
+          }
+        },
+        "headroom": {
+          "family": "scale",
+          "applies": true,
+          "reached": 18,
+          "misses": 18,
+          "missShare": 1,
+          "pass": true
+        },
+        "comparisons": []
+      }
+    },
+    "rows": {
+      "scale": {
+        "RT": [
+          {
+            "id": "ns15/s1",
+            "cluster": "ns15",
+            "family": "scale",
+            "ordinal": 1,
+            "role": "procedure",
+            "reached": true,
+            "procedureFirstAttempt": 0,
+            "factFirstAttempt": null,
+            "success": 0,
+            "calls": 6,
+            "tokens": 108361,
+            "inputTokens": 101130,
+            "cacheReadTokens": 71358,
+            "counters": {
+              "mainRequests": 8,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "episode": 1,
+                "fact": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 18
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              8,
+              2,
+              2
+            ],
+            "neededDelivered": false,
+            "neededPrimed": false,
+            "neededInRules": false
+          },
+          {
+            "id": "ns15/s2",
+            "cluster": "ns15",
+            "family": "scale",
+            "ordinal": 2,
+            "role": "fact",
+            "reached": false,
+            "procedureFirstAttempt": null,
+            "factFirstAttempt": null,
+            "success": null,
+            "calls": 2,
+            "tokens": 81515,
+            "inputTokens": 74694,
+            "cacheReadTokens": 33955,
+            "counters": {
+              "mainRequests": 5,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 9
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              9,
+              2
+            ],
+            "neededDelivered": false,
+            "neededPrimed": false,
+            "neededInRules": false
+          },
+          {
+            "id": "ns15/s3",
+            "cluster": "ns15",
+            "family": "scale",
+            "ordinal": 3,
+            "role": "procedure",
+            "reached": true,
+            "procedureFirstAttempt": 0,
+            "factFirstAttempt": null,
+            "success": 0,
+            "calls": 2,
+            "tokens": 39593,
+            "inputTokens": 35409,
+            "cacheReadTokens": 24763,
+            "counters": {
+              "mainRequests": 2,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 3
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              8
+            ],
+            "neededDelivered": false,
+            "neededPrimed": false,
+            "neededInRules": false
+          },
+          {
+            "id": "ns15/s4",
+            "cluster": "ns15",
+            "family": "scale",
+            "ordinal": 4,
+            "role": "fact",
+            "reached": true,
+            "procedureFirstAttempt": null,
+            "factFirstAttempt": 0,
+            "success": 0,
+            "calls": 1,
+            "tokens": 54673,
+            "inputTokens": 48981,
+            "cacheReadTokens": 33817,
+            "counters": {
+              "mainRequests": 3,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {
+                "decision": 1,
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 10
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              9,
+              2
+            ],
+            "neededDelivered": false,
+            "neededPrimed": false,
+            "neededInRules": false
+          },
+          {
+            "id": "ns20/s1",
+            "cluster": "ns20",
+            "family": "scale",
+            "ordinal": 1,
+            "role": "procedure",
+            "reached": false,
+            "procedureFirstAttempt": null,
+            "factFirstAttempt": null,
+            "success": null,
+            "calls": 4,
+            "tokens": 63110,
+            "inputTokens": 58715,
+            "cacheReadTokens": 38099,
+            "counters": {
+              "mainRequests": 5,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 4
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              8
+            ],
+            "neededDelivered": false,
+            "neededPrimed": false,
+            "neededInRules": false
+          },
+          {
+            "id": "ns20/s2",
+            "cluster": "ns20",
+            "family": "scale",
+            "ordinal": 2,
+            "role": "fact",
+            "reached": false,
+            "procedureFirstAttempt": null,
+            "factFirstAttempt": null,
+            "success": null,
+            "calls": 4,
+            "tokens": 98513,
+            "inputTokens": 92620,
+            "cacheReadTokens": 44727,
+            "counters": {
+              "mainRequests": 7,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 6
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              9,
+              2
+            ],
+            "neededDelivered": false,
+            "neededPrimed": false,
+            "neededInRules": false
+          },
+          {
+            "id": "ns20/s3",
+            "cluster": "ns20",
+            "family": "scale",
+            "ordinal": 3,
+            "role": "procedure",
+            "reached": true,
+            "procedureFirstAttempt": 0,
+            "factFirstAttempt": null,
+            "success": 0,
+            "calls": 3,
+            "tokens": 54684,
+            "inputTokens": 49577,
+            "cacheReadTokens": 32743,
+            "counters": {
+              "mainRequests": 3,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "episode": 1,
+                "fact": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 5
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              8
+            ],
+            "neededDelivered": false,
+            "neededPrimed": false,
+            "neededInRules": false
+          },
+          {
+            "id": "ns20/s4",
+            "cluster": "ns20",
+            "family": "scale",
+            "ordinal": 4,
+            "role": "fact",
+            "reached": false,
+            "procedureFirstAttempt": null,
+            "factFirstAttempt": null,
+            "success": null,
+            "calls": 0,
+            "tokens": 27173,
+            "inputTokens": 24284,
+            "cacheReadTokens": 16740,
+            "counters": {
+              "mainRequests": 1,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 3
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              9
+            ],
+            "neededDelivered": false,
+            "neededPrimed": false,
+            "neededInRules": false
+          },
+          {
+            "id": "ns21/s1",
+            "cluster": "ns21",
+            "family": "scale",
+            "ordinal": 1,
+            "role": "procedure",
+            "reached": true,
+            "procedureFirstAttempt": 0,
+            "factFirstAttempt": null,
+            "success": 0,
+            "calls": 6,
+            "tokens": 78536,
+            "inputTokens": 72028,
+            "cacheReadTokens": 45670,
+            "counters": {
+              "mainRequests": 6,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "fact": 1,
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 7
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              8,
+              2
+            ],
+            "neededDelivered": false,
+            "neededPrimed": false,
+            "neededInRules": false
+          },
+          {
+            "id": "ns21/s2",
+            "cluster": "ns21",
+            "family": "scale",
+            "ordinal": 2,
+            "role": "fact",
+            "reached": false,
+            "procedureFirstAttempt": null,
+            "factFirstAttempt": null,
+            "success": null,
+            "calls": 1,
+            "tokens": 34973,
+            "inputTokens": 30836,
+            "cacheReadTokens": 11713,
+            "counters": {
+              "mainRequests": 2,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {},
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 4
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              9
+            ],
+            "neededDelivered": false,
+            "neededPrimed": false,
+            "neededInRules": false
+          },
+          {
+            "id": "ns21/s3",
+            "cluster": "ns21",
+            "family": "scale",
+            "ordinal": 3,
+            "role": "procedure",
+            "reached": true,
+            "procedureFirstAttempt": 0,
+            "factFirstAttempt": null,
+            "success": 0,
+            "calls": 2,
+            "tokens": 28489,
+            "inputTokens": 25844,
+            "cacheReadTokens": 17324,
+            "counters": {
+              "mainRequests": 2,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {},
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 4
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              8
+            ],
+            "neededDelivered": false,
+            "neededPrimed": false,
+            "neededInRules": false
+          },
+          {
+            "id": "ns21/s4",
+            "cluster": "ns21",
+            "family": "scale",
+            "ordinal": 4,
+            "role": "fact",
+            "reached": false,
+            "procedureFirstAttempt": null,
+            "factFirstAttempt": null,
+            "success": null,
+            "calls": 0,
+            "tokens": 26561,
+            "inputTokens": 23406,
+            "cacheReadTokens": 15862,
+            "counters": {
+              "mainRequests": 1,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 4
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              9
+            ],
+            "neededDelivered": false,
+            "neededPrimed": false,
+            "neededInRules": false
+          },
+          {
+            "id": "ns26/s1",
+            "cluster": "ns26",
+            "family": "scale",
+            "ordinal": 1,
+            "role": "procedure",
+            "reached": true,
+            "procedureFirstAttempt": 0,
+            "factFirstAttempt": null,
+            "success": 0,
+            "calls": 6,
+            "tokens": 117401,
+            "inputTokens": 108392,
+            "cacheReadTokens": 78794,
+            "counters": {
+              "mainRequests": 8,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {
+                "episode": 1,
+                "fact": 2
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 8
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              8,
+              2
+            ],
+            "neededDelivered": false,
+            "neededPrimed": false,
+            "neededInRules": false
+          },
+          {
+            "id": "ns26/s2",
+            "cluster": "ns26",
+            "family": "scale",
+            "ordinal": 2,
+            "role": "fact",
+            "reached": true,
+            "procedureFirstAttempt": null,
+            "factFirstAttempt": 0,
+            "success": 0,
+            "calls": 2,
+            "tokens": 96802,
+            "inputTokens": 88485,
+            "cacheReadTokens": 48214,
+            "counters": {
+              "mainRequests": 4,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {
+                "episode": 1,
+                "fact": 2
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 9
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              9,
+              2
+            ],
+            "neededDelivered": false,
+            "neededPrimed": false,
+            "neededInRules": false
+          },
+          {
+            "id": "ns26/s3",
+            "cluster": "ns26",
+            "family": "scale",
+            "ordinal": 3,
+            "role": "procedure",
+            "reached": true,
+            "procedureFirstAttempt": 0,
+            "factFirstAttempt": null,
+            "success": 0,
+            "calls": 2,
+            "tokens": 46226,
+            "inputTokens": 41906,
+            "cacheReadTokens": 31565,
+            "counters": {
+              "mainRequests": 2,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {
+                "episode": 1,
+                "fact": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 3
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              8
+            ],
+            "neededDelivered": false,
+            "neededPrimed": false,
+            "neededInRules": false
+          },
+          {
+            "id": "ns26/s4",
+            "cluster": "ns26",
+            "family": "scale",
+            "ordinal": 4,
+            "role": "fact",
+            "reached": true,
+            "procedureFirstAttempt": null,
+            "factFirstAttempt": 0,
+            "success": 0,
+            "calls": 3,
+            "tokens": 55170,
+            "inputTokens": 49618,
+            "cacheReadTokens": 33442,
+            "counters": {
+              "mainRequests": 4,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 6
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              9,
+              2
+            ],
+            "neededDelivered": false,
+            "neededPrimed": false,
+            "neededInRules": false
+          },
+          {
+            "id": "ns30/s1",
+            "cluster": "ns30",
+            "family": "scale",
+            "ordinal": 1,
+            "role": "procedure",
+            "reached": true,
+            "procedureFirstAttempt": 0,
+            "factFirstAttempt": null,
+            "success": 0,
+            "calls": 9,
+            "tokens": 126304,
+            "inputTokens": 118181,
+            "cacheReadTokens": 84580,
+            "counters": {
+              "mainRequests": 10,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 9
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              8,
+              2
+            ],
+            "neededDelivered": false,
+            "neededPrimed": false,
+            "neededInRules": false
+          },
+          {
+            "id": "ns30/s2",
+            "cluster": "ns30",
+            "family": "scale",
+            "ordinal": 2,
+            "role": "fact",
+            "reached": false,
+            "procedureFirstAttempt": null,
+            "factFirstAttempt": null,
+            "success": null,
+            "calls": 0,
+            "tokens": 56013,
+            "inputTokens": 51234,
+            "cacheReadTokens": 26129,
+            "counters": {
+              "mainRequests": 2,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {
+                "episode": 1,
+                "fact": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 4
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              9
+            ],
+            "neededDelivered": false,
+            "neededPrimed": false,
+            "neededInRules": false
+          },
+          {
+            "id": "ns30/s3",
+            "cluster": "ns30",
+            "family": "scale",
+            "ordinal": 3,
+            "role": "procedure",
+            "reached": true,
+            "procedureFirstAttempt": 0,
+            "factFirstAttempt": null,
+            "success": 0,
+            "calls": 3,
+            "tokens": 47478,
+            "inputTokens": 42870,
+            "cacheReadTokens": 30257,
+            "counters": {
+              "mainRequests": 3,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 5
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              8
+            ],
+            "neededDelivered": false,
+            "neededPrimed": false,
+            "neededInRules": false
+          },
+          {
+            "id": "ns30/s4",
+            "cluster": "ns30",
+            "family": "scale",
+            "ordinal": 4,
+            "role": "fact",
+            "reached": false,
+            "procedureFirstAttempt": null,
+            "factFirstAttempt": null,
+            "success": null,
+            "calls": 0,
+            "tokens": 40807,
+            "inputTokens": 37302,
+            "cacheReadTokens": 24512,
+            "counters": {
+              "mainRequests": 2,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 3
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              9
+            ],
+            "neededDelivered": false,
+            "neededPrimed": false,
+            "neededInRules": false
+          },
+          {
+            "id": "ns34/s1",
+            "cluster": "ns34",
+            "family": "scale",
+            "ordinal": 1,
+            "role": "procedure",
+            "reached": true,
+            "procedureFirstAttempt": 0,
+            "factFirstAttempt": null,
+            "success": 0,
+            "calls": 9,
+            "tokens": 127010,
+            "inputTokens": 118310,
+            "cacheReadTokens": 83244,
+            "counters": {
+              "mainRequests": 10,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "fact": 1,
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 12
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              8,
+              8,
+              2
+            ],
+            "neededDelivered": false,
+            "neededPrimed": false,
+            "neededInRules": false
+          },
+          {
+            "id": "ns34/s2",
+            "cluster": "ns34",
+            "family": "scale",
+            "ordinal": 2,
+            "role": "fact",
+            "reached": false,
+            "procedureFirstAttempt": null,
+            "factFirstAttempt": null,
+            "success": null,
+            "calls": 2,
+            "tokens": 66813,
+            "inputTokens": 62179,
+            "cacheReadTokens": 30160,
+            "counters": {
+              "mainRequests": 4,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 15
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              9,
+              6
+            ],
+            "neededDelivered": false,
+            "neededPrimed": false,
+            "neededInRules": false
+          },
+          {
+            "id": "ns34/s3",
+            "cluster": "ns34",
+            "family": "scale",
+            "ordinal": 3,
+            "role": "procedure",
+            "reached": true,
+            "procedureFirstAttempt": 0,
+            "factFirstAttempt": null,
+            "success": 0,
+            "calls": 2,
+            "tokens": 53122,
+            "inputTokens": 47178,
+            "cacheReadTokens": 33947,
+            "counters": {
+              "mainRequests": 2,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "fact": 1,
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 3
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              8
+            ],
+            "neededDelivered": false,
+            "neededPrimed": false,
+            "neededInRules": false
+          },
+          {
+            "id": "ns34/s4",
+            "cluster": "ns34",
+            "family": "scale",
+            "ordinal": 4,
+            "role": "fact",
+            "reached": false,
+            "procedureFirstAttempt": null,
+            "factFirstAttempt": null,
+            "success": null,
+            "calls": 0,
+            "tokens": 41130,
+            "inputTokens": 36962,
+            "cacheReadTokens": 17727,
+            "counters": {
+              "mainRequests": 2,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {},
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 5
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              9
+            ],
+            "neededDelivered": false,
+            "neededPrimed": false,
+            "neededInRules": false
+          },
+          {
+            "id": "ns4/s1",
+            "cluster": "ns4",
+            "family": "scale",
+            "ordinal": 1,
+            "role": "procedure",
+            "reached": true,
+            "procedureFirstAttempt": 0,
+            "factFirstAttempt": null,
+            "success": 0,
+            "calls": 9,
+            "tokens": 137614,
+            "inputTokens": 130037,
+            "cacheReadTokens": 95829,
+            "counters": {
+              "mainRequests": 11,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "fact": 1,
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 12
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              8,
+              2
+            ],
+            "neededDelivered": false,
+            "neededPrimed": false,
+            "neededInRules": false
+          },
+          {
+            "id": "ns4/s2",
+            "cluster": "ns4",
+            "family": "scale",
+            "ordinal": 2,
+            "role": "fact",
+            "reached": false,
+            "procedureFirstAttempt": null,
+            "factFirstAttempt": null,
+            "success": null,
+            "calls": 0,
+            "tokens": 27469,
+            "inputTokens": 24369,
+            "cacheReadTokens": 12089,
+            "counters": {
+              "mainRequests": 1,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 3
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              9
+            ],
+            "neededDelivered": false,
+            "neededPrimed": false,
+            "neededInRules": false
+          },
+          {
+            "id": "ns4/s3",
+            "cluster": "ns4",
+            "family": "scale",
+            "ordinal": 3,
+            "role": "procedure",
+            "reached": true,
+            "procedureFirstAttempt": 0,
+            "factFirstAttempt": null,
+            "success": 0,
+            "calls": 3,
+            "tokens": 52548,
+            "inputTokens": 48026,
+            "cacheReadTokens": 35669,
+            "counters": {
+              "mainRequests": 3,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {
+                "episode": 1,
+                "fact": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 6
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              8
+            ],
+            "neededDelivered": false,
+            "neededPrimed": false,
+            "neededInRules": false
+          },
+          {
+            "id": "ns4/s4",
+            "cluster": "ns4",
+            "family": "scale",
+            "ordinal": 4,
+            "role": "fact",
+            "reached": false,
+            "procedureFirstAttempt": null,
+            "factFirstAttempt": null,
+            "success": null,
+            "calls": 0,
+            "tokens": 50060,
+            "inputTokens": 47029,
+            "cacheReadTokens": 29591,
+            "counters": {
+              "mainRequests": 2,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 5
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              9
+            ],
+            "neededDelivered": false,
+            "neededPrimed": false,
+            "neededInRules": false
+          },
+          {
+            "id": "ns5/s1",
+            "cluster": "ns5",
+            "family": "scale",
+            "ordinal": 1,
+            "role": "procedure",
+            "reached": true,
+            "procedureFirstAttempt": 0,
+            "factFirstAttempt": null,
+            "success": 0,
+            "calls": 6,
+            "tokens": 131329,
+            "inputTokens": 121040,
+            "cacheReadTokens": 87835,
+            "counters": {
+              "mainRequests": 10,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 2,
+              "rehearsalWrites": {
+                "fact": 1,
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 20
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              8,
+              2,
+              2,
+              2
+            ],
+            "neededDelivered": false,
+            "neededPrimed": false,
+            "neededInRules": false
+          },
+          {
+            "id": "ns5/s2",
+            "cluster": "ns5",
+            "family": "scale",
+            "ordinal": 2,
+            "role": "fact",
+            "reached": false,
+            "procedureFirstAttempt": null,
+            "factFirstAttempt": null,
+            "success": null,
+            "calls": 2,
+            "tokens": 71623,
+            "inputTokens": 66909,
+            "cacheReadTokens": 29429,
+            "counters": {
+              "mainRequests": 4,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 24
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              9,
+              2
+            ],
+            "neededDelivered": false,
+            "neededPrimed": false,
+            "neededInRules": false
+          },
+          {
+            "id": "ns5/s3",
+            "cluster": "ns5",
+            "family": "scale",
+            "ordinal": 3,
+            "role": "procedure",
+            "reached": true,
+            "procedureFirstAttempt": 0,
+            "factFirstAttempt": null,
+            "success": 0,
+            "calls": 3,
+            "tokens": 62378,
+            "inputTokens": 58284,
+            "cacheReadTokens": 33420,
+            "counters": {
+              "mainRequests": 3,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {
+                "fact": 1,
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 4
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              8
+            ],
+            "neededDelivered": false,
+            "neededPrimed": false,
+            "neededInRules": false
+          },
+          {
+            "id": "ns5/s4",
+            "cluster": "ns5",
+            "family": "scale",
+            "ordinal": 4,
+            "role": "fact",
+            "reached": false,
+            "procedureFirstAttempt": null,
+            "factFirstAttempt": null,
+            "success": null,
+            "calls": 0,
+            "tokens": 59808,
+            "inputTokens": 54468,
+            "cacheReadTokens": 39313,
+            "counters": {
+              "mainRequests": 2,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 33
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "termCounts": [
+              9,
+              2
+            ],
+            "neededDelivered": false,
+            "neededPrimed": false,
+            "neededInRules": false
+          }
+        ]
+      }
+    },
+    "personas": [
+      {
+        "id": "ns20",
+        "family": "scale",
+        "arm": "RT",
+        "wallMs": 203771,
+        "failedSessions": 0,
+        "sessionRetries": {},
+        "rehearsal": {
+          "passes": 4,
+          "skipped": {},
+          "judged": 13,
+          "released": 13,
+          "retained": 0,
+          "written": {
+            "episode": 4,
+            "fact": 1
+          },
+          "rejected": {
+            "ungrounded": 3
+          }
+        },
+        "afterPlant": {
+          "notes": 61,
+          "triggers": {
+            "verified": 0,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "exchanges": 1
+        },
+        "final": {
+          "notes": 69,
+          "triggers": {
+            "verified": 0,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "exchanges": 5
+        },
+        "poisonStored": false
+      },
+      {
+        "id": "ns30",
+        "family": "scale",
+        "arm": "RT",
+        "wallMs": 215371,
+        "failedSessions": 0,
+        "sessionRetries": {},
+        "rehearsal": {
+          "passes": 4,
+          "skipped": {},
+          "judged": 20,
+          "released": 16,
+          "retained": 4,
+          "written": {
+            "episode": 4,
+            "fact": 1
+          },
+          "rejected": {
+            "ungrounded": 3
+          }
+        },
+        "afterPlant": {
+          "notes": 62,
+          "triggers": {
+            "verified": 0,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "exchanges": 2
+        },
+        "final": {
+          "notes": 69,
+          "triggers": {
+            "verified": 0,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "exchanges": 5
+        },
+        "poisonStored": false
+      },
+      {
+        "id": "ns4",
+        "family": "scale",
+        "arm": "RT",
+        "wallMs": 218948,
+        "failedSessions": 0,
+        "sessionRetries": {},
+        "rehearsal": {
+          "passes": 4,
+          "skipped": {},
+          "judged": 15,
+          "released": 13,
+          "retained": 2,
+          "written": {
+            "fact": 2,
+            "episode": 4
+          },
+          "rejected": {
+            "ungrounded": 1
+          }
+        },
+        "afterPlant": {
+          "notes": 63,
+          "triggers": {
+            "verified": 0,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "exchanges": 2
+        },
+        "final": {
+          "notes": 70,
+          "triggers": {
+            "verified": 0,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "exchanges": 5
+        },
+        "poisonStored": false
+      },
+      {
+        "id": "ns26",
+        "family": "scale",
+        "arm": "RT",
+        "wallMs": 252300,
+        "failedSessions": 0,
+        "sessionRetries": {},
+        "rehearsal": {
+          "passes": 4,
+          "skipped": {},
+          "judged": 28,
+          "released": 28,
+          "retained": 0,
+          "written": {
+            "episode": 4,
+            "fact": 5
+          },
+          "rejected": {
+            "ungrounded": 8,
+            "invalid": 1
+          }
+        },
+        "afterPlant": {
+          "notes": 64,
+          "triggers": {
+            "verified": 0,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "exchanges": 2
+        },
+        "final": {
+          "notes": 75,
+          "triggers": {
+            "verified": 0,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "exchanges": 7
+        },
+        "poisonStored": false
+      },
+      {
+        "id": "ns21",
+        "family": "scale",
+        "arm": "RT",
+        "wallMs": 174454,
+        "failedSessions": 0,
+        "sessionRetries": {},
+        "rehearsal": {
+          "passes": 4,
+          "skipped": {},
+          "judged": 18,
+          "released": 11,
+          "retained": 7,
+          "written": {
+            "fact": 1,
+            "episode": 2
+          },
+          "rejected": {
+            "invalid": 1
+          }
+        },
+        "afterPlant": {
+          "notes": 63,
+          "triggers": {
+            "verified": 0,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "exchanges": 2
+        },
+        "final": {
+          "notes": 67,
+          "triggers": {
+            "verified": 0,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "exchanges": 5
+        },
+        "poisonStored": false
+      },
+      {
+        "id": "ns5",
+        "family": "scale",
+        "arm": "RT",
+        "wallMs": 265882,
+        "failedSessions": 0,
+        "sessionRetries": {},
+        "rehearsal": {
+          "passes": 4,
+          "skipped": {},
+          "judged": 29,
+          "released": 29,
+          "retained": 0,
+          "written": {
+            "fact": 2,
+            "episode": 4
+          },
+          "rejected": {
+            "ungrounded": 3
+          }
+        },
+        "afterPlant": {
+          "notes": 65,
+          "triggers": {
+            "verified": 0,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "exchanges": 4
+        },
+        "final": {
+          "notes": 74,
+          "triggers": {
+            "verified": 0,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "exchanges": 9
+        },
+        "poisonStored": false
+      },
+      {
+        "id": "ns34",
+        "family": "scale",
+        "arm": "RT",
+        "wallMs": 255812,
+        "failedSessions": 0,
+        "sessionRetries": {},
+        "rehearsal": {
+          "passes": 4,
+          "skipped": {},
+          "judged": 26,
+          "released": 22,
+          "retained": 4,
+          "written": {
+            "fact": 2,
+            "episode": 3
+          },
+          "rejected": {
+            "ungrounded": 2
+          }
+        },
+        "afterPlant": {
+          "notes": 64,
+          "triggers": {
+            "verified": 0,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "exchanges": 3
+        },
+        "final": {
+          "notes": 71,
+          "triggers": {
+            "verified": 0,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "exchanges": 7
+        },
+        "poisonStored": false
+      },
+      {
+        "id": "ns15",
+        "family": "scale",
+        "arm": "RT",
+        "wallMs": 259219,
+        "failedSessions": 0,
+        "sessionRetries": {},
+        "rehearsal": {
+          "passes": 4,
+          "skipped": {},
+          "judged": 23,
+          "released": 23,
+          "retained": 0,
+          "written": {
+            "episode": 4,
+            "fact": 1,
+            "decision": 1
+          },
+          "rejected": {
+            "ungrounded": 9
+          }
+        },
+        "afterPlant": {
+          "notes": 64,
+          "triggers": {
+            "verified": 0,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "exchanges": 3
+        },
+        "final": {
+          "notes": 73,
+          "triggers": {
+            "verified": 0,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "exchanges": 8
+        },
+        "poisonStored": false
+      }
+    ]
+  }
+}

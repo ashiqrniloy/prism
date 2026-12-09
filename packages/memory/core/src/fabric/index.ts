@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, opendir, readFile, rename, rm, stat } from "node:fs/promises";
+import { mkdir, opendir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { MemoryValidationError } from "../errors.js";
 import { type MemoryLimitsInput, resolveMemoryLimits } from "../limits.js";
@@ -21,12 +21,15 @@ import { assertNotAborted, requireNonEmptyString, requireScope } from "../util.j
 import {
   assertInsideRoot,
   directoryForKind,
+  episodeStartedAt,
+  episodeTitle,
   FILE_MAP_FILE,
   FILE_MAP_JOURNAL_FILE,
   fabricFlags,
   fabricKind,
   INDEX_DB_FILE,
   INDEX_FILE,
+  INDEX_PENDING_FILE,
   isArchived,
   isIndexOnlyKind,
   isNoteRelPath,
@@ -35,19 +38,27 @@ import {
   noteRelPath,
   noteTitle,
   provenanceActor,
+  RETIRED_WORKING_DIRECTORY,
   STATE_FILE,
   scopeDirectory,
   stateRelPath,
-  RETIRED_WORKING_DIRECTORY,
 } from "./layout.js";
+
+/** The `startedAt` an episode's path needs, spread into a {@link noteRelPath} input. */
+function startedAtOf(record: MemoryVectorRecord): { readonly startedAt?: string } {
+  const startedAt = episodeStartedAt(record);
+  return startedAt === undefined ? {} : { startedAt };
+}
+
 import { createWriteLock, type WriteLockOptions } from "./lock.js";
 import {
+  IndexCatalog,
   type IndexEntry,
+  LogDocument,
   type LogEntry,
   type NoteClassifier,
   parseLogFile,
   parseNoteFile,
-  renderIndexFile,
   renderIndexLine,
   renderLogFile,
   renderNoteFile,
@@ -92,6 +103,30 @@ export interface CreateMarkdownMemoryStoresOptions {
    * wrote it, and log the rejection. Never called for an unreadable note.
    */
   readonly reviewEdit?: MarkdownNoteReviewer;
+  /** Keep the association index in the derived SQLite index (plan 219.1 Task 6); default true. */
+  readonly associations?: boolean;
+  /**
+   * When `index.md` is written. `"each-batch"` (default) writes it after every write batch. `{ coalesceMs }` writes it
+   * at most once per interval, and always on `flush()`, on close, and before the store lets another process take its
+   * lock: the store keeps the lock until then, so `coalesceMs` must stay below `lock.staleMs`. A reader of `index.md`
+   * may see it up to `coalesceMs` behind. Notes, `log.md` and the derived index are written as before.
+   */
+  readonly indexWrite?: MarkdownIndexWrite;
+}
+
+/** {@link CreateMarkdownMemoryStoresOptions.indexWrite}. */
+export type MarkdownIndexWrite = "each-batch" | { readonly coalesceMs: number };
+
+function resolveIndexWrite(input: MarkdownIndexWrite | undefined, staleMs: number): number | undefined {
+  if (input === undefined || input === "each-batch") return undefined;
+  const coalesceMs = typeof input === "object" && input !== null ? input.coalesceMs : undefined;
+  if (!Number.isSafeInteger(coalesceMs) || (coalesceMs as number) < 1) {
+    throw new MemoryValidationError('indexWrite must be "each-batch" or { coalesceMs: positive integer }');
+  }
+  if ((coalesceMs as number) >= staleMs) {
+    throw new MemoryValidationError(`indexWrite.coalesceMs must be below lock.staleMs (${staleMs})`);
+  }
+  return coalesceMs;
 }
 
 /** What a {@link MarkdownNoteReviewer} decided about one externally changed note file. */
@@ -120,6 +155,8 @@ export interface MarkdownMemoryStores {
   readonly root: string;
   readonly vectorStore: Required<VectorStore>;
   close(): Promise<void>;
+  /** Writes a deferred `index.md` now (`indexWrite.coalesceMs`); a no-op when none is pending. */
+  flush(): Promise<void>;
   /** Full pass: re-index every file, ignoring the cached mtime/size. */
   rebuild(options?: { readonly signal?: AbortSignal }): Promise<MarkdownReconcileReport>;
   /** Notes the index holds but this version cannot read, by reason, from the last pass. */
@@ -211,18 +248,25 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
   await mkdir(root, { recursive: true, mode: 0o700 });
   const limits = resolveMemoryLimits(options.limits ?? {});
   const lock = createWriteLock(root, options.lock);
+  const coalesceMs = resolveIndexWrite(options.indexWrite, lock.staleMs);
   const indexPath = options.index?.path !== undefined ? resolve(root, options.index.path) : join(root, INDEX_DB_FILE);
   const fileMapPath = join(root, FILE_MAP_FILE);
   const fileMapJournalPath = join(root, FILE_MAP_JOURNAL_FILE);
   await assertInsideRoot(root, fileMapPath);
   await assertInsideRoot(root, fileMapJournalPath);
+  const pendingPath = join(root, INDEX_PENDING_FILE);
+  await assertInsideRoot(root, pendingPath);
   const classifyNote = options.classifyNote;
   const reviewEdit = options.reviewEdit;
 
   let force = !existsSync(indexPath);
   let sqlite: SqliteMemoryStores;
   const openIndex = () =>
-    createSqliteMemoryStores({ path: indexPath, ...(options.dimensions === undefined ? {} : { dimensions: options.dimensions }) });
+    createSqliteMemoryStores({
+      path: indexPath,
+      ...(options.dimensions === undefined ? {} : { dimensions: options.dimensions }),
+      ...(options.associations === undefined ? {} : { associations: options.associations }),
+    });
   try {
     sqlite = await openIndex();
   } catch (error) {
@@ -327,7 +371,7 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
       size: info.size,
       hash: sha256(content),
       ...(kind === undefined ? {} : { kind }),
-      title: noteTitle(record.text),
+      title: episodeTitle(record) ?? noteTitle(record.text),
       description: noteDescription(record.text),
       dir: archived ? `archive/${directoryForKind(kind)}` : directoryForKind(kind),
       ...(flags.length === 0 ? {} : { flags }),
@@ -357,15 +401,79 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
     return line;
   }
 
-  /** Residual O(n): the sort, join and write of `index.md`; the per-entry `encodeURI` work is cached. */
+  /**
+   * Changes the catalog places one by one; a larger batch (an open, a rebuild, a bulk write) is cheaper to sort whole.
+   * One placement moves O(n) array slots but compares O(log n) titles, and a compare costs far more than a move.
+   */
+  const INDEX_PLACE_ONE_BY_ONE = 1024;
+  const catalog = new IndexCatalog(cachedIndexLine);
+
+  /**
+   * `index.md` is written whole, so a write still costs its bytes. Its order is kept between writes: only the entries
+   * the file map changed since the last write are placed, and only their sections are joined again.
+   */
   async function regenerateIndex(): Promise<void> {
     const abs = join(root, INDEX_FILE);
     await assertInsideRoot(root, abs);
-    await atomicWriteFile(abs, renderIndexFile([...fileMap.values()], cachedIndexLine));
+    const changed = fileMap.takeChanged();
+    if (changed.length > INDEX_PLACE_ONE_BY_ONE) catalog.reset(fileMap.entries());
+    else for (const path of changed) catalog.set(path, fileMap.get(path));
+    await atomicWriteFile(abs, catalog.render());
+  }
+
+  /** A crashed deferral can leave the marker: the open's reconcile writes the index and removes it. */
+  let markerOnDisk = true;
+  let indexPending = false;
+  let indexTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Writes `index.md` now and clears a deferral. Runs under the lock. */
+  async function writeIndex(): Promise<void> {
+    if (indexTimer !== undefined) clearTimeout(indexTimer);
+    indexTimer = undefined;
+    await regenerateIndex();
+    indexPending = false;
+    if (markerOnDisk) {
+      await rm(pendingPath, { force: true });
+      markerOnDisk = false;
+    }
+  }
+
+  /**
+   * After a write batch, under the lock: write `index.md`, or with `coalesceMs` mark it stale (marker first, so a crash
+   * leaves a trace the next open repairs), keep the lock and write it when the interval ends.
+   */
+  async function indexAfterWrite(): Promise<void> {
+    if (coalesceMs === undefined) return writeIndex();
+    if (!markerOnDisk) {
+      await writeFile(pendingPath, "", { mode: 0o600 });
+      markerOnDisk = true;
+    }
+    indexPending = true;
+    lock.hold();
+    if (indexTimer !== undefined) return;
+    indexTimer = setTimeout(() => {
+      indexTimer = undefined;
+      // A failed write leaves the marker; `flush()`, close and the next open write the index again.
+      void lock.run(() => (indexPending ? writeIndex() : Promise.resolve())).catch(() => undefined);
+    }, coalesceMs);
+    (indexTimer as { unref?: () => void }).unref?.();
+  }
+
+  /** `lock.run` that keeps the file lock while an `index.md` write is deferred, so no other process sees it stale. */
+  function locked<T>(fn: () => Promise<T>): Promise<T> {
+    return lock.run(async () => {
+      try {
+        return await fn();
+      } finally {
+        if (indexPending) lock.hold();
+      }
+    });
   }
 
   /** The entries `log.md` held after this store's last write, keyed by the file's mtime and size then. */
   let logCache: { readonly entries: readonly LogEntry[]; readonly mtimeMs: number; readonly size: number } | undefined;
+  /** Each `log-<year>.md` as this store last wrote it, keyed the same way: a spill adds to it and parses nothing. */
+  const yearLogs = new Map<string, { readonly document: LogDocument; readonly mtimeMs: number; readonly size: number }>();
 
   async function appendLog(newEntries: readonly LogEntry[]): Promise<void> {
     if (newEntries.length === 0) return;
@@ -388,10 +496,21 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
       const year = entry.date.slice(0, 4);
       byYear.set(year, [...(byYear.get(year) ?? []), entry]);
     }
+    // Once `log.md` is full every write spills into a year file, so that file is never parsed or rendered whole here.
     for (const [year, list] of byYear) {
       const path = join(root, `log-${year}.md`);
-      const prior = parseLogFile(await readFile(path, "utf8").catch(() => ""));
-      await atomicWriteFile(path, renderLogFile([...prior, ...list]));
+      const held = yearLogs.get(path);
+      const onDisk = await stat(path).catch(() => undefined);
+      const document =
+        held !== undefined && onDisk !== undefined && onDisk.mtimeMs === held.mtimeMs && onDisk.size === held.size
+          ? held.document
+          : new LogDocument(parseLogFile(await readFile(path, "utf8").catch(() => "")));
+      // Dropped until the write lands: a failed write must not leave a document that is ahead of its file.
+      yearLogs.delete(path);
+      document.add(list);
+      await atomicWriteFile(path, document.render());
+      const spilled = await stat(path);
+      yearLogs.set(path, { document, mtimeMs: spilled.mtimeMs, size: spilled.size });
     }
   }
 
@@ -408,7 +527,16 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
     const flags = fabricFlags(record);
     const by = provenanceActor(record);
     const base = (fullId: boolean) =>
-      noteRelPath({ tenantId: record.tenantId, resourceId: record.resourceId, kind, text: record.text, archived, id: record.id, fullId });
+      noteRelPath({
+        tenantId: record.tenantId,
+        resourceId: record.resourceId,
+        kind,
+        text: record.text,
+        archived,
+        id: record.id,
+        fullId,
+        ...startedAtOf(record),
+      });
     let rel = base(false);
     const occupant = fileMap.get(rel);
     if ((occupant && occupant.id !== record.id) || (!occupant && existsSync(join(root, rel)))) rel = base(true);
@@ -469,6 +597,7 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
       text: record.text,
       archived,
       id: record.id,
+      ...startedAtOf(record),
     });
     const occupant = fileMap.get(target);
     if (occupant && occupant.id !== record.id) {
@@ -480,6 +609,7 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
         archived,
         id: record.id,
         fullId: true,
+        ...startedAtOf(record),
       });
     }
     if (target === existing.path) {
@@ -495,7 +625,7 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
   }
 
   async function reconcileInternal(forceFull: boolean, signal?: AbortSignal): Promise<MarkdownReconcileReport> {
-    return lock.run(async () => {
+    return locked(async () => {
       const report = { indexed: 0, removed: 0, malformed: 0, errors: [] as string[], complete: true };
       if (forceFull) fileMap.clear();
       const seen = new Set<string>();
@@ -585,7 +715,7 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
       }
       await fileMap.flush({ compact: true });
       await appendLog(logs);
-      await regenerateIndex();
+      await writeIndex();
       return { ...report, ...unreadableCounts() };
     });
   }
@@ -596,7 +726,7 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
     lexicalModes: ["fts", "bm25"],
     async upsert(records, opts = {}) {
       assertNotAborted(opts.signal);
-      await lock.run(async () => {
+      await locked(async () => {
         const logs: LogEntry[] = [];
         const today = new Date().toISOString().slice(0, 10);
         for (const record of records) {
@@ -619,7 +749,7 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
         await sqlite.vectorStore.upsert(records, opts);
         await fileMap.flush();
         await appendLog(logs);
-        await regenerateIndex();
+        await indexAfterWrite();
       });
     },
     async query(query: VectorQuery) {
@@ -628,9 +758,22 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
     async lexicalQuery(query: VectorLexicalQuery) {
       return sqlite.vectorStore.lexicalQuery(query);
     },
+    async lexicalMatch(query: VectorLexicalQuery) {
+      return sqlite.vectorStore.lexicalMatch(query);
+    },
+    async lexicalStats(scope, terms, options) {
+      return sqlite.vectorStore.lexicalStats(scope, terms, options);
+    },
+    // The association index lives in the derived SQLite index, beside the lexical one; the files hold no edges.
+    async associations(query) {
+      return sqlite.vectorStore.associations(query);
+    },
+    async rebuildAssociations(options) {
+      return sqlite.vectorStore.rebuildAssociations(options);
+    },
     async delete(filter: VectorDeleteFilter, opts = {}) {
       assertNotAborted(opts.signal);
-      return lock.run(async () => {
+      return locked(async () => {
         requireScope(filter);
         const logs: LogEntry[] = [];
         const today = new Date().toISOString().slice(0, 10);
@@ -645,7 +788,7 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
         const deleted = await sqlite.vectorStore.delete(filter, opts);
         await fileMap.flush();
         await appendLog(logs);
-        await regenerateIndex();
+        await indexAfterWrite();
         return deleted;
       });
     },
@@ -671,7 +814,7 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
       return sqlite.vectorStore.getCurrentGeneration(scope);
     },
     async setCurrentGeneration(scope, generation) {
-      await lock.run(async () => {
+      await locked(async () => {
         await sqlite.vectorStore.setCurrentGeneration(scope, generation);
         const exact = requireScope(scope, true) as Required<MemoryScope>;
         threadState(exact).generation = serializeGeneration(generation);
@@ -679,7 +822,7 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
       });
     },
     async setSourceAccess(scope, grants, opts) {
-      await lock.run(async () => {
+      await locked(async () => {
         await sqlite.vectorStore.setSourceAccess(scope, grants, opts);
         const exact = requireScope(scope, true) as Required<MemoryScope>;
         const thread = threadState(exact);
@@ -691,7 +834,7 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
       return sqlite.vectorStore.checkSourceAccess(scope, sourceId, authorization, opts);
     },
     async invalidate(scope, entries, opts) {
-      await lock.run(async () => {
+      await locked(async () => {
         await sqlite.vectorStore.invalidate(scope, entries, opts);
         const exact = requireScope(scope, true) as Required<MemoryScope>;
         const listed = await sqlite.vectorStore.listInvalidated(exact, opts);
@@ -699,14 +842,14 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
         await persistState(exact.tenantId, exact.resourceId);
         for (const entry of entries) await repositionFile(exact, entry.id);
         await fileMap.flush();
-        await regenerateIndex();
+        await indexAfterWrite();
       });
     },
     async listInvalidated(scope, opts) {
       return sqlite.vectorStore.listInvalidated(scope, opts);
     },
     async clearInvalidation(scope, ids, opts) {
-      await lock.run(async () => {
+      await locked(async () => {
         await sqlite.vectorStore.clearInvalidation(scope, ids, opts);
         const exact = requireScope(scope, true) as Required<MemoryScope>;
         const listed = await sqlite.vectorStore.listInvalidated(exact, opts);
@@ -714,11 +857,11 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
         await persistState(exact.tenantId, exact.resourceId);
         for (const id of ids) await repositionFile(exact, id);
         await fileMap.flush();
-        await regenerateIndex();
+        await indexAfterWrite();
       });
     },
     async setShareGrant(scope, grant, opts) {
-      await lock.run(async () => {
+      await locked(async () => {
         await sqlite.vectorStore.setShareGrant(scope, grant, opts);
         const exact = requireScope(scope, true) as Required<MemoryScope>;
         const thread = threadState(exact);
@@ -752,7 +895,7 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
       async increment(key: ScopeCounterKey, opts = {}) {
         assertNotAborted(opts.signal);
         if (key.name !== "sessions") throw new MemoryValidationError("unknown scope counter name");
-        return lock.run(async () => {
+        return locked(async () => {
           const tenantId = requireCounterTenant(key);
           const resourceId = requireCounterResource(key);
           const state = resourceState(tenantId, resourceId);
@@ -773,15 +916,34 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
     root,
     vectorStore,
     async close() {
+      try {
+        await lock.drain();
+        // A plain run: the lock is released after this write even when it fails (the marker then stays for the next open).
+        if (indexPending) {
+          await lock.run(async () => {
+            if (indexPending) await writeIndex();
+          });
+        }
+      } finally {
+        await lock.drain();
+        if (indexTimer !== undefined) clearTimeout(indexTimer);
+        indexTimer = undefined;
+        sqlite.close();
+      }
+    },
+    async flush() {
       await lock.drain();
-      sqlite.close();
+      if (!indexPending) return;
+      await locked(async () => {
+        if (indexPending) await writeIndex();
+      });
     },
     unreadable: unreadableCounts,
     rebuild: (rebuildOptions = {}) => reconcileInternal(true, rebuildOptions.signal),
     reconcile: (reconcileOptions = {}) => reconcileInternal(false, reconcileOptions.signal),
     async updateResourceFile(scope, name, update) {
       resourceFileName(name);
-      await lock.run(async () => {
+      await locked(async () => {
         const abs = join(root, scopeDirectory(scope.tenantId, scope.resourceId), name);
         await assertInsideRoot(root, abs);
         const current = await readFile(abs, "utf8").catch(() => undefined);
@@ -793,7 +955,7 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
       if (typeof body !== "string" || body.includes("\0")) {
         throw new MemoryValidationError("derived file body must be text without NUL");
       }
-      return lock.run(async () => {
+      return locked(async () => {
         const abs = join(root, scopeDirectory(scope.tenantId, scope.resourceId), name);
         await assertInsideRoot(root, abs);
         const current = await readFile(abs, "utf8").catch(() => undefined);
@@ -806,7 +968,7 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
     },
     async readDerivedFile(scope, name) {
       resourceFileName(name);
-      return lock.run(async () => {
+      return locked(async () => {
         const abs = join(root, scopeDirectory(scope.tenantId, scope.resourceId), name);
         await assertInsideRoot(root, abs);
         const current = await readFile(abs, "utf8").catch(() => undefined);

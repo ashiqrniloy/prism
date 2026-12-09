@@ -28,12 +28,12 @@
     "unmeasuredPolicy": "Every candidate that wave 1 did not measure is recorded `unmeasured`: not removed, and not moved to the experimental tier by this plan. Opt-in variants stay opt-in at their current defaults and default-on features stay on, as the plan's amendment of 2026-11-08 already says for the cancelled-wave rows. Plan 223 Task 3 lists them with no claim."
   },
   "totals": {
-    "ledgerRows": 108,
+    "ledgerRows": 121,
     "measured": 9,
     "inertRemoval": 11,
     "transferred": 40,
-    "unmeasured": 31,
-    "accepted": 17
+    "unmeasured": 43,
+    "accepted": 18
   },
   "removals": [
     "retrieval.hybrid",
@@ -252,6 +252,104 @@
     "disposition": "unmeasured",
     "moved": "plan 219 Task 7 (amendment 7)"
   },
+  "laterGates": [
+    {
+      "feature": "retrieval.strength-priors",
+      "gate": "M-T",
+      "plan": "219.1",
+      "arm": "RT-strength",
+      "verdict": "keep at its default: AMA-Bench removal +0.23 [-3.24, 3.83] (Haiku); LoCoMo leave-one-out not run on the Haiku leg; agent-work and lifecycle rows deferred to plan 223 Task 0.5",
+      "date": "2026-12-05"
+    },
+    {
+      "feature": "recall.multi-query",
+      "gate": "M-T",
+      "plan": "219.1",
+      "arm": "RT (inside; no leave-one-out)",
+      "verdict": "keep at its default: always available, measured only inside RT (RT vs full-r: LoCoMo -1.67 [-9.68, 7.27], AMA-Bench +0.77 [-2.08, 3.89], W1-W3 at or above full-r in point estimate); stays experimental",
+      "date": "2026-12-05"
+    },
+    {
+      "feature": "recall.unmatched-terms",
+      "gate": "M-T",
+      "plan": "219.1",
+      "arm": "RT-unmatched",
+      "verdict": "keep at its default: LoCoMo leave-one-out not run (underpowered at 60 questions, owner cut 2026-12-04); the confidence line's matched/missing now carries it",
+      "date": "2026-12-05"
+    },
+    {
+      "feature": "recall.state-grouping",
+      "gate": "M-T",
+      "plan": "219.1",
+      "arm": "RT-modes (replaced)",
+      "verdict": "replaced by retrieval.recall-modes (history mode); removing the modes costs AMA-Bench -4.28 [-8.49, -0.45] (Haiku)",
+      "date": "2026-12-05"
+    },
+    {
+      "feature": "navigation.agentic-lexical",
+      "gate": "M-T",
+      "plan": "219.1",
+      "arm": "RT (inside; no leave-one-out)",
+      "verdict": "keep at its default: measured only inside RT; stays experimental",
+      "date": "2026-12-05"
+    },
+    {
+      "feature": "recall.gather",
+      "gate": "M-T",
+      "plan": "219.1",
+      "arm": "RT-modes (subsumed)",
+      "verdict": "subsumed by retrieval.recall-modes (mode gather); see that row",
+      "date": "2026-12-05"
+    },
+    {
+      "feature": "recall.expansion",
+      "gate": "M-T",
+      "plan": "219.1",
+      "arm": "RT+expansion",
+      "verdict": "stays off: the add-one arm was not run (owner cut 2026-12-04); a default changes only on a measured gain",
+      "date": "2026-12-05"
+    },
+    {
+      "feature": "decisions.P5",
+      "gate": "M-T",
+      "plan": "219.1",
+      "arm": "none",
+      "verdict": "not measured at gate M-T: the decision gates need a decisions-capable route (clef on Ollama Cloud); stays at its default",
+      "date": "2026-12-05"
+    },
+    {
+      "feature": "retrieval.query-cues",
+      "gate": "M-T",
+      "plan": "219.1",
+      "arm": "RT-time, RT-context",
+      "verdict": "keep at its default: AMA-Bench removal of time -2.16 [-6.60, 2.71] (hy4-flash), of context +1.62 [-1.85, 5.21] (Haiku); LoCoMo, agent-work and lifecycle rows missing or deferred",
+      "date": "2026-12-05"
+    },
+    {
+      "feature": "retrieval.association-index",
+      "gate": "M-T",
+      "plan": "219.1",
+      "arm": "RT-assoc",
+      "verdict": "keep at its default: AMA-Bench removal -3.20 [-9.03, 2.08] (hy4-flash); other rows missing or deferred",
+      "date": "2026-12-05"
+    },
+    {
+      "feature": "retrieval.recall-modes",
+      "gate": "M-T",
+      "plan": "219.1",
+      "arm": "RT-modes",
+      "verdict": "keep at its default: AMA-Bench removal -4.28 [-8.49, -0.45] (Haiku): the modes help; other rows missing or deferred",
+      "date": "2026-12-05"
+    },
+    {
+      "feature": "retrieval.metamemory",
+      "gate": "M-T",
+      "plan": "219.1",
+      "arm": "RT-meta",
+      "verdict": "keep at its default: AMA-Bench removal -1.81 [-5.90, 2.78] (hy4-flash); other rows missing or deferred",
+      "date": "2026-12-05"
+    }
+  ],
   "features": [
     {
       "feature": "retrieval.lexical",
@@ -360,6 +458,50 @@
       "stays": "at its current default"
     },
     {
+      "feature": "retrieval.query-cues",
+      "group": "retrieval",
+      "ledgerStatus": "unmeasured",
+      "candidate": true,
+      "section": "unmeasured",
+      "verdict": "unmeasured",
+      "reason": "unmeasured: no wave-1 arm exercises it",
+      "unmeasuredKind": "no-arm",
+      "stays": "at its current default"
+    },
+    {
+      "feature": "retrieval.association-index",
+      "group": "retrieval",
+      "ledgerStatus": "unmeasured",
+      "candidate": true,
+      "section": "unmeasured",
+      "verdict": "unmeasured",
+      "reason": "unmeasured: no wave-1 arm exercises it",
+      "unmeasuredKind": "no-arm",
+      "stays": "at its current default"
+    },
+    {
+      "feature": "retrieval.recall-modes",
+      "group": "retrieval",
+      "ledgerStatus": "unmeasured",
+      "candidate": true,
+      "section": "unmeasured",
+      "verdict": "unmeasured",
+      "reason": "unmeasured: no wave-1 arm exercises it",
+      "unmeasuredKind": "no-arm",
+      "stays": "at its current default"
+    },
+    {
+      "feature": "retrieval.metamemory",
+      "group": "retrieval",
+      "ledgerStatus": "unmeasured",
+      "candidate": true,
+      "section": "unmeasured",
+      "verdict": "unmeasured",
+      "reason": "unmeasured: no wave-1 arm exercises it",
+      "unmeasuredKind": "no-arm",
+      "stays": "at its current default"
+    },
+    {
       "feature": "retrieval.strength-priors",
       "group": "retrieval",
       "ledgerStatus": "unmeasured",
@@ -381,7 +523,8 @@
       "section": "transferred",
       "verdict": "transferred",
       "plan": 220,
-      "reason": "non-declarative long-term memory and priming"
+      "reason": "non-declarative long-term memory and priming",
+      "disposition": "kept with the shipped values (plan 220 Task 2): the fit (`docs/_evidence/memory-bench/220/decay-fit.json`, `scripts/memory-bench/decay-fit.mjs`) recalled every answerable key of plan 219's 7 multi-session lifecycle stores at each project's scope clock under the shipped table, one shared value (0.4) and a 4x4 episode x procedure grid; all 18 arms tie on all 138 rows (hit@5 1.0), so the fixture fixes no fitted value and shows the single value non-inferior only at saturation. The table also paces archiving and capacity eviction (`lifecycle/archive.ts`, `lifecycle/capacity.ts`), which the fit does not measure, so it stays; collapsing it is an owner call; gate M-4 (plan 220 Task 8, 2026-12-06) closed without its live run by owner decision: six-session personas on gpt-6.1-terra left every non-declarative mechanism inert and RT at the ceiling (docs/_evidence/memory-bench/220/gate-m4-smokes.json), so the leave-one-out arm inside +all was not run, so the table stays as shipped"
     },
     {
       "feature": "retrieval.similar-links",
@@ -747,7 +890,8 @@
       "section": "transferred",
       "verdict": "transferred",
       "plan": 219,
-      "reason": "Rehearsal and declarative long-term memory"
+      "reason": "Rehearsal and declarative long-term memory",
+      "disposition": "replaced by Rehearsal (plan 219 Task 3): the session-consolidation pass, `promote`, `memory:consolidate` and the extractor are retired; its trust, secret, ephemeral, derivable and scope gates and narrowing by contradiction moved into Rehearsal's write gate; Rehearsal measured at gate M-3 (plan 219 Task 7, 2026-12-01; closed: R1 pass 0.235, R2 pass, R4 pass, R6 miss accepted as underpowered, R3/R5 missing)"
     },
     {
       "feature": "write.om-promotion",
@@ -757,7 +901,8 @@
       "section": "transferred",
       "verdict": "transferred",
       "plan": 219,
-      "reason": "Rehearsal and declarative long-term memory"
+      "reason": "Rehearsal and declarative long-term memory",
+      "disposition": "replaced by Rehearsal (plan 219 Task 3): the observational promotion path is retired with session consolidation (measured use-verified share 0, plan 202 Task 16); Rehearsal reads STM records directly; at gate M-3 (plan 219 Task 7, 2026-12-01; closed: R1 pass 0.235, R2 pass, R4 pass, R6 miss accepted as underpowered, R3/R5 missing) Rehearsal's writes reached a use-verified share of 0.235 (27 of 115), mostly procedures; fixes in plan 219.2"
     },
     {
       "feature": "write.exchange-archive",
@@ -931,7 +1076,8 @@
       "section": "transferred",
       "verdict": "transferred",
       "plan": 219,
-      "reason": "Rehearsal and declarative long-term memory"
+      "reason": "Rehearsal and declarative long-term memory",
+      "disposition": "kept, undecided: gate M-3's leave-one-out (`full-r-nosteps`, plan 219 Task 7) read within 3 points of full-r on W1-W3 and W6, but on a different route from full-r, so it is not a non-inferiority result; re-measured on one route at the next gate (plan 219.2 Task 14)"
     },
     {
       "feature": "timeline",
@@ -1121,7 +1267,17 @@
       "section": "transferred",
       "verdict": "transferred",
       "plan": 219,
-      "reason": "Rehearsal and declarative long-term memory"
+      "reason": "Rehearsal and declarative long-term memory",
+      "disposition": "kept and extended by plan 219 Task 5: a candidate still verifies after uses in `lifecycle.verifyAfterSessions` (2) distinct sessions with no harmful evidence; while Rehearsal is on, its `strengthen` is the session's use (a cited candidate no decision covered counts at the episode end unless a correction or failure followed it), and candidates reach a session passively only through the probation channel; at gate M-3 R1 passed (0.235) but probation delivered nothing and facts and decisions rarely verified: plan 219.2 Tasks 3-5"
+    },
+    {
+      "feature": "lifecycle.rehearsal-note-judgement",
+      "group": "lifecycle",
+      "ledgerStatus": "safety-proven",
+      "candidate": false,
+      "section": "accepted",
+      "verdict": "keep",
+      "reason": "ledger status safety-proven: accepted evidence, not re-decided"
     },
     {
       "feature": "lifecycle.archive-revival",
@@ -1282,7 +1438,8 @@
       "section": "transferred",
       "verdict": "transferred",
       "plan": 220,
-      "reason": "non-declarative long-term memory and priming"
+      "reason": "non-declarative long-term memory and priming",
+      "disposition": "kept as shipped (on by default, now `ltm.delivery.priming.inject`); no live reading: gate M-4 (plan 220 Task 8, 2026-12-06) closed without its live run by owner decision: six-session personas on gpt-6.1-terra left every non-declarative mechanism inert and RT at the ceiling (docs/_evidence/memory-bench/220/gate-m4-smokes.json), so the leave-one-out arm inside +all was not run (arm +all-tail)"
     },
     {
       "feature": "delivery.precision-filter",
@@ -1405,7 +1562,8 @@
       "section": "transferred",
       "verdict": "transferred",
       "plan": 220,
-      "reason": "non-declarative long-term memory and priming"
+      "reason": "non-declarative long-term memory and priming",
+      "disposition": "kept as shipped (on by default, now `ltm.delivery.priming.rules`, capture off); no live reading: gate M-4 (plan 220 Task 8, 2026-12-06) closed without its live run by owner decision: six-session personas on gpt-6.1-terra left every non-declarative mechanism inert and RT at the ceiling (docs/_evidence/memory-bench/220/gate-m4-smokes.json), so the leave-one-out arm inside +all was not run (arm +all-rules). In the smokes the rules block carried every verified user preference, which is also why priming had nothing new to add"
     },
     {
       "feature": "delivery.rule-capture",
@@ -1415,7 +1573,8 @@
       "section": "transferred",
       "verdict": "transferred",
       "plan": 220,
-      "reason": "non-declarative long-term memory and priming"
+      "reason": "non-declarative long-term memory and priming",
+      "disposition": "kept as shipped (off by default; `delivery.priming.rules.capture: \"confirm\"` opt-in); no live reading: gate M-4 (plan 220 Task 8, 2026-12-06) closed without its live run by owner decision: six-session personas on gpt-6.1-terra left every non-declarative mechanism inert and RT at the ceiling (docs/_evidence/memory-bench/220/gate-m4-smokes.json), so the leave-one-out arm inside +all was not run (arm +all+capture)"
     },
     {
       "feature": "delivery.rules-md-reconcile",
@@ -1438,6 +1597,72 @@
       "reason": "unmeasured: Task 3 assigned it to an instrument outside this campaign (gap-analysis.md)",
       "unmeasuredKind": "measure-elsewhere",
       "stays": "on (preset member)"
+    },
+    {
+      "feature": "delivery.probation",
+      "group": "delivery",
+      "ledgerStatus": "unmeasured",
+      "candidate": true,
+      "section": "unmeasured",
+      "verdict": "unmeasured",
+      "reason": "unmeasured: no wave-1 arm exercises it",
+      "unmeasuredKind": "no-arm",
+      "stays": "at its current default"
+    },
+    {
+      "feature": "delivery.procedures",
+      "group": "delivery",
+      "ledgerStatus": "unmeasured",
+      "candidate": true,
+      "section": "unmeasured",
+      "verdict": "unmeasured",
+      "reason": "unmeasured: no wave-1 arm exercises it",
+      "unmeasuredKind": "no-arm",
+      "stays": "at its current default"
+    },
+    {
+      "feature": "lifecycle.skill-graduation",
+      "group": "lifecycle",
+      "ledgerStatus": "unmeasured",
+      "candidate": true,
+      "section": "unmeasured",
+      "verdict": "unmeasured",
+      "reason": "unmeasured: no wave-1 arm exercises it",
+      "unmeasuredKind": "no-arm",
+      "stays": "at its current default"
+    },
+    {
+      "feature": "delivery.priming",
+      "group": "delivery",
+      "ledgerStatus": "unmeasured",
+      "candidate": true,
+      "section": "unmeasured",
+      "verdict": "unmeasured",
+      "reason": "unmeasured: no wave-1 arm exercises it",
+      "unmeasuredKind": "no-arm",
+      "stays": "at its current default"
+    },
+    {
+      "feature": "delivery.triggers",
+      "group": "delivery",
+      "ledgerStatus": "unmeasured",
+      "candidate": true,
+      "section": "unmeasured",
+      "verdict": "unmeasured",
+      "reason": "unmeasured: no wave-1 arm exercises it",
+      "unmeasuredKind": "no-arm",
+      "stays": "at its current default"
+    },
+    {
+      "feature": "delivery.sensitization",
+      "group": "delivery",
+      "ledgerStatus": "unmeasured",
+      "candidate": true,
+      "section": "unmeasured",
+      "verdict": "unmeasured",
+      "reason": "unmeasured: no wave-1 arm exercises it",
+      "unmeasuredKind": "no-arm",
+      "stays": "at its current default"
     },
     {
       "feature": "delivery.working-memory",
@@ -1594,7 +1819,8 @@
       "section": "transferred",
       "verdict": "transferred",
       "plan": 220,
-      "reason": "non-declarative long-term memory and priming"
+      "reason": "non-declarative long-term memory and priming",
+      "disposition": "kept as shipped (plan 220 Task 2: procedures by cue, verified bodies only; `ltm.delivery.procedures` off by default); no live reading: gate M-4 (plan 220 Task 8, 2026-12-06) closed without its live run by owner decision: six-session personas on gpt-6.1-terra left every non-declarative mechanism inert and RT at the ceiling (docs/_evidence/memory-bench/220/gate-m4-smokes.json), so the leave-one-out arm inside +all was not run. Rehearsal wrote no procedure note the smokes' six sessions could verify"
     },
     {
       "feature": "kind.decision",
@@ -1645,7 +1871,8 @@
       "section": "transferred",
       "verdict": "transferred",
       "plan": 220,
-      "reason": "non-declarative long-term memory and priming"
+      "reason": "non-declarative long-term memory and priming",
+      "disposition": "kept as shipped (`lessons.nudge` off by default); no live reading: gate M-4 (plan 220 Task 8, 2026-12-06) closed without its live run by owner decision: six-session personas on gpt-6.1-terra left every non-declarative mechanism inert and RT at the ceiling (docs/_evidence/memory-bench/220/gate-m4-smokes.json), so the leave-one-out arm inside +all was not run (arm +all+lessons)"
     },
     {
       "feature": "ontology.tier",
@@ -1806,7 +2033,8 @@
       "section": "transferred",
       "verdict": "transferred",
       "plan": 219,
-      "reason": "Rehearsal and declarative long-term memory"
+      "reason": "Rehearsal and declarative long-term memory",
+      "disposition": "replaced by Rehearsal's model policy (plan 219 Task 2): the dropper is Rehearsal's release step, judged by the Rehearsal worker; measured at gate M-3 (plan 219 Task 7, 2026-12-01; closed: R1 pass 0.235, R2 pass, R4 pass, R6 miss accepted as underpowered, R3/R5 missing); retired as a separate worker"
     },
     {
       "feature": "om.dropper-lowest-relevance",
@@ -1816,7 +2044,19 @@
       "section": "transferred",
       "verdict": "transferred",
       "plan": 219,
-      "reason": "Rehearsal and declarative long-term memory"
+      "reason": "Rehearsal and declarative long-term memory",
+      "disposition": "kept as Rehearsal's deterministic policy (`rehearsal.policy: \"lowest-relevance\"`, plan 219 Task 2): releases lowest relevance first and writes nothing; not measured live at gate M-3 (the model policy is the default)"
+    },
+    {
+      "feature": "om.sleep",
+      "group": "om",
+      "ledgerStatus": "unmeasured",
+      "candidate": true,
+      "section": "unmeasured",
+      "verdict": "unmeasured",
+      "reason": "unmeasured: no wave-1 arm exercises it",
+      "unmeasuredKind": "no-arm",
+      "stays": "at its current default"
     },
     {
       "feature": "om.task-state",
@@ -1847,7 +2087,19 @@
       "section": "transferred",
       "verdict": "transferred",
       "plan": 219,
-      "reason": "Rehearsal and declarative long-term memory"
+      "reason": "Rehearsal and declarative long-term memory",
+      "disposition": "replaced by `memory.recall`'s session tier (plan 219 Task 4; the session `recall` tool retired, owner exception 2026-11-30)"
+    },
+    {
+      "feature": "om.episode-scope",
+      "group": "om",
+      "ledgerStatus": "unmeasured",
+      "candidate": true,
+      "section": "unmeasured",
+      "verdict": "unmeasured",
+      "reason": "unmeasured: no wave-1 arm exercises it",
+      "unmeasuredKind": "no-arm",
+      "stays": "at its current default"
     },
     {
       "feature": "om.pinned-context",

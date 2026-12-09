@@ -26,7 +26,8 @@ const unknownKey = (key: string) => new RegExp(`unknown key "${key}"`);
 const consolidateShape = /\/consolidate does not match any allowed shape/;
 const REMOVED: readonly (readonly [Record<string, unknown>, RegExp, string])[] = [
   [{ scoped: { scopeRoot: "/tmp/x" } }, unknownKey("scoped"), "config `scoped`"],
-  [{ retrieval: "hybrid" }, unknownKey("retrieval"), "config `retrieval`"],
+  // Plan 219.1 Task 3 reuses `retrieval` as an object (`retrieval.fields`); the removed string mode fails on its type.
+  [{ retrieval: "hybrid" }, /\/ltm\/retrieval must be of type object/, "config `retrieval`"],
   [{ limits: { maxVectorDimensions: 8 } }, unknownKey("maxVectorDimensions"), "`limits.maxVectorDimensions`"],
   [{ linker: true }, unknownKey("linker"), "config `linker`"],
   [{ evolution: true }, unknownKey("evolution"), "`evolution`"],
@@ -35,12 +36,24 @@ const REMOVED: readonly (readonly [Record<string, unknown>, RegExp, string])[] =
   [{ consolidate: { decider: "model" } }, consolidateShape, "`consolidate.decider`"],
   [{ consolidate: { model: "mock/main" } }, consolidateShape, "`consolidate.model`"],
   [{ recall: { supersessionHint: "all" } }, unknownKey("supersessionHint"), "`recall.supersessionHint`"],
+  // Plan 219.1 Task 7: `memory.recall`'s `mode` replaces the gather flag, with no alias.
+  [{ recall: { gather: true } }, unknownKey("gather"), "`ltm.recall.gather`"],
   [{ lifecycle: { widen: { minProjects: 3 } } }, unknownKey("widen"), "`lifecycle.widen`"],
   // Plan 216 Task 7: long-term working memory and episode merging.
   [{ workingMemoryTemplate: "Name: {{name}}" }, unknownKey("workingMemoryTemplate"), "`ltm.workingMemoryTemplate`"],
   [{ limits: { maxWorkingMemoryBytes: 64 } }, unknownKey("maxWorkingMemoryBytes"), "`ltm.limits.maxWorkingMemoryBytes`"],
   [{ lifecycle: { merge: { episodes: { minCluster: 5 } } } }, unknownKey("episodes"), "`ltm.lifecycle.merge.episodes`"],
-  [{ inject: { kinds: ["working"] } }, /\/ltm\/inject/, '`"working"` in `ltm.inject.kinds`'],
+  // Plan 220 Task 5: the priming fields moved under `delivery.priming`, with no alias.
+  [{ inject: { query: "task" } }, /priming_fields_moved/, "config `ltm.inject`"],
+  [{ directory: false }, /priming_fields_moved/, "config `ltm.directory`"],
+  [{ rules: { capture: "confirm" } }, /priming_fields_moved/, "config `ltm.rules`"],
+  [{ cues: false }, /priming_fields_moved/, "config `ltm.cues`"],
+  [
+    { delivery: { priming: { inject: { kinds: ["working"] } } } },
+    // `priming` is `false` or an object, so the kernel names the path rather than the key.
+    /\/ltm\/delivery\/priming does not match any allowed shape/,
+    '`"working"` in `ltm.delivery.priming.inject.kinds`',
+  ],
 ];
 
 describe("removed fabric config (plan 210 Task 7)", () => {
@@ -59,6 +72,6 @@ describe("removed fabric config (plan 210 Task 7)", () => {
     // The shipped presets are unchanged: a config written for revision 1 or 2 still validates.
     await load({ preset: "conversational", store: "memory" });
     await load({ preset: "coding", store: "memory" });
-    await load({ preset: "conversational", store: "memory", inject: { budgetTokens: 2000 } });
+    await load({ preset: "conversational", store: "memory", delivery: { priming: { inject: { budgetTokens: 2000 } } } });
   });
 });

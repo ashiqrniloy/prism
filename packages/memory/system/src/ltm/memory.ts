@@ -1,7 +1,9 @@
 import { type ContextDraft, type HookContext, type HookRegistrar, type JsonObject, resolveRedactor } from "@arnilo/prism";
 import type {
+  AssociationNeighbours,
   CreateMemoryOptions,
   ExportMemoryOptions,
+  LexicalStats,
   Memory,
   MemoryConsent,
   MemoryConsentInput,
@@ -27,6 +29,7 @@ import type {
   RememberResult,
 } from "@arnilo/prism-memory-system/core";
 import {
+  analyzeLexical,
   assertFiniteVector,
   assertNotAborted,
   assertSameScope,
@@ -45,12 +48,14 @@ import {
   MemoryLimitError,
   MemoryScopeError,
   MemoryValidationError,
+  queryLexical,
   RECALL_OVERSAMPLE,
   recordBlocked,
   redactJson,
   requireNonEmptyString,
   requireScope,
   rerankRecallHits,
+  resolveLexicalFieldWeights,
   resolveMemoryLimits,
   resolveRecallScoring,
   selectAdjacentRecords,
@@ -80,6 +85,9 @@ export function createMemory(options: CreateMemoryOptions): Memory {
   if (!embedder && !vectorStore.lexicalQuery) {
     throw new MemoryValidationError("createMemory requires an embedder or a vector store with lexicalQuery");
   }
+  const lexicalWeights = resolveLexicalFieldWeights(options.lexicalFieldWeights);
+  /** Analyzed terms of the redacted query: analysis only ever sees redacted text. */
+  const queryTerms = (query: string): string[] => [...analyzeLexical(String(redactJson(query, redactor)))];
 
   function embeddingKey(text: string, metadata?: JsonObject): string {
     const note = parseMemoryNoteMetadata(metadata);
@@ -229,15 +237,21 @@ export function createMemory(options: CreateMemoryOptions): Memory {
     // The same pure re-rank serves the postgres path, keeping adapter orderings in parity.
     const scoring = resolveRecallScoring(recallOptions.scoring);
     const fetchK = scoring ? boundedTopK * RECALL_OVERSAMPLE : boundedTopK;
+    const terms = queryTerms(q);
+    const lexicalLeg = (scope: Required<MemoryScope>, ids?: readonly string[]): Promise<readonly MemoryVectorHit[]> =>
+      queryLexical(vectorStore, {
+        ...scope,
+        terms,
+        topK: fetchK,
+        weights: lexicalWeights,
+        ...(ids === undefined ? {} : { ids }),
+        ...(recallOptions.lexicalStats === undefined ? {} : { stats: recallOptions.lexicalStats }),
+        ...(recallOptions.lexicalGroups === undefined ? {} : { groups: recallOptions.lexicalGroups }),
+        ...(recallOptions.signal === undefined ? {} : { signal: recallOptions.signal }),
+      });
     const fetchLeg = async (scope: Required<MemoryScope>, ids?: readonly string[]): Promise<readonly MemoryVectorHit[]> =>
       lexicalOnly
-        ? vectorStore.lexicalQuery!({
-            ...scope,
-            text: q,
-            topK: fetchK,
-            ...(ids === undefined ? {} : { ids }),
-            signal: recallOptions.signal,
-          })
+        ? lexicalLeg(scope, ids)
         : vectorStore.query({
             ...scope,
             embedding: embedding!,
@@ -266,13 +280,13 @@ export function createMemory(options: CreateMemoryOptions): Memory {
     }
     const hitKey = (hit: MemoryVectorHit) => `${hit.threadId}\0${hit.id}`;
     if (lexicalOnly) {
-      // Lexical-only: the store's coverage is the [0,1] similarity, and store order breaks ties.
-      candidates = candidates.map((hit) => ({ ...hit, score: hit.coverage ?? hit.score, retrieval: "lexical" as const }));
-      if (floor !== undefined) candidates = candidates.filter((hit) => hit.score >= floor);
+      // Lexical-only: `scoreLexical` ranked the hits (score = BM25F relevance). The floor reads the unweighted term
+      // share: an IDF-weighted floor sinks in a small store, where every note shares the task's words (gate M-T).
+      if (recallOptions.shareFromParentThreadId)
+        candidates.sort((a, b) => b.score - a.score || a.sequence - b.sequence || a.id.localeCompare(b.id));
+      if (floor !== undefined) candidates = candidates.filter((hit) => (hit.termShare ?? hit.coverage ?? 0) >= floor);
     } else {
-      const lexical = vectorStore.lexicalQuery
-        ? await vectorStore.lexicalQuery({ ...threadScope, text: q, topK: fetchK, signal: recallOptions.signal })
-        : [];
+      const lexical = await lexicalLeg(threadScope);
       const vectorScores = new Map(candidates.map((hit) => [hitKey(hit), hit.score]));
       const vectors = candidates
         .filter((hit) => floor === undefined || hit.score >= floor)
@@ -291,8 +305,8 @@ export function createMemory(options: CreateMemoryOptions): Memory {
     const ranked = (
       scoring
         ? rerankRecallHits(candidates, scoring).map((hit) => {
-            if (lexicalOnly) return hit;
-            const { similarity: _rrf, ...rest } = hit;
+            // The blend's input (RRF rank or lexical relevance) is not a similarity: keep only a vector cosine.
+            const { similarity: _blend, ...rest } = hit;
             const similarity = components.get(hitKey(hit));
             return similarity === undefined ? rest : { ...rest, similarity };
           })
@@ -763,12 +777,36 @@ export function createMemory(options: CreateMemoryOptions): Memory {
     registerMemoryFabricContext(hooks, memory, providerOptions);
   }
 
+  async function lexicalStats(query: string, statsOptions: { readonly signal?: AbortSignal } = {}): Promise<LexicalStats | undefined> {
+    if (!vectorStore.lexicalStats) return undefined;
+    const threadScope = threadScopeOrThrow();
+    assertNotAborted(statsOptions.signal);
+    return vectorStore.lexicalStats(threadScope, queryTerms(requireNonEmptyString(query, "query")), statsOptions);
+  }
+
+  async function associations(
+    nodes: readonly string[],
+    associationOptions: { readonly perNode: number; readonly signal?: AbortSignal },
+  ): Promise<readonly AssociationNeighbours[] | undefined> {
+    if (!vectorStore.associations) return undefined;
+    const threadScope = threadScopeOrThrow();
+    assertNotAborted(associationOptions.signal);
+    return vectorStore.associations({
+      ...threadScope,
+      nodes,
+      perNode: associationOptions.perNode,
+      ...(associationOptions.signal === undefined ? {} : { signal: associationOptions.signal }),
+    });
+  }
+
   const memory: Memory = {
     scope,
     limits,
     retrieval,
     remember,
     recall,
+    lexicalStats,
+    associations,
     touch,
     patchMetadata,
     get,

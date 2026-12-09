@@ -7,7 +7,7 @@
  * whose citations are not all readable is dropped, so a forgotten note's text cannot ride in on a concept file
  * another process left behind.
  */
-import { lexicalTerms, MemoryValidationError } from "@arnilo/prism-memory-system/core";
+import { analyzeLexical, MemoryValidationError } from "@arnilo/prism-memory-system/core";
 import { type ConceptDoc, type ConceptItem, describeItem, parseConceptBody } from "./codec.js";
 
 /** `search.maxClaimsRendered` (tuning): claims one concept hit shows in `wiki.search`. */
@@ -64,7 +64,7 @@ export interface ConceptRender {
 
 function overlap(item: ConceptItem, terms: ReadonlySet<string>): number {
   let count = 0;
-  for (const term of lexicalTerms(item.text)) if (terms.has(term)) count += 1;
+  for (const term of analyzeLexical(item.text)) if (terms.has(term)) count += 1;
   return count;
 }
 

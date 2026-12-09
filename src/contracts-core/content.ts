@@ -84,12 +84,21 @@ export interface ThinkingContent {
   readonly signature?: string;
   readonly redacted?: boolean;
   readonly data?: string;
+  /**
+   * The provider id (`ModelConfig.provider`) of the call that produced this block. The kernel sets it at its
+   * provider call; codecs replay `signature`, `redacted` and `data` only to the same provider. Absent on blocks
+   * recorded before 0.15.0 and on blocks a host builds itself.
+   */
+  readonly provider?: string;
 }
 
 export interface ToolCallDeltaContent {
   readonly type: "tool_call_delta";
   readonly index: number;
+  /** The call's id; see {@link ToolCallContent.id}. */
   readonly id?: string;
+  /** See {@link ToolCallContent.providerId}. */
+  readonly providerId?: string;
   readonly name?: string;
   readonly argumentsText?: string;
   /** Who executes the call. `"provider-hosted"` = the provider runs it server-side;
@@ -101,7 +110,16 @@ export type ToolCallAuthority = "host" | "provider-hosted";
 
 export interface ToolCallContent {
   readonly type: "tool_call";
+  /**
+   * Unique within the session; assigned by the kernel at ingestion. The provider's id is kept when it
+   * is not already used in the run's session view, otherwise the kernel assigns `call_<uuid>`.
+   */
   readonly id: string;
+  /**
+   * The id the provider issued, set only when it differs from `id`. Codecs send `providerId ?? id`
+   * on the wire for the call and its results; it is never a kernel key.
+   */
+  readonly providerId?: string;
   readonly name: string;
   readonly arguments: JsonObject;
   /** Set when streamed arguments failed JSON parse; dispatch blocks without execute(). */

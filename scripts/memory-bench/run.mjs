@@ -6,11 +6,22 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createAgent, createDefaultRetryPolicy, resolveInputCap } from "@arnilo/prism";
-import { providerPackage, readBoundedResponseText, THINKING_LEVELS } from "@arnilo/prism/provider-kit";
+import { providerPackage, readBoundedResponseText } from "@arnilo/prism/provider-kit";
 import { parseEnvFile } from "../live-matrix.mjs";
 import { startWireProxy } from "../wire-proxy.mjs";
-import { canonicalArm, historicalVariants, memoryConfigs, resolvedMemoryConfigs, writeGeneration } from "./ablations.mjs";
-import { fileFingerprint } from "./acceptance.mjs";
+import {
+  canonicalArm,
+  FULL_R_REPLAY_VERSION,
+  fullRWorker,
+  historicalVariants,
+  isFullRConfig,
+  memoryConfigs,
+  RETIRED_XC_ARMS,
+  resolvedMemoryConfigs,
+  writeGeneration,
+  XC_RETIRED,
+} from "./ablations.mjs";
+import { fileFingerprint, memoryProductHash } from "./acceptance.mjs";
 import { rateLimitDisposition } from "./audit/zero-score.mjs";
 import {
   CODING_SUITES,
@@ -42,6 +53,7 @@ import {
   scoreGradedPanel,
 } from "./judge.mjs";
 import { claimBundle, markClaimBundleCorrect, ONTOLOGY_SETTLE_MS, seriesPartition, writeClaimBundle } from "./ontology-arm.mjs";
+import { isQuotaText, QUOTA_EXIT_CODE, QUOTA_FAILURE, quotaStopFetch } from "./quota.mjs";
 import ratesFile from "./rates.json" with { type: "json" };
 import {
   BENCH_MAX_TURNS,
@@ -53,6 +65,7 @@ import {
   isProductIngest,
   LEGACY_INGEST,
   mockProvider,
+  newWorkerUsage,
   PRODUCT_INGEST,
   replay,
   retryAfterMs,
@@ -60,6 +73,7 @@ import {
   STRIP_SUPERSESSION_VERSION,
   stageFromCounts,
   suiteAnswerInstruction,
+  writeSideSnapshotKey,
 } from "./replay.mjs";
 import { summarize, writeReport } from "./report.mjs";
 import { robustnessCriteriaHash, threeTierCriteriaHash } from "./robustness.mjs";
@@ -72,8 +86,9 @@ import {
 } from "./served-model.mjs";
 import { PAIRED_ANALYSIS_VERSION } from "./stats.mjs";
 import { createGate, createTiming } from "./timing.mjs";
-import { boundedWireUsage, missingUsageCount, resolveRate, roleUsage } from "./usage.mjs";
+import { boundedWireUsage, missingUsageCount, resolveRate, roleUsage, usageByRoute } from "./usage.mjs";
 import { variantProvenance } from "./variants.mjs";
+import { baselineArmConfigHash } from "./work-outcome/baseline-arms.mjs";
 
 export { missingUsageCount };
 
@@ -113,10 +128,57 @@ export const PROVIDERS = {
     secret: "OLLAMA_API_KEY",
     url: "https://ollama.com",
   },
+  // Plan 219.1 gate M-T, the owner's Codex leg (2026-12-04): Claude Haiku 5.5 judges on a Console API key; it refuses a
+  // `temperature` other than 1 in its thinking modes, so the bench leaves temperature unset there.
+  anthropic: {
+    create: "createAnthropicProvider",
+    list: "listAnthropicModels",
+    secret: "ANTHROPIC_API_KEY",
+    url: "https://api.anthropic.com/v1",
+    noTemperature: true,
+  },
+  // The same leg's answer route: a ChatGPT plan through Sign in with ChatGPT. The grant is a keyring record, never an
+  // env key; the provider refreshes it in place (the leg's supervisor refreshes ahead, so parallel jobs rarely race).
+  // The Haiku leg's second judge (owner, 2026-12-04: "Go with ergo"): Amazon Ergo 1.0 on Bedrock's runtime endpoint. It
+  // lists no catalog over the wire, so the package's own model list is the catalog; it refuses a `temperature` other than 1.
+  bedrock: {
+    create: "createBedrockProvider",
+    catalog: "bedrockModels",
+    secret: "BEDROCK_API_KEY",
+    url: "https://bedrock-runtime.us-east-1.amazonaws.com",
+    noTemperature: true,
+    // The pinned product trees predate the package's Ergo row; the bench defines it there (the same limits and flags).
+    extra: (module) => [
+      module.defineBedrockModel({
+        model: "global.amazon.ergo-1.0",
+        displayName: "Amazon Ergo 1.0",
+        limits: { contextWindow: 1_000_000, maxOutputTokens: 131_072 },
+        capabilities: { reasoning: true },
+      }),
+    ],
+  },
+  "openai-codex": {
+    create: "createOpenAICodexProvider",
+    list: "listOpenAICodexModels",
+    keyring: "keyring:openai-codex",
+    url: "https://api.openai.com/v1",
+    noTemperature: true,
+  },
 };
+
+/** The keyring slot a keyring-backed route (`openai-codex`) reads and rotates its grant through. */
+async function keyringSlot() {
+  const keyring = await import("@arnilo/prism-extensions/keyring");
+  const resolver = keyring.createKeyringCredentialResolver({
+    store: keyring.createKeychainCredentialStore({ service: keyring.KEYRING_DEFAULT_SERVICE }),
+  });
+  return { resolve: (ref) => resolver.resolve(ref, {}), store: (ref, secret) => resolver.store(ref, secret) };
+}
 export function parseArgs(argv) {
   const options = {};
   const flags = new Set([
+    // Plan 219 Task 7: a comma-separated question id filter (gate M-3 finished a cohort's remainder on a second route).
+    "question-ids",
     "suite",
     "config",
     "provider",
@@ -144,6 +206,7 @@ export function parseArgs(argv) {
     "journal",
     "attempt",
     "resume",
+    "resume-candidate",
     "concurrency",
     "phase",
     "label-injections",
@@ -157,6 +220,8 @@ export function parseArgs(argv) {
     "ontology-arm",
     "warmup",
     "ontology-settle-ms",
+    // Plan 219 Task 7: the `full-r` arm's STM/Rehearsal route (default: the answer model).
+    "worker",
   ]);
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--free-only") {
@@ -213,6 +278,7 @@ export function parseArgs(argv) {
     const key = name.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
     const value = argv[++i];
     if (key === "ablate") (options.ablate ??= []).push(value);
+    else if (key === "resumeCandidate") (options.resumeCandidates ??= []).push(value);
     else options[key] = value;
   }
   for (const key of ["maxInputTokens", "maxOutputTokens", "maxQuestions", "seed", "concurrency", "repeats", "warmup", "ontologySettleMs"])
@@ -225,14 +291,11 @@ export function parseArgs(argv) {
     throw new Error("MemoryBenchArguments: concurrency must be 1-32");
   if (options.repeats !== undefined && (options.repeats < 1 || options.repeats > 8))
     throw new Error("MemoryBenchArguments: repeats must be 1-8");
-  // Plan 188.10 Task 5: the extractor's own budget, never the answer's.
-  if (options.writeOutputTokens !== undefined) {
-    options.writeOutputTokens = Number(options.writeOutputTokens);
-    if (!Number.isSafeInteger(options.writeOutputTokens) || options.writeOutputTokens < 256 || options.writeOutputTokens > 32_768)
-      throw new Error("MemoryBenchArguments: write-output-tokens must be an integer in [256,32768]");
-  }
-  if (options.writeThinking !== undefined && !THINKING_LEVELS.includes(options.writeThinking))
-    throw new Error(`MemoryBenchArguments: write-thinking must be one of ${THINKING_LEVELS.join(", ")}`);
+  // Plan 188.10 Task 5's extractor budget flags fed session consolidation, retired by plan 219 Task 3.
+  if (options.writeOutputTokens !== undefined || options.writeThinking !== undefined)
+    throw new Error(
+      "MemoryBenchArguments: --write-output-tokens and --write-thinking set the session-consolidation extractor's budget, retired by plan 219 Task 3",
+    );
   // "write" is the write-side job: build the store, snapshot it, answer nothing.
   if (options.phase !== undefined && !["answer", "judge", "all", "write"].includes(options.phase))
     throw new Error("MemoryBenchArguments: phase must be answer, judge, all or write");
@@ -272,10 +335,12 @@ export function benchmarkFetch({
   beforeAttempt = async () => {},
   onRetry = () => {},
   onOverload = () => {},
-  fetch: transport = fetch,
+  fetch: wireFetch = fetch,
+  quota,
   patient = false,
   sleep = (ms, signal) => delay(ms, undefined, { signal }),
 } = {}) {
+  const transport = quota ? quotaStopFetch(wireFetch, quota) : wireFetch;
   const policy = createDefaultRetryPolicy({ maxAttempts: 3, baseDelayMs: 250, maxDelayMs: 1000 });
   return async (input, init) => {
     let waits = 0;
@@ -369,6 +434,88 @@ export function ollamaEffort(model) {
   const effort = process.env.PRISM_MEMORY_BENCH_OLLAMA_EFFORT ?? "medium";
   return { ...model, compat: { ...model.compat, reasoning_effort: effort } };
 }
+export const catalogPaidRoutes = (models) =>
+  models.filter((model) => !isFreeBenchmarkModel(model)).map((model) => `${model.provider}/${model.model}`);
+
+/**
+ * Command Code's Chat Completions wire names "no reasoning" `off` and refuses `none` with a 400 (gate M-T fallback,
+ * 2026-12-04). The memory workers' output-cap retry asks for `none`, so this route sends the gateway's word for it.
+ */
+export function commandCodeEffortFetch(fetch) {
+  return (input, init) => {
+    if (typeof init?.body !== "string" || !init.body.includes('"reasoning_effort":"none"')) return fetch(input, init);
+    const body = JSON.parse(init.body);
+    if (body.reasoning_effort === "none") body.reasoning_effort = "off";
+    return fetch(input, { ...init, body: JSON.stringify(body) });
+  };
+}
+
+/**
+ * Opt-in diagnostics (`PRISM_MEMORY_BENCH_ERROR_LOG=<file>`): each 4xx/5xx response's provider, status, path and first
+ * 1,000 characters of body, appended as one JSON line. Bodies are provider error messages; key-shaped strings are
+ * redacted before writing.
+ */
+export function errorLogFetch(fetch, provider, file) {
+  return async (input, init) => {
+    const response = await fetch(input, init);
+    if (response.status >= 400) {
+      const body = await response
+        .clone()
+        .text()
+        .catch(() => "");
+      const path = new URL(typeof input === "string" ? input : (input?.url ?? String(input))).pathname;
+      const redacted = body.slice(0, 1000).replace(/(sk-[A-Za-z0-9_-]{8,}|eyJ[A-Za-z0-9_.-]{20,}|[A-Za-z0-9+/=_-]{48,})/g, "[redacted]");
+      (await import("node:fs")).appendFileSync(
+        file,
+        `${JSON.stringify({ at: new Date().toISOString(), provider, status: response.status, path, body: redacted })}\n`,
+      );
+    }
+    return response;
+  };
+}
+
+/**
+ * Anthropic binds a thinking block's signature to the system prompt it was made under, and Prism's memory changes the
+ * system prompt between turns, so a replayed block is refused ("The `system` prompt differs from the one this block was
+ * created with", gate M-T Haiku leg, 2026-12-04). The provider's documented remedy: drop a mismatched block
+ * (`thinking.block_binding.prefix_mismatch_behavior: "drop_block"` under the `thinking-binding-controls-2026-08-01` beta).
+ * A product follow-up; the bench sends it at the transport so the pinned product stays as it is.
+ */
+/**
+ * Haiku 5.5, Ergo 1.0 and the Codex models accept only their default temperature, and the suites set `temperature: 0`
+ * in many places (judges, workers, simulators). On a `noTemperature` route the transport leaves the field out, so every
+ * caller gets the model's default; the reports' `generation.temperature` stays the requested value (gate M-T, 2026-12-04).
+ */
+export function defaultTemperatureFetch(fetch) {
+  return (input, init) => {
+    if (typeof init?.body !== "string" || !init.body.includes('"temperature"')) return fetch(input, init);
+    const body = JSON.parse(init.body);
+    if (!("temperature" in body)) return fetch(input, init);
+    delete body.temperature;
+    return fetch(input, { ...init, body: JSON.stringify(body) });
+  };
+}
+
+export const ANTHROPIC_THINKING_BINDING_BETA = "thinking-binding-controls-2026-08-01";
+export function anthropicThinkingBindingFetch(fetch) {
+  return (input, init) => {
+    if (typeof init?.body !== "string" || !init.body.includes('"thinking"')) return fetch(input, init);
+    const body = JSON.parse(init.body);
+    if (!body.thinking || typeof body.thinking !== "object") return fetch(input, init);
+    body.thinking = { ...body.thinking, block_binding: { prefix_mismatch_behavior: "drop_block" } };
+    const headers = new Headers(init.headers);
+    const beta = headers.get("anthropic-beta");
+    if (
+      !beta
+        ?.split(",")
+        .map((value) => value.trim())
+        .includes(ANTHROPIC_THINKING_BINDING_BETA)
+    )
+      headers.set("anthropic-beta", beta ? `${beta},${ANTHROPIC_THINKING_BINDING_BETA}` : ANTHROPIC_THINKING_BINDING_BETA);
+    return fetch(input, { ...init, headers, body: JSON.stringify(body) });
+  };
+}
+
 export async function liveProviders(refs, temp, fetchOptions) {
   const providers = [],
     proxies = [],
@@ -376,39 +523,56 @@ export async function liveProviders(refs, temp, fetchOptions) {
   try {
     for (const id of new Set(refs.map((ref) => ref.provider))) {
       const spec = PROVIDERS[id];
-      if (!spec)
-        throw new Error(
-          "MemoryBenchProvider: supported providers are hyper, opencode-go, openrouter, commandcode, kilo, litellm and ollama-cloud",
-        );
-      const key = process.env[spec.secret] ?? (id === "opencode-go" ? process.env.OPENCODE_API_KEY : undefined);
+      if (!spec) throw new Error(`MemoryBenchProvider: supported providers are ${Object.keys(PROVIDERS).join(", ")}`);
+      const key = spec.keyring
+        ? undefined
+        : (process.env[spec.secret] ?? (id === "opencode-go" ? process.env.OPENCODE_API_KEY : undefined));
       // Kilo serves its `:free` rows credentialless; the free-only check still runs on the catalog.
-      if (!key && id !== "kilo") throw new Error("MemoryBenchCredentials: provider credential unavailable");
+      if (!key && !spec.keyring && id !== "kilo") throw new Error("MemoryBenchCredentials: provider credential unavailable");
+      const auth = spec.keyring ? { credential: spec.keyring, credentialSource: await keyringSlot() } : { apiKey: () => key };
       const module = await import(`@arnilo/prism-ai/${id}`);
-      const catalog = await module[spec.list]({ apiKey: () => key, signal: AbortSignal.timeout(30_000) });
+      const listed = spec.catalog ? module[spec.catalog] : await module[spec.list]({ ...auth, signal: AbortSignal.timeout(30_000) });
+      const catalog = [...listed, ...(spec.extra?.(module) ?? []).filter((model) => !listed.some((row) => row.model === model.model))];
+      const selected = [];
       for (const ref of refs.filter((ref) => ref.provider === id)) {
         const model = catalog.find((model) => model.model === ref.model);
         if (!model) throw new Error("MemoryBenchModel: model not found in provider catalog");
-        if (fetchOptions?.freeOnly && !isFreeBenchmarkModel(model)) throw new Error("MemoryBenchModel: free-only route refused");
+        selected.push(model);
         models.set(`${id}/${ref.model}`, {
           ...ollamaEffort(model),
-          parameters: { ...model.parameters, maxTokens: fetchOptions?.maxOutputTokens ?? 4096, temperature: 0 },
+          parameters: {
+            ...model.parameters,
+            maxTokens: fetchOptions?.maxOutputTokens ?? 4096,
+            ...(spec.noTemperature ? {} : { temperature: 0 }),
+          },
         });
       }
+      const paidRoutes = catalogPaidRoutes(selected);
+      if (fetchOptions?.freeOnly && paidRoutes.length) throw new Error("MemoryBenchModel: free-only route refused");
       const usageLog = join(temp, `${id}-usage.jsonl`);
       const proxy = await startWireProxy({
         upstream: spec.url,
         listen: "127.0.0.1:0",
         usageLog,
-        secretEnv: [spec.secret, "OPENCODE_API_KEY"],
+        secretEnv: [spec.secret, "OPENCODE_API_KEY"].filter(Boolean),
       });
       proxies.push({ proxy, usageLog, provider: id });
-      const base = benchmarkFetch({ ...fetchOptions, patient: fetchOptions?.patient ?? fetchOptions?.freeOnly === true });
+      const base = benchmarkFetch({
+        ...fetchOptions,
+        patient: fetchOptions?.patient ?? (fetchOptions?.catalogPacing ? paidRoutes.length === 0 : fetchOptions?.freeOnly === true),
+      });
+      const shaped = spec.noTemperature ? defaultTemperatureFetch(base) : base;
+      const effort =
+        id === "commandcode" ? commandCodeEffortFetch(shaped) : id === "anthropic" ? anthropicThinkingBindingFetch(shaped) : shaped;
+      const routed = process.env.PRISM_MEMORY_BENCH_ERROR_LOG
+        ? errorLogFetch(effort, id, process.env.PRISM_MEMORY_BENCH_ERROR_LOG)
+        : effort;
       providers.push(
         module[spec.create]({
-          apiKey: () => key,
+          ...auth,
           baseUrl: proxy.url,
           // `wrapFetch` (Session-Bench's live run, plan 218.3 Task 11): an outer layer, e.g. quota waits past the patient retries.
-          fetch: fetchOptions?.wrapFetch ? fetchOptions.wrapFetch(base) : base,
+          fetch: fetchOptions?.wrapFetch ? fetchOptions.wrapFetch(routed) : routed,
         }),
       );
     }
@@ -493,7 +657,7 @@ export function questionFailureDisposition({ error, budget = false, errored = 0,
 export function isRetryableJudgeFailure(error) {
   const message = String(error?.message ?? "");
   const detail = `${message}\n${causeChainText(error)}`;
-  if (terminalRetryCause(error)) return false;
+  if (terminalRetryCause(error) || isQuotaText(detail)) return false;
   // Free-tier gateways enforce hourly request quotas; a retry after their reset is progress, not a
   // new arm, so honor it instead of burning the job's attempts on a 1-second backoff.
   if (/MemoryBenchJudgeError:\s*(429|500|502|503|504|529)\b|rate_limit|overloaded/i.test(detail)) return true;
@@ -765,6 +929,7 @@ export function protocolFingerprint(report) {
     protocolVersion: report.protocolVersion ?? 1,
     protocol: report.protocol ?? null,
     sourceRevision: report.sourceRevision,
+    ...(report.productHash ? { productHash: report.productHash } : {}),
     ...(report.normalization ? { normalization: report.normalization } : {}),
     // Plan 208 Task 3: an ontology arm is a different arm, judged by Task 1's criteria. Absent on every other arm,
     // so no existing protocol hash moves.
@@ -809,17 +974,25 @@ export async function runBench(input = {}) {
     "fabric-agentic",
     "om+fabric",
     "fabric-x",
-    "fabric-xc",
-    "fabric-xc-agentic",
     "fabric-x-tools",
-    "fabric-xc-tools",
     // Comparators (plan 202 Task 3): no memory product, no memory tools, no OM.
     "lexical-topk",
     "full-truncated",
     "oracle",
     // Plan 210 Task 5: the memory-off arm. No history, no memory product, no tools: the question alone.
     "none",
+    // Plan 219 Task 7 (gate M-3, R6): `P`'s ingest and answer path with STM and Rehearsal, one episode per session.
+    "full-r",
+    // Plan 219.2 Task 16: the external baselines (`work-outcome/baseline-arms.mjs`); `full-history` is `full-truncated`.
+    "mem0",
+    "memory-file",
   ];
+  if (RETIRED_XC_ARMS.includes(options.config)) throw new Error(`MemoryBenchArguments: ${XC_RETIRED}`);
+  if (
+    (options.config === "mem0" || options.config === "memory-file") &&
+    (options.seedSnapshot || options.writeSnapshot || options.phase === "write" || options.ontology)
+  )
+    throw new Error("MemoryBenchArguments: the mem0 and memory-file baselines have no write-side snapshot; they ingest per question");
   if (!validConfigs.includes(options.config)) throw new Error("MemoryBenchArguments: invalid config");
   if (options.config === "fabric-hybrid" && !options.embeddings) {
     throw new Error("MemoryBenchArguments: fabric-hybrid requires --embeddings provider/model");
@@ -829,8 +1002,8 @@ export async function runBench(input = {}) {
     (!options.ontology || !Number.isSafeInteger(options.ontologySettleMs) || options.ontologySettleMs < 1)
   )
     throw new Error("MemoryBenchArguments: ontologySettleMs is a positive integer and needs --ontology");
-  if (options.ontology && !isProductIngest(options.config))
-    throw new Error("MemoryBenchArguments: --ontology needs a product-ingestion fabric arm (fabric-x, fabric-xc, -tools)");
+  if (options.ontology && (!isProductIngest(options.config) || isFullRConfig(options.config)))
+    throw new Error("MemoryBenchArguments: --ontology needs a product-ingestion fabric arm (fabric-x, fabric-x-tools)");
   if (options.warmup !== undefined && !options.ontology)
     throw new Error("MemoryBenchArguments: --warmup is the ontology series mode and needs --ontology");
   if (options.ontology && (options.phase === "write" || options.seedSnapshot || options.writeSnapshot))
@@ -873,8 +1046,9 @@ export async function runBench(input = {}) {
   } else if (!options.offline && !coding && options.judge) panel = { refs: [options.judge], families: [] };
   if (options.judges && !panel) panel = resolveJudgePanel({ judges: options.judges.split(","), answerModel: null });
   options.memoryConfigs = memoryConfigs(options);
-  // The write side of a non-promoting arm is local: no extractor call, so no live provider.
-  const localWrite = phase === "write" && options.memoryConfigs.fabric !== null && options.memoryConfigs.fabric?.promote === undefined;
+  // The write side is local: no extractor call (plan 219 Task 3 retired it), so no live provider.
+  // `full-r`'s write side runs STM and Rehearsal, so it needs its live worker route.
+  const localWrite = phase === "write" && options.memoryConfigs.fabric !== null && !isFullRConfig(options.config);
   if (localWrite && options.seedSnapshot) throw new Error("MemoryBenchArguments: a local write side builds a store, so it cannot seed one");
   const report = {
     schemaVersion: 1,
@@ -913,13 +1087,14 @@ export async function runBench(input = {}) {
     ...(["full", "full-truncated"].includes(options.config) ? { comparatorPolicyVersion: 1 } : {}),
     // Which write path built the store (plan 188.9 Task 9): the product commands, or 188.8's
     // direct upsert kept only for the baseline arm.
-    ingestion: options.config.includes("fabric")
-      ? isProductIngest(options.config)
-        ? options.suite === "memoryagentbench-cr"
-          ? FACT_INGEST
-          : PRODUCT_INGEST
-        : LEGACY_INGEST
-      : "none",
+    ingestion:
+      options.config.includes("fabric") || isFullRConfig(options.config)
+        ? isProductIngest(options.config)
+          ? options.suite === "memoryagentbench-cr"
+            ? FACT_INGEST
+            : PRODUCT_INGEST
+          : LEGACY_INGEST
+        : "none",
     embeddings: options.embeddings ?? null,
     provider: options.offline ? "mock" : options.provider,
     model: options.offline ? "synthetic" : options.model,
@@ -938,12 +1113,14 @@ export async function runBench(input = {}) {
     ablations: options.ablate ?? [],
     sourceVariants: await variantProvenance(historicalVariants(options.ablate)),
     sourceRevision: sourceRevision(),
+    productHash: options.productHash ?? (await memoryProductHash()),
     protocol: {
       answerAttempts: retryBudget(options).answerAttempts,
       answerBackoffMs: retryBudget(options).answerBackoffMs,
       judgeAttempts: retryBudget(options).judgeAttempts,
       judgeBackoffMs: retryBudget(options).judgeBackoffMs,
       maxTurns: coding ? BENCH_MAX_TURNS.coding : BENCH_MAX_TURNS.standard,
+      ...(options.questionIds ? { questionIds: [...options.questionIds].sort() } : {}),
       // Present only on a suite with its own answer instruction (MemoryAgentBench-CR, BEAM), so no other suite's
       // protocol hash (or resumable checkpoint) moves.
       ...(suiteAnswerInstruction(options.suite) ? { answerInstruction: suiteAnswerInstruction(options.suite).version } : {}),
@@ -952,6 +1129,17 @@ export async function runBench(input = {}) {
       ...(options.finalTurnAnswer && !coding ? { finalTurnAnswer: FINAL_TURN_ANSWER_VERSION } : {}),
       ...(options.stripSupersessionHints ? { stripSupersessionHints: STRIP_SUPERSESSION_VERSION } : {}),
       ...(options.maintainBeforeAnswer ? { maintainBeforeAnswer: 1 } : {}),
+      // Plan 219 Task 7: `full-r` only, so no other arm's protocol hash moves. The route is also in `memoryConfig`.
+      ...(isFullRConfig(options.config) ? { fullR: { version: FULL_R_REPLAY_VERSION, worker: fullRWorker(options) } } : {}),
+      // Plan 219.2 Task 16: the external baselines only (their definition, and Mem0's model route).
+      ...(options.config === "mem0" || options.config === "memory-file"
+        ? {
+            baseline: {
+              definition: baselineArmConfigHash(options.config),
+              ...(options.config === "mem0" ? { worker: fullRWorker(options) } : {}),
+            },
+          }
+        : {}),
     },
     memoryConfig: resolvedMemoryConfigs(options.memoryConfigs),
     inputTokens: 0,
@@ -959,11 +1147,10 @@ export async function runBench(input = {}) {
     cacheWriteTokens: 0,
     outputTokens: 0,
     calls: {
-      observer: 0,
-      reflector: 0,
-      dropper: 0,
+      // Plan 219.2 Task 22: current worker names; old reports read through RETIRED_WORKER_NAMES (replay.mjs).
+      stm: 0,
+      rehearsal: 0,
       embedding: 0,
-      decider: 0,
       consolidate: 0,
       judge: 0,
       judgeAttempts: 0,
@@ -974,11 +1161,7 @@ export async function runBench(input = {}) {
       overloads: 0,
     },
     workerErrors: [],
-    workerUsage: {
-      observer: { calls: 0, inputTokens: 0, outputTokens: 0 },
-      reflector: { calls: 0, inputTokens: 0, outputTokens: 0 },
-      dropper: { calls: 0, inputTokens: 0, outputTokens: 0 },
-    },
+    workerUsage: newWorkerUsage(),
     turns: 0,
     injectedContextTokens: 0,
     injections: [],
@@ -1043,17 +1226,34 @@ export async function runBench(input = {}) {
     report.limitations.push(
       "Combined public-suite runs use the configured promotion policy (off unless requested); lifecycle runs enable gated promotion explicitly.",
     );
-  let prior;
+  let prior, candidateIndex;
+  report.protocolHash = protocolFingerprint(report);
   if (options.resume) {
     prior = typeof options.resume === "string" ? JSON.parse(await readFile(options.resume, "utf8")) : options.resume;
-    const fingerprint = protocolFingerprint(report);
-    if (prior.protocolHash !== fingerprint) throw new Error("MemoryBenchResumeMismatch");
-    report.protocolHash = fingerprint;
-    report.resumedFrom = { protocolHash: fingerprint, results: prior.results.length, inputTokens: prior.inputTokens ?? 0 };
+    if (prior.protocolHash !== report.protocolHash) throw new Error("MemoryBenchResumeMismatch");
+  } else {
+    for (const [index, path] of (options.resumeCandidates ?? []).entries()) {
+      const candidate = JSON.parse(await readFile(path, "utf8"));
+      if (candidate.protocolHash !== report.protocolHash || candidate.phase !== phase) continue;
+      prior = candidate;
+      candidateIndex = index;
+      break;
+    }
+  }
+  if (prior) {
+    report.resumedFrom = {
+      protocolHash: report.protocolHash,
+      results: prior.results.length,
+      inputTokens: prior.inputTokens ?? 0,
+      newUsageComplete: true,
+    };
+    if (candidateIndex !== undefined) report.resumedFrom.candidate = candidateIndex;
     // Injection rows carry the labels; the judge phase rehydrates their text from the answer cache.
     report.injections = prior.injections ?? [];
   }
-  report.protocolHash ??= protocolFingerprint(report);
+  const priorAccounted = prior?.accountedInputTokens ?? prior?.inputTokens ?? 0;
+  const spentInput = () => (report.accountedInputTokens ?? report.inputTokens) - priorAccounted;
+  const quota = process.env.PRISM_MEMORY_BENCH_HALT_ON_QUOTA === "1" ? {} : undefined;
   const priorResults = new Map((prior?.results ?? []).map((row) => [row.id, row]));
   const base = {
     inputTokens: prior?.inputTokens ?? 0,
@@ -1063,6 +1263,12 @@ export async function runBench(input = {}) {
     wireExchanges: prior?.wireExchanges ?? 0,
     usageMissingExchanges: prior?.usageMissingExchanges ?? 0,
   };
+  Object.assign(report, base, {
+    usageComplete: prior?.usageComplete ?? true,
+    byRoute: prior?.byRoute ?? {},
+    ...(prior?.roleUsage ? { roleUsage: prior.roleUsage } : {}),
+    ...(prior?.accountedInputTokens !== undefined ? { accountedInputTokens: prior.accountedInputTokens } : {}),
+  });
   let admission;
   const wireAllocations = [];
   // A local write side spends nothing, so it needs no paid-attempt reservation.
@@ -1077,7 +1283,7 @@ export async function runBench(input = {}) {
     report.attemptId = reserved.attempt.attemptId;
     admission = createAdmission({
       reservedInputTokens: reserved.attempt.reservedInputTokens,
-      spent: () => report.accountedInputTokens ?? report.inputTokens,
+      spent: spentInput,
     });
   }
   // Plan 202 Task 5.4.3: `:free` routes share one account-wide quota, so the solver, the product's
@@ -1097,7 +1303,7 @@ export async function runBench(input = {}) {
     // Every model call in the arm starts here, judges included, so one pacer covers all roles.
     // Pacing happens at the provider edge, so every solver, worker and extractor call is counted.
     pace: sharedFreePace,
-    ceilingReached: () => (report.accountedInputTokens ?? report.inputTokens) >= options.maxInputTokens,
+    ceilingReached: () => spentInput() >= options.maxInputTokens,
   };
   let live;
   const evaluationRoutes = [];
@@ -1151,6 +1357,7 @@ export async function runBench(input = {}) {
       }
       recordServedDeployments(report, served, { sidecarPath: report.servedCallIds?.path });
       assertFreeOnlyCost(report, { freeOnly: options.freeOnly === true || options.freeProductOnly === true });
+      report.byRoute = usageByRoute(rows, prior?.byRoute);
       report.roleUsage = roleUsage(
         rows,
         prior?.roleUsage ??
@@ -1163,7 +1370,8 @@ export async function runBench(input = {}) {
       const bounded = options.freeOnly || options.boundedWire ? boundedWireUsage(rows, wireAllocations) : null;
       const missing = bounded?.usageMissingExchanges ?? missingUsageCount(rows);
       if (bounded) report.accountedInputTokens = (prior?.accountedInputTokens ?? base.inputTokens) + bounded.accountedInputTokens;
-      report.usageComplete = base.usageMissingExchanges === 0 && missing === 0;
+      if (report.resumedFrom) report.resumedFrom.newUsageComplete = missing === 0;
+      report.usageComplete = prior?.usageComplete !== false && base.usageMissingExchanges === 0 && missing === 0;
       report.usageMissingExchanges = base.usageMissingExchanges + missing;
       report.inputTokens = base.inputTokens + rows.reduce((n, row) => n + row.inputTokens, 0);
       report.cacheReadTokens = base.cacheReadTokens + rows.reduce((n, row) => n + (row.cacheReadTokens ?? 0), 0);
@@ -1195,8 +1403,7 @@ export async function runBench(input = {}) {
     const outputBound = body.max_tokens ?? body.max_completion_tokens ?? body.max_output_tokens;
     if (!Number.isSafeInteger(inputBound) || inputBound < 1 || !Number.isSafeInteger(outputBound) || outputBound < 1)
       throw new Error("MemoryBenchRequestBoundsUnavailable");
-    if ((report.accountedInputTokens ?? report.inputTokens) + inputBound > options.maxInputTokens)
-      throw new Error("MemoryBenchTokenCeiling");
+    if (spentInput() + inputBound > options.maxInputTokens) throw new Error("MemoryBenchTokenCeiling");
     wireAllocations.push({
       route: route.proxy.url,
       exchange: wireAllocations.filter((r) => r.route === route.proxy.url).length + 1,
@@ -1235,9 +1442,12 @@ export async function runBench(input = {}) {
       } else questions = selectQuestions(normalizeDataset(raw, options.suite), options.suite, options);
       const liveRefs = [{ provider: options.provider, model: options.model }];
       if (options.embeddings) liveRefs.push(refOf(options.embeddings));
+      const workerRoute = isFullRConfig(options.config) || options.config === "mem0" ? fullRWorker(options) : null;
+      if (workerRoute && workerRoute !== `${options.provider}/${options.model}`) liveRefs.push(refOf(workerRoute));
       live = await liveProviders(liveRefs, temp, {
         freeOnly: options.freeOnly || options.freeProductOnly,
         maxOutputTokens: options.maxOutputTokens,
+        quota,
         beforeAttempt: beforeWireAttempt,
         onRetry: () => report.calls.gatewayRetries++,
         onOverload: () => {
@@ -1258,6 +1468,7 @@ export async function runBench(input = {}) {
       for (const ref of coding ? [] : judgeRefs) {
         const route = await liveProviders([refOf(ref)], join(temp, `judge-${evaluationRoutes.length}`), {
           freeOnly: options.freeOnly,
+          quota,
           beforeAttempt: beforeWireAttempt,
           onRetry: () => report.calls.gatewayRetries++,
           onOverload: () => {
@@ -1277,6 +1488,7 @@ export async function runBench(input = {}) {
       // providers, so pacing here spends the one free-route budget for every role (Task 5.4.3).
       providers = sharedFreePace ? live.providers.map((provider) => pacedProvider(provider, sharedFreePace)) : live.providers;
       options.modelConfig = live.models.get(`${options.provider}/${options.model}`);
+      if (workerRoute && workerRoute !== `${options.provider}/${options.model}`) options.workerModelConfig = live.models.get(workerRoute);
       // Plan 214 Task 5b guards 3 and 4 run before the first request: a pooled group that mixes
       // models (or the smoke group) cannot score, and held-out subsets need one pinned deployment.
       servedModelGuard(
@@ -1298,7 +1510,7 @@ export async function runBench(input = {}) {
             retry: false,
             packages: [
               providerPackage(
-                `memory-bench-judge-providers-${ref.replace(/[^a-z0-9._-]+/gi, "-")}`,
+                `memory-bench-judge-providers-${ref.replace(/[^a-z0-9._-]+/gi, "-").toLowerCase()}`,
                 evaluationRoutes[judgeRefs.indexOf(ref)].providers,
               ),
             ],
@@ -1414,11 +1626,17 @@ export async function runBench(input = {}) {
     // Plan 208 Task 5: a round-robin by ability makes any prefix a balanced slice, so a quick first read covers every
     // ability. Order only: the question set and every answer key are unchanged, so the full run reuses the slice.
     if (options.interleaveAbilities && !options.warmup) questions = interleaveByAbility(questions);
+    if (options.questionIds) {
+      const wanted = new Set(String(options.questionIds).split(",").filter(Boolean));
+      const unknown = [...wanted].filter((id) => !questions.some((question) => question.id === id));
+      if (unknown.length) throw new Error(`MemoryBenchArguments: --question-ids names ${unknown.length} question(s) outside the selection`);
+      questions = questions.filter((question) => wanted.has(question.id));
+    }
     const selected = questions.slice(0, options.maxQuestions ?? questions.length);
     // A read-side arm refuses to run without its write side; it never re-ingests silently.
     if (options.seedSnapshot) {
       const missing = selected
-        .map((question) => join(options.seedSnapshot, encodeURIComponent(question.id)))
+        .map((question) => join(options.seedSnapshot, writeSideSnapshotKey(question, options.config)))
         .filter((dir) => !existsSync(dir));
       if (missing.length)
         throw new Error(`MemoryBenchWriteSideMissing: ${missing.length} of ${selected.length} snapshots missing`, {
@@ -1521,7 +1739,11 @@ export async function runBench(input = {}) {
     };
     const runOne = async (question) => {
       const done = priorResults.get(question.id);
-      if (done && done.correct !== undefined) {
+      if (
+        done &&
+        done.correct !== undefined &&
+        (!options.writeSnapshot || existsSync(join(options.writeSnapshot, writeSideSnapshotKey(question, options.config))))
+      ) {
         // A validated same-protocol checkpoint: reuse the score, spend nothing.
         report.results.push({ ...done, resumed: true });
         report.resumedResults = (report.resumedResults ?? 0) + 1;
@@ -1643,6 +1865,10 @@ export async function runBench(input = {}) {
             evidenceCounts: response.evidenceCounts ?? null,
             ingest: response.ingest ?? null,
             ...(response.ontology ? { ontology: response.ontology } : {}),
+            // Plan 219.2 Task 16 (`mem0` and `memory-file` only): the arm's counters, never its text.
+            ...(response.baseline ? { baseline: response.baseline } : {}),
+            // Plan 219 Task 7 (`full-r` only): Rehearsal's tally and its source-cited evidence credit.
+            ...(response.rehearsal ? { rehearsal: response.rehearsal, rehearsalEvidence: response.rehearsalEvidence } : {}),
           });
           await account();
           if (options.output) await writeReport(summarize({ ...report, status: "running" }), options.output);
@@ -1763,13 +1989,15 @@ export async function runBench(input = {}) {
             : {}),
           ...(safeFailureTrace(error.diagnostics) ? { trace: safeFailureTrace(error.diagnostics) } : {}),
         };
-        let disposition = questionFailureDisposition({
-          error,
-          budget: state.ceilingReached() || questionState.budgetExceeded || error.message === "MemoryBenchTokenCeiling",
-          errored: report.results.filter((row) => row.outcome === "error").length,
-          total: selected.length,
-          strict: options.strictQuestions === true,
-        });
+        let disposition = quota?.hit
+          ? "failed"
+          : questionFailureDisposition({
+              error,
+              budget: state.ceilingReached() || questionState.budgetExceeded || error.message === "MemoryBenchTokenCeiling",
+              errored: report.results.filter((row) => row.outcome === "error").length,
+              total: selected.length,
+              strict: options.strictQuestions === true,
+            });
         if (disposition === "scored" && report.results.some((row) => row.id === question.id && row.outcome === "answered"))
           disposition = "failed";
         // Bounded error evidence stays on the report either way.
@@ -1805,7 +2033,7 @@ export async function runBench(input = {}) {
       selected,
       report.concurrency,
       runQuestion,
-      () => report.status !== "completed",
+      () => report.status !== "completed" || quota?.hit === true,
       report.concurrency > 1 ? gate : undefined,
     );
     const order = new Map(questions.map((question, index) => [question.id, index]));
@@ -1815,6 +2043,10 @@ export async function runBench(input = {}) {
     for (const agent of judgeAgents.values()) await agent.dispose();
     if (live) for (const { proxy } of live.proxies) proxy.stop();
     await rm(temp, { recursive: true, force: true });
+  }
+  if (quota?.hit) {
+    report.status = "failed";
+    report.failure = QUOTA_FAILURE;
   }
   if (coding) report.metrics = summarizeCoding(options.suite, report.results);
   report.workerUsage = state.workerUsage ?? report.workerUsage;
@@ -1851,7 +2083,8 @@ if (import.meta.main) {
       await writeReport(report, path);
       const count = report.suite === "lifecycle" ? `${report.sessions.length} sessions` : `${report.results.length} questions`;
       console.log(`${report.status}: ${count}, ${report.inputTokens} input tokens; ${path}`);
-      if (!["completed", "unavailable", "schema-smoke"].includes(report.status)) process.exitCode = 1;
+      if (!["completed", "unavailable", "schema-smoke"].includes(report.status))
+        process.exitCode = report.failure?.name === QUOTA_FAILURE.name ? QUOTA_EXIT_CODE : 1;
     }
   } catch (error) {
     console.error(`${error.name}: ${error.message}`);

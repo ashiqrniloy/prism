@@ -1,6 +1,5 @@
 /** helpers (0.2.5 plan 025 Task 1 split). Moved verbatim from agent-session.ts; public surface unchanged behind the barrel. */
 
-import { defaultLoop } from "../loop/index.js";
 import type {
   CompactionOptions,
   ContentBlock,
@@ -9,23 +8,36 @@ import type {
   ProviderEvent,
   TextContent,
   ToolCallContent,
+  ToolCallDeltaContent,
   Usage,
 } from "../contracts.js";
 import { createId } from "../ids.js";
 import type { AgentInput } from "../input.js";
+import { defaultLoop } from "../loop/index.js";
 import { reconstructToolCallDeltas } from "../models/events.js";
 
 export function providerContent(event: Extract<ProviderEvent, { type: "content_delta" | "tool_call" }>): ContentBlock {
   return event.type === "content_delta" ? event.content : event.call;
 }
 
+/**
+ * Calls only deltas announced. The deltas already carry the turn's assigned ids (plan 243 Task 2), so a
+ * whole call the stream also emitted is recognized by its assigned id; `providerId` is carried over.
+ */
 export function reconstructMissingToolCalls(
-  deltas: readonly ProviderEvent[],
+  deltas: readonly ToolCallDeltaContent[],
   calls: readonly ToolCallContent[],
 ): readonly ToolCallContent[] {
   if (deltas.length === 0) return [];
   const seen = new Set(calls.map((call) => call.id));
-  return reconstructToolCallDeltas(deltas).filter((call) => !seen.has(call.id));
+  const providerIds = new Map<string, string>();
+  for (const delta of deltas) if (delta.id !== undefined && delta.providerId !== undefined) providerIds.set(delta.id, delta.providerId);
+  return reconstructToolCallDeltas(deltas)
+    .filter((call) => !seen.has(call.id))
+    .map((call) => {
+      const providerId = providerIds.get(call.id);
+      return providerId === undefined ? call : { ...call, providerId };
+    });
 }
 
 export function inputToMessages(input: AgentInput): Message[] {

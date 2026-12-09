@@ -17,6 +17,9 @@ import {
   readSseEvents,
   tryParseJsonObjectArguments,
 } from "../provider-kit/transport.js";
+import { providerHttpError } from "../provider-kit/retry-http.js";
+import { providerError } from "../models/events.js";
+import { createDefaultRetryPolicy } from "../models/retry.js";
 
 function stream(chunks: readonly (string | Uint8Array)[]): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
@@ -67,6 +70,71 @@ describe("provider transport primitives", () => {
     ] as const) {
       assert.equal(classifyProviderFailure(error), expected);
     }
+  });
+
+  describe("429 quota rule (plan 245 Task 3)", () => {
+    const policy = createDefaultRetryPolicy();
+    const decide = (error: Error) => policy.decide({ sessionId: "s", runId: "r", attempt: 1, error: providerError(error).error });
+    const azure =
+      "Requests to the ChatCompletions_Create Operation under Azure OpenAI API version 2024-10-21 have exceeded token rate limit of your current OpenAI S0 pricing tier. Please retry after 6 seconds. Please go here: https://aka.ms/oai/quotaincrease if you would like to further increase the default rate limit.";
+    const gemini = '{"error":{"code":429,"message":"Resource has been exhausted (e.g. check quota).","status":"RESOURCE_EXHAUSTED"}}';
+
+    it("azure_per_minute_429_is_rate_limited", async () => {
+      const error = httpStatusError("litellm request failed", new Response("", { status: 429, headers: { "retry-after": "6" } }), azure);
+      assert.equal((error as Error & { failureClass?: string }).failureClass, "rate_limited");
+      assert.deepEqual(await decide(error), { retry: true, delayMs: 6000 });
+      // Without the header the bare word in the link still decides nothing.
+      assert.equal(classifyProviderFailure(Object.assign(new Error(azure), { code: 429 })), "rate_limited");
+    });
+
+    it("gemini_resource_exhausted_429_is_rate_limited", async () => {
+      const error = httpStatusError("openrouter request failed", new Response("", { status: 429 }), gemini);
+      assert.equal((error as Error & { failureClass?: string }).failureClass, "rate_limited");
+      assert.equal((await decide(error)).retry, true);
+    });
+
+    it("insufficient_quota_code_is_quota", async () => {
+      const error = Object.assign(new Error('429 {"error":{"code":"insufficient_quota"}}'), { code: 429 });
+      assert.equal(classifyProviderFailure(error), "quota");
+      assert.equal(classifyProviderFailure(Object.assign(new Error('429 {"error":{"type":"billing_hard_limit_reached"}}'), { code: 429 })), "quota");
+      assert.equal(classifyProviderFailure(Object.assign(new Error("429"), { code: 429, errorCode: "quota_exceeded" })), "quota");
+      assert.deepEqual(await decide(error), { retry: false });
+    });
+
+    it("codex_usage_limit_frame_is_still_quota", () => {
+      // A 200 stream whose error frame reports the plan limit: no status at all.
+      const frame = new Error('{"type":"error","error":{"code":"subscription_sharing_usage_limit_exceeded","message":"x"}}');
+      assert.equal(classifyProviderFailure(frame), "quota");
+      assert.equal(classifyProviderFailure(Object.assign(new Error("x"), { errorCode: "chatpass_v2_usage_limit_exceeded" })), "quota");
+    });
+
+    it("retry_after_wins_over_quota_words", () => {
+      const error = Object.assign(new Error("weekly limit reached, insufficient quota"), { code: 429, retryAfterMs: 6000 });
+      assert.equal(classifyProviderFailure(error), "rate_limited");
+    });
+
+    it("quota_code_wins_over_retry_after", () => {
+      const error = providerHttpError("Kilo", { status: 429, code: 429, errorCode: "subscription_sharing_usage_limit_exceeded", retryAfterMs: 30_000 }, "", []);
+      assert.equal((error as Error & { failureClass?: string }).failureClass, "quota");
+      const body = Object.assign(new Error('429 {"error":{"code":"insufficient_quota"}}'), { code: 429, retryAfterMs: 1000 });
+      assert.equal(classifyProviderFailure(body), "quota");
+    });
+
+    it("hinted_body_codes_are_read", () => {
+      const error = providerHttpError("OpenRouter", { status: 429, code: 429 }, 'Daily credits spent. {"error":{"code":"insufficient_quota","message":"x"}}', []);
+      assert.equal((error as Error & { failureClass?: string }).failureClass, "quota");
+      const message = Object.assign(new Error("Kilo request failed: 429 code=GoUsageLimitError slow down"), { code: 429 });
+      assert.equal(classifyProviderFailure(message), "quota");
+      assert.equal(classifyProviderFailure(Object.assign(new Error("Free daily limit exceeded"), { code: 429 })), "quota");
+      assert.equal(classifyProviderFailure(Object.assign(new Error('{"error":{"code":"rate_limit_exceeded"}}'), { code: 429 })), "rate_limited");
+    });
+
+    it("auth_statuses_are_unchanged", () => {
+      for (const status of [401, 403]) {
+        const error = Object.assign(new Error('{"error":{"code":"insufficient_quota"}} weekly limit'), { code: status, retryAfterMs: 1000 });
+        assert.equal(classifyProviderFailure(error), "auth");
+      }
+    });
   });
 
   it("parseRetryAfterMs handles delay-seconds, HTTP-date, and garbage", () => {

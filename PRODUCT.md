@@ -83,13 +83,19 @@ To load the installed packages from the manifest instead, use `packages: await l
 ```ts
 import { definePackage } from "@arnilo/prism";
 
+const audit: unknown[] = [];
+const isDangerous = (args: Record<string, unknown>) =>
+  typeof args.command === "string" && /\brm\s+-rf\b|\bsudo\b/.test(args.command);
+
 export default definePackage({
   name: "@acme/prism-audit",
   version: "1.0.0",
-  requires: { api: 1 },
+  requires: { api: 2 },
   setup(prism) {
     prism.hooks.on("tool.call", (call) => (call.name === "shell" && isDangerous(call.args) ? { deny: "blocked by audit policy" } : undefined));
-    prism.hooks.on("tool.completed", (event) => audit.write(event));
+    prism.hooks.on("tool.completed", (event) => {
+      audit.push(event);
+    });
   },
 });
 ```
@@ -114,11 +120,11 @@ Each row is a subpath of a bundle: npm installs the bundle once, and the host li
 
 Memory is two tiers over one store, and each tier is its own package subpath; the ontology is knowledge outside memory, in the wiki. Nothing is installed or on by default.
 
-**Session memory is stable; the rest of memory is experimental.** `@arnilo/prism-memory-system` is a stable bundle. Its session memory (STM records the session; compaction removes only what it recorded; `recall` returns the originals) is the recommended compaction system and is under the stability promise. A host turns it on with `enabled: true`, and Prism's LLM compaction (`@arnilo/prism-extensions/compaction`) is the alternative: an agent runs one. Its working memory, rehearsal, long-term memory (`ltm`), sleep and episode scope are experimental config outside the promise: they may change or be removed in any release, and working memory is off unless configured. The wiki (`@arnilo/prism-knowledge/wiki`) and retrieval (`@arnilo/prism-knowledge/rag`) stay on the experimental prerelease line (npm dist-tag `experimental`). The reference host's coding and research agents use session memory.
+**Session memory is stable; the rest of memory is experimental.** `@arnilo/prism-memory-system` is a stable bundle. Its session memory (STM records the session; compaction removes only what it recorded; `memory.recall` returns the originals) is the recommended compaction system and is under the stability promise. A host turns it on with `enabled: true`, and Prism's LLM compaction (`@arnilo/prism-extensions/compaction`) is the alternative: an agent runs one. Its rehearsal, long-term memory (`ltm`), sleep and episode scope are experimental config outside the promise: they may change or be removed in any release. The wiki (`@arnilo/prism-knowledge/wiki`) and retrieval (`@arnilo/prism-knowledge/rag`) stay on the experimental prerelease line (npm dist-tag `experimental`). The reference host's coding and research agents use session memory.
 
 **Standing rules.** Long-term memory in `@arnilo/prism-memory-system` (`ltm`) keeps the preferences, procedures and decisions a person stated or confirmed as typed notes. A small pinned block of them sits in the prompt prefix and stays byte-identical between turns, and a rule that applies to one subtree arrives as a short cue when the agent touches matching files. A rule is proposed until the person confirms it or it is used in two sessions.
 
-**The record.** The same fabric stores facts and, when `exchanges` is on, every completed turn verbatim. The agent searches it with `memory.recall` and reads what it needs in full with `memory.read`; retrieval is lexical and needs no embeddings. `@arnilo/prism-memory-system` holds the session tiers below it (short-term memory, working memory and rehearsal, modelled on human memory): they observe the session in the background, and the fabric's promotion pass can read its observations and write them as candidate notes that earn trust by use. Writing and recalling the record makes no model call unless the host opts in to one.
+**The record.** The same fabric stores facts and, when `exchanges` is on, every completed turn verbatim. The agent searches it with `memory.recall` and reads what it needs in full with `memory.read`; retrieval is lexical and needs no embeddings. `@arnilo/prism-memory-system` holds the session tiers below it (short-term memory and rehearsal, modelled on human memory): they observe the session in the background, and the fabric's promotion pass can read its observations and write them as candidate notes that earn trust by use. Writing and recalling the record makes no model call unless the host opts in to one.
 
 **The ontology.** `@arnilo/prism-knowledge/wiki` is knowledge outside memory: one concept per subject in its own store, with itemized claims, each citing the memory notes or ingested sources it rests on. An agent searches it with `wiki.search`, which returns concepts with the ids their claims cite, and drills down with `wiki.read`. The wiki reads memory only through a read-only port and never writes it; forgetting a cited memory note removes the claims that rested on it, with no model call. It also runs without memory, on its own sources. The cost is a background model call per due subject on the model the host names in `consolidate.model`; installing the package is what opts in. It is unmeasured, so nothing here claims it improves answers.
 

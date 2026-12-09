@@ -9,6 +9,7 @@ import {
   createAgent,
   createMemorySessionStore,
   type JsonValue,
+  type ModelClient,
   type ModelProvider,
   type ProviderRequest,
   providerDone,
@@ -24,13 +25,15 @@ import memorySystem, {
   MemorySessionLedgerError,
   memorySystemConfigSchema,
   OBSERVATIONS_RECORDED,
+  resolveMemorySystemComponents,
   resolveMemorySystemConfig,
 } from "../../index.js";
 import { createObservationalFlush, sourceBudget, stmBatchTargetBytes } from "../flush.js";
+import { renderObservationalMemory } from "../render.js";
 import { serializeSourceBatches, serializeSourceEntries } from "../serialize.js";
-import { runDropper } from "../workers/dropper.js";
+import type { MemoryObservation } from "../types.js";
+import { runRehearsal } from "../workers/rehearsal.js";
 import { runStm } from "../workers/stm.js";
-import { runWm } from "../workers/wm.js";
 import { clientFor } from "./helpers.js";
 
 const SECRET = "sk-session-secret-4242";
@@ -70,7 +73,6 @@ function recordingObserver(requests: ProviderRequest[], options: { failOnCall?: 
       const ids = [...text.matchAll(/\] \[([^\]]+)\] (?:user|assistant|tool|system):/g)].map((match) => match[1]!);
       yield providerToolCall(
         toolCallContent(`c${requests.length}`, "record_event", {
-          // A result: working memory judges it. A user statement would stay on the STM surface (plan 218.5 Task 3).
           kind: "result",
           description: `Saw ${ids.join(",")}`,
           sourceEntryIds: ids,
@@ -140,7 +142,7 @@ describe("memory-system session tiers", () => {
       true,
     );
     expect(() => resolveMemorySystemConfig({ observer: {} } as never)).toThrow(/"observer" was renamed; use "stm/);
-    expect(() => resolveMemorySystemConfig({ reflector: {} } as never)).toThrow(/use "wm"/);
+    expect(() => resolveMemorySystemConfig({ reflector: {} } as never)).toThrow(/"reflector" was renamed; use "stm"/);
     expect(() => resolveMemorySystemConfig({ dropper: {} } as never)).toThrow(/use "rehearsal"/);
   });
 
@@ -165,7 +167,6 @@ describe("memory-system session tiers", () => {
 
   it("package_workers_receive_configured_instruction_thinking_and_secrets", async () => {
     const requests: ProviderRequest[] = [];
-    const reflectRequests: ProviderRequest[] = [];
     const dropRequests: ProviderRequest[] = [];
     const entries = [entry("e1", `deploy with ${SECRET}`), entry("e2", "deploy done")];
     const provider: ModelProvider = {
@@ -173,8 +174,7 @@ describe("memory-system session tiers", () => {
       async *generate(request) {
         const system = request.messages.find((message) => message.role === "system")?.content[0];
         const text = system?.type === "text" ? system.text : "";
-        if (text.includes("WM-RULE")) reflectRequests.push(request);
-        else if (text.includes("REHEARSAL-RULE")) dropRequests.push(request);
+        if (text.includes("REHEARSAL-RULE")) dropRequests.push(request);
         else return yield* recordingObserver(requests).generate(request);
         yield providerDone();
       },
@@ -184,20 +184,17 @@ describe("memory-system session tiers", () => {
       provider,
       {
         stm: { triggerTokens: 1, instruction: "STM-RULE", thinkingLevel: "low" },
-        wm: { policy: "model", triggerTokens: 1, instruction: "WM-RULE", thinkingLevel: "high" },
-        rehearsal: { targetTokens: 1, instruction: "REHEARSAL-RULE", thinkingLevel: "minimal" },
+        rehearsal: { triggerTokens: 1, instruction: "REHEARSAL-RULE", thinkingLevel: "minimal" },
         scope: { text: "Deploy the service." },
       },
       [SECRET],
     );
     await flush.flush(session);
-    const all = [...requests, ...reflectRequests, ...dropRequests];
+    const all = [...requests, ...dropRequests];
     expect(requests.length).toBeGreaterThan(0);
-    expect(reflectRequests.length).toBeGreaterThan(0);
     expect(dropRequests.length).toBeGreaterThan(0);
     const systemOf = (request: ProviderRequest) => JSON.stringify(request.messages.find((message) => message.role === "system"));
     expect(systemOf(requests[0]!)).toContain("STM-RULE");
-    expect(systemOf(reflectRequests[0]!)).toContain("WM-RULE");
     expect(systemOf(dropRequests[0]!)).toContain("REHEARSAL-RULE");
     // Each worker's thinking level reaches its request options, so no request goes out without one.
     for (const request of all) expect(JSON.stringify(request.options ?? {})).not.toBe("{}");
@@ -222,8 +219,7 @@ describe("memory-system session tiers", () => {
     const requests: ProviderRequest[] = [];
     const { flush, session, data } = flushHarness(entries, recordingObserver(requests), {
       worker: { maxMessageBytes },
-      wm: { triggerTokens: 1_000_000 },
-      rehearsal: { targetTokens: 1_000_000 },
+      rehearsal: { triggerTokens: 1_000_000 },
     });
     await flush.flush(session);
     const batches = data.filter((record) => (record as { type?: string }).type === OBSERVATIONS_RECORDED) as { coversUpToId: string }[];
@@ -267,8 +263,7 @@ describe("memory-system session tiers", () => {
     const requests: ProviderRequest[] = [];
     const { flush, session, data } = flushHarness(backlog, recordingObserver(requests), {
       stm: { triggerTokens: 4_000 },
-      wm: { triggerTokens: 1_000_000 },
-      rehearsal: { targetTokens: 1_000_000 },
+      rehearsal: { triggerTokens: 1_000_000 },
     });
     await flush.flush(session);
     expect(firstTurns(requests).length).toBeGreaterThan(1);
@@ -283,8 +278,7 @@ describe("memory-system session tiers", () => {
     const requests: ProviderRequest[] = [];
     const { flush, session, data } = flushHarness([big], recordingObserver(requests), {
       worker: { maxMessageBytes },
-      wm: { triggerTokens: 1_000_000 },
-      rehearsal: { targetTokens: 1_000_000 },
+      rehearsal: { triggerTokens: 1_000_000 },
     });
     await flush.flush(session);
     expect(firstTurns(requests).length).toBe(1);
@@ -303,8 +297,7 @@ describe("memory-system session tiers", () => {
     // The second batch's first call fails (call 2: a clean recording turn ends a pass in one call, plan 217 Task 6).
     const { flush, session, data } = flushHarness(entries, recordingObserver(requests, { failOnCall: 2 }), {
       worker: { maxMessageBytes },
-      wm: { triggerTokens: 1_000_000 },
-      rehearsal: { targetTokens: 1_000_000 },
+      rehearsal: { triggerTokens: 1_000_000 },
     });
     await expect(flush.flush(session)).rejects.toThrow(/observer batch failed/);
     const ledger = foldObservationalMemoryLedger(data);
@@ -315,8 +308,7 @@ describe("memory-system session tiers", () => {
     // The next pass resumes after the recorded batch and reaches the end.
     const retry = flushHarness(entries, recordingObserver([]), {
       worker: { maxMessageBytes },
-      wm: { triggerTokens: 1_000_000 },
-      rehearsal: { targetTokens: 1_000_000 },
+      rehearsal: { triggerTokens: 1_000_000 },
     });
     retry.data.push(...data);
     await retry.flush.flush(retry.session);
@@ -359,31 +351,110 @@ describe("memory-system session tiers", () => {
       ),
       entries: [entry("e1", "hello")],
     });
-    await runWm({
+    await runRehearsal({
       ...base,
       client: clientFor(
         scripted([
-          toolCallContent("r1", "judge", { summaries: [{ of: [2], text: "summary", relevance: "low" }] }),
-          toolCallContent("r2", "judge", { summaries: [{ of: [1], text: " ", relevance: "low" }] }),
+          toolCallContent("d1", "judge", { release: [{ n: 9, reason: "done" }] }),
+          toolCallContent("d2", "skip", { n: 1, reason: "duplicate" }),
+          toolCallContent("d3", "write_note", { kind: "fact", text: "x", scope: "project", relevance: "low", sources: [1] }),
+          toolCallContent("d4", "judge", { release: [{ n: 1, reason: "done" }] }),
         ]),
       ),
       records: [observation],
-      ledger: foldObservationalMemoryLedger([{ type: "memory.session.observations.recorded", observations: [observation] }]),
+      trigger: "command",
+      episodeEnd: false,
+      policy: "model",
+      targetRatio: 0.2,
+      episodes: false,
+      resolved: new Set(),
+      entries: [],
+      session: "s",
     });
-    await runDropper({
-      ...base,
-      client: clientFor(
-        scripted([
-          toolCallContent("d1", "drop_observations", { observationIds: ["cccccccccccc"] }),
-          toolCallContent("d2", "drop_observations", { observationIds: [] }),
-        ]),
-      ),
-      observations: [observation],
-      targetTokens: 1,
-    });
-    const text = JSON.stringify(results);
-    for (const reason of ["empty_text", "no_valid_ids", "unknown_id"]) expect(text).toContain(`"reason":"${reason}"`);
+    const text = JSON.stringify(results.slice(0, 6));
+    for (const reason of ["empty_description", "no_valid_ids", "invalid_task_state", "nothing_applied", "not_durable", "ltm_off"])
+      expect(text).toContain(`"reason":"${reason}"`);
     expect(text).not.toContain('"ok":true');
     assert.equal(results.length, 7);
   });
+
+  // Moved from the deleted wm.test.ts (plan 218.4 Task 3).
+  it("retired_reflection_records_and_config_fail_closed", () => {
+    assert.throws(
+      () => foldObservationalMemoryLedger([{ type: "memory.session.reflections.recorded", reflections: [] }]),
+      (error: unknown) =>
+        error instanceof MemorySessionLedgerError && /whole-log reflector/.test(error.message) && /memory:session:view/.test(error.message),
+    );
+    // Plan 219 Task 2: Rehearsal's budget is a backstop trigger and a ratio; the old token target is retired by name.
+    assert.throws(
+      () => resolveMemorySystemConfig({ rehearsal: { targetTokens: 10 } } as never),
+      /"rehearsal\.targetTokens" was retired; use "rehearsal\.triggerTokens .*rehearsal\.targetRatio/,
+    );
+  });
+
+  it("wm_config_is_retired_with_named_error", () => {
+    const retired = /memory-system config: "wm" was retired \(plan 218\.4\); session memory is STM-only/;
+    // The package schema refuses the key by its path first; the resolvers name it as retired.
+    expect(validateJsonSchema(memorySystemConfigSchema, { wm: {} }).ok).toBe(false);
+    expect(() => resolveMemorySystemConfig({ wm: {} } as never)).toThrow(retired);
+    expect(() => resolveMemorySystemConfig({ wm: false } as never)).toThrow(retired);
+    expect(() => resolveMemorySystemComponents({ wm: {} } as never)).toThrow(retired);
+    expect(() => resolveMemorySystemComponents({ wm: false } as never)).toThrow(retired);
+  });
+
+  it("rehearsal_tools_declare_their_argument_schemas", async () => {
+    const seen: string[][] = [];
+    const client: ModelClient = {
+      model: { provider: "mock", model: "m", limits: { contextWindow: 64_000, maxOutputTokens: 0 } },
+      async *generate(request) {
+        for (const tool of request.tools ?? []) seen.push([tool.name, ...((tool.parameters!.required as string[]) ?? [])]);
+        yield providerDone();
+      },
+    };
+    await runRehearsal({
+      client,
+      records: [recordAt("aaaaaaaaaaaa", "Read the README", "2026-01-01")],
+      trigger: "episode_end",
+      episodeEnd: true,
+      policy: "model",
+      targetRatio: 0.2,
+      episodes: true,
+      resolved: new Set(),
+      entries: [],
+      session: "s",
+      maxTurns: 1,
+    });
+    assert.deepEqual(seen, [
+      ["write_note", "kind", "text", "scope", "relevance", "sources"],
+      ["skip", "n", "reason"],
+      ["judge"],
+      ["write_episode", "title", "narrative", "outcome", "sources"],
+    ]);
+  });
+
+  it("render_truncation_drops_oldest_observations_first", () => {
+    const durable = recordAt("bbbbbbbbbbbb", "durable knowledge", "2026-02-02", { durable: "constraint" });
+    const old = recordAt("aaaaaaaaaaaa", "old evidence", "2026-01-01");
+    const newest = recordAt("dddddddddddd", "new evidence", "2026-02-01");
+    const budget = Buffer.byteLength(renderObservationalMemory([newest, durable]), "utf8");
+    const text = renderObservationalMemory([durable, newest, old], { maxBytes: budget });
+    assert.match(text, /durable knowledge/);
+    assert.match(text, /new evidence/);
+    assert.doesNotMatch(text, /old evidence/);
+    assert.ok(Buffer.byteLength(text, "utf8") <= budget);
+  });
 });
+
+function recordAt(id: string, description: string, day: string, extra: Partial<MemoryObservation> = {}): MemoryObservation {
+  return {
+    id,
+    kind: "result",
+    description,
+    timestamp: `${day}T00:00:00.000Z`,
+    observedAt: `${day}T00:00:00.000Z`,
+    relevance: "medium",
+    sourceEntryIds: [`e-${id.slice(0, 2)}`],
+    tokenCount: 10,
+    ...extra,
+  };
+}

@@ -155,6 +155,16 @@ describeIntegration("Task 5 navigation on PostgreSQL", () => {
         user: entry("u", "user", "My flight landed at Heathrow."),
         assistant: entry("a", "assistant", "Welcome to London."),
       });
+      // Other exchanges, so a term's rarity is measured over more than one note (plan 219.1 Task 3: confidence is
+      // IDF-weighted, and in a one-note store an absent term outweighs every matched one).
+      for (const [index, text] of [
+        "the build cache moved",
+        "lunch is at noon",
+        "the release owner is Sam",
+        "backups run nightly",
+      ].entries()) {
+        await archive.pair({ user: entry(`u${index}`, "user", text), assistant: entry(`a${index}`, "assistant", "Noted.") });
+      }
 
       // The archive no longer derives category keywords (plan 210 Task 7).
       const tags = await stores.vectorStore.topTags!(scope);
@@ -289,7 +299,7 @@ describeIntegration("Task 5 navigation on PostgreSQL", () => {
       const canary = "sk-task56-canary-secret-value";
       const redactor = createSecretRedactor([canary]);
       const memory = createMemory({ ...scope, vectorStore: stores.vectorStore, redactor });
-      const fabric = createLongTermMemory({ memory, vectorStore: stores.vectorStore, consolidate: false, redactor });
+      const fabric = createLongTermMemory({ memory, vectorStore: stores.vectorStore, consolidate: false });
       await seedSession(fabric, "past", 12);
       const read = readerFor(fabric);
 

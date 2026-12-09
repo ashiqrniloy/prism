@@ -1,0 +1,326 @@
+{
+  "kind": "220.1-task5-priming-scale",
+  "plan": "220.1",
+  "task": "5",
+  "note": "Offline. A generated project store per size (the multi-session fixture's note shape scaled; ~70% verified, ~30% Rehearsal candidates), one session per task and variant, every session-start lane on through createFabricContext: rules (600 tokens), probation, the task-text tail (query: user) and scope pre-activation. marginalShare = sessions where priming delivers a note no other lane shows; marginalShareTailOff the same over the default lanes (rules, probation; the tail is off by default). candidatesUnshown = candidates the scope's cue-group recalls match past priming's floor that no lane shows (the owner question: deliver candidate facts marked unverified?). Counts, shares and hashes only.",
+  "tasks": 12,
+  "turns": {
+    "matched": "names the scope's component",
+    "mismatched": "041acd1e5bcf5b9aec474b66a0442bba5aae3b042e09a52508a6e3f37b4ba06a",
+    "draft": "b49177e05868b7af8e82a644c1ce20e521af46497adeaffe861d294d9b4bb75e"
+  },
+  "sizes": [
+    {
+      "size": 20,
+      "notes": 20,
+      "verified": 18,
+      "candidates": 2,
+      "seconds": {
+        "write": 0.01,
+        "run": 0.24
+      },
+      "rulesBudgetTokens": 600,
+      "variants": {
+        "matched": {
+          "sessions": 12,
+          "rulesFill": 0.5983,
+          "rulesOverflowSessions": 0,
+          "rulesShown": 18,
+          "primingBlockSessions": 0,
+          "marginalSessions": 0,
+          "marginalShare": 0,
+          "marginalNotesMean": 0,
+          "marginalShareTailOff": 0,
+          "neededHitRate": {
+            "priming": 0,
+            "rules": 1,
+            "probation": 0,
+            "taskText": 1,
+            "anyOther": 1,
+            "primingOnly": 0,
+            "primingOnlyTailOff": 0
+          },
+          "candidatesUnshown": {
+            "sessions": 0,
+            "mean": 0
+          },
+          "primingTokens": {
+            "p50": 0,
+            "max": 0
+          },
+          "recallsPerEpoch": {
+            "max": 1
+          },
+          "prefixStable": true
+        },
+        "mismatched": {
+          "sessions": 12,
+          "rulesFill": 0.5983,
+          "rulesOverflowSessions": 0,
+          "rulesShown": 18,
+          "primingBlockSessions": 0,
+          "marginalSessions": 0,
+          "marginalShare": 0,
+          "marginalNotesMean": 0,
+          "marginalShareTailOff": 0,
+          "neededHitRate": {
+            "priming": 0,
+            "rules": 1,
+            "probation": 0,
+            "taskText": 0,
+            "anyOther": 1,
+            "primingOnly": 0,
+            "primingOnlyTailOff": 0
+          },
+          "candidatesUnshown": {
+            "sessions": 1,
+            "mean": 0.17
+          },
+          "primingTokens": {
+            "p50": 0,
+            "max": 0
+          },
+          "recallsPerEpoch": {
+            "max": 1
+          },
+          "prefixStable": true
+        }
+      },
+      "rows": "a53a502f2ca44ff31536ee32e959bd3c63ab3f2e435e6cfa87ecce4e20403a7a"
+    },
+    {
+      "size": 50,
+      "notes": 50,
+      "verified": 38,
+      "candidates": 12,
+      "seconds": {
+        "write": 0,
+        "run": 0.19
+      },
+      "rulesBudgetTokens": 600,
+      "variants": {
+        "matched": {
+          "sessions": 12,
+          "rulesFill": 0.9667,
+          "rulesOverflowSessions": 12,
+          "rulesShown": 29,
+          "primingBlockSessions": 12,
+          "marginalSessions": 0,
+          "marginalShare": 0,
+          "marginalNotesMean": 0,
+          "marginalShareTailOff": 1,
+          "neededHitRate": {
+            "priming": 0.1667,
+            "rules": 0.8333,
+            "probation": 0,
+            "taskText": 1,
+            "anyOther": 1,
+            "primingOnly": 0,
+            "primingOnlyTailOff": 0.1667
+          },
+          "candidatesUnshown": {
+            "sessions": 0,
+            "mean": 0
+          },
+          "primingTokens": {
+            "p50": 76,
+            "max": 81
+          },
+          "recallsPerEpoch": {
+            "max": 1
+          },
+          "prefixStable": true
+        },
+        "mismatched": {
+          "sessions": 12,
+          "rulesFill": 0.9667,
+          "rulesOverflowSessions": 12,
+          "rulesShown": 29,
+          "primingBlockSessions": 12,
+          "marginalSessions": 12,
+          "marginalShare": 1,
+          "marginalNotesMean": 2.58,
+          "marginalShareTailOff": 1,
+          "neededHitRate": {
+            "priming": 0.1667,
+            "rules": 0.8333,
+            "probation": 0,
+            "taskText": 0,
+            "anyOther": 0.8333,
+            "primingOnly": 0.1667,
+            "primingOnlyTailOff": 0.1667
+          },
+          "candidatesUnshown": {
+            "sessions": 7,
+            "mean": 1
+          },
+          "primingTokens": {
+            "p50": 76,
+            "max": 81
+          },
+          "recallsPerEpoch": {
+            "max": 1
+          },
+          "prefixStable": true
+        }
+      },
+      "rows": "41d66937eefffcda313a3e94aa138e35b205e7fb0dd3bcb8625baef3c54d30db"
+    },
+    {
+      "size": 500,
+      "notes": 500,
+      "verified": 360,
+      "candidates": 140,
+      "seconds": {
+        "write": 0.2,
+        "run": 0.87
+      },
+      "rulesBudgetTokens": 600,
+      "variants": {
+        "matched": {
+          "sessions": 12,
+          "rulesFill": 0.965,
+          "rulesOverflowSessions": 12,
+          "rulesShown": 30,
+          "primingBlockSessions": 12,
+          "marginalSessions": 12,
+          "marginalShare": 1,
+          "marginalNotesMean": 3.17,
+          "marginalShareTailOff": 1,
+          "neededHitRate": {
+            "priming": 0.9167,
+            "rules": 0.0833,
+            "probation": 0,
+            "taskText": 1,
+            "anyOther": 1,
+            "primingOnly": 0,
+            "primingOnlyTailOff": 0.9167
+          },
+          "candidatesUnshown": {
+            "sessions": 12,
+            "mean": 7.33
+          },
+          "primingTokens": {
+            "p50": 273,
+            "max": 350
+          },
+          "recallsPerEpoch": {
+            "max": 1
+          },
+          "prefixStable": true
+        },
+        "mismatched": {
+          "sessions": 12,
+          "rulesFill": 0.965,
+          "rulesOverflowSessions": 12,
+          "rulesShown": 30,
+          "primingBlockSessions": 12,
+          "marginalSessions": 12,
+          "marginalShare": 1,
+          "marginalNotesMean": 14.75,
+          "marginalShareTailOff": 1,
+          "neededHitRate": {
+            "priming": 0.9167,
+            "rules": 0.0833,
+            "probation": 0,
+            "taskText": 0,
+            "anyOther": 0.0833,
+            "primingOnly": 0.9167,
+            "primingOnlyTailOff": 0.9167
+          },
+          "candidatesUnshown": {
+            "sessions": 12,
+            "mean": 8.75
+          },
+          "primingTokens": {
+            "p50": 273,
+            "max": 350
+          },
+          "recallsPerEpoch": {
+            "max": 1
+          },
+          "prefixStable": true
+        }
+      },
+      "rows": "bda75aa8f3ba7555aedc38d6a74d0fa7af6f8f25f2ac22090374c80c1e5f314b"
+    },
+    {
+      "size": 5000,
+      "notes": 5000,
+      "verified": 3508,
+      "candidates": 1492,
+      "seconds": {
+        "write": 33.52,
+        "run": 16.97
+      },
+      "rulesBudgetTokens": 600,
+      "variants": {
+        "matched": {
+          "sessions": 12,
+          "rulesFill": 0.9567,
+          "rulesOverflowSessions": 12,
+          "rulesShown": 30,
+          "primingBlockSessions": 12,
+          "marginalSessions": 11,
+          "marginalShare": 0.9167,
+          "marginalNotesMean": 2.75,
+          "marginalShareTailOff": 1,
+          "neededHitRate": {
+            "priming": 1,
+            "rules": 0,
+            "probation": 0,
+            "taskText": 1,
+            "anyOther": 1,
+            "primingOnly": 0,
+            "primingOnlyTailOff": 1
+          },
+          "candidatesUnshown": {
+            "sessions": 12,
+            "mean": 7.5
+          },
+          "primingTokens": {
+            "p50": 297,
+            "max": 319
+          },
+          "recallsPerEpoch": {
+            "max": 1
+          },
+          "prefixStable": true
+        },
+        "mismatched": {
+          "sessions": 12,
+          "rulesFill": 0.9567,
+          "rulesOverflowSessions": 12,
+          "rulesShown": 30,
+          "primingBlockSessions": 12,
+          "marginalSessions": 12,
+          "marginalShare": 1,
+          "marginalNotesMean": 14.67,
+          "marginalShareTailOff": 1,
+          "neededHitRate": {
+            "priming": 1,
+            "rules": 0,
+            "probation": 0,
+            "taskText": 0,
+            "anyOther": 0,
+            "primingOnly": 1,
+            "primingOnlyTailOff": 1
+          },
+          "candidatesUnshown": {
+            "sessions": 12,
+            "mean": 9.25
+          },
+          "primingTokens": {
+            "p50": 297,
+            "max": 319
+          },
+          "recallsPerEpoch": {
+            "max": 1
+          },
+          "prefixStable": true
+        }
+      },
+      "rows": "b14ce3c5988e7f50f2276bc3157acaf0aeadfb43221974de399fa7a2810a406d"
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 /**
- * The `@arnilo/prism-memory-system` config (plan 216 Task 6): one schema over the components `stm`, `wm`, `rehearsal`,
- * `ltm` and `sleep` (each an object, or `false` to turn it off) plus the shared `context`, `worker`, `recall` and
+ * The `@arnilo/prism-memory-system` config (plan 216 Task 6): one schema over the components `stm`, `rehearsal`, `ltm`
+ * and `sleep` (each an object, or `false` to turn it off) plus the shared `context`, `worker`, `recall` and
  * `enabled` fields. `ltm` carries the former fabric package's config, same fields. Which components an omitted value
  * turns on, and which dependency a configured one needs, is `resolveMemorySystemComponents` (`components.ts`).
  */
@@ -15,12 +15,10 @@ export type MemorySystemComponentConfig<T> = T | false | null;
 export type MemorySleepConfig = Readonly<Record<string, never>>;
 
 /** Validated `packageConfig` for `@arnilo/prism-memory-system`. Every key is optional. */
-export interface MemorySystemConfig extends Omit<MemorySessionConfig, "stm" | "wm" | "rehearsal"> {
+export interface MemorySystemConfig extends Omit<MemorySessionConfig, "stm" | "rehearsal"> {
   /** Short-term memory: the observer, ledger, `recall` tool, context block and compaction slot. Omitted, it is on. */
   readonly stm?: MemorySystemComponentConfig<NonNullable<MemorySessionConfig["stm"]>>;
-  /** Working memory (experimental): the reflector. Needs `stm`. Off unless an object is given (`wm: {}`). */
-  readonly wm?: MemorySystemComponentConfig<NonNullable<MemorySessionConfig["wm"]>>;
-  /** Rehearsal: today's dropper. Needs `wm` and `ltm`. Omitted, it is on only when both are. */
+  /** Rehearsal: judges STM records into long-term memory. Needs `stm` and `ltm`. Omitted, it is on only when both are. */
   readonly rehearsal?: MemorySystemComponentConfig<NonNullable<MemorySessionConfig["rehearsal"]>>;
   /** Long-term memory: typed notes, scopes, recall and lifecycle behind the `memory.*` tools. Omitted, it is off. */
   readonly ltm?: MemorySystemComponentConfig<MemoryFabricConfig>;
@@ -48,7 +46,7 @@ const session = memorySessionConfigSchema.properties ?? {};
  * `experimental` in the README's config stability table and may change or be removed in any release. The session
  * tier (`enabled`, `stm`, `context`, `worker`, `recall`, `recallLimits`) is under the promise.
  */
-export const MEMORY_SYSTEM_EXPERIMENTAL_SECTIONS: ReadonlySet<string> = new Set(["wm", "rehearsal", "scope", "ltm", "sleep"]);
+export const MEMORY_SYSTEM_EXPERIMENTAL_SECTIONS: ReadonlySet<string> = new Set(["rehearsal", "scope", "ltm", "sleep"]);
 
 export const memorySystemConfigSchema: JsonSchema = {
   ...memorySessionConfigSchema,
@@ -58,13 +56,9 @@ export const memorySystemConfigSchema: JsonSchema = {
       session.stm as JsonSchema,
       "Short-term memory (today's observer): an object turns it on, false turns it off. Omitted, it is on.",
     ),
-    wm: componentNode(
-      session.wm as JsonSchema,
-      "Working memory (experimental; today's reflector). Needs stm. Off unless an object is given; {} turns it on.",
-    ),
     rehearsal: componentNode(
       session.rehearsal as JsonSchema,
-      "Rehearsal (today's dropper). Needs wm and ltm. Omitted, it is on only when both are; false turns it off.",
+      "Rehearsal: judges STM records into long-term memory at an episode end. Needs stm and ltm. Omitted, it is on only when both are; false turns it off.",
     ),
     ltm: componentNode(
       memoryFabricConfigSchema,

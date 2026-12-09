@@ -229,13 +229,15 @@ describe("createAgUiHandler session ownership isolation (plan 178 Task 4)", () =
       requireApproval: true,
       executed,
     });
-    const handler = createAgUiHandler(agent, { authorize: authorizeFromHeaders });
+    // A short idle timeout: the thread's held handle is closed before the store loses the session (plan 247 Task 4).
+    const handler = createAgUiHandler(agent, { authorize: authorizeFromHeaders, limits: { idleSessionMs: 20 } });
 
     // Create a suspended thread for User A, then delete the session from the store so resuming it hits an absent session.
     const startEvents = await parseSseEvents(await handler(requestForUser("user-a", body({ threadId: "thread-absent", runId: "run-1" }))));
     const finish = startEvents.at(-1) as { outcome?: { interrupts?: Array<{ id: string }> } } | undefined;
     const interrupt = finish?.outcome?.interrupts?.[0];
     assert.ok(interrupt);
+    await new Promise((resolve) => setTimeout(resolve, 60));
     assert.equal(await store.deleteSession?.("thread-absent"), true);
 
     const absentRes = await handler(

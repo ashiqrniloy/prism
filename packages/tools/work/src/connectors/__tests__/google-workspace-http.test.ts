@@ -61,6 +61,47 @@ describe("createGoogleWorkspaceHttpAdapter", () => {
     assert.equal(calls, 0);
   });
 
+  it("returns Gmail headers and the decoded text/plain body from gws_mail_get", async () => {
+    let url: URL | undefined;
+    const data = (text: string) => Buffer.from(text, "utf8").toString("base64url");
+    const adapter = createGoogleWorkspaceHttpAdapter({
+      identity,
+      tokenProvider,
+      accessEnvVar: "GOOGLE_ACCESS_TOKEN",
+      allowedOps: ["mail.get"],
+      fetch: async (input) => {
+        url = urlOf(input);
+        return Response.json({
+          id: "m1",
+          snippet: "prev",
+          internalDate: "1700000000000",
+          payload: {
+            mimeType: "multipart/alternative",
+            headers: [
+              { name: "Subject", value: "Q4" },
+              { name: "From", value: "a@x" },
+              { name: "To", value: "b@x, c@x" },
+            ],
+            parts: [
+              { mimeType: "text/html", body: { data: data("<p>html</p>") } },
+              { mimeType: "text/plain", body: { data: data("plain body") } },
+            ],
+          },
+        });
+      },
+    });
+    const get = requireTool(createWorkTools({ googleWorkspace: adapter }), "gws_mail_get");
+    const result = await get.execute({ id: "m1" }, context());
+    const message = result.value as { subject?: string; from?: string; to?: readonly string[]; body?: string; untrusted: boolean };
+
+    assert.equal(url?.pathname, "/gmail/v1/users/me/messages/m1");
+    assert.equal(message.subject, "Q4");
+    assert.equal(message.from, "a@x");
+    assert.deepEqual(message.to, ["b@x", "c@x"]);
+    assert.equal(message.body, "plain body");
+    assert.equal(message.untrusted, true);
+  });
+
   it("uses the allowlisted Gmail endpoint and shared mail normalizer", async () => {
     let url: URL | undefined;
     let authorization: string | null = null;

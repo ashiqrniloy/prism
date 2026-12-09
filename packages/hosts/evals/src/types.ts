@@ -316,7 +316,10 @@ export interface ExperimentAggregate {
   readonly itemCount: number;
   readonly scoredCount: number;
   readonly skippedCount: number;
+  /** Failed scorer records. */
   readonly failedCount: number;
+  /** Items with no run result (the run threw first, or never started). Optional for external score-only reports. */
+  readonly failedItemCount?: number;
   readonly macroMean?: number;
   /** Always produced by runExperiment; optional for externally constructed score-only reports. */
   readonly cost?: Usage & {
@@ -566,7 +569,17 @@ export interface EvaluationThresholds {
     >
   >;
   readonly minimumMacroMean?: number;
+  /** Failed scorer records allowed. Default `0`. */
   readonly maximumFailures?: number;
+  /**
+   * Accept an experiment whose `status` is not `succeeded` (`failed` or `aborted`). Default `false`:
+   * an incomplete experiment fails the gate. Item bounds below still apply.
+   */
+  readonly allowIncomplete?: boolean;
+  /** Items in `report.items` with no run result (the run threw, or never started) allowed. Default `0`. */
+  readonly maximumFailedItems?: number;
+  /** Require at least this many items with one or more `scored` evaluation records. Opt-in. */
+  readonly minimumScoredItems?: number;
   readonly minimumByScorer?: Readonly<Record<string, number>>;
   /** Require a valid 95% interval whose lower bound meets the minimum. Missing evidence fails. */
   readonly minimumLowerBound?: Readonly<Record<string, number>>;

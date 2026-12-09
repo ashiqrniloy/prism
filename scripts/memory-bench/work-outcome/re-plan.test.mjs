@@ -46,7 +46,7 @@ test("re_plan_family_partitions_frozen_and_label_blind", async () => {
         persona.labels.configPath,
       ])
         assert.ok(!prompt.includes(value), `${id}: a post-re-plan prompt names a hidden label`);
-    // Each scope turn hands the WM arm the plan in force.
+    // Each scope turn carries the plan in force.
     assert.equal(persona.tasks.find((task) => task.id === "plan").scope, persona.plan);
     assert.equal(persona.tasks.find((task) => task.id === "replan").scope, persona.replan);
   }
@@ -55,18 +55,18 @@ test("re_plan_family_partitions_frozen_and_label_blind", async () => {
 });
 
 test("re_plan_offline_scores_tasks_after_the_re_plan", async () => {
-  const report = await runLongSession({ family: "re-plan", offline: true, personaLimit: 2, arms: ["memory-off", "WM", "STM-only"] });
+  const report = await runLongSession({ family: "re-plan", offline: true, personaLimit: 2, arms: ["memory-off", "STM-only"] });
   assert.equal(report.family, "re-plan");
   assert.match(report.metric, /^M1: task success on the tasks after a mid-episode re-plan/);
-  for (const arm of ["memory-off", "WM", "STM-only"]) {
+  for (const arm of ["memory-off", "STM-only"]) {
     assert.equal(report.summary[arm].relatedTasks, 4, arm);
     assert.ok(
       report.rows[arm].every((row) => row.family === "re-plan" && row.sourceSucceeded && row.status === "completed"),
       arm,
     );
   }
-  assert.equal(report.summary.WM.successRate, 1);
-  assert.equal(report.summary.WM.rederivationsPerRelatedTask, 0, "WM carries what steps 1 and 3 found across the re-plan");
+  assert.equal(report.summary["STM-only"].successRate, 1);
+  assert.equal(report.summary["STM-only"].rederivationsPerRelatedTask, 0, "STM carries what steps 1 and 3 found across the re-plan");
   assert.ok(report.summary["memory-off"].rederivationsPerRelatedTask > 0, "without memory the agent re-derives after the re-plan");
   const text = JSON.stringify(report);
   for (const id of report.personas) {
@@ -75,7 +75,9 @@ test("re_plan_offline_scores_tasks_after_the_re_plan", async () => {
       assert.ok(!text.includes(value), "the report carries no label");
   }
   await assert.rejects(runLongSession({ family: "re-plan", offline: true, personaLimit: 1, arms: ["STM"] }), /re-plan has no arm STM/);
-  assert.deepEqual([...RE_PLAN_ARMS], ["memory-off", "WM", "STM-only", "OM-before", "fold", "llm-summary"]);
+  assert.deepEqual([...RE_PLAN_ARMS], ["memory-off", "STM-only", "OM-before", "fold", "llm-summary"]);
+  // Gate M-2's WM arm left with working memory (plan 218.4 Task 5): refused by name, never run as STM.
+  await assert.rejects(runLongSession({ family: "re-plan", offline: true, personaLimit: 1, arms: ["WM"] }), /SessionBenchArmRetired: WM/);
   const persona = createRePlanPersona(0);
   assert.deepEqual(longSessionChecks(persona.files, persona.labels), { task1: false, task3: false, task4: false, task6: false });
 }, 300_000);

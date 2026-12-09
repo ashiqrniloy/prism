@@ -113,8 +113,9 @@ export interface OpenAICodexCredentialSlot {
    * to `credentials.resolve(ref, request)` so the slot's `CredentialContext` names the call's session and principal.
    */
   resolve(ref: string, request?: ProviderRequest): Promise<Secret | undefined>;
-  store?(ref: string, secret: Secret): Promise<void>;
-  delete?(ref: string): Promise<void>;
+  /** Writes the record. `request`, when given, is passed to `credentials.store` so the write names the same caller as the read. */
+  store?(ref: string, secret: Secret, request?: ProviderRequest): Promise<void>;
+  delete?(ref: string, request?: ProviderRequest): Promise<void>;
 }
 
 export interface OpenAICodexOAuthConfig {
@@ -129,6 +130,8 @@ export interface OpenAICodexOAuthConfig {
   readonly fetch?: typeof fetch;
   /** Epoch milliseconds; tests inject a clock. */
   readonly now?: () => number;
+  /** Waits between the re-reads after a lost refresh race; tests inject one. Defaults to an abortable timer. */
+  readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   /** Reads the current record. Absent means login cannot reuse an issued client or host ID. */
   readonly slot?: OpenAICodexCredentialSlot;
   /** Aborts a pending listener or paste prompt. */
@@ -623,6 +626,38 @@ export function openAICodexAuth(config: OpenAICodexOAuthConfig): OpenAICodexAuth
  */
 const refreshes = new Map<string, Promise<OpenAICodexCredentialRecord>>();
 
+/**
+ * Waits before each re-read after `refresh_token_reused` / `invalid_grant`: another process that won the refresh race
+ * may not have written its rotation yet. At most 3.75 s, and only on a lost race.
+ */
+const REFRESH_REREAD_DELAYS_MS: readonly number[] = [250, 500, 1_000, 2_000];
+
+function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/** Re-reads the record until it holds a refresh token other than `sent`, with backoff; `undefined` when it never moves. */
+async function rereadRotated(config: OpenAICodexOAuthConfig, sent: string): Promise<OpenAICodexCredentialRecord | undefined> {
+  const sleep = config.sleep ?? abortableSleep;
+  for (const delay of REFRESH_REREAD_DELAYS_MS) {
+    await sleep(delay, config.signal);
+    const current = await readRecord(config);
+    if (current && current.refresh !== sent) return current;
+  }
+  return undefined;
+}
+
 async function requireRecord(config: OpenAICodexOAuthConfig): Promise<OpenAICodexCredentialRecord> {
   const record = await readRecord(config);
   if (!record)
@@ -653,10 +688,11 @@ async function refreshGrant(
   if (status !== 200) {
     const code = errorCode(body);
     if (code === "refresh_token_reused" || code === "invalid_grant") {
-      // Another process may have rotated the token between our read and this request: keep the stored
-      // record if it moved, and only then call the grant dead.
-      const current = await readRecord(config);
-      if (current && current.refresh !== record.refresh) return current;
+      // Another process may have rotated the token between our read and this request, and may not have
+      // written it yet: re-read with backoff, keep the stored record once it moves, and only then call the
+      // grant dead.
+      const current = await rereadRotated(config, record.refresh);
+      if (current) return current;
     }
     if (code !== undefined && (OPENAI_CODEX_TERMINAL_REFRESH_CODES as readonly string[]).includes(code))
       throw new OpenAICodexReauthorizeError("openai-codex: the ChatGPT sign-in expired; sign in again");
@@ -688,14 +724,17 @@ export function openAICodexApiKey(config: OpenAICodexOAuthConfig): (signal?: Abo
   return async (signal, request) => {
     // Every read for this call passes its request on, so the slot learns the call's session and principal.
     const slot = config.slot;
+    const store = slot?.store;
+    const remove = slot?.delete;
     const forCall =
       request && slot
         ? {
             ...config,
             slot: {
               resolve: (ref: string) => slot.resolve(ref, request),
-              ...(slot.store ? { store: slot.store.bind(slot) } : {}),
-              ...(slot.delete ? { delete: slot.delete.bind(slot) } : {}),
+              // Writes carry the same request, so a rotation is written back for the caller it was read for.
+              ...(store ? { store: (ref: string, secret: Secret) => store.call(slot, ref, secret, request) } : {}),
+              ...(remove ? { delete: (ref: string) => remove.call(slot, ref, request) } : {}),
             },
           }
         : config;

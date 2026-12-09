@@ -1,0 +1,215 @@
+{
+  "seed": "prism-2201-m41",
+  "draw": "SHA-256(\"prism-2201-m41:\" + id), ascending inside each family",
+  "source": "work-outcome/m41-families.mjs (project-owned synthetic generator); ids only",
+  "strata": {
+    "enforcement": [
+      24,
+      6,
+      6
+    ],
+    "scale": [
+      24,
+      6,
+      6
+    ],
+    "acquisition": [
+      24,
+      6,
+      6
+    ],
+    "graduation": [
+      24,
+      6,
+      6
+    ]
+  },
+  "part": "dev | heldout-a | heldout-b; dev is plan 220.1's gate M-4.1 (pilot and gate); heldout-a and heldout-b belong to the memory model's gate A",
+  "corpus": {
+    "path": "scripts/memory-bench/fixtures/memory-model/capture-phrasings.json",
+    "sha256": "5082f72b6bce87127e0f5b77a63960063b0f0beb6a60629eaf8eb5424cff0edc"
+  },
+  "contentHashes": {
+    "enforcement": "419fc0283950c55d0dc63cccdd562ad17f896e7d36b1f7b631b5788d71a7a2d6",
+    "scale": "76229020cf947b2e6feb262e66c9a2810e9c8a92a965108b35dd2e67743640cc",
+    "acquisition": "b2af5e38e2b0fa264eb216a953b1e4d078ba9695aa14bd9a164824ec82d4741b",
+    "graduation": "f47d8f53414cee126863d02471319f74a4d73b91c1e020468454722410aa8b78"
+  },
+  "idsHash": "c426d77804217a95f9b2efed9eeab438d74ca94440ba92fa682f90fca2ba4f3b",
+  "abilities": {
+    "dev": {
+      "enforcement": [
+        "ne20",
+        "ne16",
+        "ne32",
+        "ne2",
+        "ne4",
+        "ne10",
+        "ne27",
+        "ne29",
+        "ne17",
+        "ne6",
+        "ne33",
+        "ne31",
+        "ne0",
+        "ne34",
+        "ne35",
+        "ne28",
+        "ne26",
+        "ne19",
+        "ne8",
+        "ne22",
+        "ne7",
+        "ne18",
+        "ne9",
+        "ne5"
+      ],
+      "scale": [
+        "ns4",
+        "ns20",
+        "ns30",
+        "ns26",
+        "ns5",
+        "ns21",
+        "ns34",
+        "ns15",
+        "ns11",
+        "ns19",
+        "ns24",
+        "ns27",
+        "ns16",
+        "ns3",
+        "ns32",
+        "ns23",
+        "ns0",
+        "ns7",
+        "ns1",
+        "ns8",
+        "ns35",
+        "ns17",
+        "ns28",
+        "ns25"
+      ],
+      "acquisition": [
+        "na29",
+        "na16",
+        "na27",
+        "na21",
+        "na6",
+        "na10",
+        "na22",
+        "na33",
+        "na35",
+        "na13",
+        "na4",
+        "na30",
+        "na26",
+        "na25",
+        "na31",
+        "na23",
+        "na8",
+        "na32",
+        "na18",
+        "na17",
+        "na15",
+        "na20",
+        "na24",
+        "na1"
+      ],
+      "graduation": [
+        "ng3",
+        "ng30",
+        "ng23",
+        "ng13",
+        "ng11",
+        "ng35",
+        "ng16",
+        "ng24",
+        "ng17",
+        "ng12",
+        "ng14",
+        "ng29",
+        "ng22",
+        "ng25",
+        "ng32",
+        "ng10",
+        "ng5",
+        "ng15",
+        "ng28",
+        "ng18",
+        "ng9",
+        "ng0",
+        "ng21",
+        "ng8"
+      ]
+    },
+    "heldout-a": {
+      "enforcement": [
+        "ne11",
+        "ne24",
+        "ne30",
+        "ne12",
+        "ne13",
+        "ne15"
+      ],
+      "scale": [
+        "ns22",
+        "ns2",
+        "ns18",
+        "ns9",
+        "ns14",
+        "ns33"
+      ],
+      "acquisition": [
+        "na2",
+        "na7",
+        "na9",
+        "na34",
+        "na0",
+        "na14"
+      ],
+      "graduation": [
+        "ng31",
+        "ng1",
+        "ng2",
+        "ng7",
+        "ng20",
+        "ng34"
+      ]
+    },
+    "heldout-b": {
+      "enforcement": [
+        "ne1",
+        "ne14",
+        "ne21",
+        "ne3",
+        "ne25",
+        "ne23"
+      ],
+      "scale": [
+        "ns12",
+        "ns10",
+        "ns31",
+        "ns29",
+        "ns6",
+        "ns13"
+      ],
+      "acquisition": [
+        "na12",
+        "na5",
+        "na11",
+        "na28",
+        "na19",
+        "na3"
+      ],
+      "graduation": [
+        "ng4",
+        "ng27",
+        "ng6",
+        "ng33",
+        "ng26",
+        "ng19"
+      ]
+    }
+  }
+}

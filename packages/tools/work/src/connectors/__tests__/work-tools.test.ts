@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { ToolExecutionContext } from "@arnilo/prism";
+import { AgentIdentity } from "../identity.js";
 import {
   assertSafeArgv,
   buildGoogleWorkspaceArgv,
@@ -14,13 +15,14 @@ import {
   createWorkTools,
   DEFAULT_GWS_OPS,
   DEFAULT_M365_OPS,
+  normalizeMailMessage,
   normalizeMailPage,
   parseCliNdjson,
   WorkToolError,
 } from "../index.js";
 import { resolveWorkLimits } from "../limits.js";
 import type { WorkCliExecResult } from "../types.js";
-import { AgentIdentity } from "../identity.js";
+
 const identity: AgentIdentity = {
   tenantId: "tenant-1",
   userId: "user-1",
@@ -842,5 +844,204 @@ describe("createCliRunner subprocess isolation (plan 020 Task 3)", () => {
       () => over.exec(["-e", "process.stdout.write('x'.repeat(4096))"]),
       (e: unknown) => e instanceof WorkToolError && e.code === "ERR_PRISM_WORK_LIMIT",
     );
+  });
+});
+
+function b64url(text: string): string {
+  return Buffer.from(text, "utf8").toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+describe("mail bodies and recipients (plan 251 Task 3)", () => {
+  it("graph_message_keeps_body_and_recipients", () => {
+    const message = normalizeMailMessage("microsoft365", {
+      id: "1",
+      subject: "Q4",
+      bodyPreview: "prev",
+      body: { contentType: "text", content: "FULL BODY TEXT" },
+      from: { emailAddress: { address: "a@x" } },
+      toRecipients: [{ emailAddress: { address: "b@x" } }],
+      ccRecipients: [{ emailAddress: { address: "c@x" } }],
+      receivedDateTime: "2026-12-01T10:00:00Z",
+    });
+    assert.equal(message.body, "FULL BODY TEXT");
+    assert.equal(message.bodyTruncated, undefined);
+    assert.deepEqual(message.to, ["b@x"]);
+    assert.deepEqual(message.cc, ["c@x"]);
+    assert.equal(message.subject, "Q4");
+    assert.equal(message.from, "a@x");
+    assert.equal(message.preview, "prev");
+    assert.equal(message.untrusted, true);
+  });
+
+  it("graph html body is converted to text", () => {
+    const message = normalizeMailMessage("microsoft365", {
+      id: "1",
+      body: { contentType: "html", content: "<p>Hello&nbsp;<b>there</b></p><p>Line &amp; two</p>" },
+    });
+    assert.equal(message.body, "Hello there\nLine & two");
+  });
+
+  it("gmail_message_reads_headers_and_body", () => {
+    const message = normalizeMailMessage("google-workspace", {
+      id: "1",
+      snippet: "prev",
+      internalDate: "1700000000000",
+      payload: {
+        headers: [
+          { name: "Subject", value: "Q4" },
+          { name: "From", value: "a@x" },
+        ],
+        body: { data: "RlVMTA" },
+      },
+    });
+    assert.equal(message.subject, "Q4");
+    assert.equal(message.from, "a@x");
+    assert.equal(message.body, "FULL");
+    assert.equal(message.preview, "prev");
+    assert.equal(message.receivedAt, new Date(1_700_000_000_000).toISOString());
+  });
+
+  it("gmail headers are case-insensitive and the Date header wins over internalDate", () => {
+    const message = normalizeMailMessage("google-workspace", {
+      id: "1",
+      internalDate: "1700000000000",
+      payload: {
+        headers: [
+          { name: "SUBJECT", value: "S" },
+          { name: "to", value: "b@x, c@x" },
+          { name: "Cc", value: "d@x" },
+          { name: "date", value: "Tue, 14 Nov 2023 22:13:20 +0000" },
+        ],
+      },
+    });
+    assert.equal(message.subject, "S");
+    assert.deepEqual(message.to, ["b@x", "c@x"]);
+    assert.deepEqual(message.cc, ["d@x"]);
+    assert.equal(message.receivedAt, "Tue, 14 Nov 2023 22:13:20 +0000");
+    assert.equal(message.body, undefined);
+  });
+
+  it("gmail_multipart_prefers_text_plain", () => {
+    const message = normalizeMailMessage("google-workspace", {
+      id: "1",
+      payload: {
+        mimeType: "multipart/mixed",
+        parts: [
+          {
+            mimeType: "multipart/alternative",
+            parts: [
+              { mimeType: "text/html", body: { data: b64url("<p>HTML version</p>") } },
+              { mimeType: "text/plain", body: { data: b64url("Plain version ✓") } },
+            ],
+          },
+          { mimeType: "application/pdf", filename: "a.pdf", body: { attachmentId: "att" } },
+        ],
+      },
+    });
+    assert.equal(message.body, "Plain version ✓");
+  });
+
+  it("gmail html-only mail is converted to text", () => {
+    const message = normalizeMailMessage("google-workspace", {
+      id: "1",
+      payload: {
+        mimeType: "multipart/alternative",
+        parts: [{ mimeType: "text/html", body: { data: b64url("<div>One</div><div>Two</div>") } }],
+      },
+    });
+    assert.equal(message.body, "One\nTwo");
+  });
+
+  it("html_body_is_converted_to_text_and_drops_scripts", () => {
+    const html = [
+      "<html><head><style>p { color: red }</style><title>t</title></head><body>",
+      "<script>alert('x')</script><!-- hidden comment -->",
+      "<p>First&#33; &lt;tag&gt; &#x263A;</p>",
+      "<ul><li>a</li><li>b</li></ul>",
+      "Line<br>break<BR/>again",
+      "<table><tr><td>c1</td><td>c2</td></tr></table>",
+      "<SCRIPT type='x'>evil()</SCRIPT>",
+      "tail   with    spaces</body></html>",
+    ].join("");
+    const message = normalizeMailMessage("microsoft365", { id: "1", body: { contentType: "HTML", content: html } });
+    const body = message.body ?? "";
+    assert.ok(!body.includes("alert"), body);
+    assert.ok(!body.includes("evil"), body);
+    assert.ok(!body.includes("color"), body);
+    assert.ok(!body.includes("hidden comment"), body);
+    assert.ok(!body.replace("<tag>", "").includes("<"), body);
+    assert.ok(body.startsWith("First!"), body);
+    assert.ok(body.includes("First! <tag> ☺"), body);
+    assert.ok(body.includes("a\nb"), body);
+    assert.ok(body.includes("Line\nbreak\nagain"), body);
+    assert.ok(body.includes("c1c2"), body);
+    assert.ok(body.endsWith("tail with spaces"), body);
+  });
+
+  it("html conversion stays linear on hostile input", () => {
+    const hostile = "<".repeat(200_000) + "<script>".repeat(50_000) + "&amp".repeat(50_000);
+    const started = performance.now();
+    const message = normalizeMailMessage("microsoft365", { id: "1", body: { contentType: "html", content: hostile } });
+    assert.ok(performance.now() - started < 1_000);
+    assert.equal(typeof message.body, "string");
+  });
+
+  it("body_is_truncated_at_the_limit_on_a_utf8_boundary", () => {
+    // "é" is two UTF-8 bytes: a 5-byte cap must stop after two characters, not split the third.
+    const message = normalizeMailMessage("microsoft365", { id: "1", body: { contentType: "text", content: "ééééé" } }, undefined, {
+      maxBodyBytes: 5,
+    });
+    assert.equal(message.body, "éé");
+    assert.equal(message.bodyTruncated, true);
+    const exact = normalizeMailMessage("microsoft365", { id: "1", body: { contentType: "text", content: "éé" } }, undefined, {
+      maxBodyBytes: 4,
+    });
+    assert.equal(exact.body, "éé");
+    assert.equal(exact.bodyTruncated, undefined);
+  });
+
+  it("mail get tools apply limits.maxMailBodyBytes", async () => {
+    const adapter = createMicrosoft365CliAdapter({
+      binary: "/usr/bin/m365",
+      identity,
+      configDir: "/tmp/prism-m365-test",
+      runner: fakeRunner((argv) => {
+        if (argv[0] === "version") return { exitCode: 0, stdout: '"v11.7.0"', stderr: "" };
+        return { exitCode: 0, stdout: JSON.stringify({ id: "m1", body: { contentType: "text", content: "x".repeat(100) } }), stderr: "" };
+      }),
+    });
+    const tools = createWorkTools({ microsoft365: adapter, limits: { maxMailBodyBytes: 10 } });
+    const get = tools.find((tool) => tool.name === "m365_mail_get");
+    assert.ok(get);
+    const result = await get.execute({ id: "m1" }, ctx());
+    const value = result.value as { body?: string; bodyTruncated?: boolean };
+    assert.equal(value.body, "x".repeat(10));
+    assert.equal(value.bodyTruncated, true);
+    assert.equal(resolveWorkLimits().maxMailBodyBytes, 65_536);
+  });
+
+  it("list_results_carry_no_body", () => {
+    const page = normalizeMailPage("microsoft365", {
+      value: [
+        { id: "1", subject: "A", body: { contentType: "text", content: "FULL" }, toRecipients: [{ emailAddress: { address: "b@x" } }] },
+      ],
+    });
+    assert.equal(page.items[0]?.body, undefined);
+    assert.deepEqual(page.items[0]?.to, ["b@x"]);
+    const gmail = normalizeMailPage("google-workspace", { messages: [{ id: "2", payload: { body: { data: "RlVMTA" } } }] });
+    assert.equal(gmail.items[0]?.body, undefined);
+  });
+
+  it("gmail_get_argv_requests_full_payload", () => {
+    assert.deepEqual(buildGoogleWorkspaceArgv("mail.get", { id: "m1" }), [
+      "gmail",
+      "users",
+      "messages",
+      "get",
+      "--params",
+      '{"userId":"me","id":"m1","format":"full"}',
+      "--fields",
+      "id,threadId,snippet,internalDate,labelIds,payload(mimeType,headers,body/data,parts)",
+    ]);
   });
 });

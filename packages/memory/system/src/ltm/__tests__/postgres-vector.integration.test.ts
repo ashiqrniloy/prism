@@ -1,17 +1,24 @@
-import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import { afterAll as after, describe, it } from "bun:test";
-import { Pool } from "pg";
-import { MemoryValidationError, type MemoryVectorRecord } from "@arnilo/prism-memory-system/core";
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import { createMemory } from "@arnilo/prism-memory-system";
 import {
+  analyzeLexical,
+  MemoryLexicalIndexRebuildingError,
+  MemoryValidationError,
+  type MemoryVectorRecord,
+  queryLexical,
+} from "@arnilo/prism-memory-system/core";
+import {
+  backfillPostgresLexicalIndex,
   buildMemoryDdl,
   buildVectorSearchDdl,
   createPostgresMemoryStores,
   createPostgresVectorStore,
   queryPostgres,
 } from "@arnilo/prism-memory-system/core/postgres";
+import { Pool } from "pg";
 import { validateIdentifier } from "../../../../core/src/postgres/postgres-identifiers.js";
-import { createMemory } from "@arnilo/prism-memory-system";
 
 const postgresUrl = process.env.PRISM_TEST_POSTGRES_URL;
 const describeIntegration = postgresUrl ? describe : describe.skip;
@@ -61,8 +68,12 @@ describe("postgres vector ddl and identifiers", () => {
   it("emits lexical, drift columns, generation pointer table, and conditional hnsw", () => {
     const core = buildMemoryDdl("s1", "t1");
     const all = `${core}\n${buildVectorSearchDdl("s1", "t1")}`;
-    assert.match(all, /text_tsv TSVECTOR GENERATED ALWAYS AS \(to_tsvector\('english', text\)\) STORED/);
-    assert.match(all, /USING gin \(text_tsv\)/);
+    // Plan 219.1 Task 3: analyzed fields and their term array replace PostgreSQL's own parse of raw text.
+    assert.match(all, /ADD COLUMN IF NOT EXISTS lex_terms TEXT\[\]/);
+    assert.match(all, /USING gin \(lex_terms\)/);
+    assert.match(all, /DROP COLUMN IF EXISTS text_tsv/);
+    assert.match(all, /DROP COLUMN IF EXISTS note_subject_tsv/);
+    assert.match(all, /WHERE lex_terms IS NULL/);
     assert.doesNotMatch(buildVectorSearchDdl("s1", "t1"), /hnsw/); // untyped vector column cannot take HNSW
     assert.match(buildVectorSearchDdl("s1", "t1", 768), /USING hnsw \(embedding vector_cosine_ops\)/);
     assert.throws(() => buildVectorSearchDdl("s1", "t1", 0), MemoryValidationError);
@@ -138,12 +149,12 @@ describeIntegration("createPostgresVectorStore integration", () => {
       ids = (await store.query({ ...scope, embedding: [1, 0], topK: 10 })).map((hit) => hit.id).sort();
       assert.deepEqual(ids, ["gen2-a", "legacy-a"]);
       if (store.lexicalModes?.includes("fts")) {
-        const hidden = await store.lexicalQuery!({ ...scope, text: "gen1", topK: 10 });
+        const hidden = await queryLexical(store, { ...scope, terms: [...analyzeLexical("gen1")], topK: 10 });
         assert.deepEqual(
           hidden.map((hit) => hit.id),
           [],
         ); // gen-1 text hidden from the lexical leg too
-        const visible = await store.lexicalQuery!({ ...scope, text: "gen2", topK: 10 });
+        const visible = await queryLexical(store, { ...scope, terms: [...analyzeLexical("gen2")], topK: 10 });
         assert.deepEqual(
           visible.map((hit) => hit.id),
           ["gen2-a"],
@@ -261,13 +272,13 @@ describeIntegration("createPostgresVectorStore integration", () => {
     }
   });
 
-  it("serves fts lexical queries from the tsvector leg when available", async () => {
+  it("serves lexical queries from the analyzed term index when available", async () => {
     const created = await createStore();
     if (!created) return;
     const { store, schema, pool } = created;
     try {
       if (store.lexicalModes?.includes("fts") !== true) {
-        console.log("skip: text_tsv column unavailable");
+        console.log("skip: lexical columns unavailable");
         return;
       }
       await store.upsert([
@@ -276,7 +287,10 @@ describeIntegration("createPostgresVectorStore integration", () => {
           sequence: 1,
           text: "approval policy requires current authorization",
           embedding: [1, 0],
-          metadata: { _rag: { sourceId: "policy", citationId: "policy#0001", chunkIndex: 0, start: 0, end: 5 } },
+          metadata: {
+            _rag: { sourceId: "policy", citationId: "policy#0001", chunkIndex: 0, start: 0, end: 5 },
+            fabric: { key: "a", cues: { entities: ["deployment calendar"] } },
+          },
         }),
         baseRecord({
           id: "food#0001",
@@ -286,14 +300,41 @@ describeIntegration("createPostgresVectorStore integration", () => {
           metadata: { _rag: { sourceId: "food", citationId: "food#0001", chunkIndex: 0, start: 0, end: 5 } },
         }),
       ]);
-      const hits = await store.lexicalQuery!({ tenantId: "t1", resourceId: "r1", threadId: "th1", text: "approval + policy", topK: 5 });
+      const hits = await queryLexical(store, {
+        tenantId: "t1",
+        resourceId: "r1",
+        threadId: "th1",
+        terms: [...analyzeLexical("approval + policy")],
+        topK: 5,
+      });
       assert.deepEqual(
         hits.map((entry) => entry.id),
         ["policy#0001"],
       );
       assert.ok(Number.isFinite(hits[0]?.score));
+      for (const text of [`prismnotekey${createHash("md5").update("a").digest("hex")}`, "deployment calendar"]) {
+        const bySubject = await queryLexical(store, {
+          tenantId: "t1",
+          resourceId: "r1",
+          threadId: "th1",
+          terms: [...analyzeLexical(text)],
+          topK: 5,
+        });
+        assert.deepEqual(
+          bySubject.map((entry) => entry.id),
+          ["policy#0001"],
+        );
+      }
       assert.equal(
-        (await store.lexicalQuery!({ tenantId: "foreign", resourceId: "r1", threadId: "th1", text: "approval policy", topK: 5 })).length,
+        (
+          await queryLexical(store, {
+            tenantId: "foreign",
+            resourceId: "r1",
+            threadId: "th1",
+            terms: [...analyzeLexical("approval policy")],
+            topK: 5,
+          })
+        ).length,
         0,
       );
     } finally {
@@ -308,7 +349,7 @@ describeIntegration("createPostgresVectorStore integration", () => {
     const { store, schema, pool } = created;
     try {
       if (store.lexicalModes?.includes("fts") !== true) {
-        console.log("skip: text_tsv column unavailable");
+        console.log("skip: lexical columns unavailable");
         return;
       }
       await store.upsert([
@@ -321,11 +362,11 @@ describeIntegration("createPostgresVectorStore integration", () => {
         vector.map((hit) => hit.id),
         ["vec-1"],
       );
-      const hits = await store.lexicalQuery!({
+      const hits = await queryLexical(store, {
         tenantId: "t1",
         resourceId: "r1",
         threadId: "th1",
-        text: "how did we deploy the database",
+        terms: [...analyzeLexical("how did we deploy the database")],
         topK: 5,
       });
       assert.deepEqual(
@@ -502,9 +543,9 @@ describeIntegration("createPostgresVectorStore integration", () => {
         ["public#0001"],
       );
       if (store.lexicalModes?.includes("fts") === true) {
-        const lexical = await store.lexicalQuery!({
+        const lexical = await queryLexical(store, {
           ...scope,
-          text: "approval policy",
+          terms: [...analyzeLexical("approval policy")],
           topK: 5,
           authorization: alice,
         });
@@ -663,8 +704,7 @@ describeIntegration("createPostgresVectorStore integration", () => {
         const lexicalReports: (readonly { sourceId: string; reason: string }[])[] = [];
         const lexical = await lexicalQuery({
           ...scope,
-          text: "approval policy",
-          topK: 30,
+          terms: ["approval", "policy"],
           authorization: alice,
           onDeniedSources: (denials) => lexicalReports.push(denials),
         });
@@ -695,6 +735,210 @@ describeIntegration("createPostgresVectorStore integration", () => {
     } finally {
       await store.close();
       await pool.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+    }
+  });
+
+  // --- plan 219.1 Task 3: the analyzed lexical index -----------------------------------------------------------------
+
+  // Plan 219.3 Task 9: the slim read (ids and fields only) ranks to the full read's top, and hides what it hides.
+  it("postgres_slim_candidates_score_to_the_same_top_k", async () => {
+    const pool = createPool();
+    if (!(await pgvectorAvailable(pool))) return;
+    const schema = `prism_vec_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+    const store = await createPostgresVectorStore({ pool, schema });
+    try {
+      const scope = { tenantId: "t1", resourceId: "r1", threadId: "th1" };
+      let state = 5;
+      const next = () => {
+        state = (state * 1664525 + 1013904223) >>> 0;
+        return state / 2 ** 32;
+      };
+      const word = () => `w${Math.floor(40 * next() ** 3)}`;
+      await store.upsert(
+        Array.from({ length: 300 }, (_, index) =>
+          baseRecord({
+            id: `n${index}`,
+            embedding: [],
+            text: Array.from({ length: 3 + Math.floor(next() * 10) }, word).join(" "),
+            sequence: Math.floor(index / 3),
+            metadata: {
+              _rag: { sourceId: index % 7 === 0 ? "secret" : "open" },
+              ...(index % 11 === 0 ? { _lineage: { v: 1, sourceIds: ["n1"] } } : {}),
+            },
+            ...(index % 13 === 0 ? { generation: 1 } : index % 17 === 0 ? { generation: 2 } : {}),
+          }),
+        ),
+      );
+      await store.setCurrentGeneration!(scope, 2);
+      await store.invalidate!(scope, [{ id: "n1", reason: "revoked", at: "2026-12-06T00:00:00Z" }]);
+      await store.setSourceAccess!(scope, [
+        { sourceId: "open", principalIds: ["alice"], accessVersion: 1 },
+        { sourceId: "secret", principalIds: ["bob"], accessVersion: 1 },
+      ]);
+      const alice = { tenantId: "t1", principalId: "alice" };
+      const [row] = await store.lexicalMatch!({ ...scope, terms: ["w0"] });
+      assert.deepEqual(Object.keys(row ?? {}).sort(), ["fields", "id"]);
+      for (let trial = 0; trial < 40; trial += 1) {
+        const terms = [...new Set(Array.from({ length: 1 + Math.floor(next() * 4) }, word))];
+        const query = { ...scope, terms, topK: [1, 5, 32, 400][trial % 4] ?? 5, ...(trial % 2 === 0 ? { authorization: alice } : {}) };
+        const full = await queryLexical({ ...store, lexicalMatch: undefined }, query);
+        assert.deepEqual(await queryLexical(store, query), full, terms.join(" "));
+        if (query.authorization) assert.ok(full.every((hit) => Number(hit.id.slice(1)) % 7 !== 0));
+      }
+      assert.deepEqual(await store.lexicalQuery!({ ...scope, terms: ["w0", "w1"], ids: ["n0"], authorization: alice }), []);
+      // The by-id read skips the term match, never the access, invalidation or generation checks.
+      for (const id of ["n0", "n1", "n11", "n13"])
+        assert.deepEqual(await store.lexicalQuery!({ ...scope, terms: ["zzz"], ids: [id], skipMatch: true, authorization: alice }), [], id);
+      assert.deepEqual(
+        (await store.lexicalQuery!({ ...scope, terms: ["zzz"], ids: ["n2"], skipMatch: true, authorization: alice })).map((hit) => hit.id),
+        ["n2"],
+      );
+    } finally {
+      await store.close();
+      await pool.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+    }
+  });
+
+  it("postgres_indexes_keys_and_cues_fields", async () => {
+    const pool = createPool();
+    if (!(await pgvectorAvailable(pool))) return;
+    const schema = `prism_vec_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+    const store = await createPostgresVectorStore({ pool, schema });
+    try {
+      const scope = { tenantId: "t1", resourceId: "r1", threadId: "th1" };
+      await store.upsert([
+        baseRecord({
+          id: "keyed",
+          embedding: [],
+          text: "three attempts",
+          metadata: { fabric: { v: 1, kind: "fact", keywords: ["retry"], cues: { entities: ["Frankfurt"], participants: ["Dana"] } } },
+        }),
+        baseRecord({ id: "body", embedding: [], text: "lunch at noon" }),
+      ]);
+      const ids = async (query: string) =>
+        (await queryLexical(store, { ...scope, terms: [...analyzeLexical(query)], topK: 5 })).map((hit) => hit.id);
+      // D3: a key-only and a cue-only match are found; the body-only note is not dragged in.
+      assert.deepEqual(await ids("retry"), ["keyed"]);
+      assert.deepEqual(await ids("frankfurt"), ["keyed"]);
+      assert.deepEqual(await ids("dana"), ["keyed"]);
+      const [candidate] = await store.lexicalQuery!({ ...scope, terms: ["frankfurt"] });
+      assert.deepEqual(candidate?.fields, { body: "three attempt", keys: "retry", cues: "frankfurt dana" });
+      const stats = await store.lexicalStats!(scope, ["retry", "lunch", "absent"]);
+      assert.deepEqual(stats, { n: 2, length: { body: 4, keys: 1, cues: 2 }, df: { retry: 1, lunch: 1, absent: 0 } });
+      // The raw-text tsvector columns are gone.
+      const columns = await pool.query(
+        "SELECT column_name FROM information_schema.columns WHERE table_schema = $1 AND column_name LIKE '%tsv%'",
+        [schema],
+      );
+      assert.equal(columns.rows.length, 0);
+    } finally {
+      await store.close();
+      await pool.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+    }
+  });
+
+  it("postgres_backfill_resumes_and_fails_named_until_complete", async () => {
+    const pool = createPool();
+    if (!(await pgvectorAvailable(pool))) return;
+    const schema = `prism_vec_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+    const scope = { tenantId: "t1", resourceId: "r1", threadId: "th1" };
+    const seeded = await createPostgresVectorStore({ pool, schema });
+    await seeded.upsert(
+      Array.from({ length: 5 }, (_, index) =>
+        baseRecord({ id: `n${index}`, embedding: [], sequence: index, text: `deploy window ${index}` }),
+      ),
+    );
+    await seeded.close();
+    // Rows written before the analyzed fields existed.
+    await pool.query(`UPDATE "${schema}".semantic_memory SET lex_body = NULL, lex_keys = NULL, lex_cues = NULL, lex_terms = NULL`);
+    const terms = [...analyzeLexical("deploy window")];
+    // A store without migration rights never backfills; reads fail named, never silently empty.
+    const reader = await createPostgresVectorStore({ pool, schema, skipMigrations: true });
+    try {
+      await assert.rejects(reader.lexicalQuery!({ ...scope, terms }), MemoryLexicalIndexRebuildingError);
+      await assert.rejects(reader.lexicalStats!(scope, terms), MemoryLexicalIndexRebuildingError);
+      // Bounded and resumable: each call fills one batch, and a second caller only sees what is left.
+      assert.deepEqual(await backfillPostgresLexicalIndex(pool, { schema, batchSize: 2 }), { updated: 2, remaining: true });
+      await assert.rejects(reader.lexicalQuery!({ ...scope, terms }), MemoryLexicalIndexRebuildingError);
+      assert.deepEqual(await backfillPostgresLexicalIndex(pool, { schema, batchSize: 2 }), { updated: 2, remaining: true });
+      assert.deepEqual(await backfillPostgresLexicalIndex(pool, { schema, batchSize: 2 }), { updated: 1, remaining: false });
+      assert.deepEqual(await backfillPostgresLexicalIndex(pool, { schema, batchSize: 2 }), { updated: 0, remaining: false });
+      assert.equal((await reader.lexicalQuery!({ ...scope, terms })).length, 5);
+    } finally {
+      await reader.close();
+    }
+    // The owning store backfills on open in the background; close() waits for it.
+    await pool.query(`UPDATE "${schema}".semantic_memory SET lex_terms = NULL`);
+    const owner = await createPostgresVectorStore({ pool, schema });
+    await owner.close();
+    const pending = await pool.query(`SELECT count(*)::int AS n FROM "${schema}".semantic_memory WHERE lex_terms IS NULL`);
+    assert.equal(pending.rows[0].n, 0);
+    await pool.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+  });
+});
+
+describeIntegration("postgres association index (plan 219.1 Task 6)", () => {
+  const scope = { tenantId: "t1", resourceId: "r1", threadId: "th1" };
+  const note = (id: string, fabric: Record<string, unknown>) =>
+    baseRecord({ id, embedding: [], metadata: { fabric: { v: 1, kind: "fact", ...fabric } } });
+  const NOTES = [
+    note("aaaaaaaaaaaa", { cues: { entities: ["Alice Smith"] } }),
+    note("bbbbbbbbbbbb", { cues: { participants: ["alice smith"] }, links: [{ id: "cccccccccccc" }] }),
+    note("cccccccccccc", {}),
+    note("dddddddddddd", { kind: "episode", sourceEntryIds: ["stm-1"] }),
+    note("eeeeeeeeeeee", { sourceEntryIds: ["stm-1"] }),
+  ];
+  const NODES = ["e:alice smith", "n:bbbbbbbbbbbb", "n:cccccccccccc", "n:stm-1"];
+
+  it("forget_removes_nodes_and_edges_transactionally_and_matches_the_in_memory_store", async () => {
+    const pool = new Pool({ connectionString: postgresUrl, max: 5 });
+    const schema = `prism_assoc_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+    try {
+      await pool.query("CREATE EXTENSION IF NOT EXISTS vector");
+      const { createMemoryVectorStore } = await import("@arnilo/prism-memory-system/core");
+      const reference = createMemoryVectorStore();
+      await reference.upsert(NOTES);
+      const store = await createPostgresVectorStore({ pool, schema });
+      await store.upsert(NOTES);
+      const expected = await reference.associations!({ ...scope, nodes: NODES, perNode: 10 });
+      assert.deepEqual(await store.associations!({ ...scope, nodes: NODES, perNode: 10 }), expected);
+      assert.equal((await store.associations!({ ...scope, nodes: ["n:stm-1"], perNode: 1 }))[0]?.fan, 2);
+
+      const named = async (id: string) =>
+        (await pool.query(`SELECT count(*)::int AS n FROM "${schema}".semantic_memory_assoc WHERE id = $1 OR node = $2`, [id, `n:${id}`]))
+          .rows[0].n as number;
+      assert.equal(await named("cccccccccccc"), 1);
+      assert.equal(await store.delete({ ...scope, ids: ["cccccccccccc"] }), 1);
+      assert.equal(await named("cccccccccccc"), 0);
+      // The edge delete runs in the store delete's transaction: when it fails, the note stays.
+      await pool.query(
+        `CREATE FUNCTION "${schema}".fail_edges() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'edges'; END $$`,
+      );
+      await pool.query(
+        `CREATE TRIGGER fail_edges BEFORE DELETE ON "${schema}".semantic_memory_assoc FOR EACH ROW EXECUTE FUNCTION "${schema}".fail_edges()`,
+      );
+      await assert.rejects(store.delete({ ...scope, ids: ["bbbbbbbbbbbb"] }));
+      assert.deepEqual(
+        (await store.getByIds(scope, ["bbbbbbbbbbbb"])).map((record) => record.id),
+        ["bbbbbbbbbbbb"],
+      );
+      await pool.query(`DROP TRIGGER fail_edges ON "${schema}".semantic_memory_assoc`);
+
+      // associations: false keeps no edges and empties the index; turning it back on rebuilds it on open.
+      const off = await createPostgresVectorStore({ pool, schema, associations: false });
+      await off.upsert([note("ffffffffffff", { cues: { entities: ["Alice Smith"] } })]);
+      assert.equal((await pool.query(`SELECT count(*)::int AS n FROM "${schema}".semantic_memory_assoc`)).rows[0].n, 0);
+      assert.deepEqual(await off.associations!({ ...scope, nodes: NODES, perNode: 10 }), []);
+      const on = await createPostgresVectorStore({ pool, schema });
+      assert.deepEqual((await on.associations!({ ...scope, nodes: ["e:alice smith"], perNode: 10 }))[0]?.neighbours, [
+        "n:aaaaaaaaaaaa",
+        "n:bbbbbbbbbbbb",
+        "n:ffffffffffff",
+      ]);
+      assert.equal(await on.rebuildAssociations!(), 6);
+    } finally {
+      await pool.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`).catch(() => undefined);
+      await pool.end().catch(() => undefined);
     }
   });
 });

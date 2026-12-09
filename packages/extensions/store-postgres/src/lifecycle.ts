@@ -14,20 +14,12 @@ import {
 } from "@arnilo/prism-extensions/store-codecs";
 import type { Pool } from "pg";
 import { qualifyTable } from "./identifiers.js";
+import { deletePostgresSession, lockPostgresSessionRow } from "./session-delete.js";
 
 export function createPostgresPersistenceLifecycle(pool: Pool, schema: string, maxPageSize?: number): PersistenceLifecycleStore {
   const holds = qualifyTable(schema, "prism_legal_holds");
   const quotas = qualifyTable(schema, "prism_tenant_quotas");
   const sessions = qualifyTable(schema, "prism_sessions");
-  const entries = qualifyTable(schema, "prism_session_entries");
-  const idempotency = qualifyTable(schema, "prism_session_append_idempotency");
-  const events = qualifyTable(schema, "prism_agent_events");
-  const eventStreams = qualifyTable(schema, "prism_agent_event_streams");
-  const toolCalls = qualifyTable(schema, "prism_tool_calls");
-  const usage = qualifyTable(schema, "prism_usage");
-  const runs = qualifyTable(schema, "prism_runs");
-  const branches = qualifyTable(schema, "prism_branches");
-  const search = qualifyTable(schema, "prism_session_search");
 
   return {
     async putLegalHold(input) {
@@ -35,22 +27,34 @@ export function createPostgresPersistenceLifecycle(pool: Pool, schema: string, m
       const reason = assertReason(input.reason);
       const id = input.id ?? randomUUID();
       const createdAt = new Date().toISOString();
-      await pool.query(
-        `INSERT INTO ${holds} (id, tenant_id, account_id, user_id, resource_kind, resource_id, reason, created_at, created_by, metadata)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-        [
-          id,
-          input.tenantId ?? null,
-          input.accountId ?? null,
-          input.userId ?? null,
-          input.resourceKind,
-          input.resourceId,
-          reason,
-          createdAt,
-          input.createdBy ?? null,
-          input.metadata ? JSON.stringify(input.metadata) : null,
-        ],
-      );
+      // A session hold takes the session row lock a delete takes (plan 241 Task 8), so the two serialize.
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        if (input.resourceKind === "session") await lockPostgresSessionRow(client, schema, input.resourceId);
+        await client.query(
+          `INSERT INTO ${holds} (id, tenant_id, account_id, user_id, resource_kind, resource_id, reason, created_at, created_by, metadata)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+          [
+            id,
+            input.tenantId ?? null,
+            input.accountId ?? null,
+            input.userId ?? null,
+            input.resourceKind,
+            input.resourceId,
+            reason,
+            createdAt,
+            input.createdBy ?? null,
+            input.metadata ? JSON.stringify(input.metadata) : null,
+          ],
+        );
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
       return {
         id,
         resourceKind: input.resourceKind,
@@ -112,15 +116,6 @@ export function createPostgresPersistenceLifecycle(pool: Pool, schema: string, m
     async applyRetention(input) {
       assertOwnership(input);
       const limit = pageLimit(input.limit, maxPageSize);
-      const heldResult = await pool.query(
-        `SELECT resource_id FROM ${holds}
-         WHERE resource_kind = 'session'
-           AND COALESCE(tenant_id,'') = COALESCE($1,'')
-           AND COALESCE(account_id,'') = COALESCE($2,'')
-           AND COALESCE(user_id,'') = COALESCE($3,'')`,
-        [input.tenantId ?? null, input.accountId ?? null, input.userId ?? null],
-      );
-      const held = new Set(heldResult.rows.map((row) => String(row.resource_id)));
       let candidates = input.candidates ? [...input.candidates] : await discoverSessions(pool, sessions, input, limit);
       if (input.cursor && !input.candidates) {
         const idx = candidates.indexOf(input.cursor);
@@ -129,28 +124,14 @@ export function createPostgresPersistenceLifecycle(pool: Pool, schema: string, m
       const page = candidates.slice(0, limit);
       const deleted: string[] = [];
       const skippedHeld: string[] = [];
+      // The delete `deleteSession` uses (plan 241 Task 8), one transaction per session: caller-named
+      // candidates pass its entry-scope check, and an out-of-scope or absent one lands in no output
+      // field; discovered ids are already owner-column-scoped. A hold placed under any scope keeps it.
+      const scope = ownership(input);
       for (const id of page) {
-        if (held.has(id)) {
-          skippedHeld.push(id);
-          continue;
-        }
-        // Whole-session purge: clear ledger children before the session row (FK order).
-        // prism_run_feedback cascades from prism_runs; search rows are best-effort cleanup.
-        await pool.query(`DELETE FROM ${idempotency} WHERE session_id = $1`, [id]);
-        await pool.query(`DELETE FROM ${eventStreams} WHERE session_id = $1`, [id]);
-        await pool.query(`DELETE FROM ${events} WHERE session_id = $1`, [id]);
-        await pool.query(`DELETE FROM ${toolCalls} WHERE session_id = $1`, [id]);
-        await pool.query(`DELETE FROM ${usage} WHERE session_id = $1`, [id]);
-        await pool.query(
-          `DELETE FROM ${qualifyTable(schema, "prism_evaluations")} WHERE session_id = $1 OR run_id IN (SELECT id FROM ${runs} WHERE session_id = $1)`,
-          [id],
-        );
-        await pool.query(`DELETE FROM ${runs} WHERE session_id = $1`, [id]);
-        await pool.query(`DELETE FROM ${branches} WHERE session_id = $1`, [id]);
-        await pool.query(`DELETE FROM ${search} WHERE session_id = $1`, [id]);
-        await pool.query(`DELETE FROM ${entries} WHERE session_id = $1`, [id]);
-        await pool.query(`DELETE FROM ${sessions} WHERE id = $1`, [id]);
-        deleted.push(id);
+        const outcome = await deletePostgresSession(pool, schema, id, { scope, checkScope: input.candidates !== undefined });
+        if (outcome === "deleted") deleted.push(id);
+        else if (outcome === "held") skippedHeld.push(id);
       }
       const nextCursor = !input.candidates && candidates.length > limit ? page.at(-1) : undefined;
       return { deleted, skippedHeld, ...(nextCursor === undefined ? {} : { nextCursor }) };
@@ -259,9 +240,9 @@ async function discoverSessions(pool: Pool, sessions: string, input: ApplyRetent
   const cutoff = new Date(Date.now() - maxAgeDays * 86_400_000).toISOString();
   const result = await pool.query(
     `SELECT id FROM ${sessions}
-     WHERE COALESCE(tenant_id,'') = COALESCE($1,'')
-       AND COALESCE(account_id,'') = COALESCE($2,'')
-       AND COALESCE(user_id,'') = COALESCE($3,'')
+     WHERE tenant_id IS NOT DISTINCT FROM $1::text
+       AND account_id IS NOT DISTINCT FROM $2::text
+       AND user_id IS NOT DISTINCT FROM $3::text
        AND (expires_at IS NOT NULL AND expires_at <= $4 OR created_at <= $4)
      ORDER BY created_at ASC, id ASC
      LIMIT $5`,

@@ -1,7 +1,7 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import { createSessionEntry, type SessionEntry } from "@arnilo/prism";
-import { type MemoryObservation, type MemoryWmItem, OBSERVATIONS_RECORDED, WM_RECORDED } from "@arnilo/prism-memory-system";
+import type { SessionEntry } from "@arnilo/prism";
+import { type MemoryObservation, OBSERVATIONS_RECORDED } from "@arnilo/prism-memory-system";
 import { createHashEmbedder, createMemoryVectorStore, MemoryValidationError } from "@arnilo/prism-memory-system/core";
 import { createLongTermMemory, createMemory, parseMemoryNoteMetadata } from "../../index.js";
 import { MEMORY_NOTE_KINDS } from "../types.js";
@@ -23,42 +23,6 @@ const observation: MemoryObservation = {
   sourceEntryIds: ["m1"],
   tokenCount: 5,
 };
-
-const reflection: MemoryWmItem = {
-  id: "bbbbbbbbbbbb",
-  kind: "summary",
-  text: "Prefer the smallest retry budget",
-  relevance: "medium",
-  citedIds: [observation.id],
-  tokenCount: 7,
-};
-
-function ledgerEntries(): readonly SessionEntry[] {
-  const base = { sessionId: "s1", timestamp: observation.timestamp, kind: "custom" as const };
-  return [
-    createSessionEntry({ id: "m1", ...base, data: { type: OBSERVATIONS_RECORDED, observations: [observation] } }),
-    createSessionEntry({ id: "m2", ...base, data: { type: WM_RECORDED, items: [reflection] } }),
-  ];
-}
-
-/**
- * The same ledger as the package writes it: `state.log` keeps each record as one `package_state`
- * entry whose payload is `data.value` (plan 157 Task 2). A branch-only consumer must read it.
- */
-function packageLogEntries(): readonly SessionEntry[] {
-  const base = { sessionId: "s1", timestamp: observation.timestamp, kind: "package_state" as const };
-  const state = (value: unknown) => ({
-    schemaVersion: 1,
-    package: "arnilo:prism-memory-system",
-    key: "memory.session.ledger",
-    op: "append",
-    value,
-  });
-  return [
-    createSessionEntry({ id: "m1", ...base, data: state({ type: OBSERVATIONS_RECORDED, observations: [observation] }) }),
-    createSessionEntry({ id: "m2", ...base, data: state({ type: WM_RECORDED, items: [reflection] }) }),
-  ];
-}
 
 describe("memory fabric notes", () => {
   it("round-trips a fact note through the existing vector store", async () => {
@@ -155,49 +119,44 @@ describe("memory fabric notes", () => {
     assert.deepEqual(parseMemoryNoteMetadata({ fabric: { v: 1, kind: "fact" } }), { v: 1, kind: "fact" });
   });
 
-  it("promotes a ledger reflection into a fact or procedure note", async () => {
+  it("remember_refuses_reflection_id_with_named_error", async () => {
+    // Plan 218.4 Task 2: promotion from a working-memory item left with working memory.
     const { memory, vectors } = makeMemory();
-    const fabric = createLongTermMemory({ memory, observational: { session: { entries: async () => ledgerEntries() } } });
+    const fabric = createLongTermMemory({ memory });
+    const retired = { kind: "fact", reflectionId: "b".repeat(12) } as unknown as Parameters<typeof fabric.remember>[0];
+    await assert.rejects(fabric.remember(retired), (error: unknown) => {
+      assert.ok(error instanceof MemoryValidationError);
+      assert.match(error.message, /"reflectionId" was retired \(plan 218\.4\)/);
+      return true;
+    });
+    await assert.rejects(fabric.remember({ ...retired, content: "copied" } as typeof retired), /reflectionId" was retired/);
+    assert.equal((await vectors.getByThread(scope)).length, 0);
+  });
 
-    const note = await fabric.remember({ kind: "procedure", reflectionId: reflection.id, tags: ["promoted"] });
-    assert.equal(note.kind, "procedure");
-    assert.equal(note.content, reflection.text);
-    assert.deepEqual(note.promotedFrom, { reflectionId: reflection.id });
-    assert.deepEqual(note.tags, ["promoted"]);
-    assert.equal(note.ingestedAt.length > 0, true);
-    assert.equal((await vectors.getByThread(scope)).length, 1);
-    const { hits } = await fabric.recall(reflection.text, { kinds: ["procedure"] });
+  it("stored_note_with_reflection_provenance_still_reads", async () => {
+    // A note promoted before plan 218.4 keeps its stored fields; they read as unknown keys, never a rejection.
+    const { memory } = makeMemory();
+    const fabric = createLongTermMemory({ memory });
+    const at = "2026-06-20T00:00:00.000Z";
+    const stored = {
+      fabric: { v: 1, kind: "procedure", promotedFrom: { reflectionId: "b".repeat(12) } },
+      generated: { by: "promotion", at, reflectionId: "b".repeat(12), sourceEntryIds: ["m1"] },
+    };
+    await memory.remember(
+      { entries: [{ id: "d".repeat(12), text: "Prefer the smallest retry budget", metadata: stored }] },
+      { wait: true },
+    );
+    const { hits } = await fabric.recall("Prefer the smallest retry budget", { kinds: ["procedure"] });
     assert.deepEqual(
       hits.map((hit) => hit.id),
-      [note.id],
+      ["d".repeat(12)],
     );
-    assert.deepEqual(hits[0]?.promotedFrom, { reflectionId: reflection.id });
-
-    const asFact = await fabric.remember({ kind: "fact", reflectionId: reflection.id });
-    assert.equal(asFact.kind, "fact");
-    assert.equal(asFact.id === note.id, false);
-  });
-
-  it("promotes a reflection the package kept in its session log", async () => {
-    const { memory, vectors } = makeMemory();
-    const fabric = createLongTermMemory({ memory, observational: { session: { entries: async () => packageLogEntries() } } });
-
-    const note = await fabric.remember({ kind: "procedure", reflectionId: reflection.id });
-    assert.equal(note.content, reflection.text);
-    assert.deepEqual(note.promotedFrom, { reflectionId: reflection.id });
-    assert.equal((await vectors.getByThread(scope)).length, 1);
-  });
-
-  it("fails closed when a reflection is unknown or the source is missing", async () => {
-    const { memory, vectors } = makeMemory();
-    await assert.rejects(createLongTermMemory({ memory }).remember({ kind: "fact", reflectionId: reflection.id }), MemoryValidationError);
-    const attached = createLongTermMemory({ memory, observational: { session: { entries: async () => ledgerEntries() } } });
-    await assert.rejects(attached.remember({ kind: "fact", reflectionId: "c".repeat(12) }), MemoryValidationError);
-    await assert.rejects(attached.remember({ kind: "fact", reflectionId: reflection.id, content: "copied" }), MemoryValidationError);
-    await assert.rejects(attached.remember({ kind: "episode", reflectionId: reflection.id }), MemoryValidationError);
-    await assert.rejects(attached.remember({ kind: "file", reflectionId: reflection.id }), MemoryValidationError);
-    await assert.rejects(attached.remember({ kind: "fact", reflectionId: "ZZZZ" }), MemoryValidationError);
-    assert.equal((await vectors.getByThread(scope)).length, 0);
+    assert.equal("promotedFrom" in hits[0]!, false);
+    assert.deepEqual(parseMemoryNoteMetadata({ fabric: stored.fabric }), {
+      v: 1,
+      kind: "procedure",
+      unknown: { promotedFrom: { reflectionId: "b".repeat(12) } },
+    });
   });
 
   it("working_kind_and_store_absent", async () => {
@@ -250,7 +209,7 @@ describe("memory fabric notes", () => {
       data: { type: OBSERVATIONS_RECORDED, observations: [observation] },
     };
     const fabric = createLongTermMemory({ memory, observational: { session: { entries: async () => [entry] } } });
-    assert.ok((MEMORY_NOTE_KINDS as readonly string[]).includes("episode"), "the kind name stays reserved");
+    assert.ok((MEMORY_NOTE_KINDS as readonly string[]).includes("episode"), "episode is a stored kind (plan 219 Task 1)");
     for (const input of [
       { kind: "episode", id: observation.id },
       { kind: "episode", content: "a day" },
@@ -259,8 +218,9 @@ describe("memory fabric notes", () => {
         () => undefined,
         (error: unknown) => error,
       );
+      // The episode view over an observation id stays gone: an episode needs its own fields.
       assert.ok(failure instanceof MemoryValidationError);
-      assert.equal(failure.code, "episode_kind_not_available");
+      assert.match(failure.message, /requires the episode fields/);
     }
     assert.equal((await vectors.getByThread(scope)).length, 0);
     const lifecycle = await import("../lifecycle/index.js");
@@ -283,7 +243,6 @@ describe("memory fabric notes", () => {
     assert.deepEqual(
       Object.keys(fabric).sort(),
       [
-        "consolidate",
         "forget",
         "maintain",
         "pin",

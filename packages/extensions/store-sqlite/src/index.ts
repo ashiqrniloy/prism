@@ -36,6 +36,7 @@ export {
   MIGRATION_009_RUN_PROMPT_VERSION,
   MIGRATION_010_SESSION_LINKS,
   MIGRATION_011_EVALUATIONS,
+  ROLLBACK_015_SESSION_OWNER_COLUMNS,
 } from "./ddl.js";
 export { createSqliteLeaseStore } from "./leases.js";
 export { createSqlitePersistenceLifecycle } from "./lifecycle.js";

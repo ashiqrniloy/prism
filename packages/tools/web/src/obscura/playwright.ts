@@ -38,6 +38,8 @@ export interface PlaywrightRequest {
   resourceType?(): string;
   redirectedFrom?(): PlaywrightRequest | null;
   method?(): string;
+  /** The issuing frame; throws for service-worker requests in real Playwright. */
+  frame?(): { page?(): PlaywrightPage } | null;
 }
 
 export interface PlaywrightRoute {
@@ -45,6 +47,20 @@ export interface PlaywrightRoute {
   continue(options?: { url?: string; headers?: Record<string, string> }): Promise<void>;
   abort(errorCode?: string): Promise<void>;
   fulfill?(options?: { status?: number; body?: string | Buffer; contentType?: string }): Promise<void>;
+}
+
+/** A WebSocket the page opened, seen at `BrowserContext.routeWebSocket` (playwright-core WebSocketRoute). */
+export interface PlaywrightWebSocketRoute {
+  url(): string;
+  /** Closes the page's socket; the server is never contacted. */
+  close(options?: { code?: number; reason?: string }): Promise<void>;
+  /** Connects the page's socket to the real server, through the context's proxy. */
+  connectToServer(): unknown;
+}
+
+/** A WebSocket a page or its dedicated worker opened (playwright-core WebSocket, from `page.on("websocket")`). */
+export interface PlaywrightWebSocket {
+  url(): string;
 }
 
 export interface PlaywrightDownload {
@@ -79,11 +95,15 @@ export interface PlaywrightPage {
   isClosed(): boolean;
   on(event: "dialog", handler: (dialog: PlaywrightDialog) => void): void;
   on(event: "popup" | "close" | "crash" | "download", handler: (page?: PlaywrightPage | PlaywrightDownload) => void): void;
+  /** Every WebSocket the page or its dedicated workers open (the worker-socket detector). */
+  on(event: "websocket", handler: (webSocket: PlaywrightWebSocket) => void): void;
   off?(event: string, handler: (...args: never[]) => void): void;
   once?(event: string, handler: (...args: never[]) => void): void;
   mouse?: {
     wheel(deltaX: number, deltaY: number): Promise<void>;
   };
+  /** Every frame of the page, the main frame first (final URL check). */
+  frames?(): ReadonlyArray<{ url(): string }>;
   evaluate?<T = unknown>(pageFunction: string | ((arg: unknown) => T | Promise<T>), arg?: unknown): Promise<T>;
 }
 
@@ -92,9 +112,13 @@ export interface PlaywrightBrowserContext {
   pages(): PlaywrightPage[];
   close(): Promise<void>;
   on(event: "page" | "download", handler: (pageOrDownload: PlaywrightPage | PlaywrightDownload) => void): void;
+  /** Request observation: the redirect-hop fallback on browsers without a browser-level CDP session. */
+  on(event: "request", handler: (request: PlaywrightRequest) => void): void;
   off?(event: string, handler: (...args: never[]) => void): void;
   route?(url: string | RegExp, handler: (route: PlaywrightRoute) => unknown): Promise<void>;
   unroute?(url: string | RegExp, handler?: (route: PlaywrightRoute) => unknown): Promise<void>;
+  /** WebSocket routing: required for network policy enforcement (a context without it fails closed). */
+  routeWebSocket?(url: string | RegExp, handler: (webSocket: PlaywrightWebSocketRoute) => unknown): Promise<void>;
   setDefaultTimeout?(timeout: number): void;
   setDefaultNavigationTimeout?(timeout: number): void;
   /** CDP (Chromium only): page-level Chrome DevTools Protocol session. */

@@ -5,10 +5,10 @@ Host library connecting one Prism `Agent` to Telegram, Signal, Slack, and Discor
 ## Overview
 
 - **One Agent per connection** — `connectTelegram(agent, options)`, `connectSignal(agent, options)`, `connectSlack(agent, options)`, and `connectDiscord(agent, options)` bind one host-configured Prism `Agent` directly to chat transports. Each inbound conversation binds to `agent.session({ id })` in the channel state store and runs turns through `session.run(text, { interactive: false })`.
-- **Durable journal** — bindings, `/new` generations, admission deduplication, claims, and staged replies live in host-owned checkpoint and lease stores. Recovery is explicit via `reconcile()`, never an uncoordinated replay. The package declares the two store shapes it accepts locally (`src/checkpoint-contract.ts`, not re-exported) instead of depending on the workflows engine that owns the `checkpoints`/`leases` services.
+- **Durable journal** — bindings, `/new` generations, admission deduplication, claims, and staged replies live in host-owned checkpoint and lease stores. Recovery is explicit via `reconcile()`, never an uncoordinated replay. The binding's leaf follows the session after every run, suspended and resumed ones included; a turn whose stored leaf is behind the session's tip (another writer appended) runs once more at the tip, before any model call. A `resolveBinding` `leafId` is a branch point for the binding's first turn. The package declares the two store shapes it accepts locally (`src/checkpoint-contract.ts`, not re-exported) instead of depending on the workflows engine that owns the `checkpoints`/`leases` services.
 - **Durable approvals** — when a tool call suspends the run (`RunResult.pending`), opaque one-use controls bind the decision to the external sender, conversation, and expiry. Telegram renders inline callback buttons; Slack renders Block Kit buttons; Discord renders message-component buttons; Signal renders `/approve <token>` and `/deny <token>` commands. The user's reply maps directly to `session.resume(decisions, { interactive: false })`.
 - **Ref-only credentials** — Telegram bot tokens, the Telegram `webhookSecret`, and Signal account credentials MUST be references (`env:<VAR>` or `keyring:<KEY>`), resolved through the agent's assigned credentials slot (`AgentConfig.slots.credentials`, else the kernel's `env:` resolver). Literal credentials fail immediately at connection time with `ChannelTokenLiteralError` (`ERR_PRISM_CHANNEL_TOKEN_LITERAL`). The low-level `createTelegramAdapter` / `createTelegramWebhookHandler` take `botToken` and `webhookSecret` as a `ChannelSecretSource` (`() => Promise<string>`), never a literal string. Tokens and webhook secrets never leak into delivered messages, errors, or diagnostics.
-- **Deny by default** — transport inputs are never trusted implicitly. Inbound updates pass through host authorization (`authorize`), verified principal identity, and ownership scopes before any session work begins.
+- **Deny by default** — transport inputs are never trusted implicitly. Inbound updates pass through host authorization (`authorize`), verified principal identity, and ownership scopes before any session work begins. `connectTelegram` and `connectSignal` throw `ChannelAuthorizeRequiredError` (`ERR_PRISM_CHANNEL_AUTHORIZE_REQUIRED`) without an `authorize` function; `connectSlack` and `connectDiscord` deny every sender without one; `createChannelRuntime` without one denies every event with reason `no_authorizer`. A Telegram `handle(Request)` without `webhookSecret` answers `401` and reads no body, so an unsigned POST cannot forge a sender id.
 - **Streaming previews** — opt-in drafts (`sendDrafts: true`) forward partial text through Telegram `sendMessageDraft` previews while the turn is generating. Previews are never journaled and never replace the final reply.
 - **Bounded attachments** — attachments carry identifiers only (kinds, transport file IDs, byte counts), never raw bodies or URLs. Inbound voice and document text resolve through host transcribe and extraction hooks before admission.
 
@@ -70,16 +70,22 @@ const agent = await createAgent({
   model: "anthropic:claude-3-5-sonnet",
 });
 
-// Connect to Telegram using an environment variable reference
+// Connect to Telegram using environment variable references. `authorize` is required; it maps a
+// verified sender to an identity and grant revision, or returns false.
+const allowed = new Set(["202"]); // Telegram user ids the host trusts
 const bot = await connectTelegram(agent, {
   token: "env:TELEGRAM_BOT_TOKEN",
+  webhookSecret: "env:TELEGRAM_WEBHOOK_SECRET", // required for handle(Request); without it every POST gets 401
+  authorize: ({ externalActorId }) =>
+    allowed.has(externalActorId) ? { identity: identityFor(externalActorId), grantRevision: "1" } : false,
   sendDrafts: true,
 });
 
 // Long polling
 await bot.start();
 
-// Or mount directly into an HTTP server (e.g. Bun.serve / Hono / Node http)
+// Or mount the signed webhook into an HTTP server (e.g. Bun.serve / Hono / Node http).
+// Telegram sends the secret in X-Telegram-Bot-Api-Secret-Token (setWebhook secret_token).
 export default {
   port: 8080,
   fetch: (req: Request) => bot.handle(req),
@@ -98,9 +104,13 @@ const agent = await createAgent({
 });
 
 // Connect to signal-cli via Unix domain socket
+// `authorize` is required: connectSignal throws ChannelAuthorizeRequiredError without it.
+const allowed = new Set(["<sender-uuid>"]);
 const bot = await connectSignal(agent, {
   account: "env:SIGNAL_ACCOUNT",
   socketPath: "/run/prism/signal.sock",
+  authorize: ({ externalActorId }) =>
+    allowed.has(externalActorId) ? { identity: identityFor(externalActorId), grantRevision: "1" } : false,
 });
 
 await bot.start();
@@ -125,6 +135,7 @@ await slack.start();                                                   // Socket
 - **Setup.** Create a Slack app with the bot scopes `app_mentions:read`, `chat:write`, and `im:history`, and subscribe to the `app_mention` and `message.im` bot events. For the Events API, point Event Subscriptions and Interactivity at the mounted handler. For Socket Mode, enable it and pass an app-level token with `connections:write` instead; no public URL is needed. Both transports feed one parser.
 - **Verification.** Over HTTP every request is checked before its body is parsed: `X-Slack-Signature` must be the HMAC-SHA256 of `v0:<timestamp>:<raw body>` under the signing secret, compared in constant time, and the timestamp must be within 5 minutes. Anything else answers 401, including every request when no `signingSecret` is configured. The `url_verification` challenge is answered only when signed. Socket Mode trusts the socket opened with the app token.
 - **Acknowledgement.** The capability is `acknowledgement: "deadline"`: each event is admitted (authorized and claimed in the journal) and then acknowledged, within Slack's 3-second rule. A retryable admission (`capacity`, `unavailable`, `stopped`) answers 503, or leaves the Socket Mode envelope unacknowledged, so Slack redelivers.
+- **Routes.** The runtime holds at most `limits.maxRoutes` conversation routes in memory (default 1,000; every Slack thread is one). When the map is full, the least recently used idle route whose state can be rebuilt (from its journal binding, or re-derived from the event when there is no journal) is evicted, so `capacity` means every route is busy, suspended, or holds state that lives only in memory.
 - **Events.** Only `app_mention` and direct messages (`message` with `channel_type: "im"`) start turns. Events with `bot_id` or any `subtype` (edits, joins, file shares, the bot's own messages) are ignored. Events deduplicate on `event_id`, so a Slack retry runs once; a button click deduplicates on message ts + action ts + user.
 - **Binding.** `externalConversationId` is `<team>:<channel>` and `externalActorId` is `<team>:<user>`; `claims.teamId` and `claims.channelType` carry the rest. A mention starts (or continues) a thread on its message, and each thread is its own session. A DM is one session unless the user replies in a thread. A follow-up in a channel thread must mention the bot again. Slack treats a leading `/` as a slash command, so `!new`, `!status`, `!cancel`, `!help`, and `!answer` are accepted for the runtime commands.
 - **Deny by default.** `authorize` is required. Without it every event is denied; Slack never falls back to the runtime's open default.
@@ -173,7 +184,7 @@ export interface ChannelConnectionHandle {
 }
 ```
 
-- `handle(update)`: synchronously admits an inbound message, callback query, or webhook Request to the runtime queue and returns an admission result.
+- `handle(update)`: synchronously admits an inbound message, callback query, or webhook Request to the runtime queue and returns an admission result. A Telegram webhook `Request` is admitted only through the signed handler (`webhookSecret`); otherwise it is answered `401`.
 - `start()`: begins polling or socket subscription (Discord: opens the Gateway and resolves on READY).
 - `drain()`: waits for all in-flight turns and reply deliveries to settle.
 - `close()` / `stop()`: closes network listeners and shuts down the channel runtime cleanly.
@@ -181,6 +192,7 @@ export interface ChannelConnectionHandle {
 ## Security & Failure Containment
 
 - **Fail-closed authentication**: unverified identities and expired/foreign approval callbacks are immediately rejected.
+- **Required configuration**: `authorize` is required for `connectTelegram` and `connectSignal` (`ChannelAuthorizeRequiredError`, `ERR_PRISM_CHANNEL_AUTHORIZE_REQUIRED`, thrown before any token resolution or network call), and `webhookSecret` is required for Telegram's `handle(Request)` (`401` otherwise). There is no allow-all default.
 - **Secret redaction**: bot tokens and credentials are automatically registered with the agent's secret redactor and redacted from logs, traces, and outgoing chat replies.
 - **Retried attempts in previews**: `onAssistantDelta` previews are cumulative per run; a provider attempt that ends with `error` drops its text, so the next preview restarts from the retried attempt ([Events](../../../docs/events.md#failed-attempts)).
 - **No agent construction**: the channel host library never calls `createAgent` internally; the host constructs the `Agent` and passes it in.

@@ -7,8 +7,8 @@
  */
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { constants as fsConstants } from "node:fs";
-import { access } from "node:fs/promises";
-import { isAbsolute } from "node:path";
+import { access, realpath } from "node:fs/promises";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { DEFAULT_GIT_TIMEOUT_MS, DEFAULT_MAX_GIT_OUTPUT_BYTES, validateCodingLimit } from "./limits.js";
 
 export class GitError extends Error {
@@ -19,6 +19,195 @@ export class GitError extends Error {
     this.name = "GitError";
     this.exitCode = exitCode;
   }
+}
+
+/**
+ * Thrown before git runs when the repository's own config (local, `config.worktree`, or a file it
+ * includes) sets a key that makes git run a program. The message names the keys, never their values:
+ * a value can hold a command line or a token.
+ */
+export class GitUnsafeConfigError extends GitError {
+  readonly reason = "unsafe_config";
+  readonly keys: readonly string[];
+  constructor(keys: readonly string[]) {
+    super(`repository config sets keys that run programs: ${keys.join(", ")}; git was not run`);
+    this.name = "GitUnsafeConfigError";
+    this.keys = Object.freeze([...keys]);
+  }
+}
+
+/**
+ * Repository config keys that name a program git may run, matched against `section[.subsection].name`
+ * with the section and name lowercased and the subsection kept as written (git's own folding). A repo
+ * that sets any of them is refused. `include.path`, `includeIf.<cond>.path` and the `ext::` URL keys
+ * depend on their value and are checked separately (see {@link findUnsafeGitConfigKeys}).
+ */
+export const UNSAFE_GIT_CONFIG_KEYS: readonly RegExp[] = Object.freeze([
+  /^core\.fsmonitor$/,
+  /^core\.sshcommand$/,
+  /^core\.gitproxy$/,
+  /^core\.askpass$/,
+  /^core\.editor$/,
+  /^diff\.external$/,
+  /^diff\..+\.command$/,
+  /^diff\..+\.textconv$/,
+  /^filter\..+\.clean$/,
+  /^filter\..+\.smudge$/,
+  /^filter\..+\.process$/,
+  /^merge\..+\.driver$/,
+  /^gpg\.program$/,
+  /^gpg\..+\.program$/,
+  /^gpg\.ssh\.defaultkeycommand$/,
+  /^credential\.helper$/,
+  /^credential\..+\.helper$/,
+  /^uploadpack\.packobjectshook$/,
+  /^remote\..+\.uploadpack$/,
+  /^remote\..+\.receivepack$/,
+  /^remote\..+\.vcs$/,
+  /^protocol\.allow$/,
+  /^protocol\..+\.allow$/,
+]);
+
+const INCLUDE_KEY = /^(include\.path|includeif\..+\.path)$/;
+const EXT_URL_KEY = /^(remote\..+\.(url|pushurl)|url\..+\.(insteadof|pushinsteadof))$/;
+
+/** One entry of the preflight listing. */
+export interface GitConfigEntry {
+  readonly scope: string;
+  /** The config file the entry came from (absolute or relative to the git cwd), when it is a file. */
+  readonly file?: string;
+  readonly key: string;
+  readonly value?: string;
+}
+
+/** Lowercase the section and the name, keep the subsection: `Filter.X.Clean` → `filter.X.clean`. */
+export function normalizeGitConfigKey(key: string): string {
+  const first = key.indexOf(".");
+  const last = key.lastIndexOf(".");
+  if (first < 0) return key.toLowerCase();
+  if (first === last) return key.toLowerCase();
+  return `${key.slice(0, first).toLowerCase()}${key.slice(first, last + 1)}${key.slice(last + 1).toLowerCase()}`;
+}
+
+/** Parse `git config --show-scope --show-origin -z --list`: `scope\0origin\0key\nvalue\0` records. */
+export function parseGitConfigList(output: string): GitConfigEntry[] {
+  const fields = output.split("\0");
+  const entries: GitConfigEntry[] = [];
+  for (let i = 0; i + 2 < fields.length; i += 3) {
+    const scope = fields[i] ?? "";
+    const origin = fields[i + 1] ?? "";
+    const pair = fields[i + 2] ?? "";
+    const newline = pair.indexOf("\n");
+    const key = newline < 0 ? pair : pair.slice(0, newline);
+    const value = newline < 0 ? undefined : pair.slice(newline + 1);
+    entries.push({
+      scope,
+      ...(origin.startsWith("file:") ? { file: origin.slice("file:".length) } : {}),
+      key,
+      ...(value !== undefined ? { value } : {}),
+    });
+  }
+  return entries;
+}
+
+async function realOrLexical(path: string): Promise<string> {
+  try {
+    return await realpath(path);
+  } catch {
+    // Sandbox paths do not exist on the host, and an include may name a missing file.
+    return resolve(path);
+  }
+}
+
+/**
+ * An include is safe only when it names a file inside the directory of the config file that
+ * includes it (the git directory, which the coding tools cannot write). Anything else, `~` paths
+ * included, could be written by a tool between the preflight and the git run.
+ */
+async function includeStaysInGitDir(entry: GitConfigEntry, cwd: string): Promise<boolean> {
+  const value = entry.value;
+  if (value === undefined || value === "" || entry.file === undefined || value.startsWith("~")) return false;
+  const configDir = dirname(resolve(cwd, entry.file));
+  const target = await realOrLexical(resolve(configDir, value));
+  const dir = await realOrLexical(configDir);
+  const rel = relative(dir, target);
+  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+}
+
+function isExtUrl(text: string | undefined): boolean {
+  return text?.trim().toLowerCase().startsWith("ext::") === true;
+}
+
+/**
+ * The repo-config keys of `entries` that make git run a program, normalized and deduplicated.
+ * Entries git received on its command line (scope `command`, our own `-c` flags) are skipped.
+ */
+export async function findUnsafeGitConfigKeys(entries: readonly GitConfigEntry[], cwd: string): Promise<string[]> {
+  const unsafe = new Set<string>();
+  for (const entry of entries) {
+    if (entry.scope === "command") continue;
+    const key = normalizeGitConfigKey(entry.key);
+    if (UNSAFE_GIT_CONFIG_KEYS.some((pattern) => pattern.test(key))) {
+      unsafe.add(key);
+    } else if (INCLUDE_KEY.test(key)) {
+      if (!(await includeStaysInGitDir(entry, cwd))) unsafe.add(key);
+    } else if (EXT_URL_KEY.test(key)) {
+      const subsection = key.slice(key.indexOf(".") + 1, key.lastIndexOf("."));
+      if (isExtUrl(entry.value) || (key.startsWith("url.") && isExtUrl(subsection))) unsafe.add(key);
+    }
+  }
+  return [...unsafe];
+}
+
+/** The preflight: lists local, worktree and included config without running anything. */
+export const GIT_CONFIG_PREFLIGHT_ARGS: readonly string[] = Object.freeze([
+  "config",
+  "--includes",
+  "--show-scope",
+  "--show-origin",
+  "-z",
+  "--list",
+]);
+
+/** Environment for the preflight: no global or system config, no command-line config from the caller. */
+function preflightEnv(env: Readonly<Record<string, string>> | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [name, value] of Object.entries(env ?? {})) {
+    if (
+      name === "GIT_CONFIG_COUNT" ||
+      name === "GIT_CONFIG_PARAMETERS" ||
+      name.startsWith("GIT_CONFIG_KEY_") ||
+      name.startsWith("GIT_CONFIG_VALUE_")
+    ) {
+      continue;
+    }
+    out[name] = value;
+  }
+  out.GIT_CONFIG_GLOBAL = "/dev/null";
+  out.GIT_CONFIG_NOSYSTEM = "1";
+  return out;
+}
+
+/**
+ * Run the preflight through `run` and throw {@link GitUnsafeConfigError} when the repository's
+ * config names a program. Fails closed: a preflight that does not exit 0 refuses the operation.
+ */
+async function assertSafeRepoConfig(run: (request: GitExecRequest) => Promise<GitExecResult>, request: GitExecRequest): Promise<void> {
+  const result = await run({
+    args: GIT_CONFIG_PREFLIGHT_ARGS,
+    cwd: request.cwd,
+    env: preflightEnv(request.env),
+    signal: request.signal,
+    ...(request.timeoutMs !== undefined ? { timeoutMs: request.timeoutMs } : {}),
+  });
+  if (result.aborted) throw new GitError("Git operation aborted", result.exitCode);
+  if (result.timedOut) throw new GitError("git config preflight timed out", result.exitCode);
+  if (result.exitCode !== 0) {
+    const err = result.stderr.toString("utf8").trim() || `exit ${result.exitCode}`;
+    throw new GitError(`git config preflight failed; git was not run: ${err}`, result.exitCode);
+  }
+  const keys = await findUnsafeGitConfigKeys(parseGitConfigList(result.stdout.toString("utf8")), request.cwd);
+  if (keys.length > 0) throw new GitUnsafeConfigError(keys);
 }
 
 export interface GitExecRequest {
@@ -55,7 +244,11 @@ export const SAFE_GIT_ENV: Readonly<Record<string, string>> = Object.freeze({
   GIT_CONFIG_NOSYSTEM: "1",
 });
 
-/** Config flags prepended to every git invocation to disable hooks/external helpers. */
+/**
+ * Config flags prepended to every git invocation to disable hooks/external helpers. Command-line
+ * `-c` outranks every config file, so these hold even where the repo-config preflight cannot see
+ * (a submodule's own config).
+ */
 export const SAFE_GIT_CONFIG_ARGS = Object.freeze([
   "-c",
   "core.hooksPath=/dev/null",
@@ -67,6 +260,14 @@ export const SAFE_GIT_CONFIG_ARGS = Object.freeze([
   "credential.helper=",
   "-c",
   "advice.detachedHead=false",
+  "-c",
+  "core.fsmonitor=false",
+  "-c",
+  "diff.external=",
+  "-c",
+  "protocol.ext.allow=never",
+  "-c",
+  "commit.gpgsign=false",
 ] as const);
 
 export async function assertAbsoluteGit(path: string): Promise<string> {
@@ -221,8 +422,21 @@ export interface BoundGitRunner {
 
 /**
  * Resolve a bound Git runner from an absolute git path, custom runner, or sandbox execFile.
+ * Every operation, on all three paths, first runs the repo-config preflight and is refused with
+ * {@link GitUnsafeConfigError} when the repository's config names a program.
  */
 export async function createBoundGitRunner(options?: CreateGitRunnerOptions): Promise<BoundGitRunner> {
+  const raw = await createRawGitRunner(options);
+  return {
+    gitPath: raw.gitPath,
+    exec: async (request) => {
+      await assertSafeRepoConfig(raw.exec, request);
+      return await raw.exec(request);
+    },
+  };
+}
+
+async function createRawGitRunner(options?: CreateGitRunnerOptions): Promise<BoundGitRunner> {
   const gitPath = await assertAbsoluteGit(options?.gitPath ?? "/usr/bin/git");
   const maxOutputBytes = options?.maxOutputBytes;
   const timeoutMs = options?.timeoutMs;

@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import type { AgentEvent, Message, ProviderEvent, ProviderRequest, ToolResult } from "../contracts.js";
 import type { HookBus, HookName, HookRegistrar } from "../hooks/index.js";
 import { createHookBus, HOOK_CATALOG, HookError, HookRejectedError, UnknownHookError } from "../hooks/index.js";
+import { createAgent, createMemorySessionStore, providerDone, providerTextDelta } from "../index.js";
+import { providerPackage } from "../provider-kit/index.js";
 
 /** A bus whose `on` registers under `owner`, so tests read like a single-owner registrar. */
 const bus = (owner = "host", onEvent?: (event: AgentEvent) => void, secrets?: readonly (string | undefined)[]): HookBus & HookRegistrar => {
@@ -64,6 +66,58 @@ describe("hook bus", () => {
       assert.equal(event.hook, "run.started");
       assert.equal(event.error.message, "observer boom");
     }
+  });
+
+  it("sync_hook_error_observer_throw_is_dropped", () => {
+    const emitted: AgentEvent[] = [];
+    const hooks = bus("pkg", (event) => emitted.push(event));
+    let calls = 0;
+    hooks.on("hook.error", () => {
+      calls += 1;
+      throw new Error("sink down");
+    });
+    hooks.observe("hook.error", {
+      type: "hook.error",
+      sessionId: "s1",
+      runId: "r1",
+      hook: "run.started",
+      owner: "x",
+      error: { message: "boom" },
+    });
+    assert.equal(calls, 1);
+    assert.deepEqual(emitted, []);
+  });
+
+  it("async hook.error observer rejection is dropped by the bus", async () => {
+    const emitted: AgentEvent[] = [];
+    const hooks = bus("pkg", (event) => emitted.push(event));
+    hooks.on("hook.error", async () => {
+      throw new Error("sink down");
+    });
+    hooks.observe("hook.error", {
+      type: "hook.error",
+      sessionId: "s1",
+      runId: "r1",
+      hook: "run.started",
+      owner: "x",
+      error: { message: "boom" },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.deepEqual(emitted, []);
+  });
+
+  it("other_observer_rejection_still_emits_hook_error", async () => {
+    const emitted: AgentEvent[] = [];
+    const hooks = bus("pkg", (event) => emitted.push(event));
+    hooks.on("run.started", async () => {
+      throw new Error("exporter down");
+    });
+    hooks.observe("run.started", { type: "run.started", sessionId: "s1", runId: "r1" });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.equal(emitted.length, 1);
+    assert.ok(emitted[0]?.type === "hook.error");
+    assert.equal(emitted[0].hook, "run.started");
+    assert.equal(emitted[0].error.message, "exporter down");
   });
 
   it("observe is synchronous and not awaited", () => {
@@ -482,5 +536,71 @@ describe("hook bus", () => {
     assert.equal(HOOK_CATALOG["message.delta"]?.kind, "observe");
     assert.equal(HOOK_CATALOG["hook.error"]?.kind, "observe");
     assert.equal(HOOK_CATALOG["package.event"]?.kind, "observe");
+  });
+});
+
+/** Kernel-run K2 (probes p5b, p5 case f): a failing `hook.error` observer must not feed itself. */
+describe("hook.error observer failure in a session", () => {
+  const model = { provider: "mock", model: "demo" } as const;
+  const agentWith = (onHookError: () => Promise<void>) =>
+    createAgent({
+      id: "a",
+      model,
+      slots: { store: createMemorySessionStore() },
+      hooks: (hooks) => {
+        hooks.on("run.started", async () => {
+          throw new Error("exporter down");
+        });
+        hooks.on("hook.error", onHookError);
+      },
+      packages: [
+        providerPackage("p", [
+          {
+            id: "mock",
+            async *generate() {
+              yield providerTextDelta("hi");
+              yield providerDone();
+            },
+          },
+        ]),
+      ],
+    });
+
+  it("async_hook_error_observer_rejection_does_not_loop", async () => {
+    let dispatches = 0;
+    const agent = await agentWith(async () => {
+      dispatches += 1;
+      if (dispatches > 1000) return; // the old bus loops here; stop it so the test can fail instead of hang
+      throw new Error("sink down");
+    });
+    const session = await agent.session();
+    let timerFired = false;
+    const timer = new Promise<void>((resolve) =>
+      setTimeout(() => {
+        timerFired = true;
+        resolve();
+      }, 50),
+    );
+    const result = await session.run("go");
+    await timer;
+    assert.equal(result.status, "completed");
+    assert.ok(timerFired);
+    assert.equal(dispatches, 1);
+  });
+
+  it("hook_error_observer_failure_after_run_end_does_not_fire_again", async () => {
+    let dispatches = 0;
+    const agent = await agentWith(async () => {
+      dispatches += 1;
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      throw new Error("sink down");
+    });
+    const session = await agent.session();
+    const result = await session.run("go");
+    const atEnd = dispatches;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(result.status, "completed");
+    assert.ok(atEnd <= 1);
+    assert.equal(dispatches, 1);
   });
 });

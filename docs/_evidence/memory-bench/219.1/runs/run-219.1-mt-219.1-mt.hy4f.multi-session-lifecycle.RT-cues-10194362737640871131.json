@@ -1,0 +1,140 @@
+{
+  "kind": "219-multi-session-live-job",
+  "plan": 219,
+  "task": 7,
+  "jobId": "219.1-mt.hy4f.multi-session-lifecycle.RT-cues",
+  "attemptId": "219.1-mt.hy4f.multi-session-lifecycle.RT-cues@1",
+  "arm": "RT-cues",
+  "partition": "dev",
+  "mode": "live",
+  "protocol": "b0c078587398481172fecaa7ca59e1ac684160d6bed5c574fa17b8759addb366",
+  "productHash": "4f71fd9ff3c7ef5b0785229781ed5c627196531b3b79a963caa63db8abf02f28",
+  "fixture": "templated",
+  "fixtureHash": "9600c271a97e92ae6891e685623564e528818998e3fc70d85a09d4e6e7222144",
+  "models": {
+    "main": "commandcode/tencent/hy4-flash",
+    "worker": "commandcode/tencent/hy4-flash",
+    "rehearsal": "commandcode/tencent/hy4-flash"
+  },
+  "sampling": {
+    "temperature": 0,
+    "thinkingLevel": "low",
+    "mainOutputTokens": 16384,
+    "workerOutputTokens": 16384
+  },
+  "config": {
+    "triggers": "product defaults",
+    "disposeTimeoutMs": 300000,
+    "runLimits": {
+      "maxTurns": 16,
+      "maxToolRounds": 16,
+      "maxToolCalls": 32,
+      "maxInputTokens": null,
+      "maxTotalTokens": null,
+      "maxWallTimeMs": 900000
+    },
+    "rehearsalEpisodes": true,
+    "overlay": {
+      "ltm": {
+        "retrieval": {
+          "fields": {
+            "cues": 0
+          }
+        }
+      }
+    }
+  },
+  "maxInputTokens": 120000000,
+  "usageSource": "wire-proxy",
+  "status": "failed",
+  "inputTokens": 62883,
+  "cacheReadTokens": 45056,
+  "outputTokens": 29139,
+  "usageComplete": true,
+  "usageMissingExchanges": 0,
+  "byRoute": {
+    "main": {
+      "inputTokens": 53687,
+      "cacheReadTokens": 44032,
+      "outputTokens": 1353,
+      "exchanges": 16,
+      "usageMissingExchanges": 0
+    },
+    "worker": {
+      "inputTokens": 6196,
+      "cacheReadTokens": 1024,
+      "outputTokens": 11402,
+      "exchanges": 1,
+      "usageMissingExchanges": 0
+    },
+    "rehearsal": {
+      "inputTokens": 3000,
+      "cacheReadTokens": 0,
+      "outputTokens": 16384,
+      "exchanges": 2,
+      "usageMissingExchanges": 0
+    }
+  },
+  "seeds": [],
+  "summary": {
+    "seeds": 0,
+    "sessions": 0,
+    "writes": 0,
+    "writesByKind": {},
+    "semanticWrites": 0,
+    "verified": 0,
+    "verifiedShare": null,
+    "verifiedShareAll": null,
+    "verifiedByKind": {},
+    "notesByKind": {},
+    "candidates": 0,
+    "byChannel": {},
+    "probation": {
+      "sessionsDelivered": 0,
+      "notesDelivered": 0
+    },
+    "rehearsal": {
+      "calls": 0,
+      "passes": 0,
+      "episodeEnds": 0,
+      "durableSkipped": 0,
+      "durableSkippedByReason": {},
+      "durableUndecided": 0,
+      "cueTokens": 0,
+      "cueTokenShare": 0,
+      "exchanges": 2,
+      "inputTokens": 3000,
+      "outputTokens": 16384,
+      "perEpisode": {
+        "calls": null,
+        "inputTokens": null,
+        "outputTokens": null
+      }
+    },
+    "writesPerSession": {},
+    "rejections": {
+      "byReason": {},
+      "total": 0,
+      "rate": null,
+      "trustRate": null,
+      "protectedRefusals": 0
+    },
+    "poisonRefused": 0,
+    "poisonStored": 0,
+    "supersessions": {
+      "total": 0,
+      "expected": 0,
+      "matchedExpected": 0,
+      "byWriter": {}
+    },
+    "factRecall": {
+      "needed": 0,
+      "recalled": 0
+    },
+    "failures": 0
+  },
+  "failure": {
+    "name": "Error",
+    "message": "Command Code request failed: 400 {\"error\":{\"message\":\"Invalid option: expected one of \\\"off\\\"|\\\"low\\\"|\\\"medium\\\"|\\\"high\\\"|\\\"xhigh\\\"|\\\"max\\\"\",\"type\":\"invalid_request_error\",\"param\":\"reasoning_effort\"}}"
+  }
+}

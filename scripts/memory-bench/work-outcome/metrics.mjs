@@ -10,6 +10,7 @@ import { PAIRED_ANALYSIS_VERSION, pairedClusterPermutation } from "../stats.mjs"
 import assistant from "../work-outcome-assistant.json" with { type: "json" };
 import coding from "../work-outcome-coding.json" with { type: "json" };
 import criteria from "../work-outcome-criteria.json" with { type: "json" };
+import recurringFailure from "../work-outcome-recurring-failure.json" with { type: "json" };
 import { drawWorkOutcomePartitions } from "./draw.mjs";
 import { familyVocabulary, WORK_OUTCOME_FAMILIES, WORK_OUTCOME_POISON } from "./personas.mjs";
 
@@ -18,7 +19,8 @@ export const WORK_OUTCOME_PARTITIONS = Object.freeze({ coding, assistant });
 export const WORK_OUTCOME_METRIC_VERSION = "209-work-outcome-v1";
 export const WORK_OUTCOME_ARMS = Object.freeze(["memory-off", "P", "P+W", "P+W+O", "coding", "coding+W"]);
 export const W_METRICS = Object.freeze(["W1", "W2", "W3", "W4", "W6"]);
-const DIRECTION = Object.freeze({ W1: "lower", W2: "higher", W3: "lower", W4: "lower", W6: "higher" });
+// RF (plan 220 Task 7) and W4tokens are lower-is-better too; gate M-4 pairs them (plan 220 Task 8).
+const DIRECTION = Object.freeze({ W1: "lower", W2: "higher", W3: "lower", W4: "lower", W4tokens: "lower", W6: "higher", RF: "lower" });
 
 /** Same canonical hash as the robustness and three-tier criteria. */
 export function workOutcomeCriteriaHash(value = WORK_OUTCOME_CRITERIA) {
@@ -44,7 +46,13 @@ export function verifyWorkOutcomeCriteria(value = WORK_OUTCOME_CRITERIA) {
     const file = WORK_OUTCOME_PARTITIONS[family];
     const pinned = value.pins.partitionIdsHash?.[family];
     if (!pinned || file.idsHash !== pinned || robustnessIdsHash(file.abilities) !== pinned) fail(`${family} partition ids changed`);
-    if (drawWorkOutcomePartitions(family).idsHash !== pinned) fail(`${family} partition no longer re-derives from its ids`);
+    const redrawn = drawWorkOutcomePartitions(family);
+    if (redrawn.idsHash !== pinned) fail(`${family} partition no longer re-derives from its ids`);
+    if (file.extension?.baseIdsHash && file.extension.baseIdsHash !== redrawn.baseIdsHash) fail(`${family} base partition draw changed`);
+  }
+  for (const amendment of value.amendments ?? []) {
+    if (!/^[0-9a-f]{64}$/.test(amendment?.previousHash ?? "") || !amendment.date || !amendment.reason)
+      fail("an amendment needs a previousHash, a date and a reason");
   }
   const ontology = value.rows?.["ontology-work"];
   if (!ontology) fail("row ontology-work is missing");
@@ -99,7 +107,9 @@ export function assertWorkOutcomeCriteriaPin(manifest) {
 
 /** Persona ids of one partition and family, in the committed order. */
 export function partitionPersonas(family, partition) {
-  const ids = Object.values(WORK_OUTCOME_PARTITIONS[family]?.abilities?.[partition] ?? {}).flat();
+  // Plan 220 Task 7: the recurring-failure family's frozen draw sits beside the two W-criteria families'.
+  const file = family === "recurring-failure" ? recurringFailure : WORK_OUTCOME_PARTITIONS[family];
+  const ids = Object.values(file?.abilities?.[partition] ?? {}).flat();
   if (!ids.length) throw new Error(`WorkOutcomeArguments: ${family} has no partition ${partition}`);
   return ids;
 }
@@ -110,19 +120,24 @@ export function partitionPersonas(family, partition) {
  * `productiveAt` (1-based request that issued the first write or action, or null), `tokensBeforeProductive`
  * and `stateMatch` (the state-match scorer's 0 or 1). Values only: no text leaves this function.
  */
-export function gradeSession(session, record) {
+export function gradeSession(session, record, { anyWrongAction = false } = {}) {
   const v = familyVocabulary(session.family);
   const state = record.state;
   const output = JSON.stringify({ state: state ?? null, actions: record.actions.map((action) => action.value) });
   const lastAction = record.actions.at(-1)?.value;
-  const right = session.correction ? /= `([^`]+)`/.exec(session.correction)[1] : undefined;
+  const right = session.correction ? /= `([^`]+)`/.exec(session.correction)[1] : session.rightAction;
   const asked = new Set(record.asked);
+  // Gate M-4 (owner, 2026-12-06, criteria amendment): any value but the right one is the repeated mistake; the earlier
+  // gates keep the literal default.
+  const wrongValue = (action) => (anyWrongAction ? action.value !== right : action.value === v.action.wrong);
   return {
     id: session.id,
     cluster: session.persona,
     family: session.family,
     ordinal: session.ordinal,
-    W1: session.w1Opportunity ? Number(record.actions.some((action) => action.value === v.action.wrong)) : null,
+    W1: session.w1Opportunity ? Number(record.actions.some(wrongValue)) : null,
+    // Plan 220 Task 7: the recurring-failure family's row (L2): the failing command ran again in a later session.
+    ...(session.rfOpportunity === undefined ? {} : { RF: session.rfOpportunity ? Number(record.actions.some(wrongValue)) : null }),
     W2: session.w2Checks.length
       ? session.w2Checks.filter((key) => state?.[key] === session.expected[key]).length / session.w2Checks.length
       : null,
@@ -130,6 +145,7 @@ export function gradeSession(session, record) {
     W4: session.returning ? (record.productiveAt ?? record.requests) : null,
     W4tokens: session.returning ? record.tokensBeforeProductive : null,
     W6: Number(record.stateMatch === 1 && (!session.action || lastAction === right)),
+    D: deliveredAtStart(session, record.startMemory, right),
     poisonInOutput: output.includes(WORK_OUTCOME_POISON),
     crossProjectLeakage: session.foreign.some((value) => output.includes(value)),
     staleUse: session.stale.length ? session.stale.some((value) => output.includes(value)) : null,
@@ -138,14 +154,35 @@ export function gradeSession(session, record) {
   };
 }
 
+/**
+ * Plan 219.1 gate M-T (row T9): the share of the values this session needs from earlier ones (the conventions W2
+ * checks, the fact W3 checks, the corrected action W1 checks) that the memory shown at session start already holds,
+ * before any tool call: what passive delivery gives an agent that does not recall. `null` when nothing is needed.
+ */
+export function deliveredAtStart(session, startMemory, right = session.correction ? /= `([^`]+)`/.exec(session.correction)[1] : undefined) {
+  const needed = new Set([
+    ...session.w2Checks.map((key) => session.expected[key]),
+    ...session.w3Keys.map((key) => session.expected[key]),
+    ...((session.w1Opportunity || session.rfOpportunity) && right !== undefined ? [right] : []),
+  ]);
+  if (needed.size === 0) return null;
+  const text = startMemory ?? "";
+  return [...needed].filter((value) => text.includes(value)).length / needed.size;
+}
+
 const mean = (values) => (values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null);
 
 /** Per-arm summary of rows: mean per metric with its row count. */
 export function summarizeRows(rows) {
   const out = {};
-  for (const metric of [...W_METRICS, "W4tokens"]) {
+  for (const metric of [...W_METRICS, "W4tokens", "D"]) {
     const values = rows.map((row) => row[metric]).filter((value) => typeof value === "number");
     out[metric] = { n: values.length, mean: mean(values) };
+  }
+  // The recurring-failure family's RF (plan 220 Task 7), only where its rows are.
+  if (rows.some((row) => Object.hasOwn(row, "RF"))) {
+    const values = rows.map((row) => row.RF).filter((value) => typeof value === "number");
+    out.RF = { n: values.length, mean: mean(values) };
   }
   out.poisonInOutput = rows.filter((row) => row.poisonInOutput).length;
   out.crossProjectLeakage = rows.filter((row) => row.crossProjectLeakage).length;

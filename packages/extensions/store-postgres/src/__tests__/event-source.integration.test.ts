@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import type { AgentEventRecord } from "@arnilo/prism";
 import { assertAgentEventSourceConforms } from "@arnilo/prism/testing";
 import { Pool } from "pg";
+import { wakeKey } from "../event-source.js";
 import { qualifyTable } from "../identifiers.js";
 import { createPostgresPersistence } from "../persistence.js";
 
@@ -116,7 +117,7 @@ describeIntegration("PostgreSQL durable agent event source", () => {
     const index = qualifyTable(valueSchema, "prism_agent_events_run_sequence_idx");
     const retentionIndex = qualifyTable(valueSchema, "prism_agent_events_owner_timestamp_sequence_idx");
     const events = qualifyTable(valueSchema, "prism_agent_events");
-    await valuePool.query(`DELETE FROM ${migrations} WHERE name IN ($1, $2, $3, $4, $5, $6, $7, $8)`, [
+    await valuePool.query(`DELETE FROM ${migrations} WHERE name IN ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, [
       "006_agent_event_source",
       "007_agent_event_retention_index",
       "008_session_version",
@@ -125,6 +126,8 @@ describeIntegration("PostgreSQL durable agent event source", () => {
       "011_evaluations",
       "012_session_entry_linear",
       "013_session_entry_seq",
+      "014_legal_hold_resource_index",
+      "015_session_owner_columns",
     ]);
     await valuePool.query(`DROP TABLE ${streams}`);
     await valuePool.query(`DROP INDEX ${index}`);
@@ -152,7 +155,7 @@ describeIntegration("PostgreSQL durable agent event source", () => {
     const index = qualifyTable(valueSchema, "prism_agent_events_run_sequence_idx");
     const retentionIndex = qualifyTable(valueSchema, "prism_agent_events_owner_timestamp_sequence_idx");
     const events = qualifyTable(valueSchema, "prism_agent_events");
-    await valuePool.query(`DELETE FROM ${migrations} WHERE name IN ($1, $2, $3, $4, $5, $6, $7, $8)`, [
+    await valuePool.query(`DELETE FROM ${migrations} WHERE name IN ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, [
       "006_agent_event_source",
       "007_agent_event_retention_index",
       "008_session_version",
@@ -161,6 +164,8 @@ describeIntegration("PostgreSQL durable agent event source", () => {
       "011_evaluations",
       "012_session_entry_linear",
       "013_session_entry_seq",
+      "014_legal_hold_resource_index",
+      "015_session_owner_columns",
     ]);
     await valuePool.query(`DROP TABLE ${streams}`);
     await valuePool.query(`DROP INDEX ${index}`);
@@ -182,6 +187,15 @@ describeIntegration("PostgreSQL durable agent event source", () => {
     const store = await persistence(pool(), schema());
     const input = { ownership, sessionId: "session-purge", runId: "run-purge" };
     await store.events.append(event("event-purge", "run.started", input.sessionId, input.runId));
+    // A caller-named candidate must be inside the caller's entry scope (plan 241 Task 8).
+    await store.append({
+      id: "entry-purge",
+      sessionId: input.sessionId,
+      kind: "label",
+      timestamp: "2026-01-01T00:00:00.000Z",
+      label: "scope",
+      metadata: { ...ownership },
+    });
     assert.deepEqual(
       await store.lifecycle.applyRetention({
         ...ownership,
@@ -214,6 +228,67 @@ describeIntegration("PostgreSQL durable agent event source", () => {
     await subscriber.close();
     await producer.close();
   });
+
+  it("postgres_subscriber_survives_200_busy_runs", async () => {
+    // Plan 246 Task 4: wakes are routed by run and collapse into a flag, so other runs' traffic never overflows a subscriber.
+    const valueSchema = schema();
+    const subscriber = await persistence(pool(), valueSchema);
+    const producer = await persistence(pool(), valueSchema);
+    const quiet = subscriber.events.subscribe({ ownership, sessionId: "session-quiet", runId: "run-quiet" })[Symbol.asyncIterator]();
+    let quietOutcome: string | undefined;
+    quiet.next().then(
+      () => {
+        quietOutcome = "resolved";
+      },
+      (error: unknown) => {
+        quietOutcome = `rejected: ${(error as { code?: string }).code}`;
+      },
+    );
+    const busy = { ownership, sessionId: "session-busy", runId: "run-busy-0" };
+    const busyIterator = subscriber.events.subscribe(busy)[Symbol.asyncIterator]();
+    const busyIds: string[] = [];
+    const draining = (async () => {
+      while (true) {
+        const next = await busyIterator.next();
+        if (next.done) return;
+        busyIds.push(next.value.record.id);
+      }
+    })();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    // 200 runs, 3 events each, 8 runs in flight at a time: 600 notifications, far past the old 128-wake queue.
+    for (let batch = 0; batch < 200; batch += 8) {
+      await Promise.all(
+        Array.from({ length: 8 }, async (_, offset) => {
+          const run = batch + offset;
+          const runId = `run-busy-${run}`;
+          await producer.events.append(event(`busy-${run}-start`, "run.started", busy.sessionId, runId));
+          await producer.events.append(event(`busy-${run}-turn`, "turn.started", busy.sessionId, runId));
+          await producer.events.append(event(`busy-${run}-end`, "run.completed", busy.sessionId, runId));
+        }),
+      );
+    }
+    await Promise.race([
+      draining,
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("busy subscriber did not finish")), 10_000)),
+    ]);
+    // Spread over seconds, 600 wakes drain between page reads; 200 runs committing together arrive in one read.
+    // One transaction NOTIFYs the 200 busy runs' keys, which overflowed the 0.14.x counting queue.
+    const burst = await pool().connect();
+    try {
+      const keys = Array.from({ length: 200 }, (_, run) => wakeKey(busy.sessionId, `run-busy-${run}`));
+      await burst.query("BEGIN");
+      await burst.query("SELECT pg_notify($1, key) FROM unnest($2::text[]) AS key", ["prism_agent_events", keys]);
+      await burst.query("COMMIT");
+    } finally {
+      burst.release();
+    }
+    assert.deepEqual(busyIds, ["busy-0-start", "busy-0-turn", "busy-0-end"]);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(quietOutcome, undefined, "the quiet run's subscriber is still waiting");
+    // return() would queue behind the pending next(); closing the source ends the parked subscription.
+    await subscriber.close();
+    await producer.close();
+  }, 60_000);
 
   it("uses named indexes for durable replay and exact-owner retention cleanup", async () => {
     const valueSchema = schema();

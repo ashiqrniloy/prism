@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { createSessionEntry } from "@arnilo/prism";
-import { OBSERVATIONS_RECORDED, TASK_STATE_RECORDED, WM_RECORDED } from "@arnilo/prism-memory-system";
+import { OBSERVATIONS_RECORDED, TASK_STATE_RECORDED } from "@arnilo/prism-memory-system";
+
 import { args, hash, writeLedger } from "./io.mjs";
 
 export function synthLedgers({ personas = 4, projects = 3, sessions = 8, seed = 7 } = {}) {
@@ -49,35 +50,22 @@ export function synthLedgers({ personas = 4, projects = 3, sessions = 8, seed = 
                     type: TASK_STATE_RECORDED,
                     taskState: { id: hash(id).slice(0, 12), goal: "Update fixture", decisions: [text], sourceEntryIds: [`${id}-message`] },
                   }
-                : source === "observation"
-                  ? {
-                      type: OBSERVATIONS_RECORDED,
-                      observations: [
-                        {
-                          id: hash(id).slice(0, 12),
-                          kind: "statement",
-                          description: text,
-                          timestamp,
-                          relevance: "high",
-                          sourceEntryIds: [],
-                          tokenCount: Math.ceil(text.length / 4),
-                        },
-                      ],
-                    }
-                  : {
-                      // Plan 218 Task 2: WM items replaced reflections; an item cites at least one STM record id.
-                      type: WM_RECORDED,
-                      items: [
-                        {
-                          id: hash(id).slice(0, 12),
-                          kind: "summary",
-                          text,
-                          relevance: "medium",
-                          citedIds: [hash(`${id}-stm`).slice(0, 12)],
-                          tokenCount: Math.ceil(text.length / 4),
-                        },
-                      ],
-                    };
+                : {
+                    // An STM record. The path and lesson scenarios were WM items (source "reflection") until plan 218.4
+                    // removed working memory; they are STM records now, the only session material LTM reads.
+                    type: OBSERVATIONS_RECORDED,
+                    observations: [
+                      {
+                        id: hash(id).slice(0, 12),
+                        kind: "statement",
+                        description: text,
+                        timestamp,
+                        relevance: "high",
+                        sourceEntryIds: [],
+                        tokenCount: Math.ceil(text.length / 4),
+                      },
+                    ],
+                  };
             entries.push(createSessionEntry({ id: `${id}-message`, sessionId, timestamp, kind: "custom", data }));
           }
           labels.push({
@@ -122,7 +110,7 @@ export function synthLedgers({ personas = 4, projects = 3, sessions = 8, seed = 
         );
         add(
           "path",
-          "reflection",
+          "observation",
           "path",
           "procedure",
           `src.convention.j${j}`,
@@ -132,7 +120,7 @@ export function synthLedgers({ personas = 4, projects = 3, sessions = 8, seed = 
         );
         add(
           "lesson",
-          "reflection",
+          "observation",
           "agent",
           "procedure",
           "retry.lesson",

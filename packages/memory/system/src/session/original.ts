@@ -101,7 +101,7 @@ export function originalPageHeader(
     slice.offset === 0 && slice.nextOffset === undefined
       ? `${slice.totalBytes} bytes`
       : `bytes ${slice.offset}–${slice.offset + slice.bytes} of ${slice.totalBytes}`;
-  const more = slice.nextOffset === undefined ? "" : `; continue with recall { entry: "${entry.id}", offset: ${slice.nextOffset} }`;
+  const more = slice.nextOffset === undefined ? "" : `; continue with memory.recall { entry: "${entry.id}", offset: ${slice.nextOffset} }`;
   return `[${entry.timestamp}] [${entry.id}] ${entryLabel(entry)} (${range}${more}):`;
 }
 
@@ -148,5 +148,5 @@ const OMITTED_RESERVE = 160;
 
 function omittedLine(ids: readonly string[]): string {
   const shown = ids.slice(0, 3).join(", ");
-  return `[${ids.length} more source entr${ids.length === 1 ? "y" : "ies"} past this page (${shown}${ids.length > 3 ? ", …" : ""}); read each with recall { entry }]`;
+  return `[${ids.length} more source entr${ids.length === 1 ? "y" : "ies"} past this page (${shown}${ids.length > 3 ? ", …" : ""}); read each with memory.recall { entry }]`;
 }

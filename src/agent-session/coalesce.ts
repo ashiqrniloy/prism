@@ -9,8 +9,8 @@ import type { AgentEvent, ContentBlock, EventOrigin } from "../contracts.js";
 export const MAX_COALESCED_DELTA_CHARS = 16 * 1024;
 
 /**
- * Merge `next` onto `last` when both are text, or both are thinking with neither side `redacted` and
- * neither carrying a `data` payload. Returns `undefined` when they do not merge, or when the merged text
+ * Merge `next` onto `last` when both are text, or both are thinking with neither side `redacted`,
+ * neither carrying a `data` payload, and the same `provider` (plan 245 Task 5). Returns `undefined` when they do not merge, or when the merged text
  * would exceed `maxChars`. Pure: neither input is mutated.
  */
 export function mergeContentBlocks(last: ContentBlock | undefined, next: ContentBlock, maxChars = Infinity): ContentBlock | undefined {
@@ -25,11 +25,17 @@ export function mergeContentBlocks(last: ContentBlock | undefined, next: Content
     !last.redacted &&
     !next.redacted &&
     last.data === undefined &&
-    next.data === undefined
+    next.data === undefined &&
+    last.provider === next.provider
   ) {
     if (last.text.length + next.text.length > maxChars) return undefined;
     const signature = next.signature ?? last.signature;
-    return { type: "thinking", text: last.text + next.text, ...(signature ? { signature } : {}) };
+    return {
+      type: "thinking",
+      text: last.text + next.text,
+      ...(signature ? { signature } : {}),
+      ...(last.provider !== undefined ? { provider: last.provider } : {}),
+    };
   }
   return undefined;
 }

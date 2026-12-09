@@ -7,21 +7,59 @@
  */
 import { isAbsolute, relative, resolve } from "node:path";
 import type { JsonSchema } from "@arnilo/prism";
-import { MemoryValidationError } from "@arnilo/prism-memory-system/core";
-import type { MemoryWorkerLimitOptions } from "@arnilo/prism-memory-system/core";
-import { type MemoryFabricRulesConfig, type ResolvedFabricRulesOptions, resolveFabricRulesOptions } from "./delivery/rules.js";
-import { type MemoryFabricCuesConfig, type ResolvedFabricCuesOptions, resolveFabricCuesOptions } from "./delivery/cues.js";
-import { type MemoryFabricDirectoryConfig, type ResolvedFabricDirectoryOptions, resolveFabricDirectoryOptions } from "./directory.js";
+import type { LexicalFieldWeights, MemoryWorkerLimitOptions } from "@arnilo/prism-memory-system/core";
+import { DEFAULT_LEXICAL_FIELD_WEIGHTS, MemoryValidationError, resolveLexicalFieldWeights } from "@arnilo/prism-memory-system/core";
+import type { MemoryFabricCuesConfig, ResolvedFabricCuesOptions } from "./delivery/cues.js";
+import {
+  type MemoryFabricPrimingConfig,
+  type MemoryFabricPrimingScopeConfig,
+  PRIMING_MOVED_FIELDS,
+  primingFieldsMovedError,
+  type ResolvedFabricPrimingOptions,
+  resolveFabricPrimingOptions,
+} from "./delivery/priming.js";
+import {
+  type MemoryFabricProbationConfig,
+  type ResolvedFabricProbationOptions,
+  resolveFabricProbationOptions,
+} from "./delivery/probation.js";
+import {
+  type MemoryFabricProceduresConfig,
+  type ResolvedFabricProceduresOptions,
+  resolveFabricProceduresOptions,
+} from "./delivery/procedures.js";
+import type { MemoryFabricRulesConfig, ResolvedFabricRulesOptions } from "./delivery/rules.js";
 import { DEFAULT_LESSON_ARCHIVE_SESSIONS, DEFAULT_LESSON_NUDGE_TURNS } from "./lessons.js";
+import { DEFAULT_EPISODE_CAPACITY } from "./lifecycle/capacity.js";
 import { DEFAULT_RECALL_WINDOW } from "./recall.js";
+import { type MemorySensitizationConfig, type ResolvedSensitizationOptions, resolveSensitizationOptions } from "./sensitization.js";
+import { type MemoryFabricSkillsConfig, type ResolvedFabricSkillsOptions, resolveFabricSkillsOptions } from "./skills.js";
+import {
+  MEMORY_TRIGGER_RESPONSES,
+  type MemoryFabricTriggersConfig,
+  type ResolvedFabricTriggersOptions,
+  resolveFabricTriggersOptions,
+} from "./triggers.js";
 
 export type {
-  MemoryFabricRulesConfig,
   MemoryFabricCuesConfig,
+  MemoryFabricPrimingConfig,
+  MemoryFabricPrimingScopeConfig,
+  MemoryFabricProbationConfig,
+  MemoryFabricProceduresConfig,
+  MemoryFabricRulesConfig,
+  MemoryFabricSkillsConfig,
   MemoryFabricTeamConfig,
-  ResolvedFabricRulesOptions,
+  MemoryFabricTriggersConfig,
+  MemorySensitizationConfig,
   ResolvedFabricCuesOptions,
+  ResolvedFabricPrimingOptions,
+  ResolvedFabricProbationOptions,
+  ResolvedFabricProceduresOptions,
+  ResolvedFabricRulesOptions,
+  ResolvedFabricSkillsOptions,
   ResolvedFabricTeamOptions,
+  ResolvedFabricTriggersOptions,
 };
 
 import { DECISION_POINTS, type MemoryFabricDecisionsConfig, type ResolvedDecisionsConfig, resolveDecisionsConfig } from "./decisions.js";
@@ -35,23 +73,43 @@ import {
   DEFAULT_DUPLICATE_DICE,
   DEFAULT_EXCHANGE_CAPACITY,
   DEFAULT_STORAGE_WEIGHTS,
-  DEFAULT_STRENGTH_WEIGHTS,
   DEFAULT_VERIFY_AFTER_SESSIONS,
   type ExchangeCapacityLimits,
   MAX_ARCHIVE_BELOW,
   MAX_DUPLICATE_DICE,
   MAX_STORAGE_WEIGHT,
-  MAX_STRENGTH_WEIGHT,
   type MemoryNoteDecay,
   MIN_DUPLICATE_DICE,
   type StorageWeights,
-  type StrengthWeights,
 } from "./lifecycle/index.js";
-import { type MemoryFabricPromoteConfig, memoryFabricPromoteSchema, type ResolvedPromoteConfig, resolvePromoteConfig } from "./promote.js";
+import {
+  ACTIVATION_TERMS,
+  type ActivationConfig,
+  type ActivationConfigInput,
+  DEFAULT_ACTIVATION_WEIGHTS,
+  DEFAULT_PRIOR_BAND,
+  DEFAULT_SCOPE_LEVELS,
+  MAX_PRIOR_BAND,
+  recallPriorsMovedError,
+  resolveActivationConfig,
+} from "./retrieval/activation.js";
+import {
+  DEFAULT_ASSOCIATION_HOPS,
+  DEFAULT_ASSOCIATION_MAX_NODES,
+  DEFAULT_ASSOCIATION_SEEDS,
+  MAX_ASSOCIATION_HOPS,
+} from "./retrieval/association.js";
+import { DEFAULT_CONFIDENCE_ANSWER, DEFAULT_CONFIDENCE_PARTIAL } from "./retrieval/confidence.js";
+import { DEFAULT_CONTEXT_CUE_TERMS } from "./retrieval/cues.js";
+import { DEFAULT_GATHER_BUDGET, DEFAULT_GATHER_HITS, DEFAULT_GATHER_LAMBDA, DEFAULT_GATHER_WINDOW } from "./retrieval/modes.js";
 
 import { projectResourceId, resolveProjectIdentity } from "./scope/identity.js";
-import { resolveScopePriors, type ScopePriors } from "./scope/recall.js";
-import type { FabricScopeLevel, MemoryFabricConsolidationOptions, MemoryNoteKind } from "./types.js";
+import {
+  DEFAULT_EPISODE_MAX_EXCERPT_BYTES,
+  type FabricScopeLevel,
+  type MemoryFabricConsolidationOptions,
+  type MemoryNoteKind,
+} from "./types.js";
 
 /** `project.id` must be `<slug>--<id8>`: the resource suffix the identity resolver produces. */
 const PROJECT_ID = /^[a-z0-9-]{1,40}--[0-9a-f]{8}$/;
@@ -65,15 +123,8 @@ export interface ResolvedFabricScope {
 /** The scope levels this fabric instance reads and writes, narrowest first. */
 export interface MemoryFabricScopesConfig {
   readonly tenantId?: string;
-  /** Additive recall priors, each in [0,0.5]. Defaults: path 0.15, project 0.10, agent 0.05, user 0. */
-  readonly priors?: {
-    readonly path?: number;
-    readonly project?: number;
-    /** Shared team notes: between project and agent. Default 0.075. */
-    readonly team?: number;
-    readonly agent?: number;
-    readonly user?: number;
-  };
+  /** Retired (plan 219.1 Task 4): any value fails with `recall_priors_moved`; use `retrieval.levels` and `retrieval.terms.scope`. */
+  readonly priors?: unknown;
   /** User-wide preferences. Default `true`. */
   readonly user?: boolean;
   /** Lessons proven across projects. Default `true`. */
@@ -96,6 +147,11 @@ export interface MemoryFabricProjectScopeConfig {
 export interface MemoryFabricMarkdownStoreConfig {
   /** Directory under `tools.root`; default `notes`. */
   readonly dir?: string;
+  /**
+   * When `index.md` is written: `"each-batch"` (default) after every write, or `{ coalesceMs }` at most once per
+   * interval and always on close (plan 219.3 Task 10). The store holds its lock until the deferred write.
+   */
+  readonly indexWrite?: "each-batch" | { readonly coalesceMs: number };
 }
 
 /** The Postgres vector store. `connection` is a ref; a literal fails validation. */
@@ -157,8 +213,8 @@ export interface MemoryFabricLifecycleConfig {
   readonly decay?: Partial<Record<Exclude<MemoryNoteKind, "file">, number>>;
   /** Storage-strength coefficients. Default `{explicit:1, sessions:0.5, helpful:0.5, harmful:1, outcome:0.5}`. */
   readonly storageWeights?: Partial<StorageWeights>;
-  /** Recall priors for R and S, each default 0.05 and capped at 0.5. */
-  readonly recall?: { readonly retrieval?: number; readonly storage?: number };
+  /** Retired (plan 219.1 Task 4): any value fails with `recall_priors_moved`; use the `retrieval.terms` strength weights. */
+  readonly recall?: unknown;
   /**
    * Archive thresholds: a note archives only when both strengths are below them and it is past the
    * grace window. Provisional until plan 188.6.
@@ -173,6 +229,8 @@ export interface MemoryFabricLifecycleConfig {
    * project budget. Defaults 200/20k for profiles and 500/60k for a project.
    */
   readonly capacity?: Partial<Record<"user" | "agent" | "project", { readonly notes?: number; readonly tokens?: number }>>;
+  /** Active episode budget per scope, default 200 notes and 60,000 estimated tokens. */
+  readonly episodeCapacity?: { readonly notes?: number; readonly tokens?: number };
   /**
    * The raw-history tier, separate from fact/preference/procedure capacity: exchanges above
    * `hotTokens` are demoted to the searchable archive, never deleted. Default 200,000 tokens.
@@ -192,9 +250,9 @@ export interface ResolvedLifecycleConfig {
   readonly verifyAfterSessions: number;
   readonly decay: MemoryNoteDecay;
   readonly storageWeights: StorageWeights;
-  readonly recall: StrengthWeights;
   readonly archive: ArchiveConfig;
   readonly capacity: Readonly<Record<"user" | "agent" | "project", CapacityLimits>>;
+  readonly episodeCapacity: CapacityLimits;
   readonly exchangeCapacity: ExchangeCapacityLimits;
   readonly merge: ResolvedMergeConfig;
 }
@@ -224,14 +282,8 @@ export const memoryFabricLifecycleSchema: JsonSchema = {
       additionalProperties: false,
       properties: Object.fromEntries(STORAGE_TERMS.map((term) => [term, { type: "number", minimum: 0, maximum: MAX_STORAGE_WEIGHT }])),
     },
-    recall: {
-      type: "object",
-      additionalProperties: false,
-      properties: {
-        retrieval: { type: "number", minimum: 0, maximum: MAX_STRENGTH_WEIGHT },
-        storage: { type: "number", minimum: 0, maximum: MAX_STRENGTH_WEIGHT },
-      },
-    },
+    // Retired (plan 219.1 Task 4): any value reaches the resolver, which fails with `recall_priors_moved`.
+    recall: { description: "Retired: moved to ltm.retrieval.terms. Any value fails with recall_priors_moved." },
     archive: {
       type: "object",
       additionalProperties: false,
@@ -257,6 +309,14 @@ export const memoryFabricLifecycleSchema: JsonSchema = {
           },
         ]),
       ),
+    },
+    episodeCapacity: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        notes: { type: "integer", minimum: 1 },
+        tokens: { type: "integer", minimum: 1 },
+      },
     },
     exchangeCapacity: {
       type: "object",
@@ -296,15 +356,7 @@ export function resolveLifecycleConfig(value: MemoryFabricLifecycleConfig | unde
     const input = value?.storageWeights?.[term];
     if (input !== undefined) storageWeights[term] = bounded(`lifecycle.storageWeights.${term}`, input, 0, MAX_STORAGE_WEIGHT);
   }
-  const recall = {
-    retrieval: bounded(
-      "lifecycle.recall.retrieval",
-      value?.recall?.retrieval ?? DEFAULT_STRENGTH_WEIGHTS.retrieval,
-      0,
-      MAX_STRENGTH_WEIGHT,
-    ),
-    storage: bounded("lifecycle.recall.storage", value?.recall?.storage ?? DEFAULT_STRENGTH_WEIGHTS.storage, 0, MAX_STRENGTH_WEIGHT),
-  };
+  if (value?.recall !== undefined) throw recallPriorsMovedError("lifecycle.recall");
   const archive = {
     retrievalBelow: bounded(
       "lifecycle.archive.retrievalBelow",
@@ -340,6 +392,15 @@ export function resolveLifecycleConfig(value: MemoryFabricLifecycleConfig | unde
       capacity[level] = { ...capacityFor(level), tokens: input.tokens };
     }
   }
+  const episodeCapacity = {
+    notes: value?.episodeCapacity?.notes ?? DEFAULT_EPISODE_CAPACITY.notes,
+    tokens: value?.episodeCapacity?.tokens ?? DEFAULT_EPISODE_CAPACITY.tokens,
+  };
+  for (const [key, limit] of Object.entries(episodeCapacity)) {
+    if (!Number.isSafeInteger(limit) || limit < 1) {
+      throw new MemoryValidationError(`lifecycle.episodeCapacity.${key} must be a positive integer`);
+    }
+  }
   const exchangeCapacity = {
     hotTokens: value?.exchangeCapacity?.hotTokens ?? DEFAULT_EXCHANGE_CAPACITY.hotTokens,
   };
@@ -351,9 +412,9 @@ export function resolveLifecycleConfig(value: MemoryFabricLifecycleConfig | unde
     verifyAfterSessions,
     decay,
     storageWeights,
-    recall,
     archive,
     capacity: capacity as unknown as Readonly<Record<"user" | "agent" | "project", CapacityLimits>>,
+    episodeCapacity,
     exchangeCapacity,
     merge,
   };
@@ -402,6 +463,12 @@ export interface ResolvedFabricLessonsOptions {
 
 export const DEFAULT_EXCHANGE_STEPS = 24;
 
+function resolveEpisodeExcerptBytes(value: number | undefined): number {
+  if (value === undefined) return DEFAULT_EPISODE_MAX_EXCERPT_BYTES;
+  if (!Number.isSafeInteger(value) || value < 0) throw new MemoryValidationError("episodes.maxExcerptBytes must be a non-negative integer");
+  return value;
+}
+
 /** {@link MemoryFabricExchangesConfig} with the write scope the archive resolved. */
 export interface ResolvedFabricExchangesOptions {
   readonly enabled: boolean;
@@ -418,8 +485,8 @@ export type MemoryFabricPresetName = "conversational" | "coding";
  * Bumped when a preset's contents change inside its contract (ranking, budgets, delivery, read path).
  * `memory:status` and the setup status note report it, so a measurement is attributable to a revision.
  */
-export const CONVERSATIONAL_PRESET_REVISION = 1;
-export const CODING_PRESET_REVISION = 2;
+export const CONVERSATIONAL_PRESET_REVISION = 2;
+export const CODING_PRESET_REVISION = 3;
 
 /** The `ltm` section of `@arnilo/prism-memory-system`'s `packageConfig`, validated. */
 export interface MemoryFabricConfig {
@@ -433,20 +500,25 @@ export interface MemoryFabricConfig {
   readonly enabled?: boolean;
   /** Whether indexed notes (`fact`/`procedure`/`file`) are available. Default `true`. */
   readonly semantic?: boolean;
-  readonly inject?: false | MemoryFabricInjectConfig;
-  /** The long-term memory index in the prompt prefix. Default on when `semantic` or `tools.root` is set. */
-  readonly directory?: boolean | MemoryFabricDirectoryConfig;
   /**
-   * Standing rules (plan 209 Task 3): a small always-loaded slice of verified rules in the prompt prefix,
-   * stable between rebuilds, an editable `rules.md` per scope (markdown store), and opt-in confirmed capture
-   * of rules from user turns (`capture: "confirm"`). Default on, capture off; `false` computes and shows nothing.
+   * Passive delivery. `priming` (plan 220 Task 5) gathers every priming mechanism: `directory` (the long-term memory
+   * index in the prefix), `rules` (standing rules), `cues` (path cues), `inject` (the passive tail), `scope` (the scope
+   * pre-activation block, default on, `maxTokens` 400) and `exemplar` (one past successful episode as a pointer line,
+   * default off). `priming: false` turns all of them off and sets the `priming` activation term to 0. The old top-level
+   * `ltm.directory`, `ltm.rules`, `ltm.cues` and `ltm.inject` fail with `priming_fields_moved`.
+   * `probation`: at most `maxNotes` (2)
+   * unverified Rehearsal candidates relevant to the opening turn, once per session in the tail, within `budgetTokens`
+   * (200), so a candidate can earn trust by use. Default on; `false` delivers no candidate passively and makes no query.
+   * `procedures` (plan 220 Task 2): a verified procedure whose `when` matches the context (a touched path, a tool's
+   * first call, a task or scope phrase) is shown once per session in the tail, at most `maxPerTurn` (1) per turn within
+   * `budgetTokens` (300); a matching candidate is a pointer line inside the probation allowance. Default off: `false`
+   * scans nothing and adds no line.
    */
-  readonly rules?: false | MemoryFabricRulesConfig;
-  /**
-   * Path cues: path-scoped notes shown once when a file tool touches a matching file. Default on;
-   * `false` makes no index query and adds no tail lines.
-   */
-  readonly cues?: false | MemoryFabricCuesConfig;
+  readonly delivery?: {
+    readonly priming?: false | MemoryFabricPrimingConfig;
+    readonly probation?: boolean | MemoryFabricProbationConfig;
+    readonly procedures?: boolean | MemoryFabricProceduresConfig;
+  };
   /**
    * The team store: a checked-in directory under the project root that the fabric recalls as scope
    * `team`. Off by default; needs a project scope and `tools.root` (the index lives there).
@@ -476,15 +548,41 @@ export interface MemoryFabricConfig {
   readonly exchanges?: boolean | MemoryFabricExchangesConfig;
   /** The cited lesson notebook: the opt-in nudge and the lesson archive rule (plan 209 Task 4). */
   readonly lessons?: MemoryFabricLessonsConfig;
+  /** Stored episodes (plan 219 Task 1): `maxExcerptBytes` caps the verbatim evidence one episode keeps (16 KB). */
+  readonly episodes?: { readonly maxExcerptBytes?: number };
+  /**
+   * Skill graduation (plan 220 Task 3): `memory:skills:propose` proposes a verified procedure with at least
+   * `minSuccesses` (5) successes, used in at least `minSessions` (3) sessions and failing at most one use in five, as a
+   * skill. A person confirms each through `host.ui`; the host's `memory.system.onSkillAccepted` service writes it.
+   */
+  readonly skills?: MemoryFabricSkillsConfig;
+  /**
+   * Conditioned responses (plan 220 Task 4): learned cue → response triggers, off by default. `true` or an object turns
+   * them on: `maxPerTurn` (2) fires per turn, strongest first; `allow` (all three) caps the responses, so
+   * `["remind", "suggest"]` turns every approval trigger into a suggestion; `extinctAfter` (5) misses in a row
+   * extinguish a trigger; `window` (3) tool calls after a fire decide its pairing or miss. A `require-approval` trigger
+   * asks through the kernel: on a run with no `HostUi`, or with `interactive: false`, the call is staged and the run
+   * suspends, or the call is denied under `approvals: "deny"`.
+   */
+  readonly triggers?: boolean | MemoryFabricTriggersConfig;
+  /**
+   * Sensitization (plan 220 Task 6): after a severe failure (a refused or denied tool call, a failed destructive
+   * operation, tests failing after an edit, a negative correction), for `turns` (10) user turns the verified triggers
+   * whose cue matches the failed call or its paths fire one level higher, capped by `triggers.allow`, and one tail line
+   * names the failure; the caution decays linearly and ends with the session. On by default, but it acts only through
+   * conditioned responses, so it does nothing while `triggers` is off. `false` turns it off.
+   */
+  readonly sensitization?: boolean | MemorySensitizationConfig;
   /** The note lifecycle: verification by use across sessions. */
   readonly lifecycle?: MemoryFabricLifecycleConfig;
   /** Opt-in recall variants (plan 210 Task 3.1); unset, recall is unchanged. */
   readonly recall?: MemoryFabricRecallConfig;
   /**
-   * Session consolidation. `false` or absent (the default) makes no
-   * model call; an object enables the opt-in extractor pass and configures acceptance.
+   * Lexical retrieval (plan 219.1 Task 3): `fields` weighs a note's three analyzed BM25F fields: `body` (the text),
+   * `keys` (keywords, tags, context, path, key) and `cues` (entities, participants, questions). Default body 1, keys 3,
+   * cues 2; a tuning field.
    */
-  readonly promote?: false | MemoryFabricPromoteConfig;
+  readonly retrieval?: { readonly fields?: Partial<LexicalFieldWeights> } & ActivationConfigInput;
   /**
    * Opt-in decision-model gates. Absent keeps every incumbent path and makes no decision call. The
    * model must declare the `decisions` capability; only already-scoped text is sent.
@@ -496,7 +594,7 @@ export interface MemoryFabricConfig {
 /** {@link MemoryFabricConfig["store"]} with paths resolved and the string defaults expanded. */
 export type ResolvedMemoryFabricStore =
   | "memory"
-  | { readonly markdown: { readonly dir: string } }
+  | { readonly markdown: { readonly dir: string; readonly indexWrite?: MemoryFabricMarkdownStoreConfig["indexWrite"] } }
   | { readonly sqlite: { readonly path: string } }
   | { readonly postgres: MemoryFabricPostgresStoreConfig };
 
@@ -509,12 +607,6 @@ export interface MemoryFabricRecallConfig {
    */
   readonly expansion?: boolean;
   /**
-   * Adds `gather` to the `memory.recall` tool: one call returns the whole matching history (up to the 32-hit recall
-   * window), oldest first, in a larger snippet budget, instead of a five-hit relevance page. For list and multi-hop
-   * questions. Default `false`: the tool schema and results are unchanged.
-   */
-  readonly gather?: boolean;
-  /**
    * Hits one recall ranks at most: the window `memory.recall` pages over with the model's `topK` and `page`, and the
    * candidates `inject` picks from. Default 32. The model's arguments never raise it.
    */
@@ -526,10 +618,11 @@ export interface ResolvedMemoryFabricConfig {
   readonly preset?: { readonly name: MemoryFabricPresetName; readonly revision: number; readonly overridden: readonly string[] };
   readonly enabled: boolean;
   readonly semantic: boolean;
-  readonly inject: false | MemoryFabricInjectConfig;
-  readonly directory: false | ResolvedFabricDirectoryOptions;
-  readonly rules: false | ResolvedFabricRulesOptions;
-  readonly cues: false | ResolvedFabricCuesOptions;
+  readonly delivery: {
+    readonly priming: ResolvedFabricPrimingOptions;
+    readonly probation: false | ResolvedFabricProbationOptions;
+    readonly procedures: false | ResolvedFabricProceduresOptions;
+  };
   /** The team store, when configured and its directory exists on this checkout. */
   readonly team: false | ResolvedFabricTeamOptions;
   readonly scopes: {
@@ -538,8 +631,6 @@ export interface ResolvedMemoryFabricConfig {
     readonly threadId: string;
     /** Enabled levels, narrowest first. Never empty. */
     readonly active: readonly ResolvedFabricScope[];
-    /** Additive priors after RRF; `path` only arms on a touched-path glob match. */
-    readonly priors: ScopePriors;
     /** The project details, when the project scope is active. */
     readonly project?: {
       readonly resourceId: string;
@@ -558,13 +649,19 @@ export interface ResolvedMemoryFabricConfig {
   /** The exchange archive, with its write scope resolved from the raw config. */
   readonly exchanges: ResolvedFabricExchangesOptions;
   readonly lessons: ResolvedFabricLessonsOptions;
+  readonly episodes: { readonly maxExcerptBytes: number };
+  readonly skills: ResolvedFabricSkillsOptions;
+  /** Conditioned responses; `false` (the default) registers no trigger hook. */
+  readonly triggers: false | ResolvedFabricTriggersOptions;
+  /** Sensitization; acts only while `triggers` is on. */
+  readonly sensitization: false | ResolvedSensitizationOptions;
   readonly lifecycle: ResolvedLifecycleConfig;
   readonly recall: {
     readonly expansion: boolean;
-    readonly gather: boolean;
     readonly window: number;
   };
-  readonly promote: ResolvedPromoteConfig;
+  /** Lexical field weights and the activation score's band, term weights and scope level values. */
+  readonly retrieval: { readonly fields: LexicalFieldWeights } & ActivationConfig;
   /** Opt-in decision gates; `false` keeps every incumbent path. */
   readonly decisions: false | ResolvedDecisionsConfig;
   readonly workerLimits?: MemoryWorkerLimitOptions;
@@ -592,51 +689,83 @@ const fabricConfigSchema: JsonSchema = {
   properties: {
     preset: { enum: ["conversational", "coding"] },
     enabled: { type: "boolean", default: true },
-    inject: {
-      anyOf: [
-        { const: false },
-        {
-          type: "object",
-          additionalProperties: false,
-          properties: {
-            minSimilarity: { type: "number", minimum: -1, maximum: 1, default: 0.2 },
-            minScore: { type: "number", minimum: 0, maximum: 1, default: 0.2 },
-            fullTextScore: { type: "number", minimum: 0, maximum: 1, default: 0.35 },
-            cardExcerpt: { enum: ["head", "query"], default: "head" },
-            topK: { type: "integer", minimum: 1, default: 12 },
-            budgetTokens: { type: "integer", minimum: 1, default: 4000 },
-            query: { enum: ["task", "user"] },
-            kinds: {
-              type: "array",
-              minItems: 1,
-              items: { enum: ["fact", "file", "procedure", "episode", "decision", "exchange"] },
-            },
-          },
-        },
-      ],
-    },
     semantic: { type: "boolean", default: true },
-    directory: flagOrObject({
-      maxTopics: { type: "integer", minimum: 1 },
-      maxFiles: { type: "integer", minimum: 1 },
-      maxTokens: { type: "integer", minimum: 1 },
-      stopWords: { type: "boolean", default: false },
-    }),
-    rules: flagOrObject({
-      capture: { enum: ["off", "confirm"] },
-      maxTokens: { type: "integer", minimum: 1 },
-      scopes: { type: "array", minItems: 1, maxItems: 2, items: { enum: ["user", "project"] } },
-      kinds: {
-        type: "array",
-        minItems: 1,
-        maxItems: 4,
-        items: { enum: ["fact", "preference", "procedure", "decision"] },
+    // Moved (plan 220 Task 5): any value reaches the resolver, which fails with `priming_fields_moved`.
+    inject: { description: "Moved to ltm.delivery.priming.inject. Any value fails with priming_fields_moved." },
+    directory: { description: "Moved to ltm.delivery.priming.directory. Any value fails with priming_fields_moved." },
+    rules: { description: "Moved to ltm.delivery.priming.rules. Any value fails with priming_fields_moved." },
+    cues: { description: "Moved to ltm.delivery.priming.cues. Any value fails with priming_fields_moved." },
+    delivery: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        priming: {
+          anyOf: [
+            { const: false },
+            {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                inject: {
+                  anyOf: [
+                    { const: false },
+                    {
+                      type: "object",
+                      additionalProperties: false,
+                      properties: {
+                        minSimilarity: { type: "number", minimum: -1, maximum: 1, default: 0.2 },
+                        minScore: { type: "number", minimum: 0, maximum: 1, default: 0.2 },
+                        fullTextScore: { type: "number", minimum: 0, maximum: 1, default: 0.35 },
+                        cardExcerpt: { enum: ["head", "query"], default: "head" },
+                        topK: { type: "integer", minimum: 1, default: 12 },
+                        budgetTokens: { type: "integer", minimum: 1, default: 4000 },
+                        query: { enum: ["task", "user"] },
+                        kinds: {
+                          type: "array",
+                          minItems: 1,
+                          items: { enum: ["fact", "file", "procedure", "episode", "decision", "exchange"] },
+                        },
+                      },
+                    },
+                  ],
+                },
+                directory: flagOrObject({
+                  maxTopics: { type: "integer", minimum: 1 },
+                  maxFiles: { type: "integer", minimum: 1 },
+                  maxTokens: { type: "integer", minimum: 1 },
+                  stopWords: { type: "boolean", default: false },
+                }),
+                rules: flagOrObject({
+                  capture: { enum: ["off", "confirm"] },
+                  maxTokens: { type: "integer", minimum: 1 },
+                  scopes: { type: "array", minItems: 1, maxItems: 2, items: { enum: ["user", "project"] } },
+                  kinds: {
+                    type: "array",
+                    minItems: 1,
+                    maxItems: 4,
+                    items: { enum: ["fact", "preference", "procedure", "decision"] },
+                  },
+                }),
+                cues: flagOrObject({
+                  budgetTokens: { type: "integer", minimum: 1 },
+                  maxPerTurn: { type: "integer", minimum: 1 },
+                }),
+                scope: flagOrObject({ maxTokens: { type: "integer", minimum: 1 } }),
+                exemplar: { type: "boolean" },
+              },
+            },
+          ],
+        },
+        probation: flagOrObject({
+          maxNotes: { type: "integer", minimum: 1 },
+          budgetTokens: { type: "integer", minimum: 1 },
+        }),
+        procedures: flagOrObject({
+          maxPerTurn: { type: "integer", minimum: 1 },
+          budgetTokens: { type: "integer", minimum: 1 },
+        }),
       },
-    }),
-    cues: flagOrObject({
-      budgetTokens: { type: "integer", minimum: 1 },
-      maxPerTurn: { type: "integer", minimum: 1 },
-    }),
+    },
     team: flagOrObject({
       dir: { type: "string", minLength: 1, maxLength: 4096 },
       write: { enum: ["ask", "off"] },
@@ -646,16 +775,9 @@ const fabricConfigSchema: JsonSchema = {
       additionalProperties: false,
       properties: {
         tenantId: { type: "string", minLength: 1, maxLength: 256 },
+        // Retired (plan 219.1 Task 4): any value reaches the resolver, which fails with `recall_priors_moved`.
         priors: {
-          type: "object",
-          additionalProperties: false,
-          properties: {
-            path: { type: "number", minimum: 0, maximum: 0.5 },
-            project: { type: "number", minimum: 0, maximum: 0.5 },
-            team: { type: "number", minimum: 0, maximum: 0.5 },
-            agent: { type: "number", minimum: 0, maximum: 0.5 },
-            user: { type: "number", minimum: 0, maximum: 0.5 },
-          },
+          description: "Retired: moved to ltm.retrieval.levels and ltm.retrieval.terms.scope. Any value fails with recall_priors_moved.",
         },
         user: { type: "boolean", default: true },
         agent: { type: "boolean", default: true },
@@ -686,7 +808,20 @@ const fabricConfigSchema: JsonSchema = {
             markdown: {
               type: "object",
               additionalProperties: false,
-              properties: { dir: { type: "string", minLength: 1, maxLength: 4096 } },
+              properties: {
+                dir: { type: "string", minLength: 1, maxLength: 4096 },
+                indexWrite: {
+                  oneOf: [
+                    { const: "each-batch" },
+                    {
+                      type: "object",
+                      additionalProperties: false,
+                      required: ["coalesceMs"],
+                      properties: { coalesceMs: { type: "integer", minimum: 1 } },
+                    },
+                  ],
+                },
+              },
             },
           },
         },
@@ -747,6 +882,32 @@ const fabricConfigSchema: JsonSchema = {
       steps: { type: "boolean" },
       maxSteps: { type: "integer", minimum: 1 },
     }),
+    episodes: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        maxExcerptBytes: { type: "integer", minimum: 0 },
+      },
+    },
+    skills: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        minSuccesses: { type: "integer", minimum: 1 },
+        minSessions: { type: "integer", minimum: 1 },
+      },
+    },
+    triggers: flagOrObject({
+      maxPerTurn: { type: "integer", minimum: 1 },
+      allow: { type: "array", minItems: 1, items: { enum: [...MEMORY_TRIGGER_RESPONSES] } },
+      extinctAfter: { type: "integer", minimum: 1 },
+      window: { type: "integer", minimum: 1 },
+    }),
+    sensitization: flagOrObject({
+      turns: { type: "integer", minimum: 1, maximum: 100 },
+      operations: { type: "array", maxItems: 32, items: { type: "string", minLength: 1, maxLength: 200 } },
+      tests: { type: "array", maxItems: 32, items: { type: "string", minLength: 1, maxLength: 200 } },
+    }),
     lessons: {
       type: "object",
       additionalProperties: false,
@@ -761,12 +922,126 @@ const fabricConfigSchema: JsonSchema = {
       additionalProperties: false,
       properties: {
         expansion: { type: "boolean", default: false },
-        gather: { type: "boolean", default: false },
         window: { type: "integer", minimum: 1, default: DEFAULT_RECALL_WINDOW },
       },
     },
+    retrieval: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        fields: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            body: { type: "number", minimum: 0, default: DEFAULT_LEXICAL_FIELD_WEIGHTS.body },
+            keys: { type: "number", minimum: 0, default: DEFAULT_LEXICAL_FIELD_WEIGHTS.keys },
+            cues: { type: "number", minimum: 0, default: DEFAULT_LEXICAL_FIELD_WEIGHTS.cues },
+          },
+        },
+        priorBand: { type: "number", minimum: 0, maximum: MAX_PRIOR_BAND, default: DEFAULT_PRIOR_BAND },
+        terms: {
+          type: "object",
+          additionalProperties: false,
+          properties: Object.fromEntries(
+            ACTIVATION_TERMS.map((term) => [term, { type: "number", minimum: 0, default: DEFAULT_ACTIVATION_WEIGHTS[term] }]),
+          ),
+        },
+        levels: {
+          type: "object",
+          additionalProperties: false,
+          properties: Object.fromEntries(
+            Object.entries(DEFAULT_SCOPE_LEVELS).map(([level, value]) => [
+              level,
+              { type: "number", minimum: 0, maximum: 1, default: value },
+            ]),
+          ),
+        },
+        // Query cues (plan 219.1 Task 5): each a boolean or an object; both default on and rank only inside the band.
+        time: {
+          anyOf: [
+            { type: "boolean" },
+            {
+              type: "object",
+              additionalProperties: false,
+              properties: { enabled: { type: "boolean", default: true }, episodes: { type: "boolean", default: true } },
+            },
+          ],
+        },
+        context: {
+          anyOf: [
+            { type: "boolean" },
+            {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                enabled: { type: "boolean", default: true },
+                scope: { type: "boolean", default: true },
+                paths: { type: "boolean", default: true },
+                maxTerms: { type: "integer", minimum: 1, default: DEFAULT_CONTEXT_CUE_TERMS },
+              },
+            },
+          ],
+        },
+        // Spreading activation over the association index (plan 219.1 Task 6); `false` also keeps no index.
+        association: {
+          anyOf: [
+            { type: "boolean" },
+            {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                enabled: { type: "boolean", default: true },
+                seeds: { type: "integer", minimum: 1, default: DEFAULT_ASSOCIATION_SEEDS },
+                hops: { type: "integer", minimum: 1, maximum: MAX_ASSOCIATION_HOPS, default: DEFAULT_ASSOCIATION_HOPS },
+                maxNodes: { type: "integer", minimum: 1, default: DEFAULT_ASSOCIATION_MAX_NODES },
+              },
+            },
+          ],
+        },
+        // Recall modes (plan 219.1 Task 7): `mode` on memory.recall and its inference; `false` makes every call a lookup.
+        modes: {
+          anyOf: [
+            { type: "boolean" },
+            {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                enabled: { type: "boolean", default: true },
+                gather: {
+                  type: "object",
+                  additionalProperties: false,
+                  properties: {
+                    window: { type: "integer", minimum: 1, default: DEFAULT_GATHER_WINDOW },
+                    hits: { type: "integer", minimum: 1, default: DEFAULT_GATHER_HITS },
+                    budget: { type: "integer", minimum: 1, default: DEFAULT_GATHER_BUDGET },
+                    lambda: { type: "number", minimum: 0, maximum: 1, default: DEFAULT_GATHER_LAMBDA },
+                  },
+                },
+              },
+            },
+          ],
+        },
+        // Metamemory (plan 219.1 Task 8): answer/partial/none thresholds fitted on the development abstention set; `false`
+        // keeps no partial outcome (a result is shown at or above `partial`).
+        metamemory: {
+          anyOf: [
+            { type: "boolean" },
+            {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                enabled: { type: "boolean", default: true },
+                answer: { type: "number", minimum: 0, maximum: 1, default: DEFAULT_CONFIDENCE_ANSWER },
+                partial: { type: "number", minimum: 0, maximum: 1, default: DEFAULT_CONFIDENCE_PARTIAL },
+              },
+            },
+          ],
+        },
+      },
+    },
     lifecycle: memoryFabricLifecycleSchema,
-    promote: memoryFabricPromoteSchema,
+    // Retired (plan 219 Task 3): any value reaches the resolver, which fails with `promote_retired` and the Rehearsal hint.
+    promote: { description: "Retired: session consolidation is replaced by Rehearsal. Any value fails with promote_retired." },
     decisions: {
       anyOf: [
         { const: false },
@@ -791,11 +1066,14 @@ const fabricConfigSchema: JsonSchema = {
  * the schema annotates these `tuning`; the README table and `stability.test.ts` carry the `experimental` tier.
  */
 export const EXPERIMENTAL_CONFIG_FIELDS: ReadonlySet<string> = new Set([
-  "directory",
-  "directory.maxTopics",
-  "directory.maxFiles",
-  "directory.maxTokens",
-  "directory.stopWords",
+  "delivery.priming.directory",
+  "delivery.priming.directory.maxTopics",
+  "delivery.priming.directory.maxFiles",
+  "delivery.priming.directory.maxTokens",
+  "delivery.priming.directory.stopWords",
+  "delivery.priming.scope",
+  "delivery.priming.scope.maxTokens",
+  "delivery.priming.exemplar",
 ]);
 
 /**
@@ -804,27 +1082,61 @@ export const EXPERIMENTAL_CONFIG_FIELDS: ReadonlySet<string> = new Set([
  * and meaning are frozen at API level 1 (README `## Compatibility`) — unless it is experimental.
  */
 const TUNING_CONFIG_FIELDS: ReadonlySet<string> = new Set([
-  "inject.minSimilarity",
-  "inject.minScore",
-  "inject.fullTextScore",
-  "inject.cardExcerpt",
-  "inject.topK",
-  "inject.budgetTokens",
+  "delivery.priming.inject.minSimilarity",
+  "delivery.priming.inject.minScore",
+  "delivery.priming.inject.fullTextScore",
+  "delivery.priming.inject.cardExcerpt",
+  "delivery.priming.inject.topK",
+  "delivery.priming.inject.budgetTokens",
   "recall.expansion",
-  "recall.gather",
   "recall.window",
-  "rules.maxTokens",
+  "retrieval.fields",
+  "retrieval.priorBand",
+  "retrieval.terms",
+  ...ACTIVATION_TERMS.map((term) => `retrieval.terms.${term}`),
+  "retrieval.levels",
+  ...Object.keys(DEFAULT_SCOPE_LEVELS).map((level) => `retrieval.levels.${level}`),
+  "retrieval.time",
+  "retrieval.time.enabled",
+  "retrieval.time.episodes",
+  "retrieval.context",
+  "retrieval.context.enabled",
+  "retrieval.context.scope",
+  "retrieval.context.paths",
+  "retrieval.context.maxTerms",
+  "retrieval.association",
+  "retrieval.association.enabled",
+  "retrieval.association.seeds",
+  "retrieval.association.hops",
+  "retrieval.association.maxNodes",
+  "retrieval.modes",
+  "retrieval.modes.enabled",
+  "retrieval.modes.gather",
+  "retrieval.modes.gather.window",
+  "retrieval.modes.gather.hits",
+  "retrieval.modes.gather.budget",
+  "retrieval.modes.gather.lambda",
+  "retrieval.metamemory",
+  "retrieval.metamemory.enabled",
+  "retrieval.metamemory.answer",
+  "retrieval.metamemory.partial",
+  "delivery.priming.rules.maxTokens",
   "exchanges.maxSteps",
   "lessons.minTurnsBetweenNudges",
   "lessons.archiveAfterSessions",
-  "cues.budgetTokens",
-  "cues.maxPerTurn",
-  "scopes.priors",
-  "scopes.priors.path",
-  "scopes.priors.project",
-  "scopes.priors.team",
-  "scopes.priors.agent",
-  "scopes.priors.user",
+  "episodes.maxExcerptBytes",
+  "skills.minSuccesses",
+  "skills.minSessions",
+  "triggers.maxPerTurn",
+  "triggers.extinctAfter",
+  "triggers.window",
+  "sensitization.turns",
+  "delivery.priming.cues.budgetTokens",
+  "delivery.priming.cues.maxPerTurn",
+  "delivery.probation.maxNotes",
+  "delivery.probation.budgetTokens",
+  "delivery.procedures.maxPerTurn",
+  "delivery.procedures.budgetTokens",
   "tools.maxFileBytes",
   "tools.maxViewEntries",
   "limits.maxEntryTextChars",
@@ -842,8 +1154,6 @@ const TUNING_CONFIG_FIELDS: ReadonlySet<string> = new Set([
   "lifecycle.storageWeights.helpful",
   "lifecycle.storageWeights.harmful",
   "lifecycle.storageWeights.outcome",
-  "lifecycle.recall.retrieval",
-  "lifecycle.recall.storage",
   "lifecycle.archive.retrievalBelow",
   "lifecycle.archive.storageBelow",
   "lifecycle.archive.graceSessions",
@@ -853,21 +1163,10 @@ const TUNING_CONFIG_FIELDS: ReadonlySet<string> = new Set([
   "lifecycle.capacity.agent.tokens",
   "lifecycle.capacity.project.notes",
   "lifecycle.capacity.project.tokens",
+  "lifecycle.episodeCapacity.notes",
+  "lifecycle.episodeCapacity.tokens",
   "lifecycle.exchangeCapacity.hotTokens",
   "lifecycle.merge.duplicateDice",
-  "promote.minScore",
-  "promote.weights",
-  "promote.weights.explicit",
-  "promote.weights.correction",
-  "promote.weights.outcome",
-  "promote.weights.recurrence",
-  "promote.weights.generality",
-  "promote.weights.ephemerality",
-  "promote.weights.derivability",
-  "promote.weights.duplicate",
-  "promote.maxCandidates",
-  "promote.minTurnsBetween",
-  "promote.maxOutputTokens",
   "workerLimits",
 ]);
 
@@ -902,18 +1201,22 @@ export const memoryFabricConfigSchema: JsonSchema = withStability(fabricConfigSc
 const PRESETS: Readonly<Record<MemoryFabricPresetName, Readonly<MemoryFabricConfig>>> = Object.freeze({
   conversational: Object.freeze({
     exchanges: Object.freeze({}),
-    inject: Object.freeze({ query: "task", kinds: Object.freeze(["exchange"] as const) }),
+    delivery: Object.freeze({
+      priming: Object.freeze({ inject: Object.freeze({ query: "task", kinds: Object.freeze(["exchange"] as const) }) }),
+    }),
     semantic: true,
-    promote: false,
   }),
   // Conversational history plus standing coding rules: confirmed capture, decisions first in the rules block, path rules as cues.
   coding: Object.freeze({
     exchanges: Object.freeze({}),
-    inject: Object.freeze({ query: "task", kinds: Object.freeze(["exchange"] as const) }),
+    delivery: Object.freeze({
+      priming: Object.freeze({
+        inject: Object.freeze({ query: "task", kinds: Object.freeze(["exchange"] as const) }),
+        rules: Object.freeze({ kinds: Object.freeze(["decision", "preference", "procedure"] as const), capture: "confirm" as const }),
+        cues: Object.freeze({ budgetTokens: 300, maxPerTurn: 3 }),
+      }),
+    }),
     semantic: true,
-    promote: false,
-    rules: Object.freeze({ kinds: Object.freeze(["decision", "preference", "procedure"] as const), capture: "confirm" as const }),
-    cues: Object.freeze({ budgetTokens: 300, maxPerTurn: 3 }),
   }),
 });
 
@@ -928,8 +1231,10 @@ export function presetFields(name: MemoryFabricPresetName): MemoryFabricConfig {
 }
 
 /**
- * Replace every top-level preset field the host did not give. A field given explicitly wins whole:
- * `inject` is not deep-merged. Returns the merged config and the preset fields the host changed.
+ * Replace every top-level preset field the host did not give. A field given explicitly wins whole: `exchanges` is not
+ * deep-merged. `delivery` is the one exception: it groups independent mechanisms, so each `delivery.priming.<field>`
+ * and each other `delivery.<field>` is the unit a host replaces, and `delivery.priming: false` replaces every priming
+ * field. Returns the merged config and the preset fields the host changed.
  */
 function expandPreset(config: MemoryFabricConfig): {
   config: MemoryFabricConfig;
@@ -941,32 +1246,52 @@ function expandPreset(config: MemoryFabricConfig): {
   const fields = presetFields(name);
   // The loader applies schema defaults before this runs, so a given value equal to the preset's is not an override.
   const given = config as Record<string, unknown>;
+  const differs = (a: unknown, b: unknown): boolean => a !== undefined && JSON.stringify(a) !== JSON.stringify(b);
   const overridden = Object.entries(fields)
-    .filter(([key, value]) => given[key] !== undefined && JSON.stringify(given[key]) !== JSON.stringify(value))
+    .filter(([key, value]) => key !== "delivery" && differs(given[key], value))
     .map(([key]) => key);
+  const presetPriming = fields.delivery?.priming || {};
+  const givenPriming = config.delivery?.priming;
+  if (givenPriming === false) overridden.push("delivery.priming");
+  else
+    for (const [key, value] of Object.entries(presetPriming))
+      if (differs((givenPriming as Record<string, unknown> | undefined)?.[key], value)) overridden.push(`delivery.priming.${key}`);
+  const delivery =
+    config.delivery === undefined
+      ? fields.delivery
+      : {
+          ...fields.delivery,
+          ...config.delivery,
+          ...(fields.delivery?.priming === undefined || givenPriming === false
+            ? {}
+            : { priming: { ...presetPriming, ...(givenPriming ?? {}) } }),
+        };
   return {
-    config: { ...fields, ...config },
+    config: { ...fields, ...config, ...(delivery === undefined ? {} : { delivery }) },
     preset: { name, revision: PRESET_REVISIONS[name], overridden },
   };
-}
-
-function resolveInject(input: false | MemoryFabricInjectConfig | undefined): false | MemoryFabricInjectConfig {
-  if (input === undefined || input === false) return false;
-  if (input.cardExcerpt !== undefined && input.cardExcerpt !== "head" && input.cardExcerpt !== "query")
-    throw new MemoryValidationError('inject.cardExcerpt must be "head" or "query"');
-  return input;
-}
-
-function resolveGather(value: unknown): boolean {
-  if (value === undefined) return false;
-  if (typeof value === "boolean") return value;
-  throw new MemoryValidationError("recall.gather must be a boolean");
 }
 
 function resolveRecallWindow(value: unknown): number {
   if (value === undefined) return DEFAULT_RECALL_WINDOW;
   if (typeof value === "number" && Number.isSafeInteger(value) && value >= 1) return value;
   throw new MemoryValidationError("recall.window must be a positive integer");
+}
+
+function resolveRetrievalFields(value: unknown): LexicalFieldWeights {
+  if (value === undefined) return DEFAULT_LEXICAL_FIELD_WEIGHTS;
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new MemoryValidationError("retrieval.fields must be an object of body, keys and cues weights");
+  const unknown = Object.keys(value).filter((name) => !Object.hasOwn(DEFAULT_LEXICAL_FIELD_WEIGHTS, name));
+  if (unknown.length) throw new MemoryValidationError(`retrieval.fields has unknown field ${unknown.join(", ")}`);
+  return resolveLexicalFieldWeights(value as Partial<LexicalFieldWeights>);
+}
+
+/** The activation keys of `retrieval`, without the lexical `fields`. */
+function activationInput(value: MemoryFabricConfig["retrieval"]): ActivationConfigInput | undefined {
+  if (value === undefined) return undefined;
+  const { fields: _fields, ...rest } = value;
+  return rest;
 }
 
 function resolveExpansion(value: unknown): boolean {
@@ -981,6 +1306,8 @@ export function resolveMemoryFabricConfig(config: MemoryFabricConfig = {}): Reso
 }
 
 function resolveExpandedConfig(config: MemoryFabricConfig, preset: ResolvedMemoryFabricConfig["preset"]): ResolvedMemoryFabricConfig {
+  if ("promote" in config) throw promoteRetiredError();
+  for (const field of PRIMING_MOVED_FIELDS) if (field in config) throw primingFieldsMovedError(field);
   const input = config.store ?? (config.tools?.root ? "markdown" : "memory");
   const insideRoot = (value: string, label: string): string => {
     if (!config.tools?.root) throw new MemoryValidationError(`${label} requires tools.root`);
@@ -994,24 +1321,30 @@ function resolveExpandedConfig(config: MemoryFabricConfig, preset: ResolvedMemor
   let store: ResolvedMemoryFabricStore;
   if (input === "memory") store = "memory";
   else if (input === "markdown") store = { markdown: { dir: insideRoot("notes", "store.markdown.dir") } };
-  else if ("markdown" in input) store = { markdown: { dir: insideRoot(input.markdown.dir ?? "notes", "store.markdown.dir") } };
-  else if ("sqlite" in input) store = { sqlite: { path: insideRoot(input.sqlite.path, "store.sqlite.path") } };
+  else if ("markdown" in input) {
+    const dir = insideRoot(input.markdown.dir ?? "notes", "store.markdown.dir");
+    store = { markdown: input.markdown.indexWrite === undefined ? { dir } : { dir, indexWrite: input.markdown.indexWrite } };
+  } else if ("sqlite" in input) store = { sqlite: { path: insideRoot(input.sqlite.path, "store.sqlite.path") } };
   else store = input;
   const resolvedScopes = resolveScopes(config);
   const exchanges = resolveExchangesConfig(config, resolvedScopes.scopes.active);
   const lessons = resolveLessonsConfig(config.lessons, exchanges);
   const lifecycle = resolveLifecycleConfig(config.lifecycle);
+  // Every priming mechanism under one section (plan 220 Task 5); `priming: false` also zeroes the `priming` term.
+  const priming = resolveFabricPrimingOptions(config.delivery?.priming, config.semantic !== false || Boolean(config.tools?.root));
+  const activation = resolveActivationConfig(activationInput(config.retrieval));
+  const retrieval = priming.enabled ? activation : { ...activation, terms: { ...activation.terms, priming: 0 } };
   return {
     ...(preset === undefined ? {} : { preset }),
     enabled: config.enabled !== false,
     semantic: config.semantic !== false,
-    inject: resolveInject(config.inject),
-    directory: resolveFabricDirectoryOptions(config.directory, config.semantic !== false || Boolean(config.tools?.root)),
-    // The rules block is on by default: it is the always-present tier, and it costs nothing after the first
-    // cached turn. A store without `scanMetadata` turns it off at setup instead.
-    rules: resolveFabricRulesOptions(config.rules, true),
-    // Path cues are on by default: no model call, and a turn with no new touched path does no work.
-    cues: resolveFabricCuesOptions(config.cues, true),
+    // Probation is on by default (plan 219 Task 5): one bounded query per session, and no block when no candidate qualifies.
+    // Procedure delivery is off by default (plan 220 Task 2): one metadata scan per write version when on.
+    delivery: {
+      priming,
+      probation: resolveFabricProbationOptions(config.delivery?.probation),
+      procedures: resolveFabricProceduresOptions(config.delivery?.procedures),
+    },
     // The team store is opt-in per checkout: its directory is a repository artefact, not a config default.
     team: resolveFabricTeamOptions(config.team, resolvedScopes.scopes.project?.root),
     scopes: resolvedScopes.scopes,
@@ -1022,16 +1355,27 @@ function resolveExpandedConfig(config: MemoryFabricConfig, preset: ResolvedMemor
     ...(config.consolidate === undefined ? {} : { consolidate: config.consolidate }),
     exchanges,
     lessons,
+    episodes: { maxExcerptBytes: resolveEpisodeExcerptBytes(config.episodes?.maxExcerptBytes) },
+    skills: resolveFabricSkillsOptions(config.skills),
+    triggers: resolveFabricTriggersOptions(config.triggers),
+    sensitization: resolveSensitizationOptions(config.sensitization),
     lifecycle: { ...lifecycle, archive: { ...lifecycle.archive, lessonSessions: lessons.archiveAfterSessions } },
     recall: {
       expansion: resolveExpansion(config.recall?.expansion),
-      gather: resolveGather(config.recall?.gather),
       window: resolveRecallWindow(config.recall?.window),
     },
-    promote: resolvePromoteConfig(config.promote),
+    retrieval: { fields: resolveRetrievalFields(config.retrieval?.fields), ...retrieval },
     decisions: resolveDecisionsConfig(config.decisions),
     ...(config.workerLimits === undefined ? {} : { workerLimits: config.workerLimits }),
   };
+}
+
+/** `promote` (session consolidation) was retired by plan 219 Task 3; Rehearsal is the one door into long-term memory. */
+export function promoteRetiredError(): MemoryValidationError {
+  return new MemoryValidationError(
+    'promote_retired: "promote" was retired (plan 219): session consolidation is replaced by Rehearsal, the one door into long-term memory; remove ltm.promote and turn on the rehearsal component (memory-system config "rehearsal")',
+    "promote_retired",
+  );
 }
 
 /** The lesson knobs. A nudge cites the turn's exchange, so it needs the exchange archive. */
@@ -1080,7 +1424,7 @@ function resolveExchangesConfig(config: MemoryFabricConfig, active: readonly Res
  */
 function resolveScopes(config: MemoryFabricConfig): { scopes: ResolvedMemoryFabricConfig["scopes"]; warning?: string } {
   const tenantId = config.scopes?.tenantId ?? DEFAULT_TENANT;
-  const priors = resolveScopePriors(config.scopes?.priors);
+  if (config.scopes?.priors !== undefined) throw recallPriorsMovedError("scopes.priors");
   const configuredRoot = resolve(config.scopes?.project === false ? process.cwd() : (config.scopes?.project?.root ?? process.cwd()));
   const user = config.scopes?.user !== false;
   const agent = config.scopes?.agent !== false;
@@ -1122,7 +1466,6 @@ function resolveScopes(config: MemoryFabricConfig): { scopes: ResolvedMemoryFabr
     scopes: {
       tenantId,
       threadId: DEFAULT_THREAD,
-      priors,
       active,
       ...(project === undefined ? {} : { project }),
     },

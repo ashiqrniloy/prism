@@ -43,6 +43,10 @@ export interface WebDocument extends WebCitation {
   readonly markdown: string;
   /** The page was longer than the fetch limit; `markdown` keeps its head only. */
   readonly sourceTruncated?: boolean;
+  /** How an HTML page became `markdown` (native backend only): `"text"` is the plain-text fallback. */
+  readonly conversion?: "markdown" | "text";
+  /** Why the plain-text fallback ran: over `maxHtmlDepth` or `maxHtmlElements`, past `convertTimeoutMs`, or a failed worker. */
+  readonly conversionReason?: "depth" | "elements" | "timeout" | "worker_error";
   /** Targets followed, in order; `url` is the final one. Only the `native` backend reports them. */
   readonly redirects?: readonly string[];
   readonly retrievedAt: string;
@@ -81,6 +85,12 @@ export interface WebLimits {
   readonly maxPollingAttempts?: number;
   readonly pollingDelayMs?: number;
   readonly timeoutMs?: number;
+  /** HTML nesting depth past which a page is converted as plain text instead of Markdown; default 256. */
+  readonly maxHtmlDepth?: number;
+  /** HTML start tags past which a page is converted as plain text instead of Markdown; default 20,000. */
+  readonly maxHtmlElements?: number;
+  /** Deadline for one HTML-to-Markdown conversion in its worker; past it the worker is stopped and the page is plain text. Default 10,000. */
+  readonly convertTimeoutMs?: number;
 }
 export type ResolvedWebLimits = Required<WebLimits>;
 /** A lazily resolved key (the kit's `SecretSource` shape); the package builds it from an `env:`/`keyring:` ref. A literal string does not type-check. */

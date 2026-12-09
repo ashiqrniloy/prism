@@ -68,6 +68,66 @@
       "cost": "~10 requests across both routes incl. prefix cache probe; sub-cent."
     },
     {
+      "id": "providers/anthropic",
+      "package": "@arnilo/prism-ai/anthropic",
+      "status": "active",
+      "source": "packages/providers/anthropic/src/__tests__/live.test.ts",
+      "command": "bun test --timeout=0 src/__tests__/live.test.ts",
+      "cwd": "packages/providers/anthropic",
+      "requires": [
+        "PRISM_LIVE_PROVIDER_TESTS",
+        "ANTHROPIC_API_KEY"
+      ],
+      "model": [
+        {
+          "env": "PRISM_LIVE_ANTHROPIC_MESSAGES_MODEL",
+          "default": "claude-haiku-5-5",
+          "wired": true
+        }
+      ],
+      "scope": "Claude API key; Messages route tier-1 live scenarios (text, tools, structured output, abort, leak scan).",
+      "cost": "~6 requests on the cheapest Claude model; sub-cent."
+    },
+    {
+      "id": "providers/bedrock",
+      "package": "@arnilo/prism-ai/bedrock",
+      "status": "active",
+      "source": "packages/providers/bedrock/src/__tests__/live.test.ts",
+      "command": "bun test --timeout=0 src/__tests__/live.test.ts",
+      "cwd": "packages/providers/bedrock",
+      "requires": [
+        "PRISM_LIVE_PROVIDER_TESTS",
+        "BEDROCK_API_KEY"
+      ],
+      "optional": [
+        "PRISM_LIVE_BEDROCK_REGION"
+      ],
+      "model": [
+        {
+          "env": "PRISM_LIVE_BEDROCK_CHAT_MODEL",
+          "default": "global.amazon.ergo-1.0",
+          "wired": true
+        },
+        {
+          "env": "PRISM_LIVE_BEDROCK_RESPONSES_MODEL",
+          "default": "global.amazon.ergo-1.0",
+          "wired": true
+        },
+        {
+          "env": "PRISM_LIVE_BEDROCK_MANTLE_MODEL",
+          "default": "zai.glm-5",
+          "wired": true
+        },
+        {
+          "env": "PRISM_LIVE_BEDROCK_MANTLE_RESPONSES_MODEL",
+          "default": "openai.gpt-oss-120b",
+          "wired": true
+        }
+      ],
+      "scope": "Bedrock API key; Chat Completions and Responses on runtime and Mantle; no Anthropic calls.",
+      "cost": "~28 requests; cents."
+    },
+    {
       "id": "providers/opencode-go",
       "package": "@arnilo/prism-ai/opencode-go",
       "status": "active",
@@ -356,10 +416,10 @@
           "wired": true
         }
       ],
-      "scope": "Live observer and reflector worker calls over the shipped OpenCode Go provider; no fabric or benchmark harness.",
+      "scope": "Live STM worker calls over the shipped OpenCode Go provider; no fabric or benchmark harness.",
       "cost": "A few small summarization requests.",
       "plan": "plans/064-E2E-Live-Test-Coverage-Matrix.md",
-      "notes": "Plan 202 Task 16 activated the row. The test is opt-in via PRISM_LIVE_OBSERVATIONAL_MEMORY_TESTS=1 and asserts one source-backed observation, then one reflector request. Worker failures stay background-only in the product; benchmark runs record them instead of aborting the arm."
+      "notes": "Plan 202 Task 16 activated the row. The test is opt-in via PRISM_LIVE_OBSERVATIONAL_MEMORY_TESTS=1 and asserts one source-backed STM observation (its reflector request left with working memory, plan 218.4). Worker failures stay background-only in the product; benchmark runs record them instead of aborting the arm."
     },
     {
       "id": "memory/fabric-conversational-live",

@@ -21,8 +21,8 @@ Every agent is one `createAgent` call with a package list. The host code for eac
 | Agent | Source | Why it has these packages |
 | --- | --- | --- |
 | orchestrator | [`src/host/orchestrator.ts`](src/host/orchestrator.ts) | `workflows` for the graph, `delegate` for a research child (a tool-less session linked to the calling session, stored in the shared SQLite file), and one `definePackage` that registers the host's `build` command |
-| coding | [`src/host/coding.ts`](src/host/coding.ts) | `tools-coding` to edit the workspace, `approval` to gate writes, `context-files` and `hooks-json` for repo context, `context-engineering` for accounting, and `memory-system` as the compaction system (session memory: STM on every session, no WM); with `memory` set, the same package adds long-term memory; with `compaction: "llm"`, `memory-compaction` and folding instead (and `@arnilo/prism-knowledge/wiki` when `ontology` is on, with or without `memory`) |
-| research | [`src/host/research.ts`](src/host/research.ts) | `tools-web`, `tools-browser`, `tools-research` (the citation ledger and `run.end` check), session memory as the compaction system (or `memory-compaction` with folding under `compaction: "llm"`), and accounting with a 20% block cap; `memory-rag` only when `embeddings` is set, and long-term memory only when `memory` is set |
+| coding | [`src/host/coding.ts`](src/host/coding.ts) | `tools-coding` to edit the workspace, `approval` to gate writes, `context-files` and `hooks-json` for repo context, `context-engineering` for accounting, and `memory-system` as the compaction system (session memory: STM on every session); with `memory` set, the same package adds long-term memory; with `compaction: "llm"`, `memory-compaction` and folding instead (and `@arnilo/prism-knowledge/wiki` when `ontology` is on, with or without `memory`) |
+| research | [`src/host/research.ts`](src/host/research.ts) | `tools-web`, `tools-browser`, `tools-research` (the citation ledger and `run.end` check), session memory as the compaction system (or `memory-compaction` with folding under `compaction: "llm"`), and accounting with a 20% block cap; `memory-rag` only when `embeddings` is set, and long-term memory only when `memory` is set. Its browser tools load with the fail-closed default and deny every navigation: to browse, `toolsBrowser(...)` in `src/host/research.ts` must be given `containedProxy` (production) or `directEgress: true` (local development) |
 | external | [`src/host/external.ts`](src/host/external.ts) | a host-owned adapter over `driver-process`, for a vendor CLI the host does not control |
 | remote | [`src/host/remote.ts`](src/host/remote.ts) | `connectAgent`, reaching a worker served from a second process |
 
@@ -107,6 +107,15 @@ every run of one session, on every worker, that survives a restart (`AgentConfig
 each run keeps only its own limits. It is the spend guard for long jobs, where run limits may be `null`. The loader
 checks its keys; `createAgent` validates the values and fails closed.
 
+`hooks` (`{ allowCommands?: { [command]: pin }, env?: { [name]: ref } }`) is the trust for the workspace's
+`.prism/hooks.json`, which the coding worker reads for hook definitions only. A pin is
+`hookCommandHash(handler, { cwd: workspace })` from `@arnilo/prism-extensions/hooks-json`; it covers the argv and the
+bytes of any workspace script it names, so an edited script stops running. `env` values are `env:` / `keyring:` refs.
+The coding worker does not start (`HostStartError`) when the workspace file itself sets `allowCommands` or `env`, or
+when it runs a command with no matching pin; the error names the command and the `hooks.allowCommands` entry to add.
+A cloned repository, or a model with `approval: "edits"` that writes the file, therefore cannot run a command.
+`"all"` is not accepted here.
+
 The config loader validates types and unknown keys and leaves range checks to the package, which
 fails the package load with a field-naming error. The research worker's approval allow-list stays
 `web_fetch`, `web_search`, `rag_search`, `cite`, and Obscura's native `obscura_fetch`/`obscura_scrape`
@@ -116,7 +125,7 @@ tools as every other backend.
 ## Memory
 
 > The default coding and research workers load `@arnilo/prism-memory-system` (stable since 0.14.0) as their compaction
-> system: session memory, with working memory off. `memory` adds its long-term memory (`ltm`, experimental). `ontology`
+> system: session memory. `memory` adds its long-term memory (`ltm`, experimental), with rehearsal off. `ontology`
 > and `embeddings` load `@arnilo/prism-knowledge` (experimental): the wiki, and `memory-rag` with `rag_search` on the
 > research worker.
 
@@ -134,6 +143,15 @@ decisions take the pinned-core slice (decisions first, then preferences), and pa
 reach the turn through at most three path cues. The option makes no decision-model or other
 generative write call; a decision model is opt-in plan 202 Task 12.
 
+**Skill graduation** (plan 220 Task 3). With `memory` set, the coding worker lists `<workspace>/.prism/skills` in
+`skills.dirs` (created at start) and provides the memory system's accept handler (`memory.system.onSkillAccepted`,
+`src/host/skills.ts`). `memory:skills:propose` shows each mature procedure's `SKILL.md` draft through the host UI; on
+accept the host writes `<workspace>/.prism/skills/<name>/SKILL.md`. It refuses a name an effective skill or an existing
+directory already has (`skill_conflict`, nothing overwritten) and any name outside `[a-z0-9-]`. The new skill joins the
+catalog when the host reloads the agent at the next idle point (the end of a run with no other run active), never
+mid-run; a new agent reads the directory too. Removing a skill is deleting its directory; forgetting the procedure in
+memory leaves the skill in place.
+
 `ontology: true` (off by default) adds `@arnilo/prism-knowledge/wiki` on the research and coding workers. The wiki
 is knowledge outside memory: it keeps concepts, claims and ingested sources in its own store under
 `<workspace>/.prism/wiki`, and with `memory` on it reads the fabric's notes read-only (`memory.ltm`). A
@@ -145,8 +163,8 @@ model otherwise. The host adds the package and nothing else. The wiki is unmeasu
 not the default.
 
 `compaction` picks the workers' compaction system; one runs per agent. `"session-memory"` (the default) lists the memory
-system with every session on (`enabled: true`): STM records the session and is the only compaction, on its two triggers,
-and working memory stays off. `memory` adds long-term memory to it. `"llm"` opts into LLM compaction
+system with every session on (`enabled: true`): STM records the session and is the only compaction, on its two triggers.
+`memory` adds long-term memory to it, with rehearsal off until memory beyond the session is worked on. `"llm"` opts into LLM compaction
 (`@arnilo/prism-extensions/compaction`) with tool-result folding; the memory system then loads only with `memory`, and
 only records and recalls (`context: { compaction: false }`).
 

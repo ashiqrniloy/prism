@@ -3,10 +3,20 @@ import { existsSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { lexicalMatches, lexicalTerms } from "@arnilo/prism-memory-system/core";
+import { createLongTermMemory, createMemory, parseMemoryNoteMetadata, resolveMemoryFabricConfig } from "@arnilo/prism-memory-system";
+import { analyzeLexical, lexicalMatches } from "@arnilo/prism-memory-system/core";
 import { createMarkdownMemoryStores } from "@arnilo/prism-memory-system/core/fabric";
-import { createMemory, createLongTermMemory, parseMemoryNoteMetadata, resolveMemoryFabricConfig } from "@arnilo/prism-memory-system";
-import { recallPeriod } from "../../packages/memory/system/src/ltm/context.ts";
+import { parseTimeCue } from "../../packages/memory/system/src/ltm/retrieval/cues.ts";
+
+/**
+ * The shipped passive query's time handling: since plan 219.1 Task 5 the time cue is a ranking prior (`time`), not the
+ * old `recallPeriod` reference-window filter.
+ */
+function recallPeriod(text, date) {
+  const parsed = parseTimeCue(text, date);
+  return { text: parsed.text, options: parsed.cue === undefined ? {} : { time: parsed.cue } };
+}
+
 import { fitInjection } from "../../packages/memory/system/src/ltm/excerpt.ts";
 import { BENCH_SCOPE } from "./bench-scope.mjs";
 import { DATASETS, loadDataset, MemoryBenchDatasetError, normalizeDataset, selectQuestions } from "./datasets.mjs";
@@ -158,7 +168,7 @@ export function selectInjection(
   if (renderer === "whole") return wholeNoteInjection(hits, budgetTokens, topK);
   // The product passes the count left after its active/duplicate filters; the mirror passes the
   // ranking it was given, so both agree on whether the block was cut and on the cue text.
-  const fitted = fitInjection(hits, lexicalTerms(query), budgetTokens, topK, eligibleCount, minScore, fullTextScore);
+  const fitted = fitInjection(hits, analyzeLexical(query), budgetTokens, topK, eligibleCount, minScore, fullTextScore);
   return { ids: fitted.hits.map((hit) => hit.id), lines: fitted.lines.slice(1), tokens: fitted.tokens };
 }
 
@@ -174,8 +184,8 @@ export function deliveryMetrics({
   topK = INJECT.topK,
 }) {
   const selected = selectInjection(hits, query, budgetTokens, topK, renderer);
-  const queryTerms = lexicalTerms(query);
-  const questionTerms = lexicalTerms(question.question);
+  const queryTerms = analyzeLexical(query);
+  const questionTerms = analyzeLexical(question.question);
   const nonQuestionTerms = [...queryTerms].filter((term) => !questionTerms.has(term)).length;
   const ids = hits.map((hit) => hit.id);
   const allIn = (visible) => fine.size > 0 && [...fine].every((id) => visible.includes(id));
@@ -245,7 +255,7 @@ async function openProductStore(questionId, storeFrom, root, options) {
   const exchangeRounds = existsSync(indexFile) ? new Map(Object.entries(JSON.parse(await readFile(indexFile, "utf8")))) : new Map();
   const stores = await createMarkdownMemoryStores({ root: join(root, "notes") });
   const kinds = ["fact", "exchange"];
-  const config = resolveMemoryFabricConfig({ retrieval: "lexical", inject: { query: "task", kinds } });
+  const config = resolveMemoryFabricConfig({ retrieval: "lexical", delivery: { priming: { inject: { query: "task", kinds } } } });
   const { scopes: _scopes, tools: _tools, store: _store, ...fabricOptions } = config;
   const memory = createMemory({ ...BENCH_SCOPE, vectorStore: stores.vectorStore });
   const fabric = createLongTermMemory({ memory, vectorStore: stores.vectorStore, ...fabricOptions });
@@ -297,7 +307,7 @@ export async function diagnoseRetrieval(options) {
       if (product === null) await ingestHaystackRounds(rounds, stores, null);
       const memory = createMemory({ ...BENCH_SCOPE, vectorStore: stores.vectorStore });
       const kinds = product?.kinds ?? ["episode", "fact", "file"];
-      const config = resolveMemoryFabricConfig({ retrieval: "lexical", inject: { query: "task", kinds } });
+      const config = resolveMemoryFabricConfig({ retrieval: "lexical", delivery: { priming: { inject: { query: "task", kinds } } } });
       const { scopes: _scopes, tools: _tools, store: _store, ...fabricOptions } = config;
       const fabric = product?.fabric ?? createLongTermMemory({ memory, vectorStore: stores.vectorStore, ...fabricOptions });
       const recallOptions = {
@@ -349,7 +359,7 @@ export async function diagnoseRetrieval(options) {
         ...delivery,
         questionOnlyAllNeededAt: clean.allNeededAt,
         questionOnlyRankAllNeededAt: rankOnly.allNeededAt,
-        periodFiltered: period.options.tRef !== undefined,
+        periodFiltered: period.options.time !== undefined,
         goldRounds: gold.size,
         candidateRounds: candidateIds.length,
         candidateGold: candidateIds.filter((id) => gold.has(id)).length,
@@ -394,7 +404,7 @@ export async function diagnoseRetrieval(options) {
         ...empty,
         questionOnlyAllNeededAt: empty.allNeededAt,
         questionOnlyRankAllNeededAt: empty.allNeededAt,
-        periodFiltered: period.options.tRef !== undefined,
+        periodFiltered: period.options.time !== undefined,
         goldRounds: gold.size,
         candidateRounds: 0,
         candidateGold: 0,
@@ -435,8 +445,8 @@ export async function diagnoseRetrieval(options) {
     sourceReport,
     partition: ["confirmatory", "development"].includes(options.subset) ? "development" : options.subset,
     referenceTime: "question.date",
-    questionOnlyAblation: "question text only; no recallPeriod; minSimilarity 0.35",
-    questionOnlyRankAblation: "question text only; no recallPeriod; minSimilarity 0 (ranking without coverage floor)",
+    questionOnlyAblation: "question text only; no time cue; minSimilarity 0.35",
+    questionOnlyRankAblation: "question text only; no time cue; minSimilarity 0 (ranking without coverage floor)",
     visibility:
       "allNeeded requires nonempty fine message evidence; answerMessageVisible requires any complete has_answer message in a rendered line; no fine labels means allNeeded is false; dataset has_answer flags are retained even on abstention",
     query: "question-only",
@@ -503,14 +513,14 @@ export async function multiSessionDiagnostic(options) {
       const ranked = await product.fabric.recall(question.question, { ...recallOptions, minSimilarity: 0 });
       const rankedIds = product.toRound(ranked.hits).map((hit) => hit.id);
       const rankById = new Map(rankedIds.map((id, index) => [id, index + 1]));
-      const questionTerms = lexicalTerms(question.question);
+      const questionTerms = analyzeLexical(question.question);
       const deliveredIds = new Set(delivered.ids);
       const detail = needed.map((id) => {
         const facts = factsByRound.get(id) ?? { active: 0, superseded: 0 };
         return {
           id,
           rank: rankById.get(id) ?? null,
-          reachable: lexicalMatches(questionTerms, lexicalTerms(roundById.get(id).text)).length > 0,
+          reachable: lexicalMatches(questionTerms, analyzeLexical(roundById.get(id).text)).length > 0,
           activeFacts: facts.active,
           supersededFacts: facts.superseded,
         };
@@ -552,7 +562,7 @@ export async function multiSessionDiagnostic(options) {
     dataset: DATASETS[options.suite]?.sha256 ?? null,
     partition: options.subset,
     referenceTime: "question.date",
-    query: "question-only, recallPeriod applied; rank uses the question text with minSimilarity 0",
+    query: "question-only, time cue applied; rank uses the question text with minSimilarity 0",
     injection: INJECT,
     injectionRenderer: options.renderer ?? "excerpt",
     storeSource: "product-snapshot",
@@ -757,7 +767,10 @@ export async function ceilingScan(options) {
       const stores = await createMarkdownMemoryStores({ root: join(root, "notes") });
       await ingestHaystackRounds(rounds, stores, null);
       const memory = createMemory({ ...BENCH_SCOPE, vectorStore: stores.vectorStore });
-      const config = resolveMemoryFabricConfig({ retrieval: "lexical", inject: { query: "task", kinds: ["episode", "fact", "file"] } });
+      const config = resolveMemoryFabricConfig({
+        retrieval: "lexical",
+        delivery: { priming: { inject: { query: "task", kinds: ["episode", "fact", "file"] } } },
+      });
       const { scopes: _scopes, tools: _tools, store: _store, ...fabricOptions } = config;
       const fabric = createLongTermMemory({ memory, vectorStore: stores.vectorStore, ...fabricOptions });
       const recallOptions = { kinds: ["episode", "fact", "file"], topK: CANDIDATE_TOP_K, archiveSearch: false };

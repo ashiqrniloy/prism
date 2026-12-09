@@ -1,3 +1,4 @@
+import { type AssociationEdge, associationNeighbours, associationNodes, associationNoteId } from "./association.js";
 import { rankDirectoryTags, resolveDirectoryAsOf, resolveDirectoryLimit, scanDirectory } from "./directory.js";
 import { assertAccessConstraint, assertAccessGrants, assertAuthorizationTenant, grantAllows, sourceIdFromRecord } from "./acl.js";
 import { MemoryScopeError, MemoryValidationError } from "./errors.js";
@@ -10,10 +11,12 @@ import {
   encodeMemoryCursor,
   encodeMetadataCursor,
 } from "./pagination.js";
-import { lexicalCoverage, lexicalTerms, recordLexicalTerms } from "./lexical.js";
+import { type LexicalFields, lexicalFieldLength, lexicalFields, lexicalFieldTerms, lexicalQueryTerms } from "./lexical.js";
 import { normalizeImportance } from "./scoring.js";
 import type {
   MemoryInvalidationRecord,
+  MemoryLexicalCandidate,
+  MemoryLexicalMatch,
   MemoryScope,
   MemoryShareGrant,
   MemoryVectorHit,
@@ -46,6 +49,8 @@ const DEFAULT_MAX_ENTRY_TEXT_CHARS = 64_384;
 
 export interface MemoryVectorStoreOptions {
   readonly maxEntryTextChars?: number;
+  /** Answer association reads (plan 219.1 Task 6); default true. Edges are derived from the stored notes on read. */
+  readonly associations?: boolean;
 }
 
 interface StoredGrant {
@@ -205,6 +210,8 @@ export function createMemoryVectorStore(options: MemoryVectorStoreOptions = {}):
     invTable: Map<string, MemoryInvalidationRecord>,
     shares: Map<string, MemoryShareGrant>,
     counters: Map<string, number>,
+    /** Deleted note ids per thread scope: an edge naming one is dropped, as the SQL stores delete it (I15). */
+    forgotten: Set<string>,
   ): SourceStore {
     function inThread(scope: Required<MemoryScope>): MemoryVectorRecord[] {
       const required = requireScope(scope, true) as Required<MemoryVectorRecord>;
@@ -236,6 +243,7 @@ export function createMemoryVectorStore(options: MemoryVectorStoreOptions = {}):
           ) {
             throw new MemoryValidationError("embedderId must be a non-empty string of at most 256 characters");
           }
+          forgotten.delete(recordKey(record));
           target.set(
             recordKey(record),
             Object.freeze({ ...record, embedding: [...record.embedding], ...(importance !== undefined ? { importance } : {}) }),
@@ -286,6 +294,7 @@ export function createMemoryVectorStore(options: MemoryVectorStoreOptions = {}):
           if (filter.ids && !filter.ids.includes(record.id)) continue;
           assertSameScope(scope, record, "vector delete");
           target.delete(key);
+          forgotten.add(key);
           removed += 1;
         }
         return removed;
@@ -378,35 +387,107 @@ export function createMemoryVectorStore(options: MemoryVectorStoreOptions = {}):
         );
       },
 
-      lexicalModes: ["fts"],
+      lexicalModes: ["fts", "bm25"],
 
       async lexicalQuery(lexicalQuery) {
         assertNotAborted(lexicalQuery.signal);
         const required = requireScope(lexicalQuery, true) as Required<MemoryVectorRecord>;
-        const terms = lexicalTerms(requireNonEmptyString(lexicalQuery.text, "text"));
-        if (terms.size === 0 || lexicalQuery.topK < 1) return [];
+        const terms = lexicalQueryTerms(lexicalQuery.terms);
+        if (terms.length === 0) return [];
         const authorization = lexicalQuery.authorization ? assertAccessConstraint(lexicalQuery.authorization) : undefined;
         if (authorization) assertAuthorizationTenant(authorization, required.tenantId);
+        const scopeKey = `${required.tenantId}\0${required.resourceId}\0${required.threadId}`;
+        const current = pointers.get(scopeKey) ?? maxPresentGeneration(target, required.tenantId, required.resourceId, required.threadId);
         const blocked = scopeInvalidations(invTable, required.tenantId, required.resourceId, required.threadId);
         const denied = createDenialReporter(grants, required, authorization, lexicalQuery.onDeniedSources);
-        const scored: MemoryVectorHit[] = [];
+        const matched: MemoryLexicalCandidate[] = [];
+        for (const record of target.values()) {
+          if (record.tenantId !== required.tenantId || record.resourceId !== required.resourceId || record.threadId !== required.threadId) {
+            continue;
+          }
+          // Generation visibility, as in the vector leg and the durable stores.
+          if (current !== undefined && record.generation !== undefined && Number(record.generation) !== Number(current)) continue;
+          if (!idsAllowed(lexicalQuery.ids, record.id)) continue;
+          if (recordBlocked(record, blocked)) continue;
+          const fields = fieldsOf(record);
+          const present = lexicalFieldTerms(fields);
+          if (!(lexicalQuery.skipMatch && lexicalQuery.ids) && !terms.some((term) => present.has(term))) continue;
+          if (!recordAllowed(record, required.tenantId, required.resourceId, required.threadId, authorization, grants)) {
+            denied?.note(record);
+            continue;
+          }
+          matched.push({ ...record, score: 0, fields });
+        }
+        denied?.flush();
+        return matched;
+      },
+
+      async lexicalMatch(lexicalQuery) {
+        assertNotAborted(lexicalQuery.signal);
+        const required = requireScope(lexicalQuery, true) as Required<MemoryVectorRecord>;
+        const terms = lexicalQueryTerms(lexicalQuery.terms);
+        if (terms.length === 0) return [];
+        // Ids and fields only; `queryLexical` reads the returned records through `lexicalQuery`, which applies visibility.
+        const matched: MemoryLexicalMatch[] = [];
         for (const record of target.values()) {
           if (record.tenantId !== required.tenantId || record.resourceId !== required.resourceId || record.threadId !== required.threadId) {
             continue;
           }
           if (!idsAllowed(lexicalQuery.ids, record.id)) continue;
-          if (recordBlocked(record, blocked)) continue;
-          const coverage = lexicalCoverage(terms, recordLexicalTerms(record));
-          if (coverage === 0) continue;
-          if (!recordAllowed(record, required.tenantId, required.resourceId, required.threadId, authorization, grants)) {
-            denied?.note(record);
+          const fields = fieldsOf(record);
+          const present = lexicalFieldTerms(fields);
+          if (terms.some((term) => present.has(term))) matched.push({ id: record.id, fields });
+        }
+        return matched;
+      },
+
+      async associations(query) {
+        assertNotAborted(query.signal);
+        const required = requireScope(query, true) as Required<MemoryVectorRecord>;
+        if (!Number.isSafeInteger(query.perNode) || query.perNode < 1)
+          throw new MemoryValidationError("association perNode must be a positive integer");
+        if (options.associations === false) return [];
+        // Derived on read from the notes themselves, so a deleted note leaves no edge behind.
+        const edges: AssociationEdge[] = [];
+        for (const record of target.values()) {
+          if (record.tenantId !== required.tenantId || record.resourceId !== required.resourceId || record.threadId !== required.threadId)
+            continue;
+          for (const node of associationNodes(record)) {
+            const cited = associationNoteId(node);
+            if (cited === undefined || !forgotten.has(recordKey({ ...record, id: cited }))) edges.push({ id: record.id, node });
+          }
+        }
+        return associationNeighbours(edges, [...new Set(query.nodes)], query.perNode);
+      },
+
+      async rebuildAssociations(rebuildOptions = {}) {
+        assertNotAborted(rebuildOptions.signal);
+        if (options.associations === false) return 0;
+        let edges = 0;
+        for (const record of target.values()) edges += associationNodes(record).length;
+        return edges;
+      },
+
+      async lexicalStats(scope, terms, statsOptions = {}) {
+        assertNotAborted(statsOptions.signal);
+        const required = requireScope(scope, true) as Required<MemoryVectorRecord>;
+        const wanted = lexicalQueryTerms(terms);
+        const df: Record<string, number> = Object.fromEntries(wanted.map((term) => [term, 0]));
+        const length = { body: 0, keys: 0, cues: 0 };
+        let n = 0;
+        for (const record of target.values()) {
+          if (record.tenantId !== required.tenantId || record.resourceId !== required.resourceId || record.threadId !== required.threadId) {
             continue;
           }
-          scored.push({ ...record, score: coverage, coverage });
+          const fields = fieldsOf(record);
+          n += 1;
+          length.body += lexicalFieldLength(fields.body);
+          length.keys += lexicalFieldLength(fields.keys);
+          length.cues += lexicalFieldLength(fields.cues);
+          const present = lexicalFieldTerms(fields);
+          for (const term of wanted) if (present.has(term)) df[term] = (df[term] ?? 0) + 1;
         }
-        denied?.flush();
-        scored.sort((a, b) => b.score - a.score || a.sequence - b.sequence || a.id.localeCompare(b.id));
-        return scored.slice(0, lexicalQuery.topK);
+        return { n, length, df };
       },
 
       async getCurrentGeneration(scope) {
@@ -547,7 +628,8 @@ export function createMemoryVectorStore(options: MemoryVectorStoreOptions = {}):
   }
 
   const counters = new Map<string, number>();
-  const store = createStore(records, generationPointers, accessGrants, invalidations, shareGrants, counters);
+  const forgotten = new Set<string>();
+  const store = createStore(records, generationPointers, accessGrants, invalidations, shareGrants, counters, forgotten);
   return {
     ...store,
     async transaction(operation, transactionOptions = {}) {
@@ -565,7 +647,10 @@ export function createMemoryVectorStore(options: MemoryVectorStoreOptions = {}):
       const stagedInv = new Map(invalidations);
       const stagedShares = new Map(shareGrants);
       const stagedCounters = new Map(counters);
-      const result = await operation(createStore(staged, stagedPointers, stagedGrants, stagedInv, stagedShares, stagedCounters));
+      const stagedForgotten = new Set(forgotten);
+      const result = await operation(
+        createStore(staged, stagedPointers, stagedGrants, stagedInv, stagedShares, stagedCounters, stagedForgotten),
+      );
       assertNotAborted(transactionOptions.signal);
       records.clear();
       for (const [key, record] of staged) records.set(key, record);
@@ -579,6 +664,8 @@ export function createMemoryVectorStore(options: MemoryVectorStoreOptions = {}):
       for (const [key, value] of stagedShares) shareGrants.set(key, value);
       counters.clear();
       for (const [key, value] of stagedCounters) counters.set(key, value);
+      forgotten.clear();
+      for (const key of stagedForgotten) forgotten.add(key);
       return result;
     },
   };
@@ -597,10 +684,15 @@ function counterKey(key: ScopeCounterKey): string {
   return `${requireNonEmptyString(key.tenantId, "tenantId")}\u0000${requireNonEmptyString(key.resourceId, "resourceId")}\u0000${key.name}`;
 }
 
-/** Lowercase alphanumeric tokens; the shared tokenizer behind the memory store's fts leg. */
-export function tokenizeLexical(text: string): Set<string> {
-  const matches = text.toLowerCase().match(/[a-z0-9]+/g);
-  return new Set((matches ?? []).filter((term) => term.length > 1));
+// Records are frozen and replaced on every write, so a record's analyzed fields are computed once.
+const FIELD_CACHE = new WeakMap<MemoryVectorRecord, LexicalFields>();
+function fieldsOf(record: MemoryVectorRecord): LexicalFields {
+  let fields = FIELD_CACHE.get(record);
+  if (fields === undefined) {
+    fields = lexicalFields(record);
+    FIELD_CACHE.set(record, fields);
+  }
+  return fields;
 }
 
 function sorted(records: readonly MemoryVectorRecord[]): readonly MemoryVectorRecord[] {

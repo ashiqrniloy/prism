@@ -7,10 +7,9 @@ import {
   MemoryWorkerLimitError as ObservationalMemoryLimitError,
   runMemoryWorkerLoop,
 } from "@arnilo/prism-memory-system/core";
-import { foldObservationalMemoryLedger, type MemoryObservation, OBSERVATIONS_RECORDED } from "../../index.js";
-import { runDropper } from "../workers/dropper.js";
+import { type MemoryObservation } from "../../index.js";
+import { runRehearsal } from "../workers/rehearsal.js";
 import { runStm } from "../workers/stm.js";
-import { runWm } from "../workers/wm.js";
 import { clientFor } from "./helpers.js";
 
 const source: SessionEntry = {
@@ -87,40 +86,7 @@ describe("observational memory workers", () => {
     assert.deepEqual(parameters?.required, ["kind", "description", "sourceEntryIds"]);
   });
 
-  it("wm_records_items_only_for_ids_in_the_batch", async () => {
-    const observation: MemoryObservation = {
-      id: "aaaaaaaaaaaa",
-      kind: "statement",
-      description: "Package-only",
-      timestamp: source.timestamp,
-      relevance: "high",
-      sourceEntryIds: ["m1"],
-      tokenCount: 3,
-    };
-    const { items, verdicts } = await runWm({
-      records: [observation],
-      ledger: foldObservationalMemoryLedger([{ type: OBSERVATIONS_RECORDED, observations: [observation] }]),
-      client: clientFor(
-        provider([
-          // r2 names no record of the batch: the summary is refused; the keep applies.
-          providerToolCall(
-            toolCallContent("c1", "judge", {
-              summaries: [{ of: [1, 2], text: "Keep it optional.", relevance: "medium" }],
-              keep: [{ r: 1, reason: "later steps need it" }],
-            }),
-          ),
-          providerDone(),
-        ]),
-      ),
-      maxTurns: 1,
-    });
-    assert.equal(items.length, 1);
-    assert.equal(items[0]?.kind, "event");
-    assert.deepEqual(items[0]?.citedIds, [observation.id]);
-    assert.equal(verdicts.get(observation.id)?.verdict, "keep");
-  });
-
-  it("dropper_records_safe_drops_after_pool_pressure", async () => {
+  it("rehearsal_releases_only_shown_records", async () => {
     const observation: MemoryObservation = {
       id: "aaaaaaaaaaaa",
       kind: "statement",
@@ -130,18 +96,33 @@ describe("observational memory workers", () => {
       sourceEntryIds: ["m1"],
       tokenCount: 10,
     };
-    const dropped = await runDropper({
-      observations: [observation],
-      targetTokens: 1,
+    const { releases, report } = await runRehearsal({
+      records: [observation],
+      trigger: "command",
+      episodeEnd: false,
+      policy: "model",
+      targetRatio: 0.2,
+      episodes: false,
+      resolved: new Set(),
+      entries: [],
+      session: "s",
       client: clientFor(
         provider([
-          providerToolCall(toolCallContent("c1", "drop_observations", { observationIds: [observation.id, "bad"] })),
+          providerToolCall(
+            toolCallContent("c1", "judge", {
+              release: [
+                { n: 1, reason: "done" },
+                { n: 7, reason: "done" },
+              ],
+            }),
+          ),
           providerDone(),
         ]),
       ),
       maxTurns: 1,
     });
-    assert.deepEqual(dropped, [observation.id]);
+    assert.deepEqual(releases, [{ id: observation.id, reason: "done" }]);
+    assert.equal(report.modelCalls, 1);
   });
 
   it("treats text-only provider turns as no-op worker output", async () => {

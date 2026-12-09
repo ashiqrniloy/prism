@@ -15,8 +15,8 @@ import {
   providerToolCall,
   toolCallContent,
 } from "@arnilo/prism/testing";
-import { createHashEmbedder, type Embedder } from "@arnilo/prism-memory-system/core";
 import { contextEngineering } from "@arnilo/prism-extensions/context-engineering";
+import { createHashEmbedder, type Embedder } from "@arnilo/prism-memory-system/core";
 
 import memorySystem, { type MemoryFabricConfig } from "../../index.js";
 import { parseProjectFile, projectResourceId, resolveProjectIdentity } from "../scope/identity.js";
@@ -132,7 +132,7 @@ describe("long-term memory package (plan 158 Task 4; moved by plan 216 Task 5)",
 
   it("passive recall runs once per user turn and preserves tail bytes through tool rounds", async () => {
     const { agent, requests } = await harness({
-      config: { inject: { minSimilarity: 0.35 }, consolidate: false },
+      config: { delivery: { priming: { inject: { minSimilarity: 0.35 } } }, consolidate: false },
       sessionCompaction: false,
       extraPackages: [
         contextEngineering({ fold: { minAgeTurns: 1, minBytes: 1, maxSummaryBytes: 32 }, budget: { maxInputTokens: 20_000 } }),
@@ -185,7 +185,7 @@ describe("long-term memory package (plan 158 Task 4; moved by plan 216 Task 5)",
             },
           },
         ]),
-        memorySystem({ ltm: { tools: { root }, inject: {}, consolidate: false } }),
+        memorySystem({ ltm: { tools: { root }, delivery: { priming: { inject: {} } }, consolidate: false } }),
         embeddingsPackage(),
       ],
     });
@@ -447,14 +447,14 @@ describe("long-term memory package (plan 158 Task 4; moved by plan 216 Task 5)",
 
   // Plan 210 Task 2: capture reads the archived user turn; without the archive it cannot fire, so setup says so.
   it("rules_capture_without_the_exchange_archive_warns_at_setup", async () => {
-    const { agent } = await harness({ config: { store: "memory", rules: { capture: "confirm" } } });
+    const { agent } = await harness({ config: { store: "memory", delivery: { priming: { rules: { capture: "confirm" } } } } });
     const notes = agent.inspect().statusNotes.map((note) => note.message);
     assert.ok(
       notes.some((message) => /rules\.capture needs the exchange archive/.test(message)),
       "the silent no-op is reported",
     );
     await agent.dispose();
-    const { agent: archived } = await harness({ config: { store: "memory", rules: { capture: "confirm" }, exchanges: {} } });
+    const { agent: archived } = await harness({ config: { store: "memory", delivery: { priming: { rules: { capture: "confirm" } } }, exchanges: {} } });
     assert.equal(
       archived.inspect().statusNotes.some((note) => /rules\.capture needs/.test(note.message)),
       false,
@@ -471,14 +471,13 @@ describe("long-term memory package (plan 158 Task 4; moved by plan 216 Task 5)",
     ] as const;
     const { agent } = await harness({ config: { store: "memory" }, script });
     const session = await agent.session({ id: "fabric-inspect", create: true });
-    type Status = { ok: boolean; candidate: number; verified: number; archived: number; refused: number; text: string };
+    type Status = { ok: boolean; candidate: number; verified: number; archived: number; text: string };
     const empty = (await agent.commands.run("memory:status", {} as JsonObject, { session })) as Status;
     assert.equal(empty.ok, true);
     assert.equal(empty.candidate + empty.verified + empty.archived, 0, "status counts an empty store as empty");
     await session.run("remember the canary rule");
     const after = (await agent.commands.run("memory:status", {} as JsonObject, { session })) as Status;
     assert.equal(after.candidate + after.verified, 1, "status counts the note the turn wrote");
-    assert.equal(after.refused, 0);
     assert.match(after.text, /Fabric notes: \d+ candidate, \d+ verified, 0 archived/);
     const off = (await agent.commands.run("memory", {} as JsonObject, { session })) as { enabled: boolean; text?: string };
     assert.equal(off.enabled, false, "the toggle reports the state it set");

@@ -5,7 +5,7 @@
  * `pinnedFetch` itself refuses 3xx responses, so the loop here reuses its pieces instead: validate
  * the URL, resolve and pin one address, request it, and repeat for `Location`. A hop to a private
  * address, a loopback, a plaintext `http:` URL, or a non-http(s) scheme fails before any socket is
- * opened. HTML becomes Markdown through `./convert.ts` (loaded on the first page only); text, JSON,
+ * opened. HTML becomes Markdown in a worker through `./convert.ts` (deep or huge pages, and slow ones, become plain text); text, JSON,
  * and XML pass through.
  */
 import { assertSsrfAllowedUrl, MediaContentError, type MediaHostnameResolver, type SsrfPolicy } from "@arnilo/prism";
@@ -15,8 +15,16 @@ import { resolveWebLimits } from "../limits.js";
 import { citation } from "../normalize.js";
 import { truncateUtf8Bytes } from "../slice.js";
 import { WebToolError } from "../transport.js";
-import type { ResolvedWebLimits, WebFetchAdapter, WebLimits } from "../types.js";
-import { convertHtml, decodeBody } from "./convert.js";
+import type { ResolvedWebLimits, WebDocument, WebFetchAdapter, WebLimits } from "../types.js";
+import { createHtmlConverter, decodeBody, type HtmlConverter } from "./convert.js";
+
+export {
+  type ConversionReason,
+  createHtmlConverter,
+  type HtmlConversion,
+  type HtmlConversionLimits,
+  type HtmlConverter,
+} from "./convert.js";
 
 export const DEFAULT_MAX_REDIRECTS = 5;
 /** One pinned, redirect-free request. Injected in tests; the default is the kernel's primitive. */
@@ -39,6 +47,8 @@ export interface NativeFetchOptions {
   readonly request?: NativeFetchRequest;
   /** Host domain policy; the first URL and every redirect hop must be permitted. */
   readonly domains?: DomainPolicy;
+  /** HTML conversion workers; the package shares one and closes it on dispose. Default: a converter of this adapter's own (idle workers exit after 30 s). */
+  readonly converter?: HtmlConverter;
 }
 
 export function createNativeFetch(options: NativeFetchOptions): WebFetchAdapter {
@@ -49,6 +59,7 @@ export function createNativeFetch(options: NativeFetchOptions): WebFetchAdapter 
     throw new WebToolError("ERR_PRISM_WEB_INPUT", "maxRedirects must be a non-negative integer");
   const limits = resolveWebLimits(options.limits);
   const request = options.request ?? pinnedRequest(options, limits);
+  const converter = options.converter ?? createHtmlConverter(limits);
   return {
     provider: "native",
     async fetch(input, call = {}) {
@@ -67,10 +78,15 @@ export function createNativeFetch(options: NativeFetchOptions): WebFetchAdapter 
         const type = header?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
         let markdown: string;
         let title: string | undefined;
+        let conversion: Pick<WebDocument, "conversion" | "conversionReason"> = {};
         if (HTML_TYPES.has(type)) {
-          const converted = await convertHtml(decodeBody(body, header), url.toString());
+          const converted = await converter.convert(decodeBody(body, header), url.toString(), signal);
           markdown = converted.markdown;
           title = converted.title;
+          conversion = {
+            conversion: converted.conversion,
+            ...(converted.conversionReason === undefined ? {} : { conversionReason: converted.conversionReason }),
+          };
         } else if (TEXT_TYPES.has(type)) {
           markdown = decodeBody(body, header);
           if (type === "application/json" && body.byteLength <= JSON_PRETTY_BYTES) markdown = prettyJson(markdown);
@@ -85,6 +101,7 @@ export function createNativeFetch(options: NativeFetchOptions): WebFetchAdapter 
           ...(title === undefined ? {} : { title }),
           markdown: sourceTruncated ? truncateUtf8Bytes(markdown, limit) : markdown,
           ...(sourceTruncated ? { sourceTruncated: true } : {}),
+          ...conversion,
           ...(redirects.length === 0 ? {} : { redirects }),
           retrievedAt: new Date().toISOString(),
           untrusted: true,

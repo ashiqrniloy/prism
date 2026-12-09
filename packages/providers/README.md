@@ -10,6 +10,8 @@ List each provider separately in your agent packages or manifest. Importing one 
 
 | Subpath | Provider |
 | --- | --- |
+| [`@arnilo/prism-ai/anthropic`](./anthropic/README.md) | Anthropic (Claude API) |
+| [`@arnilo/prism-ai/bedrock`](./bedrock/README.md) | Amazon Bedrock |
 | [`@arnilo/prism-ai/commandcode`](./commandcode/README.md) | Command Code |
 | [`@arnilo/prism-ai/hyper`](./hyper/README.md) | Charm Hyper |
 | [`@arnilo/prism-ai/kilo`](./kilo/README.md) | Kilo AI Gateway |

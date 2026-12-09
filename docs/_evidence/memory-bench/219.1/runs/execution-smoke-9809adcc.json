@@ -1,0 +1,47 @@
+{
+  "kind": "219.1-mt-run",
+  "journal": {
+    "campaignId": "campaign-831f7e3d0b98",
+    "status": "finished",
+    "ceiling": 3000000000,
+    "spend": 120939,
+    "attempts": [
+      {
+        "attemptId": "219.1-mt.t61.locomo.RT@1",
+        "jobId": "219.1-mt.t61.locomo.RT",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 60500000,
+        "confirmedInputTokens": 72576
+      },
+      {
+        "attemptId": "219.1-mt.t61.locomo.full-r@1",
+        "jobId": "219.1-mt.t61.locomo.full-r",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 60500000,
+        "confirmedInputTokens": 48363
+      }
+    ]
+  },
+  "results": [
+    {
+      "id": "219.1-mt.t61.locomo.RT",
+      "attemptId": "219.1-mt.t61.locomo.RT@1",
+      "answersDir": ".cache/memory-bench/219.1/t61/locomo/RT/answers",
+      "status": "partial",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 72576
+    },
+    {
+      "id": "219.1-mt.t61.locomo.full-r",
+      "attemptId": "219.1-mt.t61.locomo.full-r@1",
+      "answersDir": ".cache/memory-bench/219.1/t61/locomo/full-r/answers",
+      "status": "partial",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 48363
+    }
+  ]
+}

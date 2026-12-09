@@ -2,11 +2,11 @@
  * Turn evidence for the note lifecycle (plan 188.4 Task 1): an outcome tag in the same run credits
  * a note that was cited, and a user correction that cites a note counts as harmful evidence.
  *
- * Gathering is the consolidator's, so a turn pays no second scan and no model call. The cursor
- * stops one correction from being counted twice.
+ * The transcript signals are pattern matching, so a turn pays no model call. The cursor stops one
+ * correction from being counted twice.
  */
 import type { SessionEntry } from "@arnilo/prism";
-import { gatherConsolidationCandidates } from "../consolidation/gather.js";
+import { transcriptSignals } from "../transcript-signals.js";
 
 export interface CitationEvidenceInput {
   readonly entries: readonly SessionEntry[];
@@ -30,13 +30,11 @@ export function citationEvidence(input: CitationEvidenceInput): CitationEvidence
   const next = input.entries.at(-1)?.id;
   if (next === undefined || next === input.cursor || cited.size === 0)
     return { helpful: [], harmful: [], ...(next === undefined ? {} : { cursor: next }) };
-  const candidates = gatherConsolidationCandidates(input.entries, input.cursor === undefined ? {} : { cursor: input.cursor });
+  const { signals, outcome } = transcriptSignals(input.entries, input.cursor === undefined ? {} : { cursor: input.cursor });
   const harmful = new Set<string>();
-  let outcome = false;
-  for (const candidate of candidates) {
-    if (candidate.signals.outcome === 1) outcome = true;
-    if (candidate.source !== "correction") continue;
-    for (const id of candidate.citedNotes ?? []) if (cited.has(id)) harmful.add(id);
+  for (const signal of signals) {
+    if (signal.source !== "correction") continue;
+    for (const id of signal.citedNotes ?? []) if (cited.has(id)) harmful.add(id);
   }
   const helpful = outcome ? [...cited].filter((id) => !harmful.has(id) && !helped.has(id)) : [];
   return { helpful, harmful: [...harmful], cursor: next };

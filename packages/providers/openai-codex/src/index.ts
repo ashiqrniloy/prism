@@ -98,11 +98,13 @@ function definitionFor(options: OpenAICodexProviderPackageOptions) {
         resolve: (ref: string, request?: ProviderRequest) => prism.credentials.resolve(ref, request),
         ...(prism.credentials.store
           ? {
-              store: (ref: string, secret: Parameters<NonNullable<typeof prism.credentials.store>>[1]) =>
-                prism.credentials.store!(ref, secret),
+              store: (ref: string, secret: Parameters<NonNullable<typeof prism.credentials.store>>[1], request?: ProviderRequest) =>
+                prism.credentials.store!(ref, secret, request),
             }
           : {}),
-        ...(prism.credentials.delete ? { delete: (ref: string) => prism.credentials.delete!(ref) } : {}),
+        ...(prism.credentials.delete
+          ? { delete: (ref: string, request?: ProviderRequest) => prism.credentials.delete!(ref, request) }
+          : {}),
       };
       const auth = openAICodexAuth({
         credential,

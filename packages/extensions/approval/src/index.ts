@@ -27,7 +27,7 @@ import {
 import manifest from "../../package.json" with { type: "json" };
 
 import { type ApprovalConfig, type ApprovalMode, type ApprovalRule, approvalConfigSchema } from "./config.js";
-import { decideApproval, grantKey } from "./decide.js";
+import { commandCovers, decideApproval, grantKey, hasShellOperator } from "./decide.js";
 
 export type { ApprovalConfig, ApprovalMode, ApprovalRule } from "./config.js";
 export { approvalConfigSchema } from "./config.js";
@@ -52,20 +52,15 @@ export interface ApprovalControls {
 interface LiveGate {
   mode: ApprovalMode;
   rules: ApprovalRule[];
-  ruleKeys: Set<string>;
   /** Session id → grant keys. The lookup. The store is written only when an always grant is stored. */
   grants: Map<string, Set<string>>;
 }
 
 const gates = new WeakMap<PackageInstance, LiveGate>();
 
-function ruleKey(rule: ApprovalRule): string {
-  return rule.commandPrefix ? `${rule.tool}\u0000${rule.commandPrefix}` : rule.tool;
-}
-
 function liveFrom(config: ApprovalConfig | undefined): LiveGate {
   const rules = [...(config?.rules ?? [])];
-  return { mode: config?.mode ?? "ask", rules, ruleKeys: new Set(rules.map(ruleKey)), grants: new Map() };
+  return { mode: config?.mode ?? "ask", rules, grants: new Map() };
 }
 
 function controlsFor(gate: LiveGate): ApprovalControls {
@@ -77,13 +72,11 @@ function controlsFor(gate: LiveGate): ApprovalControls {
     listRules: () => gate.rules,
     addRule: (rule) => {
       gate.rules.push(rule);
-      gate.ruleKeys.add(ruleKey(rule));
     },
     removeRule: (index) => {
       const removed = gate.rules[index];
       if (!removed) return undefined;
       gate.rules.splice(index, 1);
-      gate.ruleKeys = new Set(gate.rules.map(ruleKey));
       return removed;
     },
   };
@@ -97,17 +90,67 @@ function pathInside(path: string, roots: readonly string[]): boolean {
   });
 }
 
-function matched(gate: LiveGate, sessionId: string | undefined, payload: ToolCallHookPayload): boolean {
-  const command = typeof payload.args.command === "string" ? payload.args.command : undefined;
-  const key = grantKey(payload.name, command);
-  if (gate.ruleKeys.has(payload.name) || gate.ruleKeys.has(key)) return true;
-  const grants = sessionId ? gate.grants.get(sessionId) : undefined;
-  return grants?.has(payload.name) === true || grants?.has(key) === true;
+function commandOf(payload: Pick<ToolCallHookPayload, "args">): string | undefined {
+  return typeof payload.args.command === "string" ? payload.args.command : undefined;
 }
 
-function summary(payload: ToolCallHookPayload): string {
-  const command = typeof payload.args.command === "string" ? payload.args.command.slice(0, 64) : "";
-  return command.length > 0 ? `${payload.name} ${command}` : payload.name;
+/**
+ * A tool-level rule or grant covers every call of the tool. A command rule or grant covers a call
+ * only through `commandCovers`: token-wise prefix, and never a command with a shell operator.
+ */
+function matched(gate: LiveGate, sessionId: string | undefined, payload: ToolCallHookPayload): boolean {
+  const command = commandOf(payload);
+  const covers = (prefix: string) => command !== undefined && commandCovers(prefix, command);
+  for (const rule of gate.rules) {
+    if (rule.tool !== payload.name) continue;
+    if (!rule.commandPrefix || covers(rule.commandPrefix)) return true;
+  }
+  const grants = sessionId ? gate.grants.get(sessionId) : undefined;
+  if (!grants) return false;
+  if (grants.has(payload.name)) return true;
+  const toolPrefix = `${payload.name}\u0000`;
+  for (const key of grants) {
+    if (key.startsWith(toolPrefix) && covers(key.slice(toolPrefix.length))) return true;
+  }
+  return false;
+}
+
+/** Default `promptMaxChars`: the longest detail a confirm prompt shows. */
+const DEFAULT_PROMPT_MAX_CHARS = 32_768;
+
+function sortedKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortedKeys);
+  if (value === null || typeof value !== "object") return value;
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+    out[key] = sortedKeys((value as Record<string, unknown>)[key]);
+  }
+  return out;
+}
+
+/**
+ * The whole call as the user reviews it: a string `command` verbatim first, then every other
+ * argument as indented JSON with sorted keys. Never cut: past `max` characters it reports the length
+ * instead (`tooLong`), so nothing is approved from a partial view.
+ */
+function renderApprovalDetail(
+  payload: Pick<ToolCallHookPayload, "name" | "args">,
+  max: number,
+): { readonly detail: string; readonly chars: number } | { readonly tooLong: true; readonly chars: number } {
+  const { command, ...rest } = payload.args;
+  const others = typeof command === "string" ? rest : payload.args;
+  const parts = [payload.name];
+  if (typeof command === "string") parts.push(command);
+  if (Object.keys(others).length > 0) {
+    // Throws on arguments it cannot render; the caller denies (fail closed).
+    parts.push(JSON.stringify(sortedKeys(others), null, 2));
+  }
+  const detail = parts.join("\n\n");
+  return detail.length > max ? { tooLong: true, chars: detail.length } : { detail, chars: detail.length };
+}
+
+function askReason(payload: ToolCallHookPayload, chars: number): string {
+  return `${payload.name} needs approval (arguments ${chars} characters)`;
 }
 
 function withTimeout<T>(request: Promise<T>, timeoutMs: number | undefined): Promise<T | { status: "dismissed" }> {
@@ -130,16 +173,17 @@ function withTimeout<T>(request: Promise<T>, timeoutMs: number | undefined): Pro
 async function prompt(
   ui: HostUi,
   payload: ToolCallHookPayload,
+  detail: string,
   timeoutMs: number | undefined,
 ): Promise<"once" | "always" | ToolCallDecision> {
-  const confirm = await withTimeout(
-    ui.request({ kind: "confirm", title: `Approve ${payload.name}?`, detail: summary(payload) }),
-    timeoutMs,
-  );
-  if (confirm.status === "unavailable") return { ask: summary(payload) };
+  const confirm = await withTimeout(ui.request({ kind: "confirm", title: `Approve ${payload.name}?`, detail }), timeoutMs);
+  if (confirm.status === "unavailable") return { ask: askReason(payload, detail.length) };
   if (confirm.status !== "answered" || confirm.value !== true) {
     return { deny: `${payload.name} denied: approval dismissed` };
   }
+  // A grant never covers a chained command, so "always" is not offered for one: allow once.
+  const command = commandOf(payload);
+  if (command !== undefined && hasShellOperator(command)) return "once";
   const selected = await withTimeout(
     ui.request({
       kind: "select",
@@ -151,7 +195,7 @@ async function prompt(
     }),
     timeoutMs,
   );
-  if (selected.status === "unavailable") return { ask: summary(payload) };
+  if (selected.status === "unavailable") return { ask: askReason(payload, detail.length) };
   if (selected.status !== "answered") return { deny: `${payload.name} denied: approval dismissed` };
   if (selected.value === "always") return "always";
   if (selected.value === "once") return "once";
@@ -162,6 +206,7 @@ function install(prism: PackageAPI<ApprovalConfig>, gate: LiveGate): void {
   const grants = prism.state.session<JsonValue>("grants", []);
   const extraRoots = prism.config.roots ?? [];
   const timeoutMs = prism.config.timeoutMs;
+  const promptMaxChars = prism.config.promptMaxChars ?? DEFAULT_PROMPT_MAX_CHARS;
   prism.hooks.on("tool.call", async (payload, context: HookContext) => {
     const service = prism.services.consume<CodingTargetsService>("coding.targets");
     // A session bound to a worktree reports it as its root, so "inside roots" follows the session.
@@ -179,16 +224,23 @@ function install(prism: PackageAPI<ApprovalConfig>, gate: LiveGate): void {
     if (cell === "deny") return { deny: `${payload.name} denied: approval mode is deny` };
     let outcome: "once" | "always" | ToolCallDecision;
     try {
+      const rendered = renderApprovalDetail(payload, promptMaxChars);
       const ui = prism.host.ui;
-      if (!ui) return { ask: summary(payload) };
-      outcome = await prompt(ui, payload, timeoutMs);
+      // No UI: the kernel's suspension carries the full call for the host to review.
+      if (!ui) return { ask: askReason(payload, rendered.chars) };
+      if ("tooLong" in rendered) {
+        return {
+          deny: `${payload.name} denied: arguments too long to review in a prompt (${rendered.chars} characters; promptMaxChars ${promptMaxChars})`,
+        };
+      }
+      outcome = await prompt(ui, payload, rendered.detail, timeoutMs);
     } catch {
       return { deny: `${payload.name} denied: approval prompt failed` };
     }
     if (outcome === "once") return "allow";
     if (outcome !== "always") return outcome;
     if (sessionId) {
-      const key = grantKey(payload.name, typeof payload.args.command === "string" ? payload.args.command : undefined);
+      const key = grantKey(payload.name, commandOf(payload));
       const set = gate.grants.get(sessionId) ?? new Set<string>();
       set.add(key);
       gate.grants.set(sessionId, set);
@@ -220,10 +272,7 @@ function createDefinition(gate: LiveGate) {
     config: approvalConfigSchema,
     setup(prism) {
       if (prism.config.mode) gate.mode = prism.config.mode;
-      if (prism.config.rules && gate.rules.length === 0) {
-        gate.rules.push(...prism.config.rules);
-        gate.ruleKeys = new Set(gate.rules.map(ruleKey));
-      }
+      if (prism.config.rules && gate.rules.length === 0) gate.rules.push(...prism.config.rules);
       install(prism, gate);
       provideToolPolicy(prism);
     },

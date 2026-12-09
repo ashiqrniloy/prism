@@ -238,10 +238,17 @@ test("paid_manifest_covers_required_configs_abilities_and_independent_personas",
     }
   }
   assert.equal(new Set(manifest.jobs.filter((job) => job.suite === "lifecycle").map((job) => job.seed)).size, 12);
+  // Plan 219 Task 3 retired session consolidation: the frozen manifest keeps its `fabric.promote=off` arm as run; it no
+  // longer builds.
+  const retired = (job) => (job.ablate ?? []).some((spec) => spec.startsWith("fabric.promote"));
+  assert.equal(manifest.jobs.filter(retired).length, LIFECYCLE_SEEDS.length);
   for (const job of manifest.jobs.filter((item) => item.suite === "lifecycle")) {
     const variants = historicalVariants(job.ablate);
     await variantProvenance(variants);
-    memoryConfigs({ ...job, ablate: (job.ablate ?? []).filter((spec) => !variants.includes(spec)) }, { lifecycle: true });
+    const build = () =>
+      memoryConfigs({ ...job, ablate: (job.ablate ?? []).filter((spec) => !variants.includes(spec)) }, { lifecycle: true });
+    if (retired(job)) assert.throws(build, /unsupported or conflicting setting/, job.id);
+    else build();
   }
   for (const [ability, ids] of Object.entries(confirmatory.abilities)) {
     assert.equal(ids.length, 20, ability);

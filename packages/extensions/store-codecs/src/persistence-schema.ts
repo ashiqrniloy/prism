@@ -8,7 +8,7 @@ import type { PersistencePage, SessionEntry, SessionEntryQuery } from "@arnilo/p
 // adapter authors implement and test against before shipping dialect-specific DDL.
 
 /** Current shared persistence schema version for production database adapters. */
-export const PERSISTENCE_SCHEMA_VERSION = 13;
+export const PERSISTENCE_SCHEMA_VERSION = 15;
 
 export type PersistenceTableName =
   | "prism_tenants"
@@ -126,6 +126,12 @@ export const SESSION_ENTRIES_LINEAR_INDEX = "prism_session_entries_linear_parent
 
 /** PostgreSQL-only `(session_id, seq)` index ordering entries by insertion (plan 230 Task 4, migration 013). */
 export const SESSION_ENTRIES_SEQ_INDEX = "prism_session_entries_session_seq_idx";
+
+/** Owner-free `(resource_kind, resource_id)` index: a delete checks holds placed under any scope (plan 241 Task 8, migration 014). */
+export const LEGAL_HOLDS_RESOURCE_INDEX = "prism_legal_holds_resource_idx";
+
+/** Owner-scoped `(tenant_id, account_id, user_id, updated_at, id)` index for scoped session list and search pages (plan 246 Task 2, migration 015). */
+export const SESSIONS_OWNER_UPDATED_INDEX = "prism_sessions_owner_updated_idx";
 
 const SESSION_LINK_INDEXES = [
   {
@@ -558,6 +564,12 @@ export function createPersistenceSchemaModel(): PersistenceSchemaModel {
         columns: ["tenant_id", "account_id", "user_id", "created_at"],
         purpose: "tenant-scoped session listing",
       },
+      {
+        name: SESSIONS_OWNER_UPDATED_INDEX,
+        table: "prism_sessions",
+        columns: ["tenant_id", "account_id", "user_id", "updated_at", "id"],
+        purpose: "owner-scoped session list and search pages",
+      },
       { name: "prism_sessions_expires_idx", table: "prism_sessions", columns: ["expires_at"], purpose: "retention expiry scans" },
       ...SESSION_LINK_INDEXES,
       { name: "prism_branches_session_name_idx", table: "prism_branches", columns: ["session_id", "name"], purpose: "named branch lookup" },
@@ -711,6 +723,12 @@ export function createPersistenceSchemaModel(): PersistenceSchemaModel {
         purpose: "hold lookup by owned resource",
       },
       {
+        name: LEGAL_HOLDS_RESOURCE_INDEX,
+        table: "prism_legal_holds",
+        columns: ["resource_kind", "resource_id"],
+        purpose: "hold check on delete, whatever scope placed the hold",
+      },
+      {
         name: "prism_legal_holds_created_id_idx",
         table: "prism_legal_holds",
         columns: ["created_at", "id"],
@@ -735,104 +753,117 @@ export function createPersistenceSchemaModel(): PersistenceSchemaModel {
 function migrationStep(version: number, name: string, description: string): PersistenceMigrationStep {
   const model = createPersistenceSchemaModel();
   const content =
-    version === 13
-      ? { table: "prism_session_entries", columns: ["seq"], indexes: [SESSION_ENTRIES_SEQ_INDEX], dialects: ["postgres"] }
-      : version === 12
-        ? { table: "prism_session_entries", columns: ["linear"], indexes: [SESSION_ENTRIES_LINEAR_INDEX] }
-        : version === 11
-          ? {
-              tables: model.tables.filter((table) => table.name === "prism_evaluations" || table.name === "prism_experiment_reports"),
-              indexes: model.indexes.filter((index) => index.table === "prism_evaluations" || index.table === "prism_experiment_reports"),
-            }
-          : version === 1
-            ? {
-                tables: model.tables
-                  .filter(
-                    (table) =>
-                      table.name !== "prism_run_feedback" &&
-                      table.name !== "prism_agent_event_streams" &&
-                      table.name !== "prism_evaluations" &&
-                      table.name !== "prism_experiment_reports",
-                  )
-                  .map((table) =>
-                    table.name === "prism_usage"
-                      ? { ...table, columns: table.columns.filter((column) => !["scope", "turn", "attempt"].includes(column.name)) }
-                      : table.name === "prism_sessions"
-                        ? {
-                            ...table,
-                            columns: table.columns.filter((column) => !SESSION_LINK_COLUMNS.some((link) => link.name === column.name)),
-                          }
-                        : table.name === "prism_session_entries"
-                          ? { ...table, columns: table.columns.filter((column) => column.name !== "linear" && column.name !== "seq") }
-                          : table,
+    version === 15
+      ? {
+          table: "prism_sessions",
+          columns: ["tenant_id", "account_id", "user_id"],
+          backfill: "owner columns from entry metadata stamps",
+          indexes: [SESSIONS_OWNER_UPDATED_INDEX],
+        }
+      : version === 14
+        ? { indexes: [LEGAL_HOLDS_RESOURCE_INDEX] }
+        : version === 13
+          ? { table: "prism_session_entries", columns: ["seq"], indexes: [SESSION_ENTRIES_SEQ_INDEX], dialects: ["postgres"] }
+          : version === 12
+            ? { table: "prism_session_entries", columns: ["linear"], indexes: [SESSION_ENTRIES_LINEAR_INDEX] }
+            : version === 11
+              ? {
+                  tables: model.tables.filter((table) => table.name === "prism_evaluations" || table.name === "prism_experiment_reports"),
+                  indexes: model.indexes.filter(
+                    (index) => index.table === "prism_evaluations" || index.table === "prism_experiment_reports",
                   ),
-                indexes: model.indexes
-                  .filter(
-                    (index) =>
-                      !index.name.startsWith("prism_usage_session_scope_") &&
-                      !index.name.startsWith("prism_run_feedback_") &&
-                      !index.name.startsWith("prism_evaluations_") &&
-                      !index.name.startsWith("prism_experiment_reports_") &&
-                      !index.name.startsWith("prism_sessions_link_") &&
-                      !index.name.startsWith("prism_agent_event_streams_") &&
-                      !index.name.startsWith("prism_agent_events_owner_timestamp_") &&
-                      index.name !== SESSION_ENTRIES_LINEAR_INDEX &&
-                      index.name !== SESSION_ENTRIES_SEQ_INDEX,
-                  )
-                  .map((index) =>
-                    index.name === "prism_agent_events_run_sequence_idx"
-                      ? (() => {
-                          const { unique: _unique, ...legacy } = index;
-                          return legacy;
-                        })()
-                      : index,
-                  ),
-              }
-            : version === 7
-              ? { indexes: ["prism_agent_events_owner_timestamp_sequence_idx"] }
-              : version === 8
-                ? { table: "prism_sessions", columns: ["version"] }
-                : version === 10
-                  ? {
-                      table: "prism_sessions",
-                      columns: SESSION_LINK_COLUMNS.map((column) => column.name),
-                      indexes: SESSION_LINK_INDEXES.map((index) => index.name),
-                    }
-                  : version === 9
-                    ? { table: "prism_runs", columns: ["prompt_version"] }
-                    : version === 6
+                }
+              : version === 1
+                ? {
+                    tables: model.tables
+                      .filter(
+                        (table) =>
+                          table.name !== "prism_run_feedback" &&
+                          table.name !== "prism_agent_event_streams" &&
+                          table.name !== "prism_evaluations" &&
+                          table.name !== "prism_experiment_reports",
+                      )
+                      .map((table) =>
+                        table.name === "prism_usage"
+                          ? { ...table, columns: table.columns.filter((column) => !["scope", "turn", "attempt"].includes(column.name)) }
+                          : table.name === "prism_sessions"
+                            ? {
+                                ...table,
+                                columns: table.columns.filter((column) => !SESSION_LINK_COLUMNS.some((link) => link.name === column.name)),
+                              }
+                            : table.name === "prism_session_entries"
+                              ? { ...table, columns: table.columns.filter((column) => column.name !== "linear" && column.name !== "seq") }
+                              : table,
+                      ),
+                    indexes: model.indexes
+                      .filter(
+                        (index) =>
+                          !index.name.startsWith("prism_usage_session_scope_") &&
+                          !index.name.startsWith("prism_run_feedback_") &&
+                          !index.name.startsWith("prism_evaluations_") &&
+                          !index.name.startsWith("prism_experiment_reports_") &&
+                          !index.name.startsWith("prism_sessions_link_") &&
+                          !index.name.startsWith("prism_agent_event_streams_") &&
+                          !index.name.startsWith("prism_agent_events_owner_timestamp_") &&
+                          index.name !== SESSION_ENTRIES_LINEAR_INDEX &&
+                          index.name !== SESSION_ENTRIES_SEQ_INDEX &&
+                          index.name !== LEGAL_HOLDS_RESOURCE_INDEX &&
+                          index.name !== SESSIONS_OWNER_UPDATED_INDEX,
+                      )
+                      .map((index) =>
+                        index.name === "prism_agent_events_run_sequence_idx"
+                          ? (() => {
+                              const { unique: _unique, ...legacy } = index;
+                              return legacy;
+                            })()
+                          : index,
+                      ),
+                  }
+                : version === 7
+                  ? { indexes: ["prism_agent_events_owner_timestamp_sequence_idx"] }
+                  : version === 8
+                    ? { table: "prism_sessions", columns: ["version"] }
+                    : version === 10
                       ? {
-                          tables: ["prism_agent_event_streams"],
-                          indexes: ["prism_agent_events_run_sequence_idx"],
+                          table: "prism_sessions",
+                          columns: SESSION_LINK_COLUMNS.map((column) => column.name),
+                          indexes: SESSION_LINK_INDEXES.map((index) => index.name),
                         }
-                      : version === 2
-                        ? {
-                            table: "prism_usage",
-                            columns: ["scope", "turn", "attempt"],
-                            indexes: ["prism_usage_session_scope_recorded_idx"],
-                          }
-                        : version === 3
+                      : version === 9
+                        ? { table: "prism_runs", columns: ["prompt_version"] }
+                        : version === 6
                           ? {
-                              tables: ["prism_run_feedback"],
-                              indexes: model.indexes
-                                .filter((index) => index.name.startsWith("prism_run_feedback_"))
-                                .map((index) => index.name),
+                              tables: ["prism_agent_event_streams"],
+                              indexes: ["prism_agent_events_run_sequence_idx"],
                             }
-                          : version === 4
-                            ? // Adapter-local FTS objects (SQLite FTS5 / Postgres tsvector) map to this canonical name.
-                              { search: ["prism_session_search"], indexes: ["prism_sessions_updated_id_idx"] }
-                            : version === 5
+                          : version === 2
+                            ? {
+                                table: "prism_usage",
+                                columns: ["scope", "turn", "attempt"],
+                                indexes: ["prism_usage_session_scope_recorded_idx"],
+                              }
+                            : version === 3
                               ? {
-                                  tables: ["prism_legal_holds", "prism_tenant_quotas"],
-                                  indexes: [
-                                    "prism_legal_holds_owner_resource_idx",
-                                    "prism_legal_holds_created_id_idx",
-                                    "prism_tenant_quotas_owner_kind_idx",
-                                  ],
+                                  tables: ["prism_run_feedback"],
+                                  indexes: model.indexes
+                                    .filter((index) => index.name.startsWith("prism_run_feedback_"))
+                                    .map((index) => index.name),
                                 }
-                              : (() => {
-                                  throw new Error(`Unknown migration version ${version}`);
-                                })();
+                              : version === 4
+                                ? // Adapter-local FTS objects (SQLite FTS5 / Postgres tsvector) map to this canonical name.
+                                  { search: ["prism_session_search"], indexes: ["prism_sessions_updated_id_idx"] }
+                                : version === 5
+                                  ? {
+                                      tables: ["prism_legal_holds", "prism_tenant_quotas"],
+                                      indexes: [
+                                        "prism_legal_holds_owner_resource_idx",
+                                        "prism_legal_holds_created_id_idx",
+                                        "prism_tenant_quotas_owner_kind_idx",
+                                      ],
+                                    }
+                                  : (() => {
+                                      throw new Error(`Unknown migration version ${version}`);
+                                    })();
   return {
     version,
     name,
@@ -868,9 +899,19 @@ export function createPersistenceMigrationContract(): PersistenceMigrationContra
         "013_session_entry_seq",
         "PostgreSQL: add a backfilled BIGINT identity seq column to prism_session_entries and a (session_id, seq) index. SQLite: no change (rowid).",
       ),
+      migrationStep(
+        14,
+        "014_legal_hold_resource_index",
+        "Add an owner-free (resource_kind, resource_id) index to prism_legal_holds so a delete checks every hold on the resource.",
+      ),
+      migrationStep(
+        15,
+        "015_session_owner_columns",
+        "Backfill prism_sessions tenant/account/user from the entry stamps (backed up in prism_session_owner_backup) and add a (tenant_id, account_id, user_id, updated_at, id) index.",
+      ),
     ],
     lockGuidance:
-      "Acquire a dialect-specific migration lock before applying steps (PostgreSQL advisory lock; SQLite exclusive transaction). Only one process should migrate at a time.",
+      "Acquire a dialect-specific migration lock before applying steps (PostgreSQL advisory lock; SQLite immediate transaction). Only one process should migrate at a time.",
     leastPrivilegeGuidance:
       "Run migrations with a DDL-capable role; use a separate least-privilege runtime role limited to INSERT/SELECT/UPDATE on adapter tables. Never grant migration credentials to the agent runtime.",
   };

@@ -1,5 +1,5 @@
-import { type BrowserLimitOptions, DEFAULT_BROWSER_LIMITS } from "./limits.js";
 import type { JsonSchema } from "@arnilo/prism";
+import { type BrowserLimitOptions, DEFAULT_BROWSER_LIMITS } from "./limits.js";
 
 /** Host attestation that real egress is forced through an isolated proxy/firewall. */
 export interface ToolsBrowserProxyConfig {
@@ -22,6 +22,13 @@ export interface ToolsBrowserConfig {
   readonly allowOrigins?: readonly string[];
   /** Host contained-proxy attestation; without it every external request is denied (fail closed). */
   readonly containedProxy?: ToolsBrowserProxyConfig;
+  /**
+   * Browse without a contained proxy (default `false`): an explicit opt-out for local development
+   * and evals. Every in-browser check (scheme, loopback, private and metadata denies, `allowOrigins`,
+   * redirect hops, WebSockets) still applies, but a public name that resolves to a private address
+   * is not blocked. Setup writes a `warn` status note. Mutually exclusive with `containedProxy`.
+   */
+  readonly directEgress?: boolean;
   /** Allow loopback destinations (default `false`). */
   readonly allowLoopback?: boolean;
   /** Allow private/link-local/ULA destinations (default `false`). */
@@ -66,6 +73,7 @@ export const toolsBrowserConfigSchema: JsonSchema = {
         denyDirectEgress: { type: "boolean", enum: [true] },
       },
     },
+    directEgress: { type: "boolean", default: false },
     allowLoopback: { type: "boolean", default: false },
     allowPrivateHosts: { type: "boolean", default: false },
     uploadRoots: pathList,
@@ -75,9 +83,14 @@ export const toolsBrowserConfigSchema: JsonSchema = {
       type: "object",
       description: "Browser run limits (pages, actions, snapshots, timeouts, network, uploads, downloads, screenshots).",
       properties: Object.fromEntries(
-        Object.keys(DEFAULT_BROWSER_LIMITS).map((key) => [key, { type: "integer", minimum: key === "idleRunTtlMs" ? 0 : 1 }]),
+        Object.keys(DEFAULT_BROWSER_LIMITS).map((key) => [key, { type: "integer", minimum: key === "idleSessionTtlMs" ? 0 : 1 }]),
       ),
       additionalProperties: false,
     },
   },
+  // `directEgress: true` and `containedProxy` are mutually exclusive (the validator has no `not`).
+  anyOf: [
+    { additionalProperties: true, properties: { directEgress: { type: "boolean", enum: [false] } } },
+    { additionalProperties: true, properties: { containedProxy: { type: "null" } } },
+  ],
 };

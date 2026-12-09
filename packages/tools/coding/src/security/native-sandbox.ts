@@ -274,6 +274,7 @@ interface NativeRunRequest {
   readonly onData?: (data: Buffer) => void;
   readonly signal?: AbortSignal;
   readonly timeout?: number;
+  readonly stdin?: Uint8Array;
 }
 
 /**
@@ -295,6 +296,7 @@ const NATIVE_SANDBOX_CAPABILITIES: SandboxCapabilities = Object.freeze({
 class NativeSandboxSession implements DisposableSandbox {
   readonly id: string;
   readonly capabilities: SandboxCapabilities = NATIVE_SANDBOX_CAPABILITIES;
+  readonly supportsStdin = true;
   private _lastExportIdentity: SandboxExportMetadata | undefined;
   private state: SandboxStatusState = "running";
   private commandCount = 0;
@@ -398,6 +400,7 @@ class NativeSandboxSession implements DisposableSandbox {
       onData: request.onData,
       signal: request.signal,
       timeout: request.timeout,
+      ...(request.stdin !== undefined ? { stdin: request.stdin } : {}),
     });
   }
 
@@ -446,7 +449,7 @@ class NativeSandboxSession implements DisposableSandbox {
         child = spawn(command.file, [...command.args], {
           cwd: command.cwd,
           env: command.env,
-          stdio: ["ignore", "pipe", "pipe"],
+          stdio: [request.stdin !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
           detached: true,
           windowsHide: true,
         });
@@ -506,6 +509,11 @@ class NativeSandboxSession implements DisposableSandbox {
         noteBytes(chunk);
         request.onData?.(chunk);
       });
+      if (request.stdin !== undefined && child.stdin) {
+        // A command that exits before reading all of stdin gives EPIPE; its exit code reports the failure.
+        child.stdin.on("error", () => undefined);
+        child.stdin.end(Buffer.from(request.stdin.buffer, request.stdin.byteOffset, request.stdin.byteLength));
+      }
     });
   }
 

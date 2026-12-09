@@ -78,13 +78,12 @@ describe("config stability tiers", () => {
     assert.deepEqual([...documented.entries()].sort(), [...schemaTiers.entries()].sort());
   });
 
-  // Plan 210 Task 7: the five owner holds. A feature here has no measured benefit and no shown-harmless removal, so it
+  // Plan 210 Task 7: the owner holds (read-time state grouping left with plan 219.1 Task 7, replaced by `history`). A feature here has no measured benefit and no shown-harmless removal, so it
   // is outside the API level 1 promise. The README lists each under "May change in a minor version".
   it("experimental_tier_enforced_by_stability_test", () => {
     const experimentalFeatures = [
       "Multi-query recall",
       "`unmatchedTerms` in recall results",
-      "Read-time state grouping",
       "The memory directory",
       "Agentic lexical navigation",
     ];
@@ -96,11 +95,14 @@ describe("config stability tiers", () => {
     const tiers = new Map(fields(memorySystemConfigSchema).map(([path, node]) => [path, tierOf(node)]));
     const documented = readmeTiers(text);
     assert.deepEqual([...EXPERIMENTAL_CONFIG_FIELDS].sort(), [
-      "directory",
-      "directory.maxFiles",
-      "directory.maxTokens",
-      "directory.maxTopics",
-      "directory.stopWords",
+      "delivery.priming.directory",
+      "delivery.priming.directory.maxFiles",
+      "delivery.priming.directory.maxTokens",
+      "delivery.priming.directory.maxTopics",
+      "delivery.priming.directory.stopWords",
+      "delivery.priming.exemplar",
+      "delivery.priming.scope",
+      "delivery.priming.scope.maxTokens",
     ]);
     for (const field of EXPERIMENTAL_FIELDS) {
       assert.equal(tiers.get(field), "tuning", `${field} is tuning in the schema`);
@@ -111,7 +113,7 @@ describe("config stability tiers", () => {
     const experimental = [...documented].filter(([, tier]) => tier === "experimental").map(([path]) => path);
     const expected = [...tiers.keys()].filter(isExperimentalPath);
     assert.deepEqual(experimental.sort(), expected.sort());
-    assert.ok(expected.some((path) => path.startsWith("wm")) && !expected.some((path) => path.startsWith("stm")));
+    assert.ok(expected.some((path) => path.startsWith("rehearsal")) && !expected.some((path) => path.startsWith("stm")));
     // Each held feature's own README section carries the marker.
     assert.equal((text.match(/^> \*\*Experimental\.\*\*/gm) ?? []).length, experimentalFeatures.length);
   });
@@ -121,12 +123,14 @@ describe("config stability tiers", () => {
       {},
       { preset: "conversational" },
       { preset: "coding" },
-      { inject: { query: "task", kinds: ["exchange"], budgetTokens: 2000 } },
-      { inject: { query: "nope" } },
+      { delivery: { priming: { inject: { query: "task", kinds: ["exchange"], budgetTokens: 2000 } } } },
+      { delivery: { priming: { inject: { query: "nope" } } } },
+      { delivery: { priming: false } },
+      { inject: { query: "task" } },
       { enabled: "yes" },
       { unknownKey: true },
       { ltm: { preset: "conversational" } },
-      { ltm: { inject: { query: "nope" } } },
+      { ltm: { delivery: { priming: { inject: { query: "nope" } } } } },
       { ltm: { unknownKey: true } },
     ];
     for (const sample of samples) {

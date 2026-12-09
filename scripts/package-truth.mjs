@@ -264,7 +264,7 @@ export const PACKAGE_NOTES = {
   "@arnilo/prism-knowledge/wiki":
     "capability — knowledge outside memory, opt-in and unmeasured: concepts and sources in its own store, consolidated from cited evidence; reads memory read-only",
   "@arnilo/prism-memory-system":
-    "capability — the memory system: session memory (STM) that observes the session, keeps a source-backed ledger, and compacts from it when the host turns it on; experimental WM, rehearsal and long-term memory (ltm), the store of record behind the memory.* tools",
+    "capability — the memory system: session memory (STM) that observes the session, keeps a source-backed ledger, and compacts from it when the host turns it on; experimental rehearsal and long-term memory (ltm), the store of record behind the memory.* tools",
   "@arnilo/prism-tools/work":
     "capability — /connectors, /documents, /sheets, /diagrams, /document-extraction, /document-reader, /sandbox, /skills, /tools subpaths",
   "@arnilo/prism-tools/browser":

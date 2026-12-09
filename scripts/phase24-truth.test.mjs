@@ -61,7 +61,7 @@ test("counts match manifests at the truth graph", () => {
     // Plan 224: one kernel and six bundles; provider entries remain individual subpaths.
     assert.equal(t.counts.publishable, 7);
     assert.equal(t.counts.workspace, 6);
-    assert.equal(t.counts.provider, 11);
+    assert.equal(t.counts.provider, 13);
     assert.equal(t.counts.prismFamily, 0);
     assert.equal(t.counts.capability, 6);
     assert.equal(t.counts.codeWithPeer, 6);

@@ -12,8 +12,8 @@ export const DEFAULT_NAVIGATION_TIMEOUT_MS = 30_000;
 export const DEFAULT_ACTION_TIMEOUT_MS = 10_000;
 export const DEFAULT_WAIT_TIMEOUT_MS = 30_000;
 export const DEFAULT_RUN_WALL_TIME_MS = 20 * 60_000;
-/** Idle-run reaper TTL; 0 (default) means no reaper. Hard cap = the run wall-time cap. */
-export const DEFAULT_IDLE_RUN_TTL_MS = 0;
+/** Idle-session reaper TTL: a session context idle this long is closed; 0 turns the reaper off. */
+export const DEFAULT_IDLE_SESSION_TTL_MS = 30 * 60_000;
 
 export const DEFAULT_MAX_POPUPS = 4;
 export const DEFAULT_MAX_DIALOGS = 16;
@@ -61,9 +61,11 @@ export interface BrowserLimitOptions {
   readonly actionTimeoutMs?: number;
   readonly waitTimeoutMs?: number;
   readonly runWallTimeMs?: number;
-  readonly idleRunTtlMs?: number;
+  readonly idleSessionTtlMs?: number;
   readonly maxPopups?: number;
   readonly maxDialogs?: number;
+  /** An unanswered dialog is dismissed after this long. Default: `actionTimeoutMs`. */
+  readonly dialogTimeoutMs?: number;
   readonly maxListeners?: number;
   readonly maxActionInputBytes?: number;
   readonly closeGraceMs?: number;
@@ -95,9 +97,10 @@ export interface ResolvedBrowserLimits {
   readonly actionTimeoutMs: number;
   readonly waitTimeoutMs: number;
   readonly runWallTimeMs: number;
-  readonly idleRunTtlMs: number;
+  readonly idleSessionTtlMs: number;
   readonly maxPopups: number;
   readonly maxDialogs: number;
+  readonly dialogTimeoutMs: number;
   readonly maxListeners: number;
   readonly maxActionInputBytes: number;
   readonly closeGraceMs: number;
@@ -129,9 +132,10 @@ const DEFAULTS: ResolvedBrowserLimits = {
   actionTimeoutMs: DEFAULT_ACTION_TIMEOUT_MS,
   waitTimeoutMs: DEFAULT_WAIT_TIMEOUT_MS,
   runWallTimeMs: DEFAULT_RUN_WALL_TIME_MS,
-  idleRunTtlMs: DEFAULT_IDLE_RUN_TTL_MS,
+  idleSessionTtlMs: DEFAULT_IDLE_SESSION_TTL_MS,
   maxPopups: DEFAULT_MAX_POPUPS,
   maxDialogs: DEFAULT_MAX_DIALOGS,
+  dialogTimeoutMs: DEFAULT_ACTION_TIMEOUT_MS,
   maxListeners: DEFAULT_MAX_LISTENERS,
   maxActionInputBytes: DEFAULT_MAX_ACTION_INPUT_BYTES,
   closeGraceMs: DEFAULT_CLOSE_GRACE_MS,
@@ -156,8 +160,8 @@ export const DEFAULT_BROWSER_LIMITS = DEFAULTS;
 
 /** A host-set browser limit. The host's value is the cap (plan 239 Task 5). */
 function validate(name: keyof ResolvedBrowserLimits, value: number): number {
-  // `idleRunTtlMs` is the one cap where 0 is meaningful ("reaper off").
-  const floor = name === "idleRunTtlMs" ? 0 : 1;
+  // `idleSessionTtlMs` is the one cap where 0 is meaningful ("reaper off").
+  const floor = name === "idleSessionTtlMs" ? 0 : 1;
   if (!Number.isSafeInteger(value) || value < floor) {
     throw new RangeError(
       floor === 0 ? `${name} must be a non-negative safe integer (0 disables the reaper)` : `${name} must be a positive safe integer`,
@@ -178,9 +182,10 @@ export function resolveBrowserLimits(input: BrowserLimitOptions = {}): ResolvedB
     actionTimeoutMs: validate("actionTimeoutMs", input.actionTimeoutMs ?? DEFAULTS.actionTimeoutMs),
     waitTimeoutMs: validate("waitTimeoutMs", input.waitTimeoutMs ?? DEFAULTS.waitTimeoutMs),
     runWallTimeMs: validate("runWallTimeMs", input.runWallTimeMs ?? DEFAULTS.runWallTimeMs),
-    idleRunTtlMs: validate("idleRunTtlMs", input.idleRunTtlMs ?? DEFAULTS.idleRunTtlMs),
+    idleSessionTtlMs: validate("idleSessionTtlMs", input.idleSessionTtlMs ?? DEFAULTS.idleSessionTtlMs),
     maxPopups: validate("maxPopups", input.maxPopups ?? DEFAULTS.maxPopups),
     maxDialogs: validate("maxDialogs", input.maxDialogs ?? DEFAULTS.maxDialogs),
+    dialogTimeoutMs: validate("dialogTimeoutMs", input.dialogTimeoutMs ?? input.actionTimeoutMs ?? DEFAULTS.dialogTimeoutMs),
     maxListeners: validate("maxListeners", input.maxListeners ?? DEFAULTS.maxListeners),
     maxActionInputBytes: validate("maxActionInputBytes", input.maxActionInputBytes ?? DEFAULTS.maxActionInputBytes),
     closeGraceMs: validate("closeGraceMs", input.closeGraceMs ?? DEFAULTS.closeGraceMs),

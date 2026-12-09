@@ -1,0 +1,29 @@
+{
+  "kind": "219.1-mt-run",
+  "journal": {
+    "campaignId": "campaign-0f57ecf6db2f",
+    "status": "finished",
+    "ceiling": 3000000000,
+    "spend": 27267938,
+    "attempts": [
+      {
+        "attemptId": "219.1-mt.dsf.ama-bench.RT@1",
+        "jobId": "219.1-mt.dsf.ama-bench.RT",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 60500000,
+        "confirmedInputTokens": 27267938
+      }
+    ]
+  },
+  "results": [
+    {
+      "id": "219.1-mt.dsf.ama-bench.RT",
+      "attemptId": "219.1-mt.dsf.ama-bench.RT@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 27267938
+    }
+  ]
+}

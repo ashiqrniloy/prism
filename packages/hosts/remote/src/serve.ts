@@ -12,17 +12,17 @@ import {
   OwnershipScopeError,
   type PendingDecision,
   type Principal,
-  resolveCeilings,
   type ResolvedRunLimits,
-  resolveRunLimits,
-  type RunStateBounds,
-  runStateBounds,
   type RunOptions,
   type RunResult,
-  type Session,
+  type RunStateBounds,
+  resolveCeilings,
+  resolveRunLimits,
+  runStateBounds,
   SESSION_NOTHING_TO_CONTINUE_CODE,
+  type Session,
 } from "@arnilo/prism";
-import { createDispatcher, type Dispatcher, type RemoteHandler } from "./dispatcher.js";
+import { createDispatcher, type Dispatcher, FrameTooLargeError, type RemoteHandler } from "./dispatcher.js";
 import { RemoteError } from "./errors.js";
 import { bindRemoteHostUi, bindRemoteHostUiOwner, decisionFromAnswer, requestForPending } from "./host-ui.js";
 import { type RemoteLimitOptions, type ResolvedRemoteLimits, resolveRemoteLimits } from "./limits.js";
@@ -61,7 +61,11 @@ export interface ServeAgentOptions {
   readonly resumeAuthority?: RemoteResumeAuthority;
   readonly transport: ServeTransport;
   readonly authenticate?: Authenticate;
-  /** Derives the kernel `OwnershipScope` for an authenticated connection. */
+  /**
+   * Derives the kernel `OwnershipScope` for an authenticated connection. Default: `{ userId: principalKeyOf(principal) }`
+   * (no `userId` when the agent's own `ownership` sets one), so each principal sees only its own stored sessions.
+   * `() => ({})` turns that isolation off and lets every principal share sessions.
+   */
   readonly ownershipFor?: (principal: Principal) => OwnershipScope;
   /** Marks a principal as an operator allowed to receive agent-scoped events and host-UI requests. */
   readonly operator?: (principal: Principal) => boolean;
@@ -89,6 +93,15 @@ export function principalKeyOf(principal: Principal | undefined): string {
   return principal ? `${principal.kind.length}:${principal.kind}:${principal.id}` : "";
 }
 
+/**
+ * The ownership scope used when `authenticate` is set and the host gives no `ownershipFor`: `userId` is the
+ * principal's key, so stored, evicted and restarted sessions stay with their principal. A `userId` the agent's
+ * own `ownership` already sets is left to the agent (the kernel refuses to change it).
+ */
+function principalOwnership(agent: Agent, principal: Principal): OwnershipScope {
+  return agent.config?.ownership?.userId !== undefined ? {} : { userId: principalKeyOf(principal) };
+}
+
 /** State shared by every connection to one served agent: the open sessions and the one-resume-at-a-time guard. */
 export interface ServerState {
   readonly agent: Agent;
@@ -97,7 +110,12 @@ export interface ServerState {
   readonly sessions: Map<string, Map<string, Session>>;
   /** Session owner index (`sessionId` -> `principalKeyOf(principal)`) for constant-time routing and isolation checks. */
   readonly sessionOwners: Map<string, string>;
-  readonly ownershipFor?: (principal: Principal) => OwnershipScope;
+  /** Held session id -> last use (ms), least recently used first. Drives the idle timeout and the per-principal cap. */
+  readonly lastUsed: Map<string, number>;
+  /** The one idle-sweep timer of this server, and whether the server closed its handles. */
+  readonly idle: { timer?: ReturnType<typeof setTimeout>; closed: boolean };
+  /** The host's `ownershipFor`, else the principal-derived scope. Applied only to authenticated connections. */
+  readonly ownershipFor: (principal: Principal) => OwnershipScope;
   readonly operator?: (principal: Principal) => boolean;
   readonly allowModifiedArguments?: boolean;
   readonly resumeAuthority?: RemoteResumeAuthority;
@@ -149,7 +167,9 @@ export function createServerState(
     endpointId: options.endpointId ?? `remote-${crypto.randomUUID()}`,
     sessions: new Map(),
     sessionOwners,
-    ...(full.ownershipFor ? { ownershipFor: full.ownershipFor } : {}),
+    lastUsed: new Map(),
+    idle: { closed: false },
+    ownershipFor: full.ownershipFor ?? ((principal) => principalOwnership(agent, principal)),
     ...(full.operator ? { operator: full.operator } : {}),
     ...(full.allowModifiedArguments !== undefined ? { allowModifiedArguments: full.allowModifiedArguments } : {}),
     resuming: new Set(),
@@ -177,7 +197,88 @@ export function serveAgent(agent: Agent, options: ServeAgentOptions): ServedAgen
     return serveNetwork(state, options.transport, options.authenticate);
   const transport = "kind" in options.transport ? stdioTransport({ ...options.transport, limits: options.limits }) : options.transport;
   const connection = serveConnection(state, transport, {});
-  return { endpointId: state.endpointId, closed: connection.closed, close: () => connection.close() };
+  return {
+    endpointId: state.endpointId,
+    closed: connection.closed,
+    async close() {
+      await connection.close();
+      await closeServerSessions(state);
+    },
+  };
+}
+
+const isBusy = (state: ServerState, id: string): boolean => state.active.has(id) || state.resuming.has(id);
+
+/** Marks a held handle as just used (moves it to the end of the LRU order) and arms the idle sweep. */
+function touch(state: ServerState, id: string): void {
+  if (!state.sessionOwners.has(id)) return;
+  state.lastUsed.delete(id);
+  state.lastUsed.set(id, Date.now());
+  armIdleSweep(state);
+}
+
+/** Drops a held handle from every index and returns it; the caller closes it. */
+function forget(state: ServerState, id: string): Session | undefined {
+  const owner = state.sessionOwners.get(id);
+  if (owner === undefined) return undefined;
+  const owned = state.sessions.get(owner);
+  const held = owned?.get(id);
+  owned?.delete(id);
+  if (owned?.size === 0) state.sessions.delete(owner);
+  state.sessionOwners.delete(id);
+  state.lastUsed.delete(id);
+  return held;
+}
+
+/** Forgets and closes a held handle; a running one is aborted first. */
+async function release(state: ServerState, id: string): Promise<void> {
+  const busy = isBusy(state, id);
+  const held = forget(state, id);
+  if (!held) return;
+  if (busy) held.abort("session closed");
+  await held.close().catch(() => undefined);
+}
+
+/** One timer per server, armed for the oldest idle handle; a running handle is touched again when its run ends. */
+function armIdleSweep(state: ServerState): void {
+  if (state.idle.timer !== undefined || state.idle.closed) return;
+  for (const [id, used] of state.lastUsed) {
+    if (isBusy(state, id)) continue;
+    const timer = setTimeout(() => sweepIdle(state), Math.max(0, used + state.limits.idleSessionMs - Date.now()));
+    (timer as { unref?: () => void }).unref?.();
+    state.idle.timer = timer;
+    return;
+  }
+}
+
+function sweepIdle(state: ServerState): void {
+  state.idle.timer = undefined;
+  const now = Date.now();
+  for (const [id, used] of [...state.lastUsed]) {
+    if (!isBusy(state, id) && now - used >= state.limits.idleSessionMs) void release(state, id);
+  }
+  armIdleSweep(state);
+}
+
+/** Closes every handle the server holds (served agent `close()`); a disconnect alone keeps them for a reconnecting client. */
+export async function closeServerSessions(state: ServerState): Promise<void> {
+  state.idle.closed = true;
+  if (state.idle.timer !== undefined) clearTimeout(state.idle.timer);
+  state.idle.timer = undefined;
+  await Promise.all([...state.sessionOwners.keys()].map((id) => release(state, id)));
+}
+
+/** At the per-principal cap, closes the principal's least recently used idle handle; false when every held handle is running. */
+function makeRoom(state: ServerState, principalKey: string): boolean {
+  const owned = state.sessions.get(principalKey);
+  if (!owned || owned.size < state.limits.maxSessionsPerPrincipal) return true;
+  for (const id of state.lastUsed.keys()) {
+    if (owned.has(id) && !isBusy(state, id)) {
+      void release(state, id);
+      return true;
+    }
+  }
+  return false;
 }
 
 const textOf = (message: Message | undefined): string =>
@@ -310,7 +411,7 @@ export function serveConnection(state: ServerState, transport: RemoteTransport, 
   const principal = options.principal;
   const principalKey = principalKeyOf(principal);
   const isOperator = principal === undefined ? true : state.operator?.(principal) === true;
-  const ownership = principal && state.ownershipFor ? state.ownershipFor(principal) : undefined;
+  const ownership = principal ? state.ownershipFor(principal) : undefined;
   let detach: (() => void) | undefined;
   let canHostUi = false;
   const delivering = new Set<string>();
@@ -322,7 +423,52 @@ export function serveConnection(state: ServerState, transport: RemoteTransport, 
     if (ownerKey !== principalKey) throw new RemoteError("session_not_found", "session is not open");
     const found = state.sessions.get(principalKey)?.get(id);
     if (!found) throw new RemoteError("session_not_found", "session is not open");
+    touch(state, id);
     return found;
+  };
+
+  /** Sends one `run.event`; one over the frame bound becomes a `run.event.omitted` notice. False once the client is gone. */
+  const notifyEvent = async (sessionId: string, runId: string, event: AgentEvent): Promise<boolean> => {
+    let bytes: number;
+    try {
+      await dispatcher.notify("run.event", { sessionId, runId, event: event as unknown as JsonValue });
+      return true;
+    } catch (error) {
+      if (!(error instanceof FrameTooLargeError)) return false;
+      bytes = error.bytes;
+    }
+    try {
+      await dispatcher.notify("run.event.omitted", { sessionId, runId, type: event.type, bytes });
+      return true;
+    } catch (error) {
+      return error instanceof FrameTooLargeError;
+    }
+  };
+
+  /** Sends the terminal frame, smaller each time it does not fit: full (unless `settled.compact`), compact, then without `message`. */
+  const notifySettled = async (sessionId: string, result: RunResult): Promise<void> => {
+    const { text: _text, content: _content, messages: _messages, ...compact } = result;
+    const { message: _message, ...bare } = compact;
+    const forms = [
+      ...(dispatcher.capabilities["settled.compact"] ? [] : [result]),
+      compact,
+      { ...bare, truncated: true },
+      {
+        sessionId,
+        runId: result.runId,
+        status: result.status,
+        ...(result.leafId !== undefined ? { leafId: result.leafId } : {}),
+        truncated: true,
+      },
+    ];
+    for (const form of forms) {
+      try {
+        await dispatcher.notify("run.settled", { sessionId, runId: result.runId, result: form as unknown as JsonValue });
+        return;
+      } catch (error) {
+        if (!(error instanceof FrameTooLargeError)) return;
+      }
+    }
   };
 
   const forward = async (
@@ -344,10 +490,7 @@ export function serveConnection(state: ServerState, transport: RemoteTransport, 
         if (TERMINAL.has(event.type)) terminal = true;
         seen.push(event);
         // A gone client must not abort the run: keep draining so it can suspend at its next ask.
-        if (!gone)
-          await dispatcher
-            .notify("run.event", { sessionId: target.id, runId, event: event as unknown as JsonValue })
-            .catch(() => void (gone = true));
+        if (!gone) gone = !(await notifyEvent(target.id, runId, event));
       }
       if (gone) return;
       if (runId === "") throw new RemoteError("internal_error", "run produced no events");
@@ -356,16 +499,13 @@ export function serveConnection(state: ServerState, transport: RemoteTransport, 
         await dispatcher.close("slow_consumer");
         return;
       }
-      await dispatcher.notify("run.settled", {
-        sessionId: target.id,
-        runId,
-        result: projectResult(target, runId, seen) as unknown as JsonValue,
-      });
+      await notifySettled(target.id, projectResult(target, runId, seen));
     } catch (error) {
       if (runId === "") failed(mapOwnershipError(error));
     } finally {
       state.active.delete(target.id);
       state.resuming.delete(target.id);
+      touch(state, target.id);
     }
   };
 
@@ -433,7 +573,16 @@ export function serveConnection(state: ServerState, transport: RemoteTransport, 
         if (existingOwner !== undefined && existingOwner !== principalKey) {
           throw new RemoteError("session_not_found", "session not found");
         }
+        // The principal already holds this id: hand back that handle without another open (no branch re-read).
+        const held = state.sessions.get(principalKey)?.get(params.id);
+        if (held) {
+          touch(state, held.id);
+          void deliverPending(held);
+          return { sessionId: held.id, ...(held.leafId !== undefined ? { leafId: held.leafId } : {}) };
+        }
       }
+      if (state.idle.closed) throw new RemoteError("disconnected", "server is closed");
+      if (!makeRoom(state, principalKey)) throw new RemoteError("overloaded", "too many open sessions for this principal");
       const router = routerOf(state);
       let finishOpen!: () => void;
       const openGate = new Promise<void>((resolve) => {
@@ -455,23 +604,43 @@ export function serveConnection(state: ServerState, transport: RemoteTransport, 
         }
         const existingOwner = state.sessionOwners.get(opened.id);
         if (existingOwner !== undefined && existingOwner !== principalKey) {
+          await opened.close().catch(() => undefined);
           throw new RemoteError("session_not_found", "session not found");
         }
-        state.sessionOwners.set(opened.id, principalKey);
-        let principalSessions = state.sessions.get(principalKey);
-        if (!principalSessions) {
-          principalSessions = new Map();
-          state.sessions.set(principalKey, principalSessions);
+        const known = state.sessions.get(principalKey)?.get(opened.id);
+        if (known) {
+          // A concurrent open of the same id won: keep its handle and close this one.
+          if (known !== opened) await opened.close().catch(() => undefined);
+          current = known;
+        } else {
+          if (state.idle.closed || !makeRoom(state, principalKey)) {
+            await opened.close().catch(() => undefined);
+            throw state.idle.closed
+              ? new RemoteError("disconnected", "server is closed")
+              : new RemoteError("overloaded", "too many open sessions for this principal");
+          }
+          let principalSessions = state.sessions.get(principalKey);
+          if (!principalSessions) {
+            principalSessions = new Map();
+            state.sessions.set(principalKey, principalSessions);
+          }
+          state.sessionOwners.set(opened.id, principalKey);
+          principalSessions.set(opened.id, opened);
+          current = opened;
         }
-        const known = principalSessions.get(opened.id);
-        current = known ?? opened;
-        principalSessions.set(current.id, current);
+        touch(state, current.id);
       } finally {
         router.pendingOpens.delete(openGate);
         finishOpen();
       }
       void deliverPending(current);
       return { sessionId: current.id, ...(current.leafId !== undefined ? { leafId: current.leafId } : {}) };
+    },
+    async "sessions.close"(params) {
+      const id = str(params, "sessionId");
+      session(id);
+      await release(state, id);
+      return null;
     },
     async "sessions.list"(params) {
       const listQuery = parseSessionListQuery(params.query, ownership);
@@ -551,7 +720,7 @@ export function serveConnection(state: ServerState, transport: RemoteTransport, 
     },
   };
 
-  const offered: RemoteCapabilities = { hostUi: true, "hostUi.secret": true, agentEvents: true };
+  const offered: RemoteCapabilities = { hostUi: true, "hostUi.secret": true, agentEvents: true, "settled.compact": true };
   dispatcher = createDispatcher({
     transport,
     role: "server",

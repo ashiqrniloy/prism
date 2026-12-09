@@ -381,7 +381,7 @@ const { dataset: next, added, skipped } = await datasetFromRuns({ runIds: ["run_
 
 ## Thresholds and reports
 
-`assertEvaluationThreshold(report, thresholds)` throws `EvalError` `ERR_PRISM_EVAL_THRESHOLD` unless every requested gate holds: `minimumMacroMean`, `maximumFailures`, `minimumByScorer`, `minimumPassHatK`, `minimumLowerBound`, `maximumRegression`, `minimumCandidateWins`, and `requireInvariants` (which also fails when no invariant scorer ran at all). `serializeEvaluationReport` writes the stable JSON form for a CI artifact.
+`assertEvaluationThreshold(report, thresholds)` throws `EvalError` `ERR_PRISM_EVAL_THRESHOLD` unless every requested gate holds: `minimumMacroMean`, `maximumFailures`, `minimumByScorer`, `minimumPassHatK`, `minimumLowerBound`, `maximumRegression`, `minimumCandidateWins`, `requireInvariants` (which also fails when no invariant scorer ran at all), `maximumFailedItems` and `minimumScoredItems`. For an experiment report it also fails unless `report.status` is `succeeded` (opt out with `allowIncomplete: true`), and when more items than `maximumFailedItems` (default `0`) have no run result. `serializeEvaluationReport` writes the stable JSON form for a CI artifact.
 
 ## Errors
 
@@ -446,6 +446,26 @@ options throw `ERR_PRISM_EVAL_STATS`. `alpha` changes significance only; `ci95`
 always has 95% coverage. Comparison is pure and makes no agent calls.
 
 ## Gating a release
+
+An experiment that did not finish fails the gate whatever its scores. Scores
+cover only items that produced a run result, so a run whose agent threw for half
+the items, or a CI timeout that aborted it after two, can still show a mean of 1:
+
+- `report.status` must be `succeeded`; `failed` and `aborted` fail with
+  `experiment status <status>`. `allowIncomplete: true` accepts them.
+- `maximumFailedItems` (integer >= 0, default `0`) bounds the items in
+  `report.items` with no `result` (the run threw first, or never started):
+  `failed items <n> > <max>`. `runExperiment` reports the same count as
+  `aggregate.failedItemCount`; the gate counts from `report.items`, so an
+  external score-only report without it is gated too.
+- `minimumScoredItems` (integer >= 0, opt-in) requires that many items with at
+  least one `scored` evaluation record, so a small surviving sample cannot pass.
+
+```ts
+assertEvaluationThreshold(report, { allowIncomplete: true, maximumFailedItems: 2, minimumScoredItems: 8 });
+```
+
+Comparison reports are not affected by these checks.
 
 Point-estimate gates (`minimumMacroMean`, `minimumByScorer`, `minimumPassHatK`,
 and `minimumCandidateWins`) are non-statistical. They suit deterministic mock

@@ -1,8 +1,8 @@
-import type { CodingArgCeilings } from "./agent/limits.js";
 import type { JsonSchema } from "@arnilo/prism";
-
 import type { NamedCheckDefinition } from "./agent/checks.js";
+import type { CodingArgCeilings } from "./agent/limits.js";
 import type { RepositoryLimitOptions } from "./agent/repository/types.js";
+import type { ProtectedPathsConfig } from "./protected-paths.js";
 import type { CodingSandboxKind } from "./sandbox.js";
 
 /** Shell tool settings. `enabled: false` registers every other tool but not `shell`. */
@@ -70,6 +70,11 @@ export interface ToolsCodingLanguageConfig {
 /** Structured git tools. `enabled: false` registers no `git_*` tool. Default `{ enabled: true }`. */
 export interface ToolsCodingGitConfig {
   readonly enabled?: boolean;
+  /**
+   * The author `git_commit` and workspace worktree commits use. Default: the repository's
+   * `user.name`/`user.email`, else the user's global ones. With none, `git_commit` is not registered.
+   */
+  readonly commitIdentity?: { readonly name: string; readonly email: string };
 }
 
 /** `todo_write` and its `run.end` continuation. `continueOnOpen: false` keeps the tool, drops the hook. */
@@ -104,6 +109,20 @@ export interface ToolsCodingForgeConfig {
   readonly token: string;
 }
 
+/** The `e2b` backend's credential (plan 242 Task 5). Resolved through `prism.credentials.resolve`. */
+export interface ToolsCodingE2BConfig {
+  /** `env:NAME` or `keyring:NAME`; a literal fails config validation. */
+  readonly apiKey: string;
+  /** E2B template id. Default: E2B's base template. */
+  readonly template?: string;
+}
+
+/** Limits for the sandbox the package builds (plan 242 Task 7). */
+export interface ToolsCodingSandboxLimitsConfig {
+  /** Lifetime exec cap (integer, at least 1). Default: uncapped. */
+  readonly maxCommands?: number;
+}
+
 /** Shared repository limits for `grep` and `glob`. */
 export type ToolsCodingRepositoryConfig = RepositoryLimitOptions;
 
@@ -131,6 +150,13 @@ export interface ToolsCodingConfig {
   readonly forge?: ToolsCodingForgeConfig;
   /** Shell/file backend. Default `"none"` (local). `docker` fails closed without host wiring. */
   readonly sandbox?: CodingSandboxKind;
+  /** The API key ref (and template) for `sandbox: "e2b"`; without it that backend fails closed. */
+  readonly e2b?: ToolsCodingE2BConfig;
+  /**
+   * Resource limits for the sandbox the package builds (plan 242 Task 7). `maxCommands` caps every
+   * exec (file tools and `shell`) over the agent's lifetime. Default: no cap; the host's value is the cap.
+   */
+  readonly sandboxLimits?: ToolsCodingSandboxLimitsConfig;
   /**
    * The unsandboxed default gate. `"auto"` (default): with `sandbox: "none"` and no package providing
    * the `tool-policy` service, `shell` asks through `tool.call` before each command. `"off"` adds no ask.
@@ -148,7 +174,28 @@ export interface ToolsCodingConfig {
    * `recursiveDeleteEntries`. Each defaults to the shipped value; the model never raises one.
    */
   readonly ceilings?: CodingArgCeilings;
+  /**
+   * Protected paths inside the roots (plan 242 Task 3): entries added to the shipped read and write
+   * lists (`DEFAULT_PROTECTED_READ`, `DEFAULT_PROTECTED_WRITE`). A match asks (or denies, per entry);
+   * the defaults can not be removed, and `guard: "off"` or a policy package does not turn them off.
+   */
+  readonly protectedPaths?: ProtectedPathsConfig;
 }
+
+const protectedPathEntrySchema: JsonSchema = {
+  anyOf: [
+    { type: "string", minLength: 1, maxLength: 256 },
+    {
+      type: "object",
+      properties: {
+        pattern: { type: "string", minLength: 1, maxLength: 256 },
+        decision: { type: "string", enum: ["ask", "deny"], default: "ask" },
+      },
+      required: ["pattern"],
+      additionalProperties: false,
+    },
+  ],
+};
 
 const repositoryProperties: Readonly<Record<string, JsonSchema>> = {
   maxDepth: { type: "number", minimum: 1 },
@@ -212,7 +259,18 @@ export const toolsCodingConfigSchema: JsonSchema = {
     repository: { type: "object", properties: repositoryProperties },
     git: {
       type: "object",
-      properties: { enabled: { type: "boolean", default: true } },
+      properties: {
+        enabled: { type: "boolean", default: true },
+        commitIdentity: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            name: { type: "string", minLength: 1, maxLength: 256, pattern: "^[^\\n\\r\\u0000]+$" },
+            email: { type: "string", minLength: 1, maxLength: 256, pattern: "^[^\\n\\r\\u0000]+$" },
+          },
+          required: ["name", "email"],
+        },
+      },
     },
     checks: {
       type: "object",
@@ -252,6 +310,26 @@ export const toolsCodingConfigSchema: JsonSchema = {
       },
     },
     sandbox: { type: "string", enum: ["none", "native", "docker", "e2b"], default: "none" },
+    e2b: {
+      type: "object",
+      required: ["apiKey"],
+      additionalProperties: false,
+      properties: {
+        apiKey: {
+          type: "string",
+          minLength: 1,
+          maxLength: 4096,
+          "x-prism-secret": true,
+          description: "An `env:` or `keyring:` ref the credentials slot resolves. A literal key is rejected.",
+        },
+        template: { type: "string", minLength: 1, maxLength: 256, pattern: "^\\S+$" },
+      },
+    },
+    sandboxLimits: {
+      type: "object",
+      additionalProperties: false,
+      properties: { maxCommands: { type: "integer", minimum: 1 } },
+    },
     guard: { type: "string", enum: ["auto", "off"], default: "auto" },
     ceilings: {
       type: "object",
@@ -294,6 +372,14 @@ export const toolsCodingConfigSchema: JsonSchema = {
           reason: { type: "string", maxLength: 512 },
         },
       },
+    },
+    protectedPaths: {
+      type: "object",
+      properties: {
+        read: { type: "array", maxItems: 128, items: protectedPathEntrySchema },
+        write: { type: "array", maxItems: 128, items: protectedPathEntrySchema },
+      },
+      additionalProperties: false,
     },
     egress: {
       type: "object",

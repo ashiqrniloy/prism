@@ -1,0 +1,56 @@
+{
+  "productHash": "4f71fd9ff3c7ef5b0785229781ed5c627196531b3b79a963caa63db8abf02f28",
+  "protocol": "dad799dfc66bdf1cf8659bdbaa3408b8f8ec49e3eddb52dfb104973edf2bfdc1",
+  "kind": "209-work-outcome-job",
+  "plan": 209,
+  "task": 6,
+  "jobId": "219.1-mt.dsf.work-outcome.RT",
+  "attemptId": "219.1-mt.dsf.work-outcome.RT@1",
+  "arm": "RT",
+  "models": {
+    "answer": "commandcode/deepseek/deepseek-v4.1-flash",
+    "simulator": "commandcode/deepseek/deepseek-v4.1-flash",
+    "worker": "commandcode/deepseek/deepseek-v4.1-flash"
+  },
+  "worker": "commandcode/deepseek/deepseek-v4.1-flash",
+  "partition": "dev",
+  "maxInputTokens": 160000000,
+  "usageSource": "wire-proxy",
+  "status": "failed",
+  "inputTokens": 5983970,
+  "cacheReadTokens": 3266304,
+  "outputTokens": 892467,
+  "usageComplete": false,
+  "usageMissingExchanges": 4,
+  "byRoute": {
+    "answer": {
+      "inputTokens": 5755889,
+      "cacheReadTokens": 3179520,
+      "outputTokens": 796567,
+      "exchanges": 919,
+      "usageMissingExchanges": 0
+    },
+    "simulator": {
+      "inputTokens": 228081,
+      "cacheReadTokens": 86784,
+      "outputTokens": 95900,
+      "exchanges": 325,
+      "usageMissingExchanges": 0
+    },
+    "judges": {
+      "inputTokens": 0,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0,
+      "outputTokens": 0,
+      "accountedInputTokens": 4145728,
+      "accountedOutputTokens": 4096,
+      "usageMissingExchanges": 4,
+      "usageComplete": false,
+      "wireAttempts": 4
+    }
+  },
+  "failure": {
+    "name": "QuotaExhausted",
+    "message": "Provider usage limit reached"
+  }
+}

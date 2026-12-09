@@ -411,7 +411,7 @@ describe("@arnilo/prism/provider-kit (anthropic-messages)", () => {
     ]);
   });
 
-  it("message_with_only_unsigned_thinking_stays_valid", async () => {
+  it("empty_assistant_message_is_omitted_and_users_merge", async () => {
     const replayRequest: ProviderRequest = {
       model,
       messages: [
@@ -422,11 +422,16 @@ describe("@arnilo/prism/provider-kit (anthropic-messages)", () => {
     };
     const body = await anthropicMessagesBody(replayRequest, { ...hooks, applyCacheControl: undefined });
     const messages = body.messages as any[];
-    assert.deepEqual(
-      messages.map((m) => m.role),
-      ["user", "assistant", "user"],
-    );
-    assert.deepEqual(messages[1].content, [{ type: "text", text: "" }]);
+    assert.deepEqual(messages, [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "question" },
+          { type: "text", text: "go on" },
+        ],
+      },
+    ]);
+    assert.ok(!JSON.stringify(body).includes('"text":""'), "no empty text block is sent");
   });
 
   it("prefix_stability_holds_after_omission", async () => {
@@ -680,5 +685,151 @@ describe("anthropic messages structured output", () => {
         (error: Error & { code?: string }) => error.name === "StructuredOutputError" && error.code === "unsupported_model",
       );
     }
+  });
+
+  it("anthropic_messages_codec_sends_output_config_format_when_the_route_opts_in", async () => {
+    const schema = { type: "object", properties: { title: { type: "string" } }, additionalProperties: false };
+    const capable: ModelConfig = { ...model, capabilities: { ...model.capabilities, structuredOutput: "json_schema" } };
+    const body = await anthropicMessagesBody(
+      {
+        model: capable,
+        messages: [],
+        options: { structuredOutput: { name: "a", schema }, compat: { reasoning_effort: "low" } },
+      } as ProviderRequest,
+      { structuredOutput: true },
+    );
+    assert.deepEqual(body.output_config, { effort: "low", format: { type: "json_schema", schema } });
+    // Opting in never bypasses the capability gate.
+    await assert.rejects(
+      anthropicMessagesBody({ model, messages: [], options: { structuredOutput: { name: "a", schema } } } as ProviderRequest, {
+        structuredOutput: true,
+      }),
+      (error: Error & { code?: string }) => error.code === "unsupported_model",
+    );
+  });
+});
+
+describe("Anthropic Messages media budget (plan 245 Task 4)", () => {
+  // 1×1 PNG.
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+  const vision: ModelConfig = {
+    provider: "anthropic",
+    model: "claude-x",
+    capabilities: { input: ["text", "image"], reasoning: true, tools: true },
+    cache: { kind: "cache_control" },
+  };
+  const NOTE = "[image omitted: older than this request's media budget]";
+  const screenshots = (n: number): ProviderRequest["messages"] => {
+    const messages: ProviderRequest["messages"][number][] = [{ role: "user", content: [{ type: "text", text: "browse" }] }];
+    for (let i = 0; i < n; i++) {
+      messages.push({ role: "assistant", content: [{ type: "tool_call", id: `c${i}`, name: "screenshot", arguments: {} }] });
+      messages.push({
+        role: "tool",
+        content: [
+          { type: "tool_result", toolCallId: `c${i}`, name: "screenshot", result: "ok" },
+          { type: "image", data: png, mimeType: "image/png" },
+        ],
+      });
+    }
+    return messages;
+  };
+  const count = (body: JsonObject, needle: string) => JSON.stringify(body).split(needle).length - 1;
+
+  it("thirty_three_images_build_a_messages_body", async () => {
+    const messages = screenshots(33);
+    const body = await anthropicMessagesBody({ model: vision, messages });
+    assert.equal(count(body, '"type":"image"'), 25);
+    assert.equal(count(body, NOTE), 8);
+    assert.equal(messages.filter((m) => m.content.some((b) => b.type === "image")).length, 33, "the stored branch keeps every image");
+  });
+
+  it("cache_markers_follow_the_budgeted_messages", async () => {
+    const messages: ProviderRequest["messages"] = [
+      {
+        id: "anchor",
+        role: "user",
+        content: [
+          { type: "text", text: "look" },
+          { type: "image", data: png, mimeType: "image/png" },
+        ],
+      },
+      ...screenshots(32).slice(1),
+      { role: "user", content: [{ type: "text", text: "next" }] },
+    ];
+    const body = await anthropicMessagesBody({
+      model: vision,
+      messages,
+      options: { cache: { breakpoints: [{ location: "message_id", messageId: "anchor" }] } },
+    });
+    const first = (body.messages as JsonObject[])[0] as { content: JsonObject[] };
+    assert.deepEqual(first.content.at(-1), { type: "text", text: NOTE, cache_control: { type: "ephemeral" } });
+    assert.equal(count(body, '"cache_control"'), 1, "the marker is on a block that is sent, once");
+  });
+
+  it("prefix_stability_holds_for_a_growing_image_history", async () => {
+    for (let n = 33; n < 40; n++) {
+      const before = await anthropicMessagesBody({ model: vision, messages: screenshots(n) });
+      const after = await anthropicMessagesBody({ model: vision, messages: screenshots(n + 1) });
+      assertWireSegmentsStable(anthropicSegments(before), anthropicSegments(after));
+    }
+  });
+});
+
+describe("Anthropic thinking provenance (plan 245 Task 5)", () => {
+  const noCache = { ...hooks, applyCacheControl: undefined };
+  const replay = (blocks: readonly any[]): ProviderRequest => ({
+    model,
+    messages: [
+      { role: "user", content: [{ type: "text", text: "q" }] },
+      { role: "assistant", content: [...blocks, { type: "text", text: "a" }] },
+      { role: "user", content: [{ type: "text", text: "next" }] },
+    ],
+  });
+  const assistantContent = async (blocks: readonly any[]) => ((await anthropicMessagesBody(replay(blocks), noCache)).messages as any[])[1].content;
+
+  it("codex_redacted_reasoning_is_not_sent_to_anthropic", async () => {
+    const data = JSON.stringify({ provider: "openai-codex", item: { type: "reasoning", encrypted_content: "enc" } });
+    // Stamped by the kernel and legacy (unstamped) both stay off the wire.
+    for (const block of [
+      { type: "thinking", text: "", redacted: true, data, provider: "openai-codex" },
+      { type: "thinking", text: "", redacted: true, data },
+    ]) {
+      const content = await assistantContent([block]);
+      assert.deepEqual(content, [{ type: "text", text: "a" }]);
+    }
+  });
+
+  it("chat_reasoning_details_signature_is_not_sent_to_anthropic", async () => {
+    const entry = { type: "reasoning.text", text: "r", signature: "s" };
+    const content = await assistantContent([
+      { type: "thinking", text: "r", data: JSON.stringify(entry), signature: JSON.stringify([entry]) },
+      { type: "thinking", text: "r", signature: JSON.stringify([entry]) },
+      { type: "thinking", text: "r", signature: "sig", provider: "openrouter" },
+    ]);
+    assert.deepEqual(content, [{ type: "text", text: "a" }]);
+  });
+
+  it("own_signed_thinking_still_replays", async () => {
+    const content = await assistantContent([
+      { type: "thinking", text: "mine", signature: "sig_own", provider: model.provider },
+      { type: "thinking", text: "", redacted: true, data: "blob", provider: model.provider },
+    ]);
+    assert.deepEqual(content, [
+      { type: "thinking", thinking: "mine", signature: "sig_own" },
+      { type: "redacted_thinking", data: "blob" },
+      { type: "text", text: "a" },
+    ]);
+  });
+
+  it("legacy_unstamped_anthropic_block_still_replays", async () => {
+    const content = await assistantContent([
+      { type: "thinking", text: "old", signature: "sig_old" },
+      { type: "thinking", text: "", redacted: true, data: "old_blob" },
+    ]);
+    assert.deepEqual(content, [
+      { type: "thinking", thinking: "old", signature: "sig_old" },
+      { type: "redacted_thinking", data: "old_blob" },
+      { type: "text", text: "a" },
+    ]);
   });
 });

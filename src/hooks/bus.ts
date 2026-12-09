@@ -241,14 +241,17 @@ export function createHookBus(options: HookBusOptions = {}): HookBus {
       if (list.length === 0) return;
       const context = contextFor(payload);
       const views = viewsFor();
+      // A `hook.error` observer's own failure is dropped on both paths: reporting it would dispatch
+      // `hook.error` again, and a handler that always fails would loop forever (kernel-run K2).
+      const report = name === "hook.error" ? undefined : onEvent;
       for (const registration of list) {
         try {
           const result = (registration.handler as ObserveHook<unknown>)(payload, viewOf(views, context, registration.owner));
           if (result && typeof (result as Promise<unknown>).then === "function") {
-            (result as Promise<unknown>).catch((error) => emitError(onEvent, name, registration.owner, error, context));
+            (result as Promise<unknown>).catch((error) => emitError(report, name, registration.owner, error, context));
           }
         } catch (error) {
-          emitError(onEvent, name, registration.owner, error, context);
+          emitError(report, name, registration.owner, error, context);
         }
       }
     };

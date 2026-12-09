@@ -1,6 +1,6 @@
 /**
  * Plan 218.3 Task 6: between compactions, every provider request shares the whole previous request as a byte-identical
- * prefix (background STM/WM passes write only to the ledger, and in `pinned` mode `context-cache.ts` freezes the block
+ * prefix (background STM passes write only to the ledger, and in `pinned` mode `context-cache.ts` freezes the block
  * per compaction). At a compaction, the prefix changes once and is append-only again until the next compaction.
  */
 import { describe, it } from "bun:test";
@@ -20,7 +20,7 @@ import {
 import { providerPackage } from "@arnilo/prism/provider-kit";
 import { runPrefixStabilityConformance, scorePrefixStability } from "@arnilo/prism/testing/prefix-stability-conformance";
 import memorySystem from "../../index.js";
-import { OBSERVATIONS_RECORDED, WM_RECORDED } from "../types.js";
+import { OBSERVATIONS_RECORDED } from "../types.js";
 
 const MODEL = { provider: "main", model: "main-model", limits: { contextWindow: 1_000_000, maxOutputTokens: 0 } };
 const settle = () => new Promise((resolve) => setTimeout(resolve, 15));
@@ -47,10 +47,6 @@ function workerProvider(): ModelProvider {
               }),
             );
           }
-        } else if (request.tools?.some((tool) => tool.name === "judge")) {
-          const batch = text.slice(text.indexOf("## New STM records"));
-          const keep = [...batch.matchAll(/^- \[r([0-9]+)\]/gm)].map((match) => ({ r: Number(match[1]), reason: "needed" }));
-          if (keep.length > 0) yield providerToolCall(toolCallContent("wm-1", "judge", { keep }));
         }
       }
       yield providerDone();
@@ -103,7 +99,7 @@ function pairPrefixShares(requests: readonly ProviderRequest[]): number[] {
 
 describe("prefix stability between compactions (plan 218.3 Task 6)", () => {
   it("memory_block_changes_only_at_a_compaction", async () => {
-    // 1. Kernel prefix-stability conformance over 10 turns with background STM + WM workers.
+    // 1. Kernel prefix-stability conformance over 10 turns with background STM workers.
     const conformance = await runPrefixStabilityConformance({
       host: {
         model: MODEL,
@@ -113,7 +109,6 @@ describe("prefix stability between compactions (plan 218.3 Task 6)", () => {
           memorySystem({
             enabled: true,
             stm: { model: "worker/w", triggerTokens: 1, verbatimUserChars: 0 },
-            wm: { model: "worker/w", policy: "model", triggerTokens: 1 },
             scope: { text: "Keep prefix stable across turns." },
           }),
         ],
@@ -131,7 +126,7 @@ describe("prefix stability between compactions (plan 218.3 Task 6)", () => {
     assert.equal(conformance.cacheableContinuity, 1);
     assert.deepEqual(conformance.resets, []);
 
-    // 2. Ten turns with settled background STM + WM passes after every turn (`own-compaction` mode).
+    // 2. Ten turns with settled background STM passes after every turn (`own-compaction` mode).
     const requests: ProviderRequest[] = [];
     const store = createMemorySessionStore();
     const agent = await createAgent({
@@ -142,7 +137,6 @@ describe("prefix stability between compactions (plan 218.3 Task 6)", () => {
         memorySystem({
           enabled: true,
           stm: { model: "worker/w", triggerTokens: 1, verbatimUserChars: 0 },
-          wm: { model: "worker/w", policy: "model", triggerTokens: 1 },
           scope: { text: "Keep prefix stable across turns." },
         }),
       ],
@@ -170,7 +164,6 @@ describe("prefix stability between compactions (plan 218.3 Task 6)", () => {
         .map((entry) => JSON.stringify(entry))
         .join("\n");
       assert.ok(ledger.includes(OBSERVATIONS_RECORDED), "STM wrote records during the 10 turns");
-      assert.ok(ledger.includes(WM_RECORDED), "WM ran passes during the 10 turns");
     } finally {
       await agent.dispose();
     }
@@ -199,7 +192,6 @@ describe("prefix stability between compactions (plan 218.3 Task 6)", () => {
         memorySystem({
           enabled: true,
           stm: { model: "worker/w", triggerTokens: 1, verbatimUserChars: 0 },
-          wm: { model: "worker/w", policy: "model", triggerTokens: 1 },
           scope: { text: "Keep prefix stable across turns." },
           context: { compaction: false },
         }),
@@ -227,7 +219,6 @@ describe("prefix stability between compactions (plan 218.3 Task 6)", () => {
         .map((entry) => JSON.stringify(entry))
         .join("\n");
       assert.ok(ledger.includes(OBSERVATIONS_RECORDED), "pinned: STM wrote records during the 10 turns");
-      assert.ok(ledger.includes(WM_RECORDED), "pinned: WM ran passes during the 10 turns");
       const blocks = windowRequests.map((req) =>
         JSON.stringify(req.messages.filter((message) => JSON.stringify(message).includes("session-memory"))),
       );
@@ -238,7 +229,7 @@ describe("prefix stability between compactions (plan 218.3 Task 6)", () => {
   });
 
   it("prefix_breaks_once_per_compaction", async () => {
-    // Own-compaction mode: two automatic between-loop compactions separated by turns with settled STM + WM passes.
+    // Own-compaction mode: two automatic between-loop compactions separated by turns with settled STM passes.
     {
       const requests: ProviderRequest[] = [];
       const store = createMemorySessionStore();
@@ -251,11 +242,12 @@ describe("prefix stability between compactions (plan 218.3 Task 6)", () => {
           memorySystem({
             enabled: true,
             stm: { model: "worker/w", triggerTokens: 1, verbatimUserChars: 0 },
-            wm: { model: "worker/w", policy: "model", triggerTokens: 1 },
             scope: { text: "Keep prefix stable across turns." },
-            // 990 = the 700 these turns were sized on plus about 290 tokens the request carries beside the branch
-            // (instructions, tools, the memory block), which the compaction vote counts since plan 218.5 Task 7.
-            context: { compactAfterRun: { maxTokens: 990 } },
+            // The 700 these turns were sized on plus the tokens the request carries beside the branch (instructions, tools,
+            // the memory block), which the compaction vote counts since plan 218.5 Task 7. It was 990 until plan 218.4
+            // Task 3 shortened the recall tool's description and the summary's working-memory section; the run-start
+            // votes are now about 360, 840, 972, 776 and 938 tokens, so 900 splits them with at least 38 tokens to spare.
+            context: { compactAfterRun: { maxTokens: 900 } },
           }),
         ],
         slots: { store },
@@ -275,7 +267,7 @@ describe("prefix stability between compactions (plan 218.3 Task 6)", () => {
         await settle();
         assert.equal((await store.list(session.id)).filter((e) => e.kind === "compaction").length, 1);
 
-        // Turn 4: stays below 700 tokens while background STM + WM passes run; prefix must stay 100% stable.
+        // Turn 4: stays below 700 tokens while background STM passes run; prefix must stay 100% stable.
         await session.run("delta ".repeat(100));
         await settle();
         assert.equal((await store.list(session.id)).filter((e) => e.kind === "compaction").length, 1);
@@ -332,7 +324,6 @@ describe("prefix stability between compactions (plan 218.3 Task 6)", () => {
           memorySystem({
             enabled: true,
             stm: { model: "worker/w", triggerTokens: 1, verbatimUserChars: 0 },
-            wm: { model: "worker/w", policy: "model", triggerTokens: 1 },
             scope: { text: "Keep prefix stable across turns." },
             context: { compaction: false },
           }),
@@ -391,7 +382,6 @@ describe("prefix stability between compactions (plan 218.3 Task 6)", () => {
         memorySystem({
           enabled: true,
           stm: { model: "worker/w", triggerTokens: 1, verbatimUserChars: 0 },
-          wm: false,
           // Between-loop cap 300, mid-loop share 320, and keepRecentTokens 1,000 so both triggers can cross while the
           // active tail still fits in `keepRecentTokens` / trailing user messages. Each is raised by the about 290
           // tokens the request carries beside the branch, which the vote counts since plan 218.5 Task 7.

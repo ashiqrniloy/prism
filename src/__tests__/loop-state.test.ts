@@ -85,11 +85,11 @@ function strategyLoop(state: { restored?: JsonValue; runs: number }, gate?: Prom
   };
 }
 
-async function agentWith(loop: LoopStrategy, store: SessionStore = createMemorySessionStore()) {
+async function agentWith(loop: LoopStrategy, store: SessionStore = createMemorySessionStore(), provider = perSessionProvider()) {
   return createAgent({
     id: "loop-state",
     model,
-    packages: [providerPackage("p", [perSessionProvider()])],
+    packages: [providerPackage("p", [provider])],
     slots: { store, loop },
     tools: { add: [workTool] },
     hooks: askEveryTool(),
@@ -114,7 +114,9 @@ describe("per-run loop state (plan 231 Task 4)", () => {
   it("per_run_loop_state_survives_suspend_and_resume", async () => {
     const store = createMemorySessionStore();
     const restored: Record<string, JsonValue | undefined> = {};
-    const agent = await agentWith(perRunLoop(restored), store);
+    // One provider across both "processes": a fresh one would re-emit `c1`, a new call that asks again (plan 241 Task 9).
+    const provider = perSessionProvider();
+    const agent = await agentWith(perRunLoop(restored), store, provider);
     const session = await agent.session({ id: "s", create: true });
     const first = await session.run("alpha");
     assert.equal(first.status, "suspended");
@@ -122,7 +124,7 @@ describe("per-run loop state (plan 231 Task 4)", () => {
     await agent.dispose();
 
     // A new "process": a fresh agent and loop object over the same store.
-    const next = await agentWith(perRunLoop(restored), store);
+    const next = await agentWith(perRunLoop(restored), store, provider);
     const reopened = await next.session({ id: "s" });
     assert.equal(await approveAll(reopened, first), "run.completed");
     assert.deepEqual(restored.s, { label: "alpha" });

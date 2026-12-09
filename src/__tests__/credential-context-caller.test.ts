@@ -174,6 +174,74 @@ describe("credential context: the call's session and principal", () => {
     assert.deepEqual(seen, [{ package: "@acme/writer" }, { package: "@acme/writer" }]);
   });
 
+  it("store_with_request_names_session_and_principal", async () => {
+    // Plan 245 Task 6: a write made inside a model call names the call's session and principal, as `resolve` does.
+    const { resolver, seen } = recording();
+    let creds: any;
+    const provider: ModelProvider = {
+      id: "acme",
+      async *generate(request) {
+        await creds.store("keyring:x", { type: "api_key", value: "rotated" }, request);
+        await creds.store("keyring:x", { type: "api_key", value: "rotated-2" }, { ...request });
+        await creds.delete("keyring:x", request);
+        yield providerTextDelta("ok");
+        yield providerDone();
+      },
+    };
+    const agent = await createAgent({
+      model: { provider: "acme", model: "m" },
+      slots: { credentials: resolver },
+      principal: OWNER,
+      packages: [
+        pkg(
+          "@acme/provider",
+          ({ providers, credentials }: any) => {
+            creds = credentials;
+            providers.register(provider);
+          },
+          { capabilities: ["credentials", "credentials:write"] },
+        ),
+      ],
+    });
+    const session = await agent.session();
+    assert.equal((await session.run("hi")).status, "completed");
+    const caller = { package: "@acme/provider", sessionId: session.id, principal: OWNER };
+    assert.deepEqual(seen, [caller, caller, caller]);
+  });
+
+  it("store_with_package_built_object_names_package_only", async () => {
+    const { resolver, seen } = recording();
+    let creds: any;
+    const provider: ModelProvider = {
+      id: "acme",
+      async *generate(request) {
+        const forged = { model: request.model, messages: [], options: { sessionId: "forged" } } as ProviderRequest;
+        await creds.store("keyring:x", { type: "api_key", value: "v" }, forged);
+        await creds.delete("keyring:x", forged);
+        yield providerTextDelta("ok");
+        yield providerDone();
+      },
+    };
+    const agent = await createAgent({
+      model: { provider: "acme", model: "m" },
+      slots: { credentials: resolver },
+      principal: OWNER,
+      packages: [
+        pkg(
+          "@acme/provider",
+          ({ providers, credentials }: any) => {
+            creds = credentials;
+            providers.register(provider);
+          },
+          { capabilities: ["credentials", "credentials:write"] },
+        ),
+      ],
+    });
+    const session = await agent.session();
+    assert.equal((await session.run("hi")).status, "completed");
+    assert.deepEqual(seen, [{ package: "@acme/provider" }, { package: "@acme/provider" }]);
+  });
+
   it("ref_sources_pass_the_request_only_through_the_routed_key_resolution", async () => {
     const requests: (ProviderRequest | undefined)[] = [];
     const resolve = async (_ref: string, request?: ProviderRequest) => {

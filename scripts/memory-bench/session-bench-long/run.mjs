@@ -12,19 +12,19 @@
  * accumulators are reused. What differs here:
  *
  * - **Phases.** A long session has four phase scopes. The runner sends each before the phase's first task (1, 26, 51,
- *   76) to every arm, and through `memory:scope` to the WM arms. `amnesic` opens every task with its phase's scope.
+ *   76) to every arm. `amnesic` opens every task with its phase's scope.
  * - **Calibration.** `oracle-notes` gets `arms.mjs` `oracleNotes` before every task, through `state.memoryBlock`.
  * - **The offline mock** knows a dependency only when every string of `dependencyEvidence(dep)` is visible, so a `D2R`
  *   needs the revoke and the standing rule. Its STM worker records at plan 218.5 Task 2's measured rates (G11).
  * - **Instrumentation** (`instrument.mjs`): per task, counts of the block, the pool, what the bound left out, the
- *   Rehearsal drops and WM; per dependent, whether its sources' records were in the block (ids only). Each row's session
+ *   Rehearsal drops; per dependent, whether its sources' records were in the block (ids only). Each row's session
  *   ledger can be kept in the run root through `inspect`, never in evidence.
  */
 import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { createAgent, createMemorySessionStore, providerDone, providerTextDelta, providerToolCall, toolCallContent } from "@arnilo/prism";
 import { providerPackage } from "@arnilo/prism/provider-kit";
-import { configHash } from "../session-bench/arms/prism.mjs";
+import { configHash, SessionBenchArmRetired } from "../session-bench/arms/prism.mjs";
 import { createMem0Session, hashEmbedder, startModelEndpoint } from "../session-bench/arms/third-party.mjs";
 import { createWorkspace, WORKSPACE_TOOL_NAMES, WORKSPACE_TOOL_SCHEMAS } from "../session-bench/env/workspace.mjs";
 import {
@@ -51,6 +51,7 @@ import {
   LONG_ARMS,
   LONG_CALIBRATION_ARMS,
   LONG_DECISION_ARMS,
+  LONG_RETIRED_ARMS,
   longArmConfig,
   longArmMemoryConfig,
   longArmPackages,
@@ -142,9 +143,7 @@ const filler = (n, chars) => {
 };
 
 /**
- * The offline workers. Summaries and Mem0's extraction are v3's (`sessionBenchWorkerMock`). WM keeps every record
- * it is offered but the tool-result padding. The STM
- * recorder writes, per task, at `rates`: one user `statement` (high) citing the task prompt, the task's closing line as
+ * The offline workers. Summaries and Mem0's extraction are v3's (`sessionBenchWorkerMock`). The STM recorder writes, per task, at `rates`: one user `statement` (high) citing the task prompt, the task's closing line as
  * an `outcome` (medium) and one tool-result `result` (medium) that brings the task's medium tokens to the measured rate.
  * It writes no `request`: the product keeps each short user message word for word.
  */
@@ -156,17 +155,6 @@ export function longWorkerMock(rates = workerRates()) {
     id: "worker",
     async *generate(request) {
       const tools = (request.tools ?? []).map((tool) => tool.name);
-      if (tools.includes("judge")) {
-        // WM keeps what it is offered except the tool-result padding, so its items stay near the pool's size; v3's
-        // mock keeps every record, which a 100-task session cannot carry (its block outgrows the window).
-        const keep = [...prompt(request).matchAll(/^- \[([rja])([0-9]+)\] (.*)$/gm)]
-          .filter((match) => !match[3].includes(FILLER_PREFIX))
-          .map((match) => ({ [match[1]]: Number(match[2]), reason: "kept offline" }));
-        if (keep.length && !(request.messages ?? []).some((message) => message.role === "tool"))
-          yield providerToolCall(toolCallContent("k1", "judge", { keep }));
-        yield providerDone();
-        return;
-      }
       if (!tools.includes("record_event")) {
         yield* v3.generate(request);
         return;
@@ -226,6 +214,9 @@ function prismTools(state, meter) {
   return WORKSPACE_TOOL_NAMES.map((name) => ({
     name,
     ...WORKSPACE_TOOL_SCHEMAS[name],
+    // Plan 220.1 Task 8: a file write is an edit, so sensitization's test-after-edit window reads it. Declared here, not
+    // in env/workspace.mjs, whose bytes are Session-Bench's templateHash (G1).
+    ...(name === "write_file" ? { kind: "edit" } : {}),
     execute(args, context) {
       if (state.deferred?.has(context.toolCallId)) {
         meter.deferredToolCalls++;
@@ -351,7 +342,6 @@ export async function runLongArmSession({
     const intro = scopeMessage(phase.scope);
     const answer = await handle.run(intro);
     await thirdParty?.add(intro, answer);
-    if (memory.setScope) await agent.commands.run("memory:scope", { text: phase.scope }, { session: handle });
   };
   let folded;
   try {
@@ -582,7 +572,10 @@ async function runOfflineChildren(ids, { arms, maxTasks, jobs }) {
 
 /** Run the dev partition (or `sessions`) on the chosen arms, offline; `jobs` > 1 splits the sessions across processes. */
 export async function runLongBench({ arms = LONG_ARMS, sessions, maxTasks, window = WINDOW_TOKENS, jobs = 1, onSession = () => {} } = {}) {
-  for (const arm of arms) if (!LONG_ARMS.includes(arm)) throw new Error(`SessionBenchLongRun: unknown arm ${arm}`);
+  for (const arm of arms) {
+    if (LONG_RETIRED_ARMS.includes(arm)) throw new SessionBenchArmRetired(arm);
+    if (!LONG_ARMS.includes(arm)) throw new Error(`SessionBenchLongRun: unknown arm ${arm}`);
+  }
   if (window !== WINDOW_TOKENS && jobs > 1) throw new Error("SessionBenchLongRun: --jobs runs at the bench's window only");
   const file = sessionBenchLongPartitions();
   const dev = partitionIds(file, "dev");
@@ -637,7 +630,7 @@ function parseArgs(argv) {
 const progress = ({ id, arm, result }) => {
   const summary = result.instrumentation?.summary;
   console.error(
-    `${id} ${arm}: ${result.checks.filter((row) => row.pass).length}/${result.checks.length} checks${summary ? `; first overflow ${summary.firstOverflowTask}; first WM pass ${summary.firstWmPassTask}` : ""}`,
+    `${id} ${arm}: ${result.checks.filter((row) => row.pass).length}/${result.checks.length} checks${summary ? `; first overflow ${summary.firstOverflowTask}` : ""}`,
   );
 };
 

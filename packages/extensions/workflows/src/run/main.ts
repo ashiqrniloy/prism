@@ -6,10 +6,11 @@ import { buildGraph } from "../define.js";
 import { WorkflowCheckpointError, WorkflowRuntimeError } from "../errors.js";
 import { DEFAULT_MAX_FAN_OUT, validateWorkflowLimit, WORKFLOW_CHECKPOINT_SCHEMA_VERSION } from "../limits.js";
 import { LeaseConflictError } from "../memory-leases.js";
-import { createWorkflowRuntime } from "../services.js";
+import { createWorkflowRuntime, storeCheckpoints } from "../services.js";
 import type {
   RunWorkflowOptions,
   WorkflowCheckpointAdapter,
+  WorkflowCheckpointValue,
   WorkflowDefinition,
   WorkflowLoopIterationRecord,
   WorkflowNodeDefinition,
@@ -21,6 +22,7 @@ import type {
   WorkflowSuspensionDescriptor,
 } from "../types.js";
 import {
+  childRunId,
   combineSignals,
   createRunId,
   hashWorkflowDefinition,
@@ -79,7 +81,13 @@ export interface SchedulerState {
   progress: Set<() => void>;
   /** The scheduler's concurrency, so a paced node re-takes a slot only when one is free. */
   concurrency?: number;
+  /**
+   * The approval not yet used: set by a resume and cleared when the node it released settles (succeeded,
+   * failed, denied, or suspended again), so a later visit of that node asks again. Persisted while set.
+   */
   resume?: WorkflowResumeRecord;
+  /** The resume this `resumeWorkflow` call applied, reported in the result and the `workflow_resumed` event. */
+  resumed?: WorkflowResumeRecord;
   /** Plan 094 Task 3: audit of the restore hooks that ran before this scheduler took over. */
   restore?: import("@arnilo/prism").CheckpointRestoreAudit;
   resumeInput?: unknown;
@@ -111,6 +119,8 @@ export async function runWorkflow(
   options: RunWorkflowOptions = {},
 ): Promise<WorkflowRunResult> {
   validateRunOptions(options);
+  const checkpoints = options.checkpoints ?? storeCheckpoints(options.prism ?? options.parent?.prism);
+  if (checkpoints && !options.checkpoints) options = { ...options, checkpoints };
   const runId = options.runId ?? createRunId();
   const definitionHash = hashWorkflowDefinition(workflow);
   const graph = buildGraph(workflow);
@@ -346,6 +356,16 @@ async function resumeUnleased(
 
   // The node the resume releases: the suspended node itself, or the workflowNode whose child run holds it.
   const owner = resumeRecord ? suspensionOwner(workflow, resumeRecord.nodeId) : undefined;
+  // A resume without input reloads the saved approval only while its node has not settled (the process died
+  // between the resume and the node's end); a settled node used it, and a revisit must ask again.
+  const savedResume = record.value.resume;
+  const savedOwner = savedResume ? suspensionOwner(workflow, savedResume.nodeId)?.nodeId : undefined;
+  const savedStatus = savedOwner === undefined ? undefined : record.value.nodes[savedOwner]?.status;
+  const resumed =
+    resumeRecord ??
+    (savedResume?.decision === "approve" && (savedStatus === "ready" || savedStatus === "running" || savedStatus === "aborted")
+      ? savedResume
+      : undefined);
   if (resumeRecord && !owner) throw new WorkflowCheckpointError(`Suspension "${resumeRecord.nodeId}" names no node of this workflow`);
   const suspensions = new Map(pending);
   if (owner && resumeRecord?.decision === "approve") clearOwnedSuspensions(workflow, suspensions, owner.nodeId);
@@ -405,29 +425,16 @@ async function resumeUnleased(
     }
   }
 
-  const ready = [...record.value.readyNodeIds].filter((nodeId) => {
-    const status = nodes.get(nodeId)?.status;
-    return status === "ready" || status === "pending";
+  const ready = resumeReadySet({
+    mode: workflow.execution === "supersteps" ? "supersteps" : "dag",
+    readyNodeIds: record.value.readyNodeIds,
+    saved: record.value.nodes,
+    nodes,
+    remainingIndegree,
+    completed,
+    interrupted: interrupted.map(([nodeId]) => nodeId),
+    ...(resumeRecord?.decision === "approve" && owner ? { owner: owner.nodeId } : {}),
   });
-  for (const [nodeId, degree] of remainingIndegree) {
-    const status = nodes.get(nodeId)?.status;
-    if (degree === 0 && (status === "pending" || status === "ready") && !ready.includes(nodeId) && !completed.has(nodeId)) {
-      ready.push(nodeId);
-      nodes.get(nodeId)!.status = "ready";
-    }
-  }
-  for (const [nodeId] of interrupted) {
-    if (nodes.get(nodeId)?.status === "ready" && !ready.includes(nodeId)) ready.push(nodeId);
-  }
-  if (resumeRecord?.decision === "approve" && owner) {
-    if (!ready.includes(owner.nodeId)) {
-      ready.push(owner.nodeId);
-    }
-    const approvedNode = nodes.get(owner.nodeId);
-    if (approvedNode) {
-      approvedNode.status = "ready";
-    }
-  }
   ready.sort((a, b) => a.localeCompare(b));
 
   // Plan 094 Task 3: restore external state (git commit, document versions) before the scheduler
@@ -470,9 +477,11 @@ async function resumeUnleased(
     suspensions,
     pacing: new Set(),
     progress: new Set(),
-    resume: redactValue(resumeRecord ?? record.value.resume, options.redactor),
+    // A deny settles its node now; an approval stays live until the released node settles.
+    resume: resumeRecord?.decision === "deny" ? undefined : redactValue(resumed, options.redactor),
+    resumed: redactValue(resumed, options.redactor),
     ...(restore ? { restore } : {}),
-    resumeInput: resumeRecord?.input ?? record.value.resume?.input,
+    resumeInput: resumed?.input,
     state: cloneState(record.value.state ?? {}),
     stateVersion: record.value.stateVersion ?? 0,
     stateHistory: parseStateHistory(record.value.stateHistory, record.value.state ?? {}),
@@ -497,17 +506,18 @@ async function resumeUnleased(
   if (resumeRecord?.decision === "deny" && owner) {
     const nested = workflow.nodes[owner.nodeId];
     if (nested?.kind === "workflow") {
-      const childRunId = `${record.runId}~${encodeURIComponent(owner.nodeId)}`;
+      // The visit the suspended node was on: a suspension does not advance its iteration.
+      const childId = childRunId(record.runId, owner.nodeId, record.value.nodes[owner.nodeId]?.iteration ?? 0);
       const child = await options.checkpoints.load({
         workflowId: nested.workflow.id,
-        runId: childRunId,
+        runId: childId,
         ownership: options.ownership,
         signal: options.signal,
       });
       if (child?.value.status === "suspended") {
         await resumeWorkflow(
           nested.workflow,
-          { workflowId: nested.workflow.id, runId: childRunId },
+          { workflowId: nested.workflow.id, runId: childId },
           {
             ...options,
             checkpoints: options.checkpoints,
@@ -523,6 +533,54 @@ async function resumeUnleased(
     }
   }
   return result;
+}
+
+/**
+ * The nodes a resume schedules first, marked "ready" in `nodes`.
+ *
+ * DAG mode rebuilds the set from the remaining indegrees: there an unselected `conditional` branch is recorded
+ * `skipped`, so every node whose predecessors are all done was selected. Superstep mode (routes, gates, cycles)
+ * records no `skipped` for an unselected successor, so an indegree rebuild would run branches the run never
+ * selected; there the checkpoint's own ready set is authoritative (an aborted wave keeps its selected nodes in
+ * it), plus the interrupted nodes, the failed nodes (resume retries them), and the released owner. Pending
+ * activations are restored separately and scheduled by the superstep scheduler.
+ */
+export function resumeReadySet(input: {
+  readonly mode: "dag" | "supersteps";
+  readonly readyNodeIds: readonly string[];
+  readonly saved: WorkflowCheckpointValue["nodes"];
+  readonly nodes: Map<string, RuntimeNodeState>;
+  readonly remainingIndegree: ReadonlyMap<string, number>;
+  readonly completed: ReadonlySet<string>;
+  readonly interrupted: readonly string[];
+  readonly owner?: string;
+}): string[] {
+  const { nodes } = input;
+  const schedulable = (nodeId: string): boolean => {
+    const status = nodes.get(nodeId)?.status;
+    return status === "ready" || status === "pending";
+  };
+  const ready = new Set(input.readyNodeIds.filter(schedulable));
+  if (input.mode === "dag") {
+    for (const [nodeId, degree] of input.remainingIndegree) {
+      if (degree === 0 && schedulable(nodeId) && !input.completed.has(nodeId)) ready.add(nodeId);
+    }
+  } else {
+    for (const [nodeId, saved] of Object.entries(input.saved)) {
+      if (saved.status === "failed" && schedulable(nodeId)) {
+        ready.add(nodeId);
+      }
+    }
+  }
+  for (const nodeId of input.interrupted) {
+    if (nodes.get(nodeId)?.status === "ready") ready.add(nodeId);
+  }
+  if (input.owner !== undefined) ready.add(input.owner);
+  for (const nodeId of ready) {
+    const node = nodes.get(nodeId);
+    if (node) node.status = "ready";
+  }
+  return [...ready].sort((a, b) => a.localeCompare(b));
 }
 
 export function resolveMaxFanOut(workflow: WorkflowDefinition, node: WorkflowNodeDefinition): number {

@@ -22,14 +22,9 @@ async function rawRows(memory: ReturnType<typeof makeMemory>["memory"], query: s
 describe("memory fabric consolidation", () => {
   it("similar_different_text_inserts_both_notes_without_a_link", async () => {
     const { memory } = makeMemory();
-    let modelCalls = 0;
     const fabric = createLongTermMemory({
       memory,
       consolidate: { threshold: 0.4 },
-      resolveModelClient: () => {
-        modelCalls++;
-        throw new Error("off");
-      },
     });
     const alice = await fabric.remember({ kind: "fact", content: "Alice flight leaves at noon" });
     const bob = await fabric.remember({ kind: "fact", content: "Bob flight leaves at noon" });
@@ -40,7 +35,6 @@ describe("memory fabric consolidation", () => {
     const result = await fabric.recall("flight");
     assert.equal(result.hits.length, 2);
     assert.equal(result.explain.find((row) => row.id === bob.id)?.links, undefined);
-    assert.equal(modelCalls, 0);
   });
 
   it("folds an identical note in place instead of duplicating it", async () => {

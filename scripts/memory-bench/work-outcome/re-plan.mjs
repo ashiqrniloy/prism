@@ -8,8 +8,8 @@
  * otherwise the agent re-derives them from the files. M1 is task success on the two tasks after the re-plan;
  * re-derivations (`searchRederivationCalls`) are reported beside it.
  *
- * The plan text goes to the agent as a turn, and to the `WM` arm as the episode scope (`memory:scope`) before that turn;
- * the re-plan does the same. Steps 1 and 3 name neither the file nor the symbol they change (the long-session rule), and
+ * The plan text goes to the agent as a turn; the re-plan does the same (gate M-2's `WM` arm also took it as the
+ * episode scope; it left with working memory, plan 218.4). Steps 1 and 3 name neither the file nor the symbol they change (the long-session rule), and
  * the persona labels are hidden: no prompt names what a post-re-plan task needs.
  *
  *   timeout 600 bun scripts/memory-bench/work-outcome/run.mjs --family re-plan --offline [--partition dev]
@@ -28,7 +28,8 @@ export const RE_PLAN_PERSONA_COUNT = 12;
 export const RE_PLAN_STRATA = Object.freeze({ "re-plan-coding": [4, 4, 4] });
 export const RE_PLAN_SEED = "prism-218-re-plan";
 /** Gate M-2's arms (plan 218 Task 6), the no-memory control, and the cheap baselines (plan 218.2 Task 8). */
-export const RE_PLAN_ARMS = Object.freeze(["memory-off", "WM", "STM-only", "OM-before", "fold", "llm-summary"]);
+/** Gate M-2's `WM` arm left with working memory (plan 218.4 Task 5): `long-session.mjs` refuses it by name. */
+export const RE_PLAN_ARMS = Object.freeze(["memory-off", "STM-only", "OM-before", "fold", "llm-summary"]);
 export const RE_PLAN_METRIC = "M1: task success on the tasks after a mid-episode re-plan (re-derivations reported beside it)";
 const PARTITION_FILE = new URL("../work-outcome-re-plan.json", import.meta.url);
 

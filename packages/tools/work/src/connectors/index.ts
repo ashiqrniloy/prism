@@ -37,6 +37,7 @@ export {
   type Microsoft365HttpAdapterOptions,
 } from "./microsoft365-http.js";
 export {
+  type NormalizeMailOptions,
   normalizeCalendarEvent,
   normalizeCalendarPage,
   normalizeFileItem,

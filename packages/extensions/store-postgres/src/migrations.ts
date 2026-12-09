@@ -24,6 +24,8 @@ import {
   buildMigration011Ddl,
   buildMigration012Ddl,
   buildMigration013Ddl,
+  buildMigration014Ddl,
+  buildMigration015Ddl,
 } from "./ddl.js";
 import { MIGRATION_LOCK_NAMESPACE, qualifyTable, schemaAdvisoryLockKey } from "./identifiers.js";
 
@@ -56,6 +58,8 @@ export async function applyPostgresMigrations(pool: Pool, schema: string): Promi
       else if (step.name === "011_evaluations") await client.query(buildMigration011Ddl(schema));
       else if (step.name === "012_session_entry_linear") await client.query(buildMigration012Ddl(schema));
       else if (step.name === "013_session_entry_seq") await client.query(buildMigration013Ddl(schema));
+      else if (step.name === "014_legal_hold_resource_index") await client.query(buildMigration014Ddl(schema));
+      else if (step.name === "015_session_owner_columns") await client.query(buildMigration015Ddl(schema));
       else throw new Error(`Unknown migration step: ${step.name}`);
       await client.query(
         `INSERT INTO ${qualifyTable(schema, "prism_migrations")} (id, name, version, applied_at, applied_by, checksum)

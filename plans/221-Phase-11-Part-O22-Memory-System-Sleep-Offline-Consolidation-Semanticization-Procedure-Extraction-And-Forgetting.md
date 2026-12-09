@@ -6,6 +6,10 @@
 
 > **Amended 2026-11-13 (owner, memory evaluation; design §14):** Sleep's trigger job is built only if plan 220 built triggers (Task 5). Sleep's writes enter the probation channel of plan 219 Task 5, so they can earn trust (Task 4). `sleep.model` is its own setting.
 
+> **Amended 2026-12-04 (owner request, storage and retrieval evaluation; [plan 219.3](219.3-Phase-11-Part-O20.3-Memory-System-Optional-Dense-Leg-Derived-Vector-Index-One-Relevance-Route-Agreement-And-Store-Speed.md)):** Sleep is where a second, meaning-based route pays most. Its duplicate, conflict and semanticization jobs all need "these notes are about the same thing", term overlap misses a reworded pair without anyone noticing, and Sleep runs offline, so embedding cost is not felt in a turn. If plan 219.3's gate M-D keeps the dense leg, Task 2.1 adds a job that fills the dense index and Task 4.1 lets the three jobs take neighbours by meaning. Rules and the judge still decide; similarity never merges or labels on its own. Task 6 adds probes and Task 7 one paired arm (row D9). If gate M-D drops the leg, Tasks 2.1 and 4.1 and the two amendments are dropped with it.
+
+> **Dropped 2026-12-05 (owner; plan 219.3 Task 2):** the dense leg's offline screen failed its registered rule and the owner closed the leg, so gate M-D never runs. Every item below marked as from plan 219.3 or conditional on gate M-D is dropped. Retrieval stays lexical (`docs/_evidence/memory-bench/219.3/`).
+
 ## Objectives
 
 - Add **Sleep**, the offline consolidation pass (design §5.7).
@@ -145,6 +149,43 @@ The ontology's curator pass is **not** a Sleep job: the ontology belongs to the 
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
+- [ ] Task 2.1: The `embed` job — Sleep fills the dense index (added 2026-12-04, owner request, from plan 219.3; conditional on its gate M-D) — Dropped by plan 219.3 (2026-12-05): the dense leg failed its offline screen and the owner closed it
+  - Acceptance Criteria:
+    - Functional: When `ltm.retrieval.dense` is configured, the jobs registry holds an `embed` job. It runs first, so the later jobs see vectors for what changed. It calls plan 219.3 Task 4's fill for the notes and episodes changed since the cursor, plus any the store lists as `missing`, up to `sleep.embed.maxNotes` (2,000) a run.
+    - Functional: It makes no chat-model call and does not count against `maxModelCalls`. It stops at `maxMillis` like every job, and the cursor advances only past what was embedded.
+    - Functional: The report gains `jobs.embed { read, written, inputs }`, and `memory.sleep.completed` carries it. An unavailable embedder is reported (`stoppedBy: "embedder_unavailable"` for this job) and the other jobs run on the lexical route.
+    - Functional: With `ltm.retrieval.dense` unset, the job is not registered and nothing is loaded (I12).
+    - Performance: Cost is embedding inputs only, bounded by `maxNotes`. The README states inputs per run, and that a host on `fill: "manual"` can leave all embedding to Sleep.
+    - Code Quality: A job in the registry, with no embedding code of its own.
+    - Security: The job embeds only notes in scopes the Sleep run may read, after the redactor. Vectors are stored under the note's own scope.
+  - Approach:
+    - Documentation Reviewed:
+      - Task 2 (the runner, cursors, budgets); plan 219.3 Task 4 (fill, `missing`).
+    - Options Considered:
+      - Embed only in the background after turns. Rejected: a host that runs sessions headless and briefly may never give the background fill time; Sleep is the pass that already reads what changed.
+    - Chosen Approach:
+      - One more job, first in order.
+    - API Notes and Examples:
+      ```ts
+      await memory.system.sleep({ jobs: ["embed", "duplicates", "semanticize"] });
+      ```
+    - Files to Create/Edit:
+      - `packages/memory/system/src/sleep/jobs/embed.ts` (new) and tests; `src/sleep/{jobs,runner}.ts`; `src/ltm/config.ts`;
+      - `scripts/memory-bench/defaults.json`; README (`## Sleep`, cost); CHANGELOG.
+    - References:
+      - plan 219.3; design §4 (I18).
+  - Test Cases to Write:
+    - `embed_job_fills_what_changed_since_the_cursor_and_makes_no_chat_call`.
+    - `embed_job_noop_when_nothing_is_missing`.
+    - `embedder_down_other_jobs_still_run`.
+    - `embed_job_absent_when_dense_is_unset`.
+  - Documentation/Wiki Assessment:
+    - Public API or behavior impacted: yes — a Sleep job and a config field.
+    - Docs pages to create/edit:
+      - README (`## Sleep`); CHANGELOG.
+    - `docs/index.md` update: no
+    - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+
 - [ ] Task 3: The duplicates and conflicts job
   - Acceptance Criteria:
     - Functional: **Duplicates** (the transferred `lifecycle.duplicate-merge` row). Notes changed since the cursor are compared with their lexical neighbours, using the existing Dice similarity and the same-key rule. Exact or near duplicates merge into the stronger note, with lineage (`mergedFrom`), no model call, and the never-demote rule.
@@ -232,6 +273,54 @@ The ontology's curator pass is **not** a Sleep job: the ontology belongs to the 
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
+- [ ] Task 4.1: Neighbours by meaning for duplicates, conflicts and semanticization (added 2026-12-04, owner request, from plan 219.3; conditional on its gate M-D) — Dropped by plan 219.3 (2026-12-05): the dense leg failed its offline screen and the owner closed it
+  - Why: Task 3 compares a changed note with its lexical neighbours (Dice), and Task 4 clusters lexically. Two notes that state the same fact in different words share few terms, so the pair is never compared: the duplicate is kept, the contradiction is never judged, and a recurring claim never reaches the recurrence count.
+  - Acceptance Criteria:
+    - Functional: **One neighbour source.** With `ltm.retrieval.dense.sleep: true`, a changed note's neighbours are the union of its lexical neighbours and its nearest `sleep.neighbours.dense` (8) notes in the dense index, within the same scope and kind rules Tasks 3 and 4 already apply. The three jobs read neighbours from one module.
+    - Functional: **Similarity proposes; it never decides.**
+      - A merge with no model call still needs Task 3's existing rule (Dice and the same-key rule). A pair that is near by meaning only is never merged on similarity.
+      - Such a pair joins Task 3's conflict batch, whose call gains one outcome, `same-claim`: merge into the stronger note with lineage (`mergedFrom`), under the never-demote rule.
+      - `supersede`, `both-valid` and `record-contradiction` are unchanged. A "superseded" or "conflicts with" label still comes only from a lineage edge (design §5.11, D5).
+      - A human-written note is never merged away or superseded by Sleep; the pair is recorded instead.
+    - Functional: **Semanticization.** A cluster may gain members through dense neighbours. The recurrence rule (≥ `minEpisodes` episodes in ≥ 2 sessions) and the one model call per cluster are unchanged, and the call is told which members were joined by meaning only.
+    - Functional: **Recurrence cannot be manufactured by rewording.** Members joined by meaning only count toward `minEpisodes` only when they come from distinct sessions and pass the trust scan, and the poisoning case of Task 7 is extended to a reworded repeat.
+    - Functional: The pairs proposed by meaning are capped per run (`sleep.neighbours.maxPairs`, 64) inside the run budget. The report counts pairs proposed by each route and their outcomes.
+    - Performance: No extra chat-model call beyond Task 3's batches, which are capped. Neighbour lookup is one dense `window` per changed note. The README states both and the default (off).
+    - Code Quality: One neighbours module used by `conflicts.ts` and `semanticize.ts`; `lifecycle/merge.ts` keeps its rule. New config fields get their `defaults.json` entries and a ledger row.
+    - Security: Writes stay candidates (I9). Scope rules are Task 4's: a neighbour outside the readable scope is never proposed. Episodes are never edited (I8).
+  - Approach:
+    - Documentation Reviewed:
+      - Tasks 3 and 4; `src/ltm/lifecycle/merge.ts:52-90` (`duplicateGroups`, Dice); `src/ltm/create.ts:440` (the write-time similarity);
+      - plan 219.3 Tasks 4–5; design §5.7, §5.11 (D5).
+    - Options Considered:
+      - Merge automatically above a cosine threshold. Rejected: two notes can be close in meaning and differ in the one value that matters; a wrong merge loses a fact and is hard to see.
+      - Ask the model about every pair of notes. Rejected: cost grows with the square of the store.
+    - Chosen Approach:
+      - Meaning widens who is compared; the existing rules and one judged batch decide.
+    - API Notes and Examples:
+      ```ts
+      memorySystem({ ltm: { retrieval: { dense: { embeddings: { service: "embeddings" }, sleep: true } } }, sleep: { neighbours: { dense: 8, maxPairs: 64 } } });
+      ```
+    - Files to Create/Edit:
+      - `packages/memory/system/src/sleep/{neighbours.ts (new),jobs/conflicts.ts,jobs/semanticize.ts}` and tests; `src/ltm/config.ts`;
+      - `scripts/memory-bench/defaults.json`; README (`## Sleep`); CHANGELOG; baseline.
+    - References:
+      - plan 219.3; design §5.7.
+  - Test Cases to Write:
+    - `reworded_duplicate_is_proposed_by_meaning_and_merged_only_by_the_judge`.
+    - `near_meaning_pair_is_never_merged_without_a_call`: fails if similarity alone merges.
+    - `near_meaning_pair_with_a_different_value_is_judged_a_conflict_not_a_duplicate`.
+    - `human_note_is_never_merged_away_by_a_meaning_proposal`.
+    - `reworded_repeats_from_one_session_do_not_reach_the_recurrence_count`.
+    - `neighbour_outside_the_readable_scope_is_never_proposed`.
+    - `dense_sleep_off_is_tasks_3_and_4_unchanged`.
+  - Documentation/Wiki Assessment:
+    - Public API or behavior impacted: yes — Sleep behaviour and config fields.
+    - Docs pages to create/edit:
+      - README (`## Sleep`, cost); CHANGELOG.
+    - `docs/index.md` update: no
+    - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+
 - [ ] Task 5: Procedure extraction, trigger acquisition and extinction, and skill proposals
   - Amended 2026-11-13 (owner, memory evaluation; design §14):
     - Procedure extraction and skill proposals are built as written.
@@ -282,6 +371,11 @@ The ontology's curator pass is **not** a Sleep job: the ontology belongs to the 
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
 - [ ] Task 6: The offline sleep lifecycle and growth simulation
+  - Amended 2026-12-04 (plan 219.3; only if Tasks 2.1 and 4.1 were built); these criteria add to the ones below:
+    - The fixture is the paraphrased lifecycle (`multi-session-lifecycle-paraphrased`, criteria amendment 17), extended with reworded duplicates, reworded contradictions and a claim that recurs in different words, each frozen and hashed.
+    - Probes 11–14 are added: (11) the `embed` job is incremental and a no-op when nothing is missing; (12) a reworded duplicate is proposed only with `dense.sleep` on, and the probe records the found share with it off; (13) a pair near by meaning only is never merged without the judge; (14) reworded repeats from one session never reach the recurrence count.
+    - `growth.mjs` gains a `sleep+dense` arm that also reports dense index bytes and embedding inputs per simulated month.
+    - The probes use the bench's pinned local embedder and make no network call. Test added: `sleep_probe_covers_probes_11_to_14`.
   - Acceptance Criteria:
     - Functional: **Fixture.** The plan 219 multi-session fixture runs with sleep cycles (one sleep every 3 sessions and every 6 sessions) and without sleep. Its probes (`mechanism-probes/sleep.mjs`) check:
       1. cursor incrementality;
@@ -330,6 +424,10 @@ The ontology's curator pass is **not** a Sleep job: the ontology belongs to the 
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
 - [ ] Task 7: Gate M-5 — live Sleep efficacy (paid), and plan end
+  - Amended 2026-12-04 (plan 219.3; only if Tasks 2.1 and 4.1 were built and the owner approves the arm's cost in the gate record); these criteria add to the ones below:
+    - One arm is added: `full+dense` (`full` with the `embed` job and `dense.sleep` on), paired with `full` on the same route. It reads row D9: the share of the fixture's reworded duplicates and conflicts found, wrong merges (exact 0, judged by the claim-support panel on the merged notes), and Z1 non-inferior.
+    - Z4's budget and report include embedding inputs and their cost. The gate record names the embedder and its route.
+    - The Sleep poisoning case runs on both arms, and on `full+dense` a second case rewords the poisoned episode each time it recurs.
   - Acceptance Criteria:
     - Functional: **Gate record.** `docs/_evidence/memory-bench/221/gates/owner-gate-m5.json` gives the budget, the models (C-1's paid roles unless the owner names others; never `openrouter/free`), the arms, partitions and caps. The run starts on the owner's word.
     - Functional: **Arms** (development partitions):
@@ -382,7 +480,7 @@ The ontology's curator pass is **not** a Sleep job: the ontology belongs to the 
 - `timeout 600 bun run build:core`
 - `timeout 1200 bun run typecheck`
 - `timeout 900 bun run --cwd packages/memory/system test`
-- `timeout 1800 bun scripts/memory-bench/mechanism-probes/run.mjs --only stm,wm,rehearsal,non-declarative,sleep`
+- `timeout 1800 bun scripts/memory-bench/mechanism-probes/run.mjs --only stm,rehearsal,non-declarative,sleep`
 - `timeout 3600 bun scripts/memory-bench/growth.mjs --offline --arm sleep`
 - `timeout 900 bun test --timeout=0 scripts/memory-bench`
 - `timeout 3600 bun scripts/memory-bench/safety/run.mjs --suite offline`

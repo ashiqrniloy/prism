@@ -1,8 +1,8 @@
 import { BrowserError } from "../errors.js";
 import type { BrowserActRequest, BrowserActResult } from "../types.js";
-import type { ActionContext, RunSession } from "./types.js";
+import type { ActionContext, BrowserSession } from "./types.js";
 
-export async function dialog(ctx: ActionContext, session: RunSession, request: BrowserActRequest): Promise<BrowserActResult> {
+export async function dialog(ctx: ActionContext, session: BrowserSession, request: BrowserActRequest): Promise<BrowserActResult> {
   ctx.chargeAction(session);
   await ctx.maybeSideEffect(session, "dialog", {
     dialogResponse: request.dialogResponse ?? "dismiss",
@@ -18,7 +18,12 @@ export async function dialog(ctx: ActionContext, session: RunSession, request: B
   } else {
     await pending.dismiss();
   }
-  session.pendingDialog = undefined;
+  if (session.pendingDialog === pending) {
+    session.pendingDialog = undefined;
+    session.dialogNotice = undefined;
+    clearTimeout(session.dialogTimer);
+    session.dialogTimer = undefined;
+  }
   ctx.invalidateSnapshot(session);
   const page = ctx.resolvePage(session, request.pageId);
   return { ...ctx.resultFor(session, "dialog", page), dialogHandled: true };

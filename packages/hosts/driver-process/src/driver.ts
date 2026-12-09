@@ -82,6 +82,7 @@ export function adapterDriver(adapter: AgentAdapter): DriverDefinition<ProcessDr
         cwd: { type: "string", minLength: 1 },
         capture: { type: "string", enum: ["mapped", "all"], default: "mapped" },
         graceMs: { type: "integer", minimum: 1, default: 5000 },
+        maxBufferedFrameBytes: { type: "integer", minimum: 1024, default: 8_388_608 },
       },
     },
     start: {

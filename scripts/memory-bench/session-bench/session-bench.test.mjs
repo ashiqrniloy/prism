@@ -10,10 +10,14 @@ import {
   assertEqualTreatment,
   CALIBRATION_ARMS,
   configHash,
+  FROZEN_ARMS,
+  frozenArmMemoryConfig,
   keepRecentTokens,
   PRISM_ARMS,
   REFERENCE_ARMS,
+  RETIRED_ARMS,
   SESSION_BENCH_ARMS,
+  SessionBenchArmRetired,
   SIDE_ARMS,
   THIRD_PARTY_ARMS,
 } from "./arms/prism.mjs";
@@ -131,13 +135,11 @@ test("no_dependency_answer_leaks", () => {
 test("arms_differ_only_in_memory_config", () => {
   const configs = SESSION_BENCH_ARMS.map((arm) => armConfig(arm, sharedConfig()));
   assert.match(assertEqualTreatment(configs), /^[0-9a-f]{64}$/);
-  // The memory configs differ; STM-only and STM+WM differ only in setting the scope.
-  const stm = configs.find((row) => row.arm === "STM-only").memory;
-  const wm = configs.find((row) => row.arm === "STM+WM").memory;
-  assert.deepEqual({ ...stm, setScope: true }, wm);
-  // Any other difference is refused, naming the field.
-  const skewed = configs.map((row) => (row.arm === "STM+WM" ? { ...row, shared: { ...row.shared, sampling: { temperature: 0.7 } } } : row));
-  assert.throws(() => assertEqualTreatment(skewed), /STM\+WM differs .*sampling.*G6/);
+  // Any difference outside the memory config is refused, naming the field.
+  const skewed = configs.map((row) =>
+    row.arm === "STM-only" ? { ...row, shared: { ...row.shared, sampling: { temperature: 0.7 } } } : row,
+  );
+  assert.throws(() => assertEqualTreatment(skewed), /STM-only differs .*sampling.*G6/);
   // The calibration arms are the benchmark's instruments: the ceiling's window differs by design.
   assert.ok(configs.find((row) => row.arm === "oracle-context").shared.window > WINDOW_TOKENS);
 });
@@ -314,10 +316,18 @@ test("score_is_blind_to_the_arm", () => {
   for (const field of ["arm", "configHash"])
     assert.throws(() => scoreRows({ checks: checks.map((row) => ({ ...row, [field]: "STM-only" })) }), /G7/);
   // The same rows score the same under any arm name the runner attaches afterwards.
-  const scored = { "memory-off-llm": score, "STM-only": scoreRows({ checks }), "STM+WM": scoreRows({ checks }) };
+  const scored = { "memory-off-llm": score, "STM-only": scoreRows({ checks }), "codex-prompt": scoreRows({ checks }) };
   const comparisons = compareArms(scored, { iterations: 200 });
+  // ANALYSIS is a core file (G1): its STM+WM comparisons stay, reported not-run once the arm is retired (plan 218.4).
   assert.equal(comparisons.length, 3);
-  assert.equal(comparisons[1].metrics.task.diff, 0);
+  assert.deepEqual(
+    comparisons.map((row) => row.status),
+    ["compared", "not-run", "not-run"],
+  );
+  assert.equal(
+    compareArms({ a: scored["STM-only"], b: scored["codex-prompt"] }, { comparisons: [["a", "b"]], iterations: 200 })[0].metrics.task.diff,
+    0,
+  );
   assert.ok(assertCompleteReport({ arms: Object.keys(scored), scores: scored, comparisons }));
   assert.throws(() => assertCompleteReport({ arms: ["amnesic"], scores: scored, comparisons }), /G8/);
 });
@@ -418,13 +428,16 @@ test("prism_arms_match_their_declared_configs", async () => {
   assert.deepEqual(memory["memory-off-llm"], {
     package: "@arnilo/prism-extensions/compaction",
     config: { model: "$worker", keepRecentTokens: "$keep" },
-    setScope: false,
     freshSessionPerTask: false,
   });
   assert.equal(keepRecentTokens(WINDOW_TOKENS - 2_048), Math.floor((WINDOW_TOKENS - 2_048) * 0.2));
-  // STM-only and STM+WM: the same memory-system config; only STM+WM sets the scope (Task 1 decision 4).
-  assert.equal(memory["STM-only"].package, "@arnilo/prism-memory-system");
-  assert.deepEqual({ ...memory["STM-only"], setScope: true }, memory["STM+WM"]);
+  // STM-only: the memory system with STM on the worker; no `wm` key (plan 218.4) and no arm sets a scope.
+  assert.deepEqual(memory["STM-only"], {
+    package: "@arnilo/prism-memory-system",
+    config: { enabled: true, stm: { model: "$worker" } },
+    freshSessionPerTask: false,
+  });
+  for (const arm of SESSION_BENCH_ARMS) assert.equal(Object.hasOwn(memory[arm], "setScope"), false, arm);
   // The references differ from memory-off-llm in the summary prompt alone, pinned by hash.
   for (const arm of REFERENCE_ARMS) {
     const { summaryPrompt, ...rest } = memory[arm].config;
@@ -596,7 +609,27 @@ test("gate_record_pins_every_arm", async () => {
     readFileSync(new URL("../../../docs/_evidence/memory-bench/218/gates/owner-gate-m2.json", import.meta.url), "utf8"),
   );
   assert.deepEqual(gate.sessionBench, await sessionBenchPinSection());
-  assert.deepEqual(Object.keys(gate.sessionBench.arms), [...SESSION_BENCH_ARMS]);
+  // The section is the 218.3 record (plan 218.4 Task 5): the frozen arms, STM+WM among them, as they were pinned.
+  assert.deepEqual(Object.keys(gate.sessionBench.arms), [...FROZEN_ARMS.arms]);
+  for (const arm of SESSION_BENCH_ARMS) assert.ok(FROZEN_ARMS.arms.includes(arm), arm);
+});
+
+test("retired_arm_refused_with_named_error", async () => {
+  // STM+WM left with working memory (plan 218.4): no new rule builds it, and it never runs as STM-only by mistake.
+  assert.deepEqual(Object.keys(RETIRED_ARMS), ["STM+WM"]);
+  assert.ok(!SESSION_BENCH_ARMS.includes("STM+WM") && !PRISM_ARMS.includes("STM+WM"));
+  assert.throws(() => armMemoryConfig("STM+WM"), SessionBenchArmRetired);
+  assert.throws(() => armConfig("STM+WM", sharedConfig()), /SessionBenchArmRetired: STM\+WM is retired/);
+  await assert.rejects(runSessionBench({ perTemplate: 1, arms: ["STM+WM"] }), SessionBenchArmRetired);
+  const { assertRunnableRule, runLive, SESSION_BENCH_TEST_RULE } = await import("./live.mjs");
+  const later = { ...SESSION_BENCH_TEST_RULE, plan: "218.4 Task 5 (test)", arms: ["STM-only", "STM+WM"] };
+  assert.throws(() => assertRunnableRule(later), SessionBenchArmRetired);
+  await assert.rejects(runLive({ rule: later, log: () => {} }), SessionBenchArmRetired);
+  // A frozen 218.3 rule reads, but never runs again; its STM+WM is the frozen config, with `wm` and the scope.
+  assert.throws(() => assertRunnableRule(SESSION_BENCH_TEST_RULE), /frozen/);
+  assert.equal(frozenArmMemoryConfig("STM+WM").setScope, true);
+  assert.ok(frozenArmMemoryConfig("STM-only").config.wm);
+  assert.ok(assertRunnableRule({ ...later, arms: ["STM-only"] }));
 });
 
 // --- plan 218.3 Task 11: the live path, offline ------------------------------------------------------------------------
@@ -691,7 +724,9 @@ test("live_report_reads_rows_and_the_live_guardrails", async () => {
   const rule = {
     ...SESSION_BENCH_TEST_RULE,
     sessions: [session.id],
-    arms: ["memory-off-llm", "STM-only", "STM+WM", "oracle-context", "amnesic"],
+    // A rule built after plan 218.4 (the frozen 218.3 rules never run): the live arms only.
+    plan: "218.4 Task 5 (test)",
+    arms: ["memory-off-llm", "STM-only", "oracle-context", "amnesic"],
   };
   const rows = [];
   for (const arm of rule.arms) {
@@ -776,7 +811,7 @@ test("serial_tool_calls_patch_only_main_agent_requests", async () => {
   });
   await fetch("u", { body: JSON.stringify({ messages: [], tools: [{ type: "function", function: { name: "read_file" } }] }) });
   await fetch("u", { body: JSON.stringify({ messages: [] }) });
-  // A memory worker's tools (STM's record_event, WM's judge) keep parallel calls: they record a batch in one turn.
+  // A memory worker's tools (STM's record_event) keep parallel calls: they record a batch in one turn.
   await fetch("u", { body: JSON.stringify({ messages: [], tools: [{ type: "function", function: { name: "record_event" } }] }) });
   assert.equal(JSON.parse(seen[0]).parallel_tool_calls, false);
   assert.equal(JSON.parse(seen[1]).parallel_tool_calls, undefined);

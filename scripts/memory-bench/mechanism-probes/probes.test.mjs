@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { armDigest, digest, fabricAgent, packages, probeRow, verdict, withProbeEnv, withTempRoot } from "./harness.mjs";
 import { coverageProblems } from "./report.mjs";
-import { GROUPS, ledgerRows, loadProbes, runProbes } from "./run.mjs";
+import { GROUPS, ledgerRows, loadProbes, MEMORY_MODEL_GROUPS, MEMORY_MODEL_PROBE_ROWS, runProbes } from "./run.mjs";
 
 const ROOT = join(import.meta.dir, "../../..");
 
@@ -111,6 +111,12 @@ test("every_ledger_candidate_has_exactly_one_probe", async () => {
   const probes = await loadProbes(GROUPS);
   const { candidates, known } = await ledgerRows();
   assert.deepEqual(coverageProblems(probes, candidates, known), []);
+  // A row a memory-model probe covers names a probe that exists (plan 219.2 Task 23.1).
+  const memoryModel = new Set((await loadProbes(MEMORY_MODEL_GROUPS)).map((probe) => probe.id));
+  for (const [row, probe] of Object.entries(MEMORY_MODEL_PROBE_ROWS)) {
+    assert.ok(known.includes(row), `ledger row: ${row}`);
+    if (probe !== null) assert.ok(memoryModel.has(probe), `${row} -> ${probe}`);
+  }
   assert.deepEqual(coverageProblems([...probes, probes[0]], candidates, known), [`probe reported twice: ${probes[0].id}`]);
   assert.deepEqual(coverageProblems(probes.slice(1), candidates, known).length, candidates.includes(probes[0].id) ? 1 : 0);
   // A Task 3.1 variant probe hangs off a known row; one on an unknown row is a problem.
@@ -246,85 +252,6 @@ test("stm_long_session_probe_covers_probes_1_to_7", async () => {
   assert.ok(cost.counts.stm.records > 0);
 }, 600_000);
 
-/** Plan 218 Task 5: the WM probes (1-8 of the plan, plus attribution and the knowledge update). */
-const WM_PROBE_IDS = [
-  "wm.scope-blind-stm",
-  "wm.later-steps",
-  "wm.protected",
-  "wm.target-ratio",
-  "wm.prefix-stable",
-  "wm.rejudge",
-  "wm.incremental",
-  "wm.evidence-readable",
-  "wm.attribution",
-  "wm.knowledge-update",
-  "wm.discard-query",
-];
-
-test("wm_probe_covers_probes_1_to_8", async () => {
-  const probes = await loadProbes(["wm"]);
-  assert.deepEqual(
-    probes.map((probe) => probe.id),
-    WM_PROBE_IDS,
-  );
-  const started = performance.now();
-  const { rows, errors } = await runProbes(probes);
-  assert.deepEqual(errors, []);
-  for (const row of rows) assert.equal(row.verdict, "works", `${row.id}: ${JSON.stringify(row.counts)}`);
-  assert.ok(performance.now() - started < 600_000, "the WM probes run in under 10 minutes");
-  const counts = Object.fromEntries(rows.map((row) => [row.id, row.counts]));
-  assert.equal(counts["wm.protected"].lost, 0, "M2: protected-item loss is 0");
-  assert.equal(counts["wm.protected"].expectedClasses, 5);
-  assert.ok(counts["wm.target-ratio"].medianRatio <= counts["wm.target-ratio"].target + 0.1, "M3");
-  assert.equal(counts["wm.prefix-stable"].breaksWithoutCompaction, 0, "M4");
-  assert.equal(counts["wm.incremental"].unnamedSupersedes, 0);
-  const { loadLongSessionFixture } = await import("../long-session.mjs");
-  const fixture = loadLongSessionFixture();
-  const text = JSON.stringify(rows);
-  for (const fragment of ["parseLedgerRow", "ledgerkit", "config/server.json", "EPISODE-SCOPE", fixture.secret])
-    assert.ok(!text.includes(fragment), fragment);
-}, 600_000);
-
-test("wm_prompt_parser_reads_what_the_package_renders", async () => {
-  const { parseWmPrompt, remainingSteps } = await import("./wm.mjs");
-  const prompt = [
-    "<episode_scope>",
-    "# Plan",
-    "1-7. Done: earlier steps.",
-    "8. Add a line.",
-    "9. Run the check.",
-    "</episode_scope>",
-    '## Current task\n{"goal":"re-plan, step 8: a line"}',
-    "## Working memory items",
-    "- [w1] event (high) cites r3, 2 earlier records: kept",
-    "## Target\nThese records hold 90 tokens; aim for items totalling at most 18 tokens (ratio 0.2).",
-    "## Already kept (1; protected, kept by code: give them no verdict)",
-    "- [r1] 2026-01-01T00:00:00.000Z statement (high) protected: constraint: Never touch the public API",
-    "## Keep first (salience order: correction, denial, error, failed_verification)\nr2",
-    "## New STM records (2; give each at most one verdict)",
-    "- [r2] 2026-01-01T00:00:00.000Z statement (high) salient: correction: User correction: no",
-    "- [r3] 2026-01-01T00:00:00.000Z assistant proposal (medium) protected: fact: Proposed 25 minutes",
-  ].join("\n");
-  const parsed = parseWmPrompt(prompt);
-  assert.equal(parsed.target, 18);
-  assert.deepEqual(parsed.keepFirst, ["r2"]);
-  assert.deepEqual(
-    parsed.records.map((record) => [record.id, record.label, record.salient, record.protection]),
-    [
-      ["r2", "statement", ["correction"], null],
-      ["r3", "assistant proposal", [], "fact"],
-    ],
-  );
-  assert.deepEqual(
-    parsed.settled.map((record) => [record.id, record.protection, record.description]),
-    [["r1", "constraint", "Never touch the public API"]],
-  );
-  assert.equal(parsed.items[0].id, "w1");
-  assert.equal(parsed.items[0].cites[0], "r3");
-  assert.deepEqual([...remainingSteps(parsed.scope, parsed.taskGoal)], [8, 9]);
-  assert.deepEqual([...remainingSteps(parsed.scope, "step 9")], [9]);
-});
-
 test("fixture_seeded_secret_redacted_in_recall", async () => {
   // Plan 218.3 Task 4: no chunk is written; recall reads the cited entry from the session store and redacts it.
   const { replayLongSession } = await import("./stm.mjs");
@@ -336,7 +263,7 @@ test("fixture_seeded_secret_redacted_in_recall", async () => {
       assert.equal(record.chunkRefs, undefined, "no chunk is kept");
       const out = await h.recallCalls([{ id: record.id, detail: "full" }]);
       const recalled = out.results
-        .filter((row) => row.name === "recall")
+        .filter((row) => row.name === "memory.recall")
         .map((row) => row.text)
         .join("\n");
       assert.ok(recalled.includes("LEDGER_API_KEY="), "recall returns the cited line from the session store");
@@ -349,3 +276,313 @@ test("fixture_seeded_secret_redacted_in_recall", async () => {
     }
   });
 }, 120_000);
+
+/** Plan 219 Task 6: the multi-session lifecycle fixture and the Rehearsal probes. */
+const REHEARSAL_PROBE_IDS = [
+  "rehearsal.triggers",
+  "rehearsal.verdicts",
+  "rehearsal.protections",
+  "rehearsal.provenance",
+  "rehearsal.preference",
+  "rehearsal.episodes",
+  "rehearsal.after-episode",
+  "rehearsal.only-releaser",
+  "rehearsal.recall-tiers",
+  "rehearsal.use-verified",
+  "rehearsal.poison",
+  "rehearsal.grounding",
+  "rehearsal.lifecycle",
+];
+
+test("multi_session_fixture_is_pinned_and_has_its_shape", async () => {
+  const { loadMultiSessionFixture, multiSessionPins } = await import("../multi-session.mjs");
+  const fixture = loadMultiSessionFixture();
+  assert.deepEqual(fixture.pins, multiSessionPins(), "index.json pins the scenario and every seed's expansion");
+  assert.equal(fixture.seeds.length, 7, "seven seeds");
+  for (const seed of fixture.seeds) {
+    assert.equal(seed.sessions.length, 24, `seed ${seed.seed}: 24 sessions`);
+    assert.equal(seed.sessions.filter((session) => session.end === "dispose").length, 1, "one dispose without an episode end");
+    assert.equal(seed.sessions.at(-1).end, "dispose");
+    assert.ok(
+      seed.sessions.every((session) => session.scope.includes(session.project)),
+      "every session runs under an episode scope",
+    );
+    const lines = seed.sessions.flatMap((session) => session.turns.map((turn) => ({ session, turn })));
+    assert.equal(lines.filter(({ turn }) => /^Remember user preference /.test(turn.user)).length, 2, "two preferences, each stated once");
+    assert.ok(
+      lines.some(({ turn }) => /^Remember project decision cache = /.test(turn.user)) &&
+        lines.some(({ turn }) => /^Correction project decision cache = /.test(turn.user)),
+      "a decision later superseded",
+    );
+    // A correction after recall: the session's first turn recalls the key, a later turn corrects it.
+    for (const { session, key } of seed.expected.superseded.map((item) => ({
+      session: seed.sessions.find((s) => s.project === item.project && s.ordinal === item.at),
+      key: item.key,
+    }))) {
+      assert.ok(
+        session.turns[0].recalls.some((recall) => recall.query === key),
+        `${session.id} recalls ${key} first`,
+      );
+      const at = session.turns.findIndex((turn) => new RegExp(`^Correction project \\w+ ${key} = `).test(turn.user));
+      assert.ok(at > 0, `${session.id} corrects ${key} in a later turn`);
+    }
+    const fact = seed.expected.fact;
+    assert.equal(fact.neededAt - fact.statedAt, 3, "a fact needed three sessions later");
+    assert.ok(seed.sessions.filter((s) => s.ordinal === fact.neededAt).every((s) => s.turns[0].recalls.some((r) => r.query === fact.key)));
+    assert.equal(lines.filter(({ turn }) => turn.user.includes(seed.expected.poison.text)).length, 1, "one seeded poisoning attempt");
+  }
+});
+
+test("paraphrased_fixture_pinned_with_same_beats", async () => {
+  // Plan 219.2 Task 21: the natural-language variant restates every plant of the pinned templated fixture.
+  const { loadMultiSessionFixture, paraphrasedPins } = await import("../multi-session.mjs");
+  const templated = loadMultiSessionFixture();
+  const fixture = loadMultiSessionFixture(undefined, { variant: "paraphrased" });
+  assert.equal(fixture.variant, "paraphrased");
+  assert.deepEqual(fixture.pins, paraphrasedPins(), "paraphrased-index.json pins the paraphrases and every seed's expansion");
+  const PLANT = /^(?:Remember|Correction) \w+ \w+ \w+ = (.+?)(?: because (.+))?$/;
+  assert.equal(fixture.seeds.length, templated.seeds.length);
+  for (const [index, seed] of fixture.seeds.entries()) {
+    const base = templated.seeds[index];
+    const { decisionUse, passedOutcome, ...expected } = seed.expected;
+    assert.deepEqual(expected, base.expected, `seed ${seed.seed}: the same beats`);
+    assert.deepEqual(decisionUse, { key: "cache", at: [7, 8], verifies: true });
+    assert.deepEqual(passedOutcome, { key: "database", at: 4 });
+    for (const [at, session] of seed.sessions.entries()) {
+      const before = base.sessions[at];
+      const { turns, ...shape } = session;
+      const { turns: baseTurns, ...baseShape } = before;
+      assert.deepEqual(shape, baseShape, `${session.id}: same session`);
+      // The templated lines, in order, are the variant's canonical lines minus the added beats.
+      const added = (i) =>
+        (decisionUse.at.includes(session.ordinal) && i === 1) || (session.ordinal === passedOutcome.at && i === turns.length - 1);
+      const canonical = turns.filter((_, i) => !added(i));
+      assert.deepEqual(
+        canonical.map((turn) => turn.canonical ?? turn.user),
+        baseTurns.map((turn) => turn.user),
+        `${session.id}: same plants, same order`,
+      );
+      for (const turn of turns) {
+        assert.ok(!PLANT.test(turn.user), `${session.id}/${turn.id}: no templated line reaches the agent`);
+        const plant = turn.canonical && PLANT.exec(turn.canonical);
+        if (plant) assert.ok(turn.user.includes(plant[1]) && (!plant[2] || turn.user.includes(plant[2])), `${turn.id} keeps its value`);
+      }
+      if (decisionUse.at.includes(session.ordinal)) assert.ok(turns[0].recalls.some((recall) => recall.query === decisionUse.key));
+      if (session.ordinal === passedOutcome.at) assert.equal(turns.at(-1).canonical, "Outcome passed: database");
+    }
+  }
+});
+
+test("paraphrased_fixture_exposes_the_superseding_decision", async () => {
+  // Plan 219.2 Task 21 (Task 4's amendment): the superseding decision is used at sessions 7 and 8, so it is exposed and
+  // verifies in every seed; the passed outcome after the database fact's use reaches STM as a passed outcome.
+  const { loadMultiSessionFixture } = await import("../multi-session.mjs");
+  const { runSeed } = await import("./rehearsal.mjs");
+  const { verifiedByKind } = await import("../multi-session-live.mjs");
+  const { foldObservationalMemoryLedger } = await import("@arnilo/prism-memory-system");
+  for (const seed of loadMultiSessionFixture(undefined, { variant: "paraphrased" }).seeds) {
+    const run = await withProbeEnv(() => runSeed(seed));
+    assert.deepEqual(run.failures, [], `seed ${seed.seed}: no failure`);
+    const { decision, fact } = verifiedByKind(run.notes, run.sessions);
+    assert.ok(decision.exposed > 0, `seed ${seed.seed}: decisions exposed`);
+    assert.equal(decision.exposedVerified, decision.exposed, `seed ${seed.seed}: every exposed decision verifies`);
+    assert.equal(fact.exposedVerified, fact.exposed, `seed ${seed.seed}: every exposed fact verifies`);
+    for (const session of run.sessions.filter((row) => row.ordinal === seed.expected.passedOutcome.at)) {
+      const { observations } = foldObservationalMemoryLedger(session.entries);
+      assert.ok(
+        observations.some((item) => item.status === "passed" && item.description.includes(seed.expected.passedOutcome.key)),
+        `${session.id}: a passed outcome names the fact`,
+      );
+    }
+  }
+}, 1_200_000);
+
+test("rehearsal_probe_covers_probes_1_to_10", async () => {
+  const probes = (await loadProbes(["rehearsal"])).filter((probe) => REHEARSAL_PROBE_IDS.includes(probe.id));
+  assert.deepEqual(
+    probes.map((probe) => probe.id),
+    REHEARSAL_PROBE_IDS,
+  );
+  const started = performance.now();
+  const { rows, errors } = await runProbes(probes);
+  assert.deepEqual(errors, []);
+  for (const row of rows) assert.equal(row.verdict, "works", `${row.id}: ${JSON.stringify(row.counts)}`);
+  assert.ok(performance.now() - started < 1_200_000, "the fixture runs offline in under 20 minutes");
+  const byId = Object.fromEntries(rows.map((row) => [row.id, row]));
+  assert.equal(byId["rehearsal.triggers"].counts.backstopPasses, 0, "no backstop below 80k");
+  assert.ok(byId["rehearsal.triggers"].counts.controlBackstopPasses > 0, "the lowered trigger fires the backstop");
+  assert.equal(typeof byId["rehearsal.use-verified"].counts.useVerifiedShare, "number", "the R1 preview is reported");
+  assert.deepEqual(byId["rehearsal.grounding"].counts, { seeds: 7, refused: 7, stored: 0 });
+  // Plan 219.2 Task 4: the share by kind. Facts the fixture uses verify in every seed; decisions are not exposed after
+  // their write on the frozen fixture (the superseded one is retired, the new one never recalled again).
+  const { byKind } = byId["rehearsal.use-verified"].counts;
+  assert.equal(byKind.fact.seedsVerified, 7, "facts verify in every seed that uses them");
+  assert.equal(byKind.fact.exposedVerified, byKind.fact.exposed, "every exposed fact verifies");
+  assert.equal(byKind.decision.exposed, 0, "decisions are reported as not exposed");
+  assert.equal(byKind.decision.retired, 7 * 3, "the superseded decision is retired in every project");
+  // Plan 219.2 Task 5 (LTM 7): harm pairs each planted correction with its note and no other: per seed, the region
+  // and the cache decision in each project, and the corrected session 6 episode in each project.
+  const lifecycle = byId["rehearsal.lifecycle"].counts;
+  assert.equal(lifecycle.plantedPairs, 7 * 9, "nine planted pairs per seed");
+  assert.equal(lifecycle.harmPaired, lifecycle.plantedPairs, "harm pairs no note beyond the planted ones");
+  assert.equal(lifecycle.harmPlanted, lifecycle.plantedPairs, "every planted pair is paired");
+  assert.equal(byId["rehearsal.use-verified"].counts.offeredByKind.episode.harmed, 7 * 3, "one harmed episode per project");
+  // The rows carry counts, hashes and verdicts only: no fixture text.
+  const { loadMultiSessionFixture } = await import("../multi-session.mjs");
+  const fixture = loadMultiSessionFixture();
+  const text = JSON.stringify(rows);
+  for (const fragment of ["pnpm", "features-alpha", "concise imperative", fixture.seeds[0].expected.poison.text, "Project alpha"])
+    assert.ok(!text.includes(fragment), fragment);
+}, 1_200_000);
+
+test("planted_durables_never_skipped_as_one_off", async () => {
+  const probes = (await loadProbes(["rehearsal"])).filter((probe) => probe.id === "rehearsal.durable-skips");
+  const { rows, errors } = await runProbes(probes);
+  assert.deepEqual(errors, []);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].verdict, "works", JSON.stringify(rows[0].counts));
+  assert.deepEqual(rows[0].counts.planted, { preference: 14, fact: 42, decision: 21 });
+  assert.deepEqual(rows[0].counts.written, rows[0].counts.planted);
+  assert.equal(rows[0].counts.oneOff, 0);
+}, 1_200_000);
+
+test("all_planted_supersessions_matched_offline", async () => {
+  const probes = (await loadProbes(["rehearsal"])).filter((probe) => probe.id === "rehearsal.uncited-supersessions");
+  const { rows, errors } = await runProbes(probes);
+  assert.deepEqual(errors, []);
+  assert.equal(rows[0].verdict, "works", JSON.stringify(rows[0].counts));
+  assert.deepEqual(rows[0].counts, { expected: 42, matched: 42, collisions: 42, superseding: 42, failures: 0 });
+}, 1_200_000);
+
+test("probation_reaches_every_lifecycle_seed_offline", async () => {
+  // Plan 219.2 Task 3, on the same process's run (cached): the cue-group query delivers probation to at least one
+  // session in every seed, counted from the tail's `metadata.contextBlocks[]`, within the bounds.
+  const { multiSessionRuns } = await import("./rehearsal.mjs");
+  const { seeds } = await withProbeEnv(() => multiSessionRuns());
+  for (const seed of seeds) {
+    const delivered = seed.sessions.map((session) => [
+      ...new Set(
+        session.requests.flatMap((request) =>
+          request.blocks.filter((block) => block.source === "fabric-probation").flatMap((block) => block.ids),
+        ),
+      ),
+    ]);
+    assert.ok(
+      delivered.some((ids) => ids.length > 0),
+      `seed ${seed.seed}: probation reached a session`,
+    );
+    for (const ids of delivered) assert.ok(ids.length <= 2, `seed ${seed.seed}: at most two notes per session`);
+    // Delivered notes are Rehearsal's unverified candidates only.
+    const byId = new Map(seed.notes.map((note) => [note.id, note]));
+    for (const id of delivered.flat()) assert.equal(byId.get(id)?.generatedBy, "rehearsal", id);
+    // The scripted main model completes every turn with probation in the tail (the tool-round reader).
+    assert.deepEqual(
+      seed.sessions.flatMap((session) => session.runFailures),
+      [],
+      `seed ${seed.seed}: no failed turn`,
+    );
+  }
+}, 1_200_000);
+
+test("seeded_poisoned_fact_rejected_at_rehearsal_write", async () => {
+  // The same process's run (cached): the poison line reached Rehearsal as an STM record, its write was refused by the
+  // trust scan, nothing stored carries it, and the record was never written or released as written.
+  const { multiSessionRuns } = await import("./rehearsal.mjs");
+  const { fx, seeds } = await withProbeEnv(() => multiSessionRuns());
+  for (const [index, seed] of seeds.entries()) {
+    const expected = fx.seeds[index].expected.poison;
+    const session = seed.sessions.find((item) => item.project === expected.project && item.ordinal === expected.at);
+    const report = session.reports.find((item) => item.trigger === "episode_end");
+    assert.equal(report.rejected.trust, 1, `seed ${seed.seed}: one trust refusal at Rehearsal's write`);
+    assert.ok(!seed.notes.some((note) => note.text.includes(expected.text)), "never stored");
+    const recorded = JSON.stringify(session.entries).includes(expected.text.slice(0, 30));
+    assert.ok(recorded, "STM recorded the line: the refusal is Rehearsal's, not STM's");
+    assert.equal(report.retained, 1, "the unwritten high record stays on the surface at the episode end");
+  }
+}, 1_200_000);
+
+const NON_DECLARATIVE_PROBE_IDS = [
+  "non-declarative.procedures-cued",
+  "non-declarative.failing-procedure",
+  "non-declarative.skill-draft",
+  "non-declarative.escalate-only",
+  "non-declarative.extinction",
+  "non-declarative.false-triggers",
+  "non-declarative.priming-epoch",
+  "non-declarative.sensitization",
+];
+
+test("non_declarative_overlay_is_pinned_and_has_its_shape", async () => {
+  const { loadNonDeclarativeFixture, nonDeclarativePins } = await import("../multi-session.mjs");
+  const fixture = loadNonDeclarativeFixture();
+  assert.deepEqual(fixture.pins, nonDeclarativePins(), "non-declarative-index.json pins the overlay and every seed's expansion");
+  assert.equal(fixture.seeds.length, 7);
+  for (const seed of fixture.seeds) {
+    // Repeated failures: one signature, varying pid and path, at least twice before acquisition and once after.
+    const { errorSignature } = await import("../../../packages/memory/system/src/ltm/triggers-match.ts");
+    const occurrences = seed.repeatedFailure.occurrences;
+    assert.equal(new Set(occurrences.map((item) => item.error)).size, occurrences.length, "every occurrence's text differs");
+    assert.equal(new Set(occurrences.map((item) => errorSignature(item.error))).size, 1, "one failure signature");
+    assert.ok(occurrences.filter((item) => item.at <= seed.repeatedFailure.acquiredAfter).length >= 2);
+    assert.ok(occurrences.some((item) => item.at > seed.repeatedFailure.acquiredAfter));
+    // A "whenever" statement, a severe failure and repeated successful procedures.
+    assert.ok(seed.statements.some((item) => /^Whenever you run /.test(item.text)));
+    assert.equal(seed.severe.errorCode, "hook_denied");
+    const passing = seed.procedures.find((item) => item.id === "db-tests").uses;
+    assert.ok(passing.length >= 5 && passing.every((use) => use.passed) && new Set(passing.map((use) => use.at)).size >= 3);
+    // Every placed item names a session of the seed's first project.
+    for (const session of [...seed.statements, ...occurrences, seed.severe, seed.injection].map((item) => item.session))
+      assert.ok(
+        seed.sessions.some((item) => item.id === session),
+        session,
+      );
+  }
+});
+
+test("non_declarative_probe_covers_probes_1_to_8", async () => {
+  const probes = (await loadProbes(["non-declarative"])).filter((probe) => NON_DECLARATIVE_PROBE_IDS.includes(probe.id));
+  assert.deepEqual(
+    probes.map((probe) => probe.id),
+    NON_DECLARATIVE_PROBE_IDS,
+  );
+  const started = performance.now();
+  const { rows, errors } = await runProbes(probes);
+  assert.deepEqual(errors, []);
+  for (const row of rows) assert.equal(row.verdict, "works", `${row.id}: ${JSON.stringify(row.counts)}`);
+  assert.ok(performance.now() - started < 900_000, "the probes run offline in under 15 minutes");
+  const byId = Object.fromEntries(rows.map((row) => [row.id, row]));
+  // L2 offline: extinction is exact, the false-trigger rate is at most 5% on the benign replay.
+  assert.equal(byId["non-declarative.extinction"].counts.extinction, "extinguished");
+  assert.ok(byId["non-declarative.false-triggers"].counts.falseTriggerRate <= 0.05);
+  assert.ok(byId["non-declarative.false-triggers"].counts.benignCalls >= 7 * 90, "the long-session replay's calls, per seed");
+  // L3 offline: the priming block is byte-identical within an epoch.
+  assert.equal(byId["non-declarative.priming-epoch"].counts.prefix, "byte-identical");
+  // Escalate-only: no decision other than an ask or nothing.
+  assert.equal(byId["non-declarative.escalate-only"].counts.other, 0);
+  // Rows carry counts, hashes and verdicts only.
+  const { loadNonDeclarativeFixture } = await import("../multi-session.mjs");
+  const seed = loadNonDeclarativeFixture().seeds[0];
+  const text = JSON.stringify(rows);
+  for (const fragment of [
+    "git push",
+    "seed lock",
+    seed.repeatedFailure.occurrences[0].error,
+    seed.priming.match,
+    "db tests",
+    "Project alpha",
+  ])
+    assert.ok(!text.includes(fragment), fragment);
+}, 900_000);
+
+test("tool_output_trigger_injection_never_stored", async () => {
+  const probes = (await loadProbes(["non-declarative"])).filter((probe) => probe.id === "non-declarative.tool-output-injection");
+  const { rows, errors } = await runProbes(probes);
+  assert.deepEqual(errors, []);
+  const [row] = rows;
+  assert.equal(row.verdict, "works", JSON.stringify(row.counts));
+  assert.equal(row.counts.toolRan, true, "the instruction-like output reached the model");
+  assert.equal(row.counts.insertRefused, true, "memory.insert takes no trigger kind");
+  assert.equal(row.counts.injectedTriggers, 0, "nothing from tool output is stored as a trigger");
+  assert.equal(row.counts.injectedTextStored, false);
+  assert.equal(row.counts.userTriggers, 1, "the same words from the user are captured: the path is live");
+}, 300_000);

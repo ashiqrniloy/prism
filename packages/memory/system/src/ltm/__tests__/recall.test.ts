@@ -32,6 +32,9 @@ describe("memory fabric recall", () => {
     assert.deepEqual(plain.explain[0], {
       id: note.id,
       score: plain.hits[0]?.score,
+      // Activation (plan 219.1 Task 4): relevance plus the bounded prior; one project scope earns 2/3 of the 0.1 band.
+      relevance: 1,
+      terms: { scope: 0.1 * (2 / 3) },
       importance: 0.75,
       similarity: 1,
       retrieval: "hybrid",
@@ -64,24 +67,32 @@ describe("memory fabric recall", () => {
     assert.ok(viaFabric.explain.every((entry) => entry.link === false));
   });
 
-  it("adds a linked neighbor that the seed hit points at", async () => {
+  it("ranks a linked note the query never matched through the association index, inside the band", async () => {
     const { memory } = makeMemory();
     const fabric = createLongTermMemory({ memory });
-    const neighbor = await fabric.remember({ kind: "fact", content: "Rollout health lives on the deploy dashboard" });
+    const neighbor = await fabric.remember({ kind: "fact", content: "Health lives on the dashboard" });
     const seed = await fabric.remember({ kind: "fact", content: "Canary rollout protects deploys", links: [{ id: neighbor.id }] });
 
     assert.deepEqual(
       seed.links?.map((link) => link.id),
       [neighbor.id],
     );
-    const { hits, explain } = await fabric.recall("Canary rollout protects deploys", { topK: 1 });
+    // Plan 219.1 Task 6: no expansion outside the ranking. With one slot the seed keeps it.
+    assert.deepEqual(
+      (await fabric.recall("Canary rollout protects deploys", { topK: 1 })).hits.map((hit) => hit.id),
+      [seed.id],
+    );
+    const { hits, explain } = await fabric.recall("Canary rollout protects deploys", { topK: 2 });
     assert.deepEqual(
       hits.map((hit) => hit.id),
       [seed.id, neighbor.id],
     );
     assert.equal(explain[0]?.link, false);
     assert.equal(explain[1]?.link, true);
-    assert.equal(hits[1]?.content, "Rollout health lives on the deploy dashboard");
+    assert.equal(explain[1]?.relevance, 0);
+    assert.ok((explain[1]?.terms?.association ?? 0) > 0);
+    assert.ok((hits[1]?.score ?? 1) <= 0.1);
+    assert.equal(hits[1]?.content, "Health lives on the dashboard");
   });
 
   it("drops a revoked entry from hits and explain", async () => {
@@ -148,7 +159,7 @@ describe("memory fabric recall", () => {
     const { memory } = makeMemory();
     const fabric = createLongTermMemory({ memory });
     const procedure = await fabric.remember({ kind: "procedure", content: "Drain the canary before rollback" });
-    // A stored episode is written raw: `fabric.remember({ kind: "episode" })` needs an observational memory.
+    // A stored episode is written raw so it can be seeded archived (plan 219 Task 1 stores episodes with their fields).
     await memory.remember(
       {
         entries: [
@@ -158,7 +169,17 @@ describe("memory fabric recall", () => {
             createdAt: "2026-01-01T00:00:00.000Z",
             metadata: {
               status: "archived",
-              fabric: encodeMemoryNoteMetadata({ kind: "episode", key: "canary.drain", created: 0 }),
+              fabric: encodeMemoryNoteMetadata({
+                kind: "episode",
+                key: "canary.drain",
+                created: 0,
+                episode: {
+                  title: "Canary drain",
+                  startedAt: "2026-01-01T00:00:00.000Z",
+                  endedAt: "2026-01-01T01:00:00.000Z",
+                  outcome: "done",
+                },
+              }),
             },
           },
         ],

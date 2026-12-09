@@ -2,8 +2,9 @@ import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { resolveMemorySystemComponents } from "../../../packages/memory/system/src/components.ts";
 import { isDurableOrUserStatement as productIsDurableOrUserStatement } from "../../../packages/memory/system/src/session/attribution.ts";
+import { SessionBenchArmRetired } from "../session-bench/arms/prism.mjs";
 import { dependencyEvidence } from "./agents.mjs";
-import { LONG_ARMS, longArmMemoryConfig, MEMORY_SYSTEM_ARMS, oracleNotes, WM_ARMS, WM_TRIGGER_TOKENS } from "./arms.mjs";
+import { LONG_ARMS, LONG_RETIRED_ARMS, longArmMemoryConfig, MEMORY_SYSTEM_ARMS, oracleNotes } from "./arms.mjs";
 import { REVOKE_CLASS } from "./checks.mjs";
 import { createSession, partitionIds, sessionBenchLongPartitions } from "./generate.mjs";
 import { AMNESIC_FAIL_CLASSES, checkLongGuardrails, liveLongGuardrails, pressureViolations } from "./guardrails.mjs";
@@ -114,23 +115,25 @@ test("instrument_mirrors_the_products_user_statement_rule", () => {
     assert.equal(isDurableOrUserStatement(record), productIsDurableOrUserStatement(record), JSON.stringify(record));
 });
 
-test("memory_arms_differ_only_in_eviction_and_wm_and_run_no_rehearsal", () => {
+test("memory_arms_differ_only_in_eviction_and_run_no_rehearsal", async () => {
   for (const arm of MEMORY_SYSTEM_ARMS) {
     const { config } = longArmMemoryConfig(arm);
-    // Rehearsal needs `wm` and `ltm`; no arm turns `ltm` on, so no arm runs the Rehearsal drop.
+    // Rehearsal needs `stm` and `ltm`; no arm turns `ltm` on, so no arm runs the Rehearsal drop.
     assert.equal(resolveMemorySystemComponents(config).rehearsal, false, arm);
-    assert.equal(resolveMemorySystemComponents(config).wm, WM_ARMS.includes(arm), arm);
+    assert.equal(Object.hasOwn(config, "wm"), false, arm);
+    assert.equal(Object.hasOwn(longArmMemoryConfig(arm), "setScope"), false, arm);
   }
   assert.equal(longArmMemoryConfig("STM-only").config.context.eviction, "relevance");
   assert.equal(longArmMemoryConfig("STM-only-protect").config.context.eviction, "protect-user");
-  assert.equal(longArmMemoryConfig("STM+WM").config.wm.policy, "model");
-  assert.equal(longArmMemoryConfig("STM+WM-deterministic").config.wm.policy, "deterministic");
-  for (const arm of WM_ARMS) {
-    assert.equal(longArmMemoryConfig(arm).config.wm.triggerTokens, WM_TRIGGER_TOKENS);
-    assert.equal(longArmMemoryConfig(arm).setScope, true);
-  }
   assert.equal(longArmMemoryConfig("oracle-notes").oracleNotes, true);
-  assert.equal(LONG_ARMS.length, 8);
+  assert.equal(LONG_ARMS.length, 6);
+  // The WM arms left with working memory (plan 218.4 Task 5): refused by name, never resolved.
+  for (const arm of LONG_RETIRED_ARMS) {
+    assert.ok(!LONG_ARMS.includes(arm));
+    assert.throws(() => longArmMemoryConfig(arm), SessionBenchArmRetired);
+  }
+  const { runLongBench } = await import("./run.mjs");
+  await assert.rejects(runLongBench({ arms: ["STM+WM"], maxTasks: 1 }), SessionBenchArmRetired);
 });
 
 test("worker_mock_records_at_the_design_reviews_rates", () => {

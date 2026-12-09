@@ -69,3 +69,12 @@ item are unchanged between turns, so the cached prefix cannot move.
 
 `cache_key_clamp_matches_pi` compares the 104-character session id: both wires send a
 64-character `prompt_cache_key`, and both affinity headers keep the caller's full value.
+
+## Amendment 2026-12-06 (plan 220 Task 8): `strict: false` on function tools
+
+pi-ai **1.7.0** (`dist/api/openai-responses-shared.js`, `convertResponsesTools`, lines 363–395) sets
+`strict` on every function tool, `false` by default (`defaultStrict = options?.strict ?? false`). The
+1.4.0 reference above omitted it. Without the field the Codex backend treats a tool as strict and the
+model fills every optional field with a placeholder (measured on `gpt-6.1-terra` in the gate M-4
+smoke: `memory.recall` got `ids: []`, `cursor: ""`, `entry: ""` on every call). The reference's tools
+now carry `"strict": false`, as pi 1.7.0 sends them; nothing else changed.

@@ -1,0 +1,14 @@
+{
+  "method": "POST",
+  "path": "/openai/v1/responses",
+  "requestBody": {
+    "model": "global.openai.gpt-6-luna",
+    "stream": true,
+    "store": false,
+    "instructions": "You are a concise assistant.",
+    "input": "Say hello from Bedrock."
+  },
+  "status": 200,
+  "contentType": "text/event-stream",
+  "responseBody": "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_brk_01\",\"object\":\"response\",\"model\":\"global.openai.gpt-6-luna\",\"status\":\"in_progress\",\"output\":[]},\"sequence_number\":0}\n\nevent: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"msg_brk_01\",\"type\":\"message\",\"status\":\"in_progress\",\"role\":\"assistant\",\"content\":[]},\"sequence_number\":1}\n\nevent: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"item_id\":\"msg_brk_01\",\"content_index\":0,\"delta\":\"Hello from\",\"sequence_number\":2}\n\nevent: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"item_id\":\"msg_brk_01\",\"content_index\":0,\"delta\":\" Bedrock!\",\"sequence_number\":3}\n\nevent: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"msg_brk_01\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Hello from Bedrock!\",\"annotations\":[]}]},\"sequence_number\":4}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_brk_01\",\"object\":\"response\",\"model\":\"global.openai.gpt-6-luna\",\"status\":\"completed\",\"store\":false,\"usage\":{\"input_tokens\":20,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens\":6,\"output_tokens_details\":{\"reasoning_tokens\":0},\"total_tokens\":26}},\"sequence_number\":5}\n\n"
+}

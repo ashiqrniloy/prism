@@ -53,6 +53,7 @@ export {
   type HooksConfig,
   HooksConfigError,
   type McpToolHookHandler,
+  parseHooksConfig,
 } from "./schema.js";
 
 const commandHandler: JsonSchema = {
@@ -117,12 +118,6 @@ const events: JsonSchema = { type: "object", properties: eventProps, additionalP
 const shared: JsonSchema["properties"] = {
   additionalContextLimit: { type: "integer", minimum: 0, default: 2500 },
   maxOutputChars: { type: "integer", minimum: 1, default: 1_048_576 },
-  allowCommands: {
-    additionalProperties: true,
-    oneOf: [{ const: "all" }, { type: "object", additionalProperties: { type: "string", pattern: "^[a-z0-9]+-[a-f0-9]+$" } }],
-    default: {},
-  },
-  env: { type: "object", additionalProperties: { type: "string", "x-prism-secret": true }, default: {} },
   description: { type: "string" },
 };
 
@@ -149,7 +144,10 @@ const definition = definitionFor({});
 /** Default package. Pass config through `packageConfig` or `hooksJson({ config })`. */
 export default definition;
 
-/** Instance with factory-only options (`mcpClient`, `cwd`, `onWarning`). Config stays JSON. */
+/**
+ * Instance with factory-only options (`allowCommands`, `env`, `mcpClient`, `cwd`, `onWarning`). Config is the hooks
+ * file: definitions only, so a file can never trust its own commands.
+ */
 export function hooksJson(options: HooksJsonOptions & { readonly config?: HooksJsonConfig } = {}): PackageInstance {
   const { config, ...rest } = options;
   return (Object.keys(rest).length === 0 ? definition : definitionFor(rest))(config);

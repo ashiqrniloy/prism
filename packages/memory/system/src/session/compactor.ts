@@ -55,11 +55,9 @@ export function createObservationalCompactor(options: ObservationalCompactorOpti
   const kept = new WeakMap<CompactionContext, readonly string[]>();
   const memory = createObservationalMemoryCompactor({
     observationsPoolMaxTokens: (context) => resolveObservationsPoolTokens(context.inputCapTokens),
-    advertiseRecall: options.config.recall,
     ...(options.secrets === undefined ? {} : { secrets: options.secrets }),
     ledgerOf: (context) => ledgerFor(options, context),
     keepEntryIds: (context) => kept.get(context) ?? [],
-    ...(options.config.scope.text ? { scopeFallback: options.config.scope.text } : {}),
     eviction: options.config.context.eviction,
   });
   return {

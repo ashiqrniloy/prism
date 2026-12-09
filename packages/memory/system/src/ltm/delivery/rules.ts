@@ -21,11 +21,13 @@ import {
   type MemoryVectorMetadataPage,
   type MemoryVectorMetadataRow,
   redactJson,
+  scanScopedMemoryContent,
   type VectorScanMetadataQuery,
 } from "@arnilo/prism-memory-system/core";
 import { memoryWriteVersion } from "../directory.js";
 import { isActiveNote, normalizeNoteStatus, type StorageWeights, storageStrength } from "../lifecycle/index.js";
-import { scanScopedMemoryContent } from "@arnilo/prism-memory-system/core";
+import { isGraduatedProcedure } from "../procedures.js";
+import { captureTrigger } from "../triggers.js";
 import {
   isMemoryNoteValidAt,
   type MemoryFabricRememberInput,
@@ -213,6 +215,8 @@ export function ruleCandidateRows(
     if (normalizeNoteStatus(row.metadata?.status as string | undefined, "verified") !== "verified") continue;
     if (!kinds.includes(metadata.kind)) continue;
     if ((metadata.flags?.length ?? 0) > 0) continue;
+    // Graduated into a skill (plan 220.1 Task 3): the skill replaces it.
+    if (isGraduatedProcedure(metadata.procedure)) continue;
     if (!isActiveNote(metadata) || !isMemoryNoteValidAt(metadata, Date.now())) continue;
     if (metadata.kind === "decision" && (metadata.decisionStatus !== "active" || metadata.status === "candidate")) continue;
     found.push({
@@ -766,6 +770,11 @@ export function ruleNoteId(sessionId: string, userEntryId: string): string {
   return createHash("sha256").update(`rule\0${sessionId}\0${userEntryId}`).digest("hex").slice(0, 12);
 }
 
+/** A stated trigger's id: its own, so a statement that is also a rule gives two notes. */
+export function triggerNoteId(sessionId: string, userEntryId: string): string {
+  return createHash("sha256").update(`trigger\0${sessionId}\0${userEntryId}`).digest("hex").slice(0, 12);
+}
+
 /** Only a confirmed, verified decision is delivered passively. */
 export function isDecisionDeliverable(metadata: Pick<MemoryNoteMetadata, "kind" | "decisionStatus" | "status">): boolean {
   return metadata.kind !== "decision" || (metadata.decisionStatus === "active" && metadata.status !== "candidate");
@@ -818,6 +827,13 @@ export interface RuleCaptureInput {
   readonly pin: (id: string) => Promise<boolean>;
   readonly supersede: (id: string) => Promise<boolean>;
   readonly activeRules: (level: FabricRulesScope) => Promise<readonly { readonly id: string; readonly text: string }[]>;
+  /**
+   * Conditioned responses are on (plan 220 Task 4): a turn that states a trigger ("never X without asking", "ask me
+   * before X", "whenever you run X, Y") proposes that trigger instead of a rule, through the same confirmation.
+   */
+  readonly triggers?: boolean;
+  /** Rules capture is on; when false only a trigger statement is captured. Default true. */
+  readonly rules?: boolean;
   readonly signal?: AbortSignal;
 }
 
@@ -828,16 +844,59 @@ export interface RuleCaptureInput {
  */
 export async function captureAndConfirmRule(input: RuleCaptureInput): Promise<{ readonly proposed: boolean; readonly activated: boolean }> {
   if (input.gate?.instructionLike === true) return { proposed: false, activated: false };
-  const proposal = captureRule(input.userText, [input.userEntryId, input.assistantEntryId]);
-  if (proposal === undefined) return { proposed: false, activated: false };
-  const note = await input.remember(
-    { ...proposal, id: ruleNoteId(input.sessionId, input.userEntryId), session: input.sessionId },
-    { sessionId: input.sessionId, status: "candidate", ...(input.signal === undefined ? {} : { signal: input.signal }) },
-  );
+  const sources = [input.userEntryId, input.assistantEntryId];
+  const write = { sessionId: input.sessionId, ...(input.signal === undefined ? {} : { signal: input.signal }) };
+  let stated = input.triggers === true ? captureTrigger(input.userText) : undefined;
+  // The user's own words; the trust scan reads the statement and the text the trigger would show.
+  if (stated !== undefined && !scanScopedMemoryContent(`${stated.content}\n${stated.statement}`).ok) stated = undefined;
+  // A statement can be a rule and a trigger at once ("from now on use X, not Y"): the rule is advice in the prefix, the
+  // trigger acts at the call. Both are proposed in one confirm, so the person answers once.
+  const proposal = input.rules === false ? undefined : captureRule(input.userText, sources);
+  if (stated === undefined && proposal === undefined) return { proposed: false, activated: false };
+  const triggerId = triggerNoteId(input.sessionId, input.userEntryId);
+  const note =
+    proposal === undefined
+      ? undefined
+      : await input.remember(
+          { ...proposal, id: ruleNoteId(input.sessionId, input.userEntryId), session: input.sessionId },
+          { ...write, status: "candidate" },
+        );
+  const match = stated?.trigger.cue.on === "tool.call" ? stated.trigger.cue.match.args : undefined;
   const approved = await confirmRuleProposals(input.ui, [
-    { id: note.id, kind: proposal.kind, text: note.content, ...(note.rationale === undefined ? {} : { rationale: note.rationale }) },
+    ...(stated === undefined
+      ? []
+      : [
+          {
+            id: triggerId,
+            kind: "trigger" as const,
+            text: `${stated.trigger.response === "require-approval" ? "ask before" : "remind on"} calls matching ${match ?? "the cue"}: ${stated.content}${stated.mapped ? "" : " (kept as a candidate: the cue is your words, not a command)"}`,
+          },
+        ]),
+    ...(note === undefined || proposal === undefined
+      ? []
+      : [{ id: note.id, kind: proposal.kind, text: note.content, ...(note.rationale === undefined ? {} : { rationale: note.rationale }) }]),
   ]);
-  if (!approved.includes(note.id)) return { proposed: true, activated: false };
+  if (approved.length === 0) return { proposed: true, activated: false };
+  // A trigger is written only after a yes: a refusal, a dismissal or `unavailable` stores nothing (a rule proposal
+  // stays a candidate, as before). Written candidate and verified, so the lifecycle records the person's yes.
+  if (stated !== undefined) {
+    const written = await input.remember(
+      {
+        kind: "trigger",
+        id: triggerId,
+        content: stated.content,
+        trigger: stated.trigger,
+        scope: "project",
+        session: input.sessionId,
+        sourceEntryIds: sources,
+      },
+      { ...write, status: "candidate" },
+    );
+    // A cue that holds the person's prose, not a command, stays a candidate (plan 220.1 Task 9.1): a verified trigger
+    // that can never fire would read as a rule kept while the call it guards runs unasked.
+    if (stated.mapped) await input.verify(written.id);
+  }
+  if (note === undefined || proposal === undefined) return { proposed: true, activated: true };
   await input.verify(note.id);
   await input.pin(note.id);
   const level: FabricRulesScope = proposal.scope === "user" ? "user" : "project";

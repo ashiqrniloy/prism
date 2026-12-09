@@ -1,6 +1,6 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import type { JsonObject, ProviderEvent, ProviderRequest } from "@arnilo/prism";
+import { createDefaultRetryPolicy, errorToErrorInfo, type JsonObject, type ProviderEvent, type ProviderRequest } from "@arnilo/prism";
 import { applyThinkingLevelForModel, collectProviderEvents, replayFetch } from "@arnilo/prism/provider-kit";
 import {
   COMMAND_CODE_ZDR_HEADER,
@@ -145,6 +145,18 @@ describe("Command Code routes", () => {
     assert.equal(JSON.stringify(body).includes("cache_control"), false);
   });
 
+  it("commandcode_chat_sends_off_for_a_none_thinking_level", async () => {
+    // Measured 2026-12-04 (tencent/hy4-flash): the chat wire refuses `reasoning_effort: "none"` with a 400 and
+    // names its accepted values, `off|low|medium|high|xhigh|max`. A host `none` level means off.
+    const model = { ...chatModel, model: "tencent/hy4-flash", compat: { ...chatModel.compat, route: "openai" } };
+    const none = applyThinkingLevelForModel(undefined, "none", model);
+    assert.equal((await capture(request(model, { options: { sessionId: "s", compat: none.compat } }))).body.reasoning_effort, "off");
+    const low = applyThinkingLevelForModel(undefined, "low", model);
+    assert.equal((await capture(request(model, { options: { sessionId: "s", compat: low.compat } }))).body.reasoning_effort, "low");
+    const unset = await capture(request(model));
+    assert.equal(unset.body.reasoning_effort, undefined);
+  });
+
   it("commandcode_messages_thinking_is_adaptive_and_carries_effort", async () => {
     const { body } = await capture(request(messagesModel, { options: { sessionId: "s", compat: { reasoning_effort: "low" } } }));
     assert.deepEqual(body.thinking, { type: "adaptive", display: "summarized" });
@@ -170,6 +182,22 @@ describe("Command Code routes", () => {
     );
     assert.equal(on.headers.get(COMMAND_CODE_ZDR_HEADER), "1", "a caller cannot override the provider-owned header");
     assert.equal(on.headers.get("x-trace"), "1", "non-owned caller headers survive");
+  });
+
+  it("commandcode_429_retry_after_is_honored", async () => {
+    // Plan 245 Task 2 (providers P1): the hint reaches the policy as a property, not only as message text.
+    const provider = createCommandCodeProvider({
+      apiKey: async () => secret,
+      fetch: (async () =>
+        new Response('{"error":{"message":"rate limit exceeded"}}', {
+          status: 429,
+          headers: { "content-type": "application/json", "retry-after": "30" },
+        })) as typeof fetch,
+    });
+    const info = errorToErrorInfo(errorEvent(await collectProviderEvents(provider, request())));
+    assert.equal(info.retryAfterMs, 30_000);
+    const decision = createDefaultRetryPolicy({ random: () => 0.5 }).decide({ sessionId: "s", runId: "r", attempt: 1, error: info });
+    assert.deepEqual(decision, { retry: true, delayMs: 30_000 });
   });
 
   it("commandcode_error_mapping", async () => {

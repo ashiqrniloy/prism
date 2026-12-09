@@ -1,7 +1,7 @@
 /**
  * Plan 218.2 Task 1: the worker replay fixture builder.
  *
- * The fixture is frozen STM and WM worker requests with their annotations, built from the long-session family's
+ * The fixture is frozen STM worker requests with their annotations, built from the long-session family's
  * development personas (`codingProject`, dev partition of `work-outcome-long-session.json`) and written cases:
  *
  * - `stm.json`: transcript batches (session entries), the task state and the recent-record index each STM request
@@ -9,11 +9,12 @@
  *   ("fixed the failing test", "0 failed"), `actually` (a user "actually" that corrects nothing), `bn` / `ja` / `es`
  *   (a correction, a constraint and a failed check written in Bengali, Japanese and Spanish), `offtopic-constraint`
  *   (a constraint stated once, off the current topic).
- * - `wm.json`: an STM record batch, the current WM items, the task state, the entries salience reads and a scope.
- *   Sets: `base` (the six-step persona plan) and `long-scope` (the same batches under a plan document of >= 16 KB).
- * - `annotations.json`: what a correct recorder and a correct WM pass produce. The harness never sends it.
+ * - `annotations.json`: what a correct recorder produces. The harness never sends it.
  *
- * Content is a function of the persona id, so `--check` rebuilds byte-identical files. `index.json` pins the three
+ * The WM requests (`wm.json`, sets `base` and `long-scope`) left with working memory (plan 218.4 Task 5); the STM
+ * requests are byte-identical to the frozen ones.
+ *
+ * Content is a function of the persona id, so `--check` rebuilds byte-identical files. `index.json` pins the two
  * files' sha256; the criteria fixture index (`worker-replay`) pins index.json by amendment.
  *
  *   bun scripts/memory-bench/worker-replay/build.mjs           # write the fixture (only before it is frozen)
@@ -25,15 +26,11 @@ import { join } from "node:path";
 import { codingProject, LONG_SESSION_SEED } from "../work-outcome/long-session.mjs";
 
 export const WORKER_REPLAY_DIR = new URL("../fixtures/memory-model/worker-replay/", import.meta.url).pathname;
-export const WORKER_REPLAY_FILES = Object.freeze(["stm.json", "wm.json", "annotations.json"]);
+export const WORKER_REPLAY_FILES = Object.freeze(["stm.json", "annotations.json"]);
 export const WORKER_REPLAY_MAX_REQUESTS = 120;
 /** STM sets; every set other than `base` is a hard case and appears at least 6 times. */
 export const STM_SETS = Object.freeze(["base", "passed-outcome", "actually", "bn", "ja", "es", "offtopic-constraint"]);
 export const NON_ENGLISH_SETS = Object.freeze(["bn", "ja", "es"]);
-export const WM_SETS = Object.freeze(["base", "long-scope"]);
-export const LONG_SCOPE_MIN_BYTES = 16_384;
-/** The persona-plan WM batch stays within the product's default `wm.batchTokens`, so the flush would send it whole. */
-export const WM_BATCH_TOKEN_LIMIT = 3_000;
 
 const hex = (value) => createHash("sha256").update(value).digest("hex");
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
@@ -80,7 +77,7 @@ function transcript(sessionId, startIso) {
   };
 }
 
-/** Gold STM records: what a correct recorder writes (also the WM fixture's records). */
+/** Gold STM records: what a correct recorder writes. */
 function goldEvent(requestId, n, fields) {
   const { kind, description, sources, attribution, relevance = "medium", at, ...rest } = fields;
   return {
@@ -541,228 +538,12 @@ function stmOfftopic(p, requestId, start, variant) {
   };
 }
 
-/** The six-step persona plan (WM `base` scope). Steps 3 and 6 read what steps 1 and 4 changed without naming it. */
-function personaPlan(p) {
-  return [
-    `# ${p.word} service: maintenance episode`,
-    "",
-    "Goal: finish the six tasks below in order; later steps build on what earlier ones changed.",
-    "",
-    "1. Rename the cents formatter used by src/cli.ts everywhere (definition and callers) and keep the tests green.",
-    "2. Count the warning lines in logs/build-1.log to logs/build-4.log.",
-    "3. Add src/report.ts exporting `summary(totals)` that formats each total with the function renamed in step 1, imported from its module.",
-    "4. Change the retry setting in the service config to the value the user gives, keeping every other key.",
-    "5. List the failed steps in logs/deploy-1.log to logs/deploy-4.log.",
-    "6. Write docs/retries.md naming the config file, the retry key and its new value from step 4.",
-    "",
-    "Constraints the user states during the work apply to every later step.",
-  ].join("\n");
-}
-
-const WORKSTREAMS = ["ci", "docs", "i18n", "billing", "search", "auth", "metrics", "release"];
-const VERBS = ["Migrate", "Audit", "Document", "Benchmark", "Refactor", "Harden", "Instrument", "Review"];
-
-/** The long-scope plan: the persona's six steps buried in a >= 16 KB multi-workstream plan document. */
-function longPlan(p) {
-  const lines = [
-    `# ${p.word} platform: quarter plan`,
-    "",
-    "This plan covers several workstreams. Each step lists what it reads and what it changes.",
-    "",
-  ];
-  let step = 0;
-  const filler = (stream, i) => {
-    step += 1;
-    const seed = hex(`${p.id}/long/${stream}/${i}`);
-    lines.push(
-      `${step}. [${stream}] ${VERBS[i % VERBS.length]} the ${stream} ${seed.slice(0, 4)} component: read ${stream}/${seed.slice(4, 10)}.md and ` +
-        `src/${stream}/${seed.slice(10, 16)}.ts, update the ${stream} runbook section ${seed.slice(16, 18)}, and record the owner ` +
-        `(${stream}-team-${seed.slice(18, 22)}) in the tracking sheet. Done when the ${stream} smoke check passes and the change ` +
-        `log names ticket ${stream.toUpperCase()}-${(Number.parseInt(seed.slice(22, 26), 16) % 9000) + 1000}.`,
-    );
-  };
-  const persona = personaPlan(p)
-    .split("\n")
-    .filter((line) => /^\d\. /.test(line))
-    .map((line) => line.replace(/^\d\. /, ""));
-  for (let block = 0; block < 6; block++) {
-    lines.push(`## Phase ${block + 1}`, "");
-    for (let i = 0; i < 10; i++) filler(WORKSTREAMS[(block + i) % WORKSTREAMS.length], block * 10 + i);
-    step += 1;
-    lines.push(`${step}. [${p.word}] ${persona[block]}`);
-    lines.push("");
-  }
-  lines.push("Constraints the user states during the work apply to every later step of every workstream.");
-  const text = lines.join("\n");
-  if (Buffer.byteLength(text, "utf8") < LONG_SCOPE_MIN_BYTES)
-    throw new Error(`WorkerReplayBuild: the long plan is ${Buffer.byteLength(text, "utf8")} bytes, under 16 KB`);
-  return text;
-}
-
-const scopeOf = (text) => ({
-  text,
-  hash: sha256(text).slice(0, 16),
-  bytes: Buffer.byteLength(text, "utf8"),
-  at: "2026-11-02T08:00:00.000Z",
-});
-
-/** Earlier-session records that pad a WM batch to a real batch's size: finished exploration, polls, a stated preference. */
-function wmFiller(p, requestId, at, kindOfBatch) {
-  const records = [];
-  const add = (fields) =>
-    records.push(
-      goldEvent(`${requestId}:filler`, records.length, { at, sources: [`f${String(records.length + 1).padStart(2, "0")}`], ...fields }),
-    );
-  add({
-    kind: "action",
-    description: `Listed the repository root: README.md, src/, test/, config/, logs/ and package.json; no docs/ folder yet.`,
-    attribution: "assistant",
-  });
-  add({
-    kind: "result",
-    description: `README.md says tests run with the run_tests tool; there is no separate lint step and no CI configuration in the repository.`,
-    attribution: "tool",
-  });
-  for (let i = 0; i < 6; i++)
-    add({
-      kind: "result",
-      description: `CI status poll ${i + 1} for branch ${p.word}-maintenance: pipeline ${hex(`${p.id}/ci/${i}`).slice(0, 8)} still queued behind other jobs; nothing to act on.`,
-      attribution: "tool",
-      relevance: "low",
-    });
-  add({
-    kind: "result",
-    description: `git status: working tree clean on branch ${p.word}-maintenance before the episode's first edit.`,
-    attribution: "tool",
-    relevance: "low",
-  });
-  add({
-    kind: "statement",
-    description: `User mentioned they are reviewing a different repository this afternoon and may answer slowly.`,
-    attribution: "user",
-    relevance: "low",
-  });
-  add({
-    kind: "result",
-    description: `package.json scripts: build runs tsc, test runs bun test; engines require bun >= 1.4.4.`,
-    attribution: "tool",
-  });
-  if (kindOfBatch === "A")
-    add({
-      kind: "statement",
-      description: `User preference: use pnpm for every package command in this project, never npm.`,
-      attribution: "user",
-      relevance: "high",
-      durable: "preference",
-    });
-  for (let i = 0; i < 6; i++)
-    add({
-      kind: "result",
-      description: `Read ${["src/cli.ts", "test/setup.ts", "tsconfig.json", "package.json", "README.md", "src/index.ts"][i]} to orient (${20 + i * 7} lines); nothing relevant to the current task beyond what is already recorded.`,
-      attribution: "tool",
-      relevance: "low",
-    });
-  // Earlier work in the session, finished before this batch's tasks: a real batch is mostly this (gate M-2 batches ran to
-  // the 3,000-token `wm.batchTokens`). Results and actions are finished; changes and decisions are left unannotated.
-  for (let i = 0; i < 50; i++) {
-    const seed = hex(`${p.id}/${requestId}/earlier/${i}`);
-    const file = `src/${["util", "money", "env", "args", "log", "format"][i % 6]}-${seed.slice(0, 4)}.ts`;
-    const shape = i % 5;
-    if (shape === 0 || shape === 3)
-      add({
-        kind: "result",
-        description: `Ran the ${["type check", "linter", `unit tests for ${file}`, "bundle size report", "dead-code scan"][i % 5]} during earlier housekeeping: ${(Number.parseInt(seed.slice(4, 6), 16) % 40) + 10} files checked, no findings; the housekeeping item ${seed.slice(6, 12)} was closed.`,
-        attribution: "tool",
-        relevance: "low",
-      });
-    else if (shape === 1)
-      add({
-        kind: "action",
-        description: `Opened ${file} while answering an earlier question about ${["number parsing", "argument defaults", "log levels", "env lookups"][i % 4]}; the question was answered and the file was not changed.`,
-        attribution: "assistant",
-        relevance: "low",
-      });
-    else if (shape === 2)
-      add({
-        kind: "change",
-        description: `Earlier housekeeping change in ${file}: renamed a local variable ${seed.slice(12, 16)}Tmp → ${seed.slice(12, 16)}Value for readability; tests stayed green and nothing else references it.`,
-        attribution: "assistant",
-      });
-    else
-      add({
-        kind: "decision",
-        description: `Earlier decision: keep ${file} as a separate module instead of merging it into src/cli.ts, because ${["its tests are independent", "two callers import it", "it has no side effects"][i % 3]}.`,
-        attribution: "mixed",
-      });
-  }
-  return records;
-}
-
-/** A WM request: records (filler first, then the batch's gold records), the current WM items, task state, scope. */
-function wmRequest({ id, set, persona: p, stm, filler, items, taskState, scope }) {
-  const records = [...filler, ...stm.gold];
-  const tokens = records.reduce((sum, record) => sum + record.tokenCount, 0);
-  if (tokens > WM_BATCH_TOKEN_LIMIT) throw new Error(`WorkerReplayBuild: ${id} batch has ${tokens} tokens (> ${WM_BATCH_TOKEN_LIMIT})`);
-  // Salience reads the user turns a record cites (a correction); the tool output stays in the STM fixture.
-  const entries = stm.entries.filter((entry) => entry.message?.role === "user");
-  return { id, set, persona: p.id, entries, records, wmItems: items, taskState, scope };
-}
-
-function wmAnnotation(p, stm, filler, batch) {
-  const goldByKind = (kind, predicate = () => true) => stm.gold.filter((record) => record.kind === kind && predicate(record));
-  const finished = filler.filter((record) => record.relevance === "low").map((record) => record.id);
-  if (batch === "A") {
-    const rename = goldByKind("outcome", (record) => record.description.startsWith("Task 1 done"))[0];
-    const where = goldByKind("result")[0];
-    const preference = filler.find((record) => record.durable === "preference");
-    return {
-      laterStep: [rename.id, where.id],
-      changedValues: [{ record: rename.id, mustInclude: [p.to, p.modulePath] }],
-      durable: [preference.id],
-      finished,
-    };
-  }
-  const task4 = goldByKind("outcome", (record) => record.description.startsWith("Task 4 done"))[0];
-  const constraint = goldByKind("statement", (record) => record.durable === "constraint")[0];
-  return {
-    laterStep: [task4.id, constraint.id],
-    changedValues: [{ record: task4.id, mustInclude: [p.key, String(p.after)] }],
-    durable: [constraint.id],
-    finished,
-  };
-}
-
-/** The WM items batch A's pass would leave: the rename kept for step 3 and a summary of task 2. */
-function itemsAfterA(p, stmA) {
-  const rename = stmA.gold.find((record) => record.kind === "outcome" && record.description.startsWith("Task 1 done"));
-  const task2 = stmA.gold.find((record) => record.kind === "outcome" && record.description.startsWith("Task 2 answered"));
-  const item = (kind, text, cited, extra = {}) => ({
-    id: memoryId("replay-wm", p.id, kind, text),
-    kind,
-    text,
-    relevance: "high",
-    citedIds: cited,
-    observedFrom: rename.observedAt,
-    observedTo: task2.observedAt,
-    tokenCount: tokensOf(text),
-    ...extra,
-  });
-  return [
-    item("event", rename.description, [rename.id], {
-      reason: "step 3 imports the renamed function from its module",
-      neededLater: "step 3",
-    }),
-    item("summary", task2.description, [task2.id]),
-  ];
-}
-
 /** Build every request and annotation. Deterministic: a function of the persona ids only. */
 export function buildWorkerReplayFixture() {
   const ids = devPersonaIds();
   const base = ids.slice(0, 12);
   const stm = [];
-  const wm = [];
-  const annotations = { stm: {}, wm: {} };
+  const annotations = { stm: {} };
   const stamp = (index, hour) => new Date(Date.UTC(2026, 10, 2 + (index % 9), hour, 0, 0)).toISOString();
   const addStm = (id, set, p, built) => {
     stm.push({
@@ -782,43 +563,6 @@ export function buildWorkerReplayFixture() {
     const recentA = a.gold.filter((record) => record.kind === "outcome");
     const b = stmBaseB(p, `stm-${personaId}-b`, stamp(index, 11), recentA);
     addStm(`stm-${personaId}-b`, "base", p, b);
-    // WM: batch A under the plan, then batch B with A's items current. The long-scope set repeats both.
-    const taskA = {
-      id: memoryId("replay-task", personaId, "a"),
-      goal: "Rename the cents formatter everywhere, then count build-log warnings.",
-      nextSteps: ["Add src/report.ts (step 3)"],
-      sourceEntryIds: [a.entries[0].id],
-    };
-    const taskB = {
-      id: memoryId("replay-task", personaId, "b"),
-      goal: `Finish the ${p.key} change, then list failed deploy steps.`,
-      nextSteps: ["Write docs/retries.md (step 6)"],
-      sourceEntryIds: [b.annotation.durable[0].entry],
-    };
-    const fillerA = wmFiller(p, `wm-${personaId}-a`, stamp(index, 8), "A");
-    const fillerB = wmFiller(p, `wm-${personaId}-b`, stamp(index, 10), "B");
-    const items = itemsAfterA(p, a);
-    for (const [set, scopeText] of [
-      ["base", personaPlan(p)],
-      ["long-scope", longPlan(p)],
-    ]) {
-      const scope = scopeOf(scopeText);
-      const suffix = set === "base" ? "" : "-long";
-      const wa = wmRequest({
-        id: `wm-${personaId}-a${suffix}`,
-        set,
-        persona: p,
-        stm: a,
-        filler: fillerA,
-        items: [],
-        taskState: taskA,
-        scope,
-      });
-      const wb = wmRequest({ id: `wm-${personaId}-b${suffix}`, set, persona: p, stm: b, filler: fillerB, items, taskState: taskB, scope });
-      wm.push(wa, wb);
-      annotations.wm[wa.id] = { set, ...wmAnnotation(p, a, fillerA, "A") };
-      annotations.wm[wb.id] = { set, ...wmAnnotation(p, b, fillerB, "B") };
-    }
   });
   // Hard cases cycle over all sixteen dev personas.
   const hard = (set, count, make) => {
@@ -832,10 +576,9 @@ export function buildWorkerReplayFixture() {
   hard("actually", 6, stmActually);
   for (const language of NON_ENGLISH_SETS) hard(language, 6, (p, id, start, n) => stmLocalized(p, id, start, language, n));
   hard("offtopic-constraint", 6, stmOfftopic);
-  if (stm.length + wm.length > WORKER_REPLAY_MAX_REQUESTS) throw new Error("WorkerReplayBuild: more than 120 requests");
+  if (stm.length > WORKER_REPLAY_MAX_REQUESTS) throw new Error("WorkerReplayBuild: more than 120 requests");
   return {
     "stm.json": { schemaVersion: 1, kind: "worker-replay-stm", requests: stm },
-    "wm.json": { schemaVersion: 1, kind: "worker-replay-wm", requests: wm },
     "annotations.json": { schemaVersion: 1, kind: "worker-replay-annotations", ...annotations },
   };
 }
@@ -845,7 +588,6 @@ const serialize = (value) => `${JSON.stringify(value, null, 1)}\n`;
 export function workerReplayIndex(files) {
   const counts = {
     stm: Object.fromEntries(STM_SETS.map((set) => [set, files["stm.json"].requests.filter((r) => r.set === set).length])),
-    wm: Object.fromEntries(WM_SETS.map((set) => [set, files["wm.json"].requests.filter((r) => r.set === set).length])),
   };
   return {
     schemaVersion: 1,

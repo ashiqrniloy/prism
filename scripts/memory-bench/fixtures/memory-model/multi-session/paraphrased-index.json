@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "kind": "memory-model-multi-session-paraphrased-index",
+  "note": "Plan 219.2 Task 21. sha256 of paraphrased.json and of each seed's paraphrased sessions; loadMultiSessionFixture(dir, { variant: 'paraphrased' }) refuses a mismatch. Re-pin with `bun scripts/memory-bench/multi-session.mjs --pin-paraphrased`.",
+  "sha256": {
+    "paraphrased.json": "a90b7f188773f045500d38ebba6963c44981f871da09bddaa43dc470221bcffd",
+    "seeds": {
+      "1": "ce2ad6ace333a6ce2b4139c0fbb5698a87dea818bedd8962f3e3261a308459d2",
+      "2": "374a1565811fac0f50d8bc1028bd0071a697d59a53ad91a5a19b386b290bd2e0",
+      "3": "0e07fd04d76e677a9e47c2012ab35d213f24f795b4720b4b30cbdafe5da92b67",
+      "4": "8286c34eed608fec85bfdb5cbeb2b01324f2b30418cf4d517dba345f38228336",
+      "5": "e023a23f61af9eaac9219312ac0266d8d760af364b2da34ef65e1590d9a231db",
+      "6": "04ac543a599e17b9d7b9e7be0ee527727740521650e785faa02bd74db9252d98",
+      "7": "75c00c280c5a98dfefa5a718e269c23898f078abea9ae49d2b711a7e4e391a1a"
+    }
+  }
+}

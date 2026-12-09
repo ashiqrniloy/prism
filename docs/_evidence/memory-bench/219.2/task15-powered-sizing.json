@@ -1,0 +1,183 @@
+{
+  "kind": "219.2-task15-powered-sizing",
+  "alpha": 0.05,
+  "power": 0.8,
+  "rates": {
+    "model": "opencode-go/hy4-flash",
+    "input": 0.07,
+    "cacheRead": 0.003,
+    "output": 0.281,
+    "allowanceFactor": 0.6,
+    "currency": "USD",
+    "unit": "per_million_tokens",
+    "source": "gate M-3 paid opencode-go/hy4-flash wire logs (rawUsage.opencode.list_cost and allowance)"
+  },
+  "gates": [
+    "M-T",
+    "M-4",
+    "M-5",
+    "A"
+  ],
+  "status": "proposed-awaiting-owner-approval",
+  "rows": {
+    "R6": {
+      "row": "R6",
+      "suite": "locomo",
+      "ability": "temporal",
+      "arms": [
+        "full-r",
+        "P"
+      ],
+      "measuredEffect": 0.1667,
+      "measuredDiscordance": 0.1667,
+      "current": {
+        "questions": 12,
+        "clusters": 7,
+        "mdd": 0.2567
+      },
+      "sized": {
+        "questions": 60,
+        "clusters": 10,
+        "effectivePairsAtIcc0": 60,
+        "effectivePairsAtIcc10": 40,
+        "requiredEffectivePairs": 40,
+        "mddAtIcc0": 0.1389,
+        "mddAtIcc10": 0.1653,
+        "feasibleInPool": true,
+        "heldoutUntouched": true,
+        "caveat": "LoCoMo10 has 10 conversations total; at ICC >= 0.25 effective pairs asymptote at K/ICC <= 40. Heldout-a (6 questions) stays untouched until gate A is amended."
+      },
+      "cost": {
+        "model": "opencode-go/hy4-flash",
+        "sharedIngestListUsd": 1.86,
+        "sharedIngestAllowanceUsd": 1.12,
+        "unsharedListUsd": 10.3,
+        "unsharedAllowanceUsd": 6.18,
+        "perQuestionUnsharedListUsd": 0.1717,
+        "perConversationSharedIngestListUsd": 0.1688
+      }
+    },
+    "W1": {
+      "row": "W1",
+      "gateRow": "R2",
+      "alsoRows": [
+        "L1",
+        "Z1"
+      ],
+      "suite": "work-outcome",
+      "arms": [
+        "full-r",
+        "session"
+      ],
+      "measuredEffect": 0.0714,
+      "measuredDiscordance": 0.0714,
+      "current": {
+        "personas": 7,
+        "codingPersonas": 4,
+        "assistantPersonas": 3,
+        "w1Rows": 14,
+        "mdd": 0.1602
+      },
+      "sized": {
+        "personas": 70,
+        "codingPersonas": 40,
+        "assistantPersonas": 30,
+        "addedCodingPersonas": 36,
+        "addedAssistantPersonas": 27,
+        "w1Rows": 140,
+        "requiredEffectivePairs": 103,
+        "minPersonasAtIcc0": 52,
+        "minPersonasAtIcc25": 65,
+        "effectivePairsAtIcc25": 112,
+        "mddAtIcc0": 0.0616,
+        "mddAtIcc25": 0.0684,
+        "heldoutUntouched": true
+      },
+      "cost": {
+        "model": "opencode-go/hy4-flash",
+        "listUsd": 7.19,
+        "allowanceUsd": 4.31,
+        "perPersonaPairListUsd": 0.1027,
+        "perW1RowPairListUsd": 0.0513
+      }
+    },
+    "R1": {
+      "row": "R1",
+      "suite": "multi-session-lifecycle",
+      "arms": [
+        "full-r"
+      ],
+      "threshold": 0.2,
+      "measuredShare": 0.2348,
+      "measuredSeedMean": 0.2364,
+      "measuredSeedSd": 0.0493,
+      "current": {
+        "seeds": 7,
+        "writes": 115,
+        "minWritesRule": 32,
+        "pointEstimateSeedsFloor": 7
+      },
+      "sized": {
+        "seeds": 15,
+        "expectedWrites": 246,
+        "minWritesRule": 32,
+        "seedsVsBaselineZero": 2,
+        "seedsPointEstimateClearsThreshold": 7,
+        "seedsClusterOneSided": 12,
+        "seedsClusterTwoSided": 15,
+        "mddClusterTwoSided": 0.0357,
+        "binomialTwoSidedWrites": 1076,
+        "binomialTwoSidedSeeds": 66
+      },
+      "cost": {
+        "model": "opencode-go/hy4-flash",
+        "listUsd": 5.1,
+        "allowanceUsd": 3.06,
+        "perSeedListUsd": 0.34,
+        "binomialTwoSidedListUsd": 22.44
+      }
+    },
+    "AMA-Bench": {
+      "row": "AMA-Bench",
+      "besideRow": "R5",
+      "suite": "ama-bench",
+      "arms": [
+        "full-r",
+        "P"
+      ],
+      "measuredEffect": 0.0313,
+      "measuredDiscordance": 0.1806,
+      "measuredClusterSd": 0.1125,
+      "measuredEmpiricalIcc": 0.0211,
+      "current": {
+        "episodes": 12,
+        "questions": 144,
+        "mddCluster": 0.091
+      },
+      "sized": {
+        "episodes": 102,
+        "questions": 1224,
+        "mddCluster": 0.0312,
+        "episodesAt5ppTarget": 40,
+        "binaryMcNemarEpisodes": 149,
+        "feasibleInDevPool": true,
+        "devAvailable": 160,
+        "heldoutUntouched": true,
+        "caveat": "OPENWORLD_QA has 7 eligible episodes total (2 heldout-a, 2 heldout-b, max 3 dev); scaling past 12 dev episodes draws proportionally from the remaining 5 domains."
+      },
+      "cost": {
+        "model": "opencode-go/hy4-flash",
+        "listUsd": 14.26,
+        "allowanceUsd": 8.55,
+        "perEpisodePairListUsd": 0.1398,
+        "at5ppTargetListUsd": 5.59,
+        "note": "hy4-flash answer + worker routes only; judge routes (muse-spark / deepseek) billed separately"
+      }
+    }
+  },
+  "totals": {
+    "listUsd": 28.41,
+    "allowanceUsd": 17.05,
+    "unsharedLocomoListUsd": 36.85
+  }
+}

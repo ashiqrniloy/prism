@@ -1,4 +1,4 @@
-import type { AgentEventSourceOptions, SecretRedactor, SessionQueryLimits } from "@arnilo/prism";
+import type { AgentEventSourceOptions, Logger, SecretRedactor, SessionQueryLimits } from "@arnilo/prism";
 import type { RunFeedbackLimits } from "@arnilo/prism-extensions/store-codecs";
 import type { Pool, PoolConfig } from "pg";
 
@@ -36,6 +36,11 @@ export interface PostgresPersistenceOptions {
   readonly maxPageSize?: number;
   /** Bounds of one run-feedback record: comment and metadata bytes, tags, links. Defaults from `@arnilo/prism-extensions/store-codecs`. */
   readonly feedbackLimits?: Omit<RunFeedbackLimits, "maxPageSize">;
+  /**
+   * Receives pool warnings: an idle connection of an owned pool that fails (logged, then `pg` replaces it), and a
+   * caller-owned `pool` with no `error` listener. The package entry passes its own logger. Never sees the connection string.
+   */
+  readonly logger?: Pick<Logger, "warn">;
   /** Skip automatic migration on open (tests only). */
   readonly skipMigrations?: boolean;
 }

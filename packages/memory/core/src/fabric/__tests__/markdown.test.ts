@@ -6,9 +6,11 @@ import { join } from "node:path";
 import { runMemoryConformance } from "../../../../system/src/ltm/conformance.js";
 import { createHashEmbedder } from "../../embedder.js";
 import { MemoryValidationError } from "../../errors.js";
+import { analyzeLexical } from "../../lexical.js";
+import { queryLexical } from "../../scoring.js";
 import type { MemoryVectorRecord } from "../../types.js";
 import { createMarkdownMemoryStores, type MarkdownMemoryStores } from "../index.js";
-import { type IndexEntry, parseLogFile, parseNoteFile, renderIndexFile, renderLogFile } from "../okf.js";
+import { IndexCatalog, type IndexEntry, parseLogFile, parseNoteFile, renderIndexFile, renderLogFile } from "../okf.js";
 import { FileIndex, type IndexedFile } from "../state.js";
 
 const dirs: string[] = [];
@@ -196,7 +198,7 @@ test("markdown_concurrent_stores_same_root_lose_no_write", async () => {
   await b.close();
   const reopened = await open(root);
   expect(await reopened.vectorStore.countByThread(scope)).toBe(50);
-  const hits = await reopened.vectorStore.lexicalQuery({ ...scope, text: "note", topK: 50 });
+  const hits = await queryLexical(reopened.vectorStore, { ...scope, terms: [...analyzeLexical("note")], topK: 50 });
   expect(hits.length).toBe(50);
 });
 
@@ -368,8 +370,12 @@ test("markdown_layout_has_no_thread_segment_and_threads_stay_isolated", async ()
   const files = listNoteFiles(root);
   expect(files.filter((rel) => rel.startsWith("t/r/entries/")).length).toBe(2);
   expect(files.every((rel) => !rel.includes("/a/") && !rel.includes("/b/"))).toBe(true);
-  expect((await store.vectorStore.lexicalQuery({ ...threadA, text: "alpha", topK: 5 })).map((hit) => hit.id)).toEqual(["aaaa11110000"]);
-  expect((await store.vectorStore.lexicalQuery({ ...threadB, text: "beta", topK: 5 })).map((hit) => hit.id)).toEqual(["bbbb22220000"]);
+  expect(
+    (await queryLexical(store.vectorStore, { ...threadA, terms: [...analyzeLexical("alpha")], topK: 5 })).map((hit) => hit.id),
+  ).toEqual(["aaaa11110000"]);
+  expect((await queryLexical(store.vectorStore, { ...threadB, terms: [...analyzeLexical("beta")], topK: 5 })).map((hit) => hit.id)).toEqual(
+    ["bbbb22220000"],
+  );
 });
 
 test("markdown_resource_path_segments_are_validated", async () => {
@@ -480,6 +486,8 @@ test("file_map_journal_replays_to_the_same_map", async () => {
       await store.vectorStore.invalidate(scope, [{ id, reason: "revoked", at: "2026-10-19T00:00:00.000Z" }]);
     }
   }
+  // A rename or delete compacts (plan 220.1 Task 9.1); new notes after the last one are journal lines to replay.
+  await store.vectorStore.upsert([record("ffff00001111", "fresh one"), record("ffff00002222", "fresh two")]);
   expect(existsSync(join(root, JOURNAL))).toBe(true);
   const replayed = await loadMap(root);
   // Every entry names a file on disk, and every note file has exactly one entry.
@@ -516,8 +524,10 @@ test("torn_journal_tail_forces_full_reconcile", async () => {
   ]) {
     const root = tempRoot();
     const first = await open(root);
-    await first.vectorStore.upsert([record("aaaa11112222", "first note"), record("bbbb33334444", "second note")]);
+    await first.vectorStore.upsert([record("aaaa11112222", "first note")]);
+    // A rename drops text from the map and compacts (plan 220.1 Task 9.1); the note after it is a journal line.
     await first.vectorStore.upsert([record("aaaa11112222", "first note renamed")]);
+    await first.vectorStore.upsert([record("bbbb33334444", "second note")]);
     await first.close();
     writeFileSync(join(root, JOURNAL), corrupt(readFileSync(join(root, JOURNAL), "utf8")));
     const logBefore = readFileSync(join(root, "log.md"), "utf8");
@@ -609,6 +619,117 @@ test("index_md_and_log_md_bytes_unchanged", async () => {
   expect(readFileSync(join(cachedRoot, "index.md"), "utf8")).toBe(readFileSync(join(parsedRoot, "index.md"), "utf8"));
 });
 
+test("index_catalog_renders_what_a_full_sort_renders_after_every_change", () => {
+  const random = seeded(23);
+  // Titles the collation orders apart from code units, repeats, and a pair it holds equal (composed and decomposed é).
+  const titles = ["Zoë", "apple", "Apple", "café", "cafe\u0301", "日本語", "über", "zebra", "10", "9", "résumé"];
+  const dirsList = ["facts", "decisions", "archive/facts", "procedures"];
+  const pick = <T>(list: readonly T[]): T => list[Math.floor(random() * list.length)] as T;
+  const current = new Map<string, IndexEntry>();
+  const catalog = new IndexCatalog();
+  const entryAt = (path: string): IndexEntry => ({ dir: pick(dirsList), path, title: pick(titles), description: `d ${path}` });
+  for (let step = 0; step < 1500; step += 1) {
+    const path = `t/r/${Math.floor(random() * 120)}--note.md`;
+    const roll = random();
+    if (roll < 0.3) {
+      current.delete(path);
+      catalog.set(path, undefined);
+    } else {
+      // A new entry, or the same path with a new title or section.
+      const entry = entryAt(path);
+      current.set(path, entry);
+      catalog.set(path, entry);
+    }
+    if (step % 400 === 399) catalog.reset(current.entries());
+    expect(catalog.render()).toBe(renderIndexFile([...current.values()]));
+  }
+  // Emptied: the document with no sections.
+  for (const path of [...current.keys()]) catalog.set(path, undefined);
+  expect(catalog.render()).toBe(renderIndexFile([]));
+
+  // One large section: blocks split as it grows past their size and are dropped as they empty.
+  const large = new Map<string, IndexEntry>();
+  const grown = new IndexCatalog();
+  const check = () => expect(grown.render()).toBe(renderIndexFile([...large.values()]));
+  for (let step = 0; step < 4000; step += 1) {
+    const path = `t/r/${Math.floor(random() * 1800)}--large.md`;
+    if (random() < 0.2) {
+      large.delete(path);
+      grown.set(path, undefined);
+    } else {
+      const entry = {
+        dir: random() < 0.9 ? "facts" : "decisions",
+        path,
+        title: `${pick(titles)} ${Math.floor(random() * 40)}`,
+        description: "d",
+      };
+      large.set(path, entry);
+      grown.set(path, entry);
+    }
+    if (step % 97 === 0) check();
+  }
+  check();
+  // Removed in sorted order, so whole blocks empty from the front.
+  const sorted = [...large.entries()].sort(([, a], [, b]) => a.title.localeCompare(b.title) || a.path.localeCompare(b.path));
+  for (const [index, [path]] of sorted.entries()) {
+    large.delete(path);
+    grown.set(path, undefined);
+    if (index % 113 === 0) check();
+  }
+  check();
+});
+
+test("index_md_matches_a_full_sort_through_single_writes_moves_and_deletes", async () => {
+  const root = tempRoot();
+  const store = await open(root);
+  const ids = Array.from({ length: 30 }, (_, i) => `${String(i).padStart(4, "0")}aaaabbbb`);
+  const titles = ["zebra crossing", "Apple pie", "apple tart", "Über plan", "café hours", "日本語 note"];
+  for (const [i, id] of ids.entries())
+    await store.vectorStore.upsert([
+      record(id, `${titles[i % titles.length]} ${i}`, { fabric: { v: 1, kind: i % 2 === 0 ? "fact" : "decision" } }),
+    ]);
+  // A retitle moves a line inside its section; a delete removes one.
+  await store.vectorStore.upsert([record(ids[3] as string, "aardvark retitled", { fabric: { v: 1, kind: "decision" } })]);
+  await store.vectorStore.delete({ ...scope, ids: [ids[4] as string, ids[5] as string] });
+  const live = readFileSync(join(root, "index.md"), "utf8");
+  await store.close();
+  // A reopened store sorts every entry from the file map; a rebuild sorts them from the files.
+  const reopened = await open(root);
+  await reopened.vectorStore.upsert([record(ids[6] as string, `${titles[0]} 6`, { fabric: { v: 1, kind: "fact" } })]);
+  expect(readFileSync(join(root, "index.md"), "utf8")).toBe(live);
+  await reopened.rebuild();
+  expect(readFileSync(join(root, "index.md"), "utf8")).toBe(live);
+  expect(live).toContain("aardvark retitled");
+  await reopened.close();
+});
+
+test("year_log_spill_from_kept_entries_equals_the_spill_from_a_reparsed_file", async () => {
+  // Past 2,000 entries every write moves the oldest into log-<year>.md. One store keeps that file's entries between
+  // writes; the other is reopened before each write, so it parses the file every time.
+  const keptRoot = tempRoot();
+  const parsedRoot = tempRoot();
+  const bulk = Array.from({ length: 1996 }, (_, i) => record(`${String(i).padStart(4, "0")}aaaabbbb`, `bulk note ${i}`));
+  const kept = await open(keptRoot);
+  await kept.vectorStore.upsert(bulk);
+  const seed = await open(parsedRoot);
+  await seed.vectorStore.upsert(bulk);
+  await seed.close();
+  for (let i = 0; i < 12; i += 1) {
+    const write = [record(`9${String(i).padStart(3, "0")}ccccdddd`, `single note ${i}`)];
+    await kept.vectorStore.upsert(write);
+    const parsed = await open(parsedRoot);
+    await parsed.vectorStore.upsert(write);
+    await parsed.close();
+  }
+  await kept.close();
+  const year = new Date().toISOString().slice(0, 4);
+  const yearLog = readFileSync(join(keptRoot, `log-${year}.md`), "utf8");
+  expect(parseLogFile(yearLog)).toHaveLength(8);
+  expect(yearLog).toBe(readFileSync(join(parsedRoot, `log-${year}.md`), "utf8"));
+  expect(parseLogFile(readFileSync(join(keptRoot, "log.md"), "utf8"))).toHaveLength(2000);
+  expect(readFileSync(join(keptRoot, "log.md"), "utf8")).toBe(readFileSync(join(parsedRoot, "log.md"), "utf8"));
+});
+
 test("external_log_edit_is_reparsed", async () => {
   const root = tempRoot();
   const store = await open(root);
@@ -694,4 +815,24 @@ test("archive_move_by_invalidate_survives_reopen", async () => {
   expect(findNoteFile(root, "abab00001111")).toContain("/archive/facts/");
   expect(readFileSync(join(root, "log.md"), "utf8")).not.toContain("removed-externally");
   expect(await reopened.vectorStore.getByIds(scope, ["abab00001111"])).toHaveLength(1);
+});
+
+test("episode_files_under_start_month_and_other_kinds_unchanged", async () => {
+  const { isNoteRelPath, noteRelPath } = await import("../layout.js");
+  const base = { tenantId: "t", resourceId: "u", text: "Campaign retry fix", archived: false, id: "abcdef012345" };
+  expect(noteRelPath({ ...base, kind: "episode", startedAt: "2026-11-08T23:30:00-05:00" })).toBe(
+    "t/u/episodes/2026/11/campaign-retry-fix--abcdef01.md",
+  );
+  // The month is the UTC month; a start without a valid time keeps the flat directory.
+  expect(noteRelPath({ ...base, kind: "episode", startedAt: "2026-11-30T23:30:00-05:00" })).toContain("/episodes/2026/12/");
+  expect(noteRelPath({ ...base, kind: "episode", startedAt: "not a date" })).toBe("t/u/episodes/campaign-retry-fix--abcdef01.md");
+  expect(noteRelPath({ ...base, kind: "episode", archived: true, startedAt: "2026-11-08T09:00:00Z" })).toBe(
+    "t/u/archive/episodes/2026/11/campaign-retry-fix--abcdef01.md",
+  );
+  // `startedAt` means nothing to any other kind.
+  expect(noteRelPath({ ...base, kind: "fact", startedAt: "2026-11-08T09:00:00Z" })).toBe("t/u/facts/campaign-retry-fix--abcdef01.md");
+  expect(isNoteRelPath("t/u/episodes/2026/11/x--abcdef01.md")).toBe(true);
+  expect(isNoteRelPath("t/u/archive/episodes/2026/11/x--abcdef01.md")).toBe(true);
+  expect(isNoteRelPath("t/u/facts/2026/11/x--abcdef01.md")).toBe(false);
+  expect(isNoteRelPath("t/u/episodes/26/11/x--abcdef01.md")).toBe(false);
 });

@@ -1,0 +1,6286 @@
+{
+  "kind": "219-ama-bench-job",
+  "plan": 219,
+  "task": 7,
+  "jobId": "219.1-mt.h55.ama-bench.RT",
+  "attemptId": "219.1-mt.h55.ama-bench.RT@1",
+  "arm": "RT",
+  "models": {
+    "answer": "anthropic/claude-haiku-5-5",
+    "worker": "anthropic/claude-haiku-5-5"
+  },
+  "partition": "dev",
+  "maxInputTokens": 60000000,
+  "usageSource": "wire-proxy",
+  "ingest": "producer",
+  "protocol": "337df3d7f73a34d7f5aecd1bfdd339dafc78af125703675a27b3a457715a67dc",
+  "productHash": "4f71fd9ff3c7ef5b0785229781ed5c627196531b3b79a963caa63db8abf02f28",
+  "status": "completed",
+  "inputTokens": 20521472,
+  "cacheReadTokens": 9237075,
+  "outputTokens": 461404,
+  "usageComplete": true,
+  "usageMissingExchanges": 0,
+  "byRoute": {
+    "answer": {
+      "inputTokens": 20335040,
+      "cacheReadTokens": 9237075,
+      "outputTokens": 401469,
+      "exchanges": 688,
+      "usageMissingExchanges": 0
+    },
+    "judges": {
+      "inputTokens": 186432,
+      "cacheReadTokens": 0,
+      "outputTokens": 59935,
+      "exchanges": 264,
+      "usageMissingExchanges": 0
+    }
+  },
+  "episodes": [
+    {
+      "episode_id": "41",
+      "domain": "EMBODIED_AI",
+      "ingest": {
+        "steps": 101,
+        "chunks": 5,
+        "calls": 5,
+        "inputTokens": 96951,
+        "outputTokens": 277
+      },
+      "rehearsal": {
+        "passes": 1,
+        "writes": 1,
+        "writtenByKind": {
+          "episode": 1
+        },
+        "judged": 5,
+        "retained": 0,
+        "released": 5,
+        "durableSkipped": 0,
+        "durableSkippedByReason": {},
+        "durableUndecided": 0,
+        "rejected": 0,
+        "rejectedByReason": {},
+        "invalidByCause": {},
+        "modelCalls": 2
+      },
+      "store": {
+        "sqliteSha256": "62bb28a5a9b1ded0d294ec5f9e6bc15c5034ff5d20c66bb87338e352c5e2a607"
+      },
+      "questions": [
+        {
+          "question_uuid": "fc923dbf-f32d-44a3-a609-43b0b26392aa",
+          "type": "B",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 4080,
+          "recall": {
+            "toolResults": 0,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 10,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 8
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "a9db5008-6c51-4806-bdf8-279c340742bc",
+          "type": "B",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 33746,
+          "recall": {
+            "toolResults": 1,
+            "notes": 4,
+            "ids": [
+              "9792d7a1ce04",
+              "6fb3fe542fc8",
+              "09825c08eb15",
+              "dfd1895fc3de"
+            ],
+            "byKind": {
+              "exchange": 4
+            },
+            "goldTerms": 21,
+            "goldTermsRecalled": 14,
+            "goldTermsAnswered": 7
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "be20d6cf-7038-4f75-b04f-0106c1499a92",
+          "type": "A",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 36307,
+          "recall": {
+            "toolResults": 2,
+            "notes": 5,
+            "ids": [
+              "6fb3fe542fc8",
+              "9792d7a1ce04",
+              "09825c08eb15",
+              "dfd1895fc3de",
+              "7319673988f0"
+            ],
+            "byKind": {
+              "exchange": 5
+            },
+            "goldTerms": 18,
+            "goldTermsRecalled": 14,
+            "goldTermsAnswered": 8
+          },
+          "diagnosis": "answer"
+        },
+        {
+          "question_uuid": "83305f37-7227-42e8-aef1-3c828a340b61",
+          "type": "B",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 58589,
+          "recall": {
+            "toolResults": 2,
+            "notes": 5,
+            "ids": [
+              "09825c08eb15",
+              "9792d7a1ce04",
+              "6fb3fe542fc8",
+              "dfd1895fc3de",
+              "adfdbaf4bb4b"
+            ],
+            "byKind": {
+              "exchange": 4,
+              "episode": 1
+            },
+            "goldTerms": 42,
+            "goldTermsRecalled": 38,
+            "goldTermsAnswered": 38
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "8152c23e-31fd-4ed3-bccc-e7fd6b599587",
+          "type": "C",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 57483,
+          "recall": {
+            "toolResults": 2,
+            "notes": 6,
+            "ids": [
+              "6fb3fe542fc8",
+              "adfdbaf4bb4b",
+              "9792d7a1ce04",
+              "09825c08eb15",
+              "dfd1895fc3de",
+              "7319673988f0"
+            ],
+            "byKind": {
+              "exchange": 5,
+              "episode": 1
+            },
+            "goldTerms": 19,
+            "goldTermsRecalled": 17,
+            "goldTermsAnswered": 18
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "14fb3f17-cd71-417b-ba4c-721e48b2f705",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 37923,
+          "recall": {
+            "toolResults": 2,
+            "notes": 6,
+            "ids": [
+              "6fb3fe542fc8",
+              "adfdbaf4bb4b",
+              "9792d7a1ce04",
+              "09825c08eb15",
+              "dfd1895fc3de",
+              "7319673988f0"
+            ],
+            "byKind": {
+              "exchange": 5,
+              "episode": 1
+            },
+            "goldTerms": 18,
+            "goldTermsRecalled": 17,
+            "goldTermsAnswered": 16
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "a7362d9a-5272-4e02-9cb3-569d77b9d5bd",
+          "type": "C",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 37894,
+          "recall": {
+            "toolResults": 1,
+            "notes": 6,
+            "ids": [
+              "9792d7a1ce04",
+              "adfdbaf4bb4b",
+              "09825c08eb15",
+              "6fb3fe542fc8",
+              "dfd1895fc3de",
+              "7319673988f0"
+            ],
+            "byKind": {
+              "exchange": 5,
+              "episode": 1
+            },
+            "goldTerms": 22,
+            "goldTermsRecalled": 19,
+            "goldTermsAnswered": 16
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "3a9090d1-b93b-4a04-9b2c-f49bdaad0002",
+          "type": "C",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 38295,
+          "recall": {
+            "toolResults": 1,
+            "notes": 6,
+            "ids": [
+              "9792d7a1ce04",
+              "09825c08eb15",
+              "dfd1895fc3de",
+              "6fb3fe542fc8",
+              "7319673988f0",
+              "adfdbaf4bb4b"
+            ],
+            "byKind": {
+              "exchange": 5,
+              "episode": 1
+            },
+            "goldTerms": 18,
+            "goldTermsRecalled": 11,
+            "goldTermsAnswered": 13
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "993a20d8-28fb-4f41-8182-c32e5f190e6d",
+          "type": "C",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 43748,
+          "recall": {
+            "toolResults": 2,
+            "notes": 4,
+            "ids": [
+              "dfd1895fc3de",
+              "adfdbaf4bb4b",
+              "7319673988f0",
+              "6fb3fe542fc8"
+            ],
+            "byKind": {
+              "exchange": 3,
+              "episode": 1
+            },
+            "goldTerms": 13,
+            "goldTermsRecalled": 10,
+            "goldTermsAnswered": 8
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "ba401a09-43fa-4e44-b664-637fa7d1fbfd",
+          "type": "C",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 37993,
+          "recall": {
+            "toolResults": 1,
+            "notes": 6,
+            "ids": [
+              "9792d7a1ce04",
+              "09825c08eb15",
+              "dfd1895fc3de",
+              "6fb3fe542fc8",
+              "7319673988f0",
+              "adfdbaf4bb4b"
+            ],
+            "byKind": {
+              "exchange": 5,
+              "episode": 1
+            },
+            "goldTerms": 18,
+            "goldTermsRecalled": 11,
+            "goldTermsAnswered": 13
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "349d9d9d-f050-4c94-84b1-e3e654ea5311",
+          "type": "D",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 71257,
+          "recall": {
+            "toolResults": 2,
+            "notes": 5,
+            "ids": [
+              "adfdbaf4bb4b",
+              "9792d7a1ce04",
+              "09825c08eb15",
+              "6fb3fe542fc8",
+              "dfd1895fc3de"
+            ],
+            "byKind": {
+              "episode": 1,
+              "exchange": 4
+            },
+            "goldTerms": 27,
+            "goldTermsRecalled": 25,
+            "goldTermsAnswered": 25
+          },
+          "diagnosis": "answer"
+        },
+        {
+          "question_uuid": "f88027d0-8e28-4710-8bc4-5cd7f2ebd2c2",
+          "type": "D",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 39861,
+          "recall": {
+            "toolResults": 2,
+            "notes": 6,
+            "ids": [
+              "adfdbaf4bb4b",
+              "7319673988f0",
+              "9792d7a1ce04",
+              "09825c08eb15",
+              "6fb3fe542fc8",
+              "dfd1895fc3de"
+            ],
+            "byKind": {
+              "episode": 1,
+              "exchange": 5
+            },
+            "goldTerms": 15,
+            "goldTermsRecalled": 13,
+            "goldTermsAnswered": 14
+          },
+          "diagnosis": null
+        }
+      ]
+    },
+    {
+      "episode_id": "32",
+      "domain": "EMBODIED_AI",
+      "ingest": {
+        "steps": 150,
+        "chunks": 10,
+        "calls": 10,
+        "inputTokens": 754856,
+        "outputTokens": 4305
+      },
+      "rehearsal": {
+        "passes": 1,
+        "writes": 3,
+        "writtenByKind": {
+          "fact": 2,
+          "episode": 1
+        },
+        "judged": 15,
+        "retained": 15,
+        "released": 0,
+        "durableSkipped": 0,
+        "durableSkippedByReason": {},
+        "durableUndecided": 0,
+        "rejected": 0,
+        "rejectedByReason": {},
+        "invalidByCause": {},
+        "modelCalls": 2
+      },
+      "store": {
+        "sqliteSha256": "e8ecb2ce300e21f7d6e726e110912554a81f0098bbe968e338b5eb7fdcfd3421"
+      },
+      "questions": [
+        {
+          "question_uuid": "e38a505e-ca39-4b94-a739-ba16941ef8d4",
+          "type": "B",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 6128,
+          "recall": {
+            "toolResults": 0,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 10,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 8
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "66e78c45-5287-4242-938f-b1b971977270",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 29701,
+          "recall": {
+            "toolResults": 2,
+            "notes": 5,
+            "ids": [
+              "26268bea2da9",
+              "c8bb59529ac5",
+              "a02176547853",
+              "d659b9abba85",
+              "477ca7f2d36e"
+            ],
+            "byKind": {
+              "exchange": 3,
+              "fact": 2
+            },
+            "goldTerms": 20,
+            "goldTermsRecalled": 17,
+            "goldTermsAnswered": 14
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "67bbcdbf-f039-4b71-b9c9-f26f89f44a60",
+          "type": "B",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 11885,
+          "recall": {
+            "toolResults": 0,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 42,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 40
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "92838642-c718-407c-a0af-a8f3c70c534b",
+          "type": "C",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 85070,
+          "recall": {
+            "toolResults": 2,
+            "notes": 23,
+            "ids": [
+              "9afca7d0f609",
+              "c8bb59529ac5",
+              "a77f7e5bd58d",
+              "1c7707967a94",
+              "c8141a9ee5e6",
+              "26268bea2da9",
+              "af00459e08da",
+              "d28b48dd1142",
+              "df96af7e6a85",
+              "a10c3b5fa8a4",
+              "2ca8d8a5cdba",
+              "1729a398d894",
+              "80711443366a",
+              "a02176547853",
+              "efd3873ab8ce",
+              "537fd477ed34",
+              "d659b9abba85",
+              "f17f23e1c0b6",
+              "477ca7f2d36e",
+              "0dae0bff7559",
+              "28e873baa7b0",
+              "67fdb0b21f81",
+              "321c78a0d8ea"
+            ],
+            "byKind": {
+              "fact": 12,
+              "exchange": 10,
+              "episode": 1
+            },
+            "goldTerms": 13,
+            "goldTermsRecalled": 11,
+            "goldTermsAnswered": 10
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "73aae7c1-34d6-4367-8c15-7b1ffe7c7346",
+          "type": "A",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 44371,
+          "recall": {
+            "toolResults": 1,
+            "notes": 10,
+            "ids": [
+              "80711443366a",
+              "efd3873ab8ce",
+              "9afca7d0f609",
+              "537fd477ed34",
+              "a77f7e5bd58d",
+              "28e873baa7b0",
+              "1729a398d894",
+              "d659b9abba85",
+              "d28b48dd1142",
+              "26268bea2da9"
+            ],
+            "byKind": {
+              "episode": 1,
+              "exchange": 5,
+              "fact": 4
+            },
+            "goldTerms": 13,
+            "goldTermsRecalled": 12,
+            "goldTermsAnswered": 10
+          },
+          "diagnosis": "judge-split"
+        },
+        {
+          "question_uuid": "09a8a358-0470-4b02-bb33-859395ad615b",
+          "type": "C",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 74007,
+          "recall": {
+            "toolResults": 1,
+            "notes": 23,
+            "ids": [
+              "2ca8d8a5cdba",
+              "9afca7d0f609",
+              "80711443366a",
+              "df96af7e6a85",
+              "d28b48dd1142",
+              "af00459e08da",
+              "537fd477ed34",
+              "c8bb59529ac5",
+              "a77f7e5bd58d",
+              "a10c3b5fa8a4",
+              "1729a398d894",
+              "c8141a9ee5e6",
+              "f17f23e1c0b6",
+              "26268bea2da9",
+              "1c7707967a94",
+              "efd3873ab8ce",
+              "0dae0bff7559",
+              "477ca7f2d36e",
+              "d659b9abba85",
+              "67fdb0b21f81",
+              "28e873baa7b0",
+              "321c78a0d8ea",
+              "a02176547853"
+            ],
+            "byKind": {
+              "fact": 12,
+              "episode": 1,
+              "exchange": 10
+            },
+            "goldTerms": 20,
+            "goldTermsRecalled": 18,
+            "goldTermsAnswered": 7
+          },
+          "diagnosis": "answer"
+        },
+        {
+          "question_uuid": "b182c4a1-2670-4250-a069-186efd5a0251",
+          "type": "B",
+          "score": 0.1625,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "unparsed",
+              "score": 0.325
+            }
+          ],
+          "agree": false,
+          "answerTokens": 6919,
+          "recall": {
+            "toolResults": 0,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 20,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 7
+          },
+          "diagnosis": "judge-split"
+        },
+        {
+          "question_uuid": "cd01722e-a839-4bc4-91fb-e42ed12a3ed8",
+          "type": "C",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 72446,
+          "recall": {
+            "toolResults": 1,
+            "notes": 20,
+            "ids": [
+              "efd3873ab8ce",
+              "1729a398d894",
+              "c8bb59529ac5",
+              "df96af7e6a85",
+              "af00459e08da",
+              "2ca8d8a5cdba",
+              "a77f7e5bd58d",
+              "a10c3b5fa8a4",
+              "80711443366a",
+              "d28b48dd1142",
+              "c8141a9ee5e6",
+              "9afca7d0f609",
+              "537fd477ed34",
+              "28e873baa7b0",
+              "f17f23e1c0b6",
+              "0dae0bff7559",
+              "477ca7f2d36e",
+              "26268bea2da9",
+              "d659b9abba85",
+              "67fdb0b21f81"
+            ],
+            "byKind": {
+              "exchange": 9,
+              "fact": 10,
+              "episode": 1
+            },
+            "goldTerms": 21,
+            "goldTermsRecalled": 16,
+            "goldTermsAnswered": 17
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "603fa4d1-0a3b-4da4-a784-40824fbe2fe8",
+          "type": "C",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 4894,
+          "recall": {
+            "toolResults": 0,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 13,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 6
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "52a1ee58-929e-4194-85ad-1fa54131c2e4",
+          "type": "C",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 45472,
+          "recall": {
+            "toolResults": 1,
+            "notes": 10,
+            "ids": [
+              "efd3873ab8ce",
+              "80711443366a",
+              "9afca7d0f609",
+              "537fd477ed34",
+              "a77f7e5bd58d",
+              "28e873baa7b0",
+              "1729a398d894",
+              "d659b9abba85",
+              "d28b48dd1142",
+              "26268bea2da9"
+            ],
+            "byKind": {
+              "exchange": 5,
+              "episode": 1,
+              "fact": 4
+            },
+            "goldTerms": 21,
+            "goldTermsRecalled": 14,
+            "goldTermsAnswered": 15
+          },
+          "diagnosis": "answer"
+        },
+        {
+          "question_uuid": "d61ad830-9e0f-4b65-a9be-086f818c0a64",
+          "type": "D",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 24175,
+          "recall": {
+            "toolResults": 1,
+            "notes": 12,
+            "ids": [
+              "efd3873ab8ce",
+              "1729a398d894",
+              "2ca8d8a5cdba",
+              "80711443366a",
+              "c8bb59529ac5",
+              "a10c3b5fa8a4",
+              "df96af7e6a85",
+              "9afca7d0f609",
+              "a77f7e5bd58d",
+              "c8141a9ee5e6",
+              "af00459e08da",
+              "d28b48dd1142"
+            ],
+            "byKind": {
+              "exchange": 1,
+              "fact": 10,
+              "episode": 1
+            },
+            "goldTerms": 16,
+            "goldTermsRecalled": 15,
+            "goldTermsAnswered": 13
+          },
+          "diagnosis": "answer"
+        },
+        {
+          "question_uuid": "1c951a2b-6a70-48bd-a120-7564abfcfb5f",
+          "type": "D",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 67323,
+          "recall": {
+            "toolResults": 1,
+            "notes": 20,
+            "ids": [
+              "c8141a9ee5e6",
+              "1729a398d894",
+              "df96af7e6a85",
+              "d28b48dd1142",
+              "2ca8d8a5cdba",
+              "c8bb59529ac5",
+              "a10c3b5fa8a4",
+              "af00459e08da",
+              "efd3873ab8ce",
+              "9afca7d0f609",
+              "a77f7e5bd58d",
+              "80711443366a",
+              "321c78a0d8ea",
+              "28e873baa7b0",
+              "f17f23e1c0b6",
+              "537fd477ed34",
+              "0dae0bff7559",
+              "477ca7f2d36e",
+              "d659b9abba85",
+              "26268bea2da9"
+            ],
+            "byKind": {
+              "fact": 10,
+              "exchange": 9,
+              "episode": 1
+            },
+            "goldTerms": 16,
+            "goldTermsRecalled": 14,
+            "goldTermsAnswered": 11
+          },
+          "diagnosis": "answer"
+        }
+      ]
+    },
+    {
+      "episode_id": "7",
+      "domain": "Game",
+      "ingest": {
+        "steps": 378,
+        "chunks": 8,
+        "calls": 8,
+        "inputTokens": 314320,
+        "outputTokens": 1350
+      },
+      "rehearsal": {
+        "passes": 1,
+        "writes": 1,
+        "writtenByKind": {
+          "episode": 1
+        },
+        "judged": 14,
+        "retained": 0,
+        "released": 14,
+        "durableSkipped": 0,
+        "durableSkippedByReason": {},
+        "durableUndecided": 0,
+        "rejected": 0,
+        "rejectedByReason": {},
+        "invalidByCause": {},
+        "modelCalls": 2
+      },
+      "store": {
+        "sqliteSha256": "a6134f4a058ca385c002e4eef0e8b0b1d95f83a2de7ef28ce3af2c9e6e1c31ef"
+      },
+      "questions": [
+        {
+          "question_uuid": "ecd622ce-6dd3-4bac-8f18-d2c165420ef0",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 25975,
+          "recall": {
+            "toolResults": 1,
+            "notes": 4,
+            "ids": [
+              "f236743e9e3c",
+              "93457e70016d",
+              "aef42e824d7e",
+              "d899349b389f"
+            ],
+            "byKind": {
+              "episode": 1,
+              "exchange": 3
+            },
+            "goldTerms": 38,
+            "goldTermsRecalled": 22,
+            "goldTermsAnswered": 20
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "3b3f9b8a-e2e7-4758-b3e9-dbe80e8ff7e8",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 30631,
+          "recall": {
+            "toolResults": 1,
+            "notes": 4,
+            "ids": [
+              "aef42e824d7e",
+              "fbebe9c5e576",
+              "cc112bb121d6",
+              "1fa3be1cd812"
+            ],
+            "byKind": {
+              "exchange": 4
+            },
+            "goldTerms": 48,
+            "goldTermsRecalled": 18,
+            "goldTermsAnswered": 25
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "7720e1e5-c191-4d4b-9f5d-fcaed8c6e908",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 26929,
+          "recall": {
+            "toolResults": 1,
+            "notes": 4,
+            "ids": [
+              "fbebe9c5e576",
+              "f236743e9e3c",
+              "1fa3be1cd812",
+              "28cef7c81af4"
+            ],
+            "byKind": {
+              "exchange": 3,
+              "episode": 1
+            },
+            "goldTerms": 55,
+            "goldTermsRecalled": 23,
+            "goldTermsAnswered": 28
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "41664809-7ae3-47aa-b947-b91d804c2479",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 26008,
+          "recall": {
+            "toolResults": 1,
+            "notes": 4,
+            "ids": [
+              "d899349b389f",
+              "cc112bb121d6",
+              "fbebe9c5e576",
+              "f236743e9e3c"
+            ],
+            "byKind": {
+              "exchange": 3,
+              "episode": 1
+            },
+            "goldTerms": 45,
+            "goldTermsRecalled": 15,
+            "goldTermsAnswered": 12
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "9294a074-827b-4fc2-8551-3e1a3c1d4008",
+          "type": "B",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 26470,
+          "recall": {
+            "toolResults": 1,
+            "notes": 4,
+            "ids": [
+              "93457e70016d",
+              "f236743e9e3c",
+              "6cacb753c6ab",
+              "d899349b389f"
+            ],
+            "byKind": {
+              "exchange": 3,
+              "episode": 1
+            },
+            "goldTerms": 56,
+            "goldTermsRecalled": 28,
+            "goldTermsAnswered": 29
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "69fb8d92-3c35-4374-aa70-09f8f3711762",
+          "type": "B",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 49289,
+          "recall": {
+            "toolResults": 2,
+            "notes": 6,
+            "ids": [
+              "aef42e824d7e",
+              "93457e70016d",
+              "6cacb753c6ab",
+              "28cef7c81af4",
+              "d899349b389f",
+              "f236743e9e3c"
+            ],
+            "byKind": {
+              "exchange": 5,
+              "episode": 1
+            },
+            "goldTerms": 57,
+            "goldTermsRecalled": 26,
+            "goldTermsAnswered": 26
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "9caeafdb-b755-42ab-afca-13e1d6bd369d",
+          "type": "C",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 30617,
+          "recall": {
+            "toolResults": 1,
+            "notes": 4,
+            "ids": [
+              "93457e70016d",
+              "6cacb753c6ab",
+              "28cef7c81af4",
+              "1fa3be1cd812"
+            ],
+            "byKind": {
+              "exchange": 4
+            },
+            "goldTerms": 50,
+            "goldTermsRecalled": 11,
+            "goldTermsAnswered": 18
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "4c6af830-3202-46c0-8a05-09bd144d9419",
+          "type": "C",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 30663,
+          "recall": {
+            "toolResults": 1,
+            "notes": 4,
+            "ids": [
+              "aef42e824d7e",
+              "cc112bb121d6",
+              "fbebe9c5e576",
+              "1fa3be1cd812"
+            ],
+            "byKind": {
+              "exchange": 4
+            },
+            "goldTerms": 47,
+            "goldTermsRecalled": 14,
+            "goldTermsAnswered": 27
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "f7683733-0553-4f95-aad1-b3629d1ad2c5",
+          "type": "C",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 25968,
+          "recall": {
+            "toolResults": 1,
+            "notes": 4,
+            "ids": [
+              "cc112bb121d6",
+              "f236743e9e3c",
+              "fbebe9c5e576",
+              "d899349b389f"
+            ],
+            "byKind": {
+              "exchange": 3,
+              "episode": 1
+            },
+            "goldTerms": 54,
+            "goldTermsRecalled": 16,
+            "goldTermsAnswered": 17
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "a0fd442b-ae97-496f-b7f5-732151f2e678",
+          "type": "D",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 30273,
+          "recall": {
+            "toolResults": 2,
+            "notes": 4,
+            "ids": [
+              "93457e70016d",
+              "f236743e9e3c",
+              "d899349b389f",
+              "6cacb753c6ab"
+            ],
+            "byKind": {
+              "exchange": 3,
+              "episode": 1
+            },
+            "goldTerms": 58,
+            "goldTermsRecalled": 32,
+            "goldTermsAnswered": 27
+          },
+          "diagnosis": "answer"
+        },
+        {
+          "question_uuid": "58eb957b-6f49-4e88-b196-fada7434c8d2",
+          "type": "D",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 31153,
+          "recall": {
+            "toolResults": 1,
+            "notes": 4,
+            "ids": [
+              "aef42e824d7e",
+              "93457e70016d",
+              "6cacb753c6ab",
+              "28cef7c81af4"
+            ],
+            "byKind": {
+              "exchange": 4
+            },
+            "goldTerms": 59,
+            "goldTermsRecalled": 22,
+            "goldTermsAnswered": 23
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "1c9fc3b6-8d97-44c7-8e72-e780b55c9a65",
+          "type": "B",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 30873,
+          "recall": {
+            "toolResults": 1,
+            "notes": 4,
+            "ids": [
+              "93457e70016d",
+              "6cacb753c6ab",
+              "28cef7c81af4",
+              "aef42e824d7e"
+            ],
+            "byKind": {
+              "exchange": 4
+            },
+            "goldTerms": 12,
+            "goldTermsRecalled": 7,
+            "goldTermsAnswered": 9
+          },
+          "diagnosis": null
+        }
+      ]
+    },
+    {
+      "episode_id": "3",
+      "domain": "Game",
+      "ingest": {
+        "steps": 100,
+        "chunks": 9,
+        "calls": 9,
+        "inputTokens": 523931,
+        "outputTokens": 1937
+      },
+      "rehearsal": {
+        "passes": 1,
+        "writes": 1,
+        "writtenByKind": {
+          "episode": 1
+        },
+        "judged": 3,
+        "retained": 0,
+        "released": 3,
+        "durableSkipped": 0,
+        "durableSkippedByReason": {},
+        "durableUndecided": 0,
+        "rejected": 3,
+        "rejectedByReason": {
+          "ungrounded": 3
+        },
+        "invalidByCause": {},
+        "modelCalls": 3
+      },
+      "store": {
+        "sqliteSha256": "51901b9692685cfb0b80ac5aff344399cf2f9d37df82ce39bbf6e167c5faa33c"
+      },
+      "questions": [
+        {
+          "question_uuid": "34c96245-93cc-4120-9c61-bb011daeca07",
+          "type": "A",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 31864,
+          "recall": {
+            "toolResults": 2,
+            "notes": 6,
+            "ids": [
+              "86db1a8f86a0",
+              "f61d661e8b83",
+              "20034cbbd850",
+              "95c3bd4a35f4",
+              "ee253f0beedd",
+              "a4076925dff0"
+            ],
+            "byKind": {
+              "exchange": 4,
+              "file": 1,
+              "fact": 1
+            },
+            "goldTerms": 42,
+            "goldTermsRecalled": 18,
+            "goldTermsAnswered": 14
+          },
+          "diagnosis": "retrieval"
+        },
+        {
+          "question_uuid": "a037da30-e58c-40b0-bbe0-9120fdfcb460",
+          "type": "A",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 22848,
+          "recall": {
+            "toolResults": 2,
+            "notes": 5,
+            "ids": [
+              "20034cbbd850",
+              "a4076925dff0",
+              "10665b032629",
+              "b371c796caeb",
+              "f61d661e8b83"
+            ],
+            "byKind": {
+              "exchange": 2,
+              "fact": 1,
+              "episode": 1,
+              "file": 1
+            },
+            "goldTerms": 43,
+            "goldTermsRecalled": 18,
+            "goldTermsAnswered": 9
+          },
+          "diagnosis": "retrieval"
+        },
+        {
+          "question_uuid": "e963c86d-bd4d-405e-9a28-838aac105c1b",
+          "type": "A",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 4292,
+          "recall": {
+            "toolResults": 0,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 50,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 23
+          },
+          "diagnosis": "retrieval"
+        },
+        {
+          "question_uuid": "b9065fe0-567b-4cb2-9285-986f6703a5e4",
+          "type": "A",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 31307,
+          "recall": {
+            "toolResults": 1,
+            "notes": 4,
+            "ids": [
+              "ee253f0beedd",
+              "20034cbbd850",
+              "95c3bd4a35f4",
+              "b371c796caeb"
+            ],
+            "byKind": {
+              "exchange": 4
+            },
+            "goldTerms": 51,
+            "goldTermsRecalled": 17,
+            "goldTermsAnswered": 13
+          },
+          "diagnosis": "retrieval"
+        },
+        {
+          "question_uuid": "3aa1c6f2-544a-4915-90e1-665a62785d55",
+          "type": "B",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 26244,
+          "recall": {
+            "toolResults": 2,
+            "notes": 6,
+            "ids": [
+              "f61d661e8b83",
+              "a4076925dff0",
+              "10665b032629",
+              "86db1a8f86a0",
+              "7d560c478b4a",
+              "b371c796caeb"
+            ],
+            "byKind": {
+              "file": 2,
+              "fact": 1,
+              "episode": 1,
+              "exchange": 2
+            },
+            "goldTerms": 51,
+            "goldTermsRecalled": 15,
+            "goldTermsAnswered": 15
+          },
+          "diagnosis": "retrieval"
+        },
+        {
+          "question_uuid": "49207036-7c69-44a5-9376-e3519e1c558a",
+          "type": "B",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 31717,
+          "recall": {
+            "toolResults": 1,
+            "notes": 4,
+            "ids": [
+              "ee253f0beedd",
+              "20034cbbd850",
+              "b371c796caeb",
+              "95c3bd4a35f4"
+            ],
+            "byKind": {
+              "exchange": 4
+            },
+            "goldTerms": 52,
+            "goldTermsRecalled": 16,
+            "goldTermsAnswered": 20
+          },
+          "diagnosis": "retrieval"
+        },
+        {
+          "question_uuid": "08665618-b4e5-41be-a9b2-72e6223fa475",
+          "type": "B",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 32449,
+          "recall": {
+            "toolResults": 1,
+            "notes": 5,
+            "ids": [
+              "a4076925dff0",
+              "20034cbbd850",
+              "b371c796caeb",
+              "95c3bd4a35f4",
+              "ee253f0beedd"
+            ],
+            "byKind": {
+              "fact": 1,
+              "exchange": 4
+            },
+            "goldTerms": 68,
+            "goldTermsRecalled": 29,
+            "goldTermsAnswered": 33
+          },
+          "diagnosis": "retrieval"
+        },
+        {
+          "question_uuid": "4a12dd4c-7cf5-4d7a-91b3-90bd3f14f38a",
+          "type": "C",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 26720,
+          "recall": {
+            "toolResults": 1,
+            "notes": 5,
+            "ids": [
+              "20034cbbd850",
+              "f61d661e8b83",
+              "95c3bd4a35f4",
+              "a4076925dff0",
+              "86db1a8f86a0"
+            ],
+            "byKind": {
+              "exchange": 3,
+              "file": 1,
+              "fact": 1
+            },
+            "goldTerms": 53,
+            "goldTermsRecalled": 25,
+            "goldTermsAnswered": 21
+          },
+          "diagnosis": "retrieval"
+        },
+        {
+          "question_uuid": "02f41e69-80d4-4cf3-82cb-7128889db83a",
+          "type": "C",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 31618,
+          "recall": {
+            "toolResults": 1,
+            "notes": 5,
+            "ids": [
+              "20034cbbd850",
+              "95c3bd4a35f4",
+              "ee253f0beedd",
+              "a4076925dff0",
+              "310924407eb3"
+            ],
+            "byKind": {
+              "exchange": 4,
+              "fact": 1
+            },
+            "goldTerms": 35,
+            "goldTermsRecalled": 12,
+            "goldTermsAnswered": 19
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "d4b7e11f-5d06-4a95-a669-e9ebbfc9f52f",
+          "type": "D",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 26433,
+          "recall": {
+            "toolResults": 1,
+            "notes": 4,
+            "ids": [
+              "f61d661e8b83",
+              "86db1a8f86a0",
+              "20034cbbd850",
+              "b371c796caeb"
+            ],
+            "byKind": {
+              "file": 1,
+              "exchange": 3
+            },
+            "goldTerms": 50,
+            "goldTermsRecalled": 23,
+            "goldTermsAnswered": 28
+          },
+          "diagnosis": "retrieval"
+        },
+        {
+          "question_uuid": "b156014e-2786-4e48-9180-928286f457bd",
+          "type": "D",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 21644,
+          "recall": {
+            "toolResults": 1,
+            "notes": 4,
+            "ids": [
+              "20034cbbd850",
+              "a4076925dff0",
+              "10665b032629",
+              "95c3bd4a35f4"
+            ],
+            "byKind": {
+              "exchange": 2,
+              "fact": 1,
+              "episode": 1
+            },
+            "goldTerms": 36,
+            "goldTermsRecalled": 20,
+            "goldTermsAnswered": 12
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "77244419-477c-4bbb-afab-0051b3a224eb",
+          "type": "C",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 31555,
+          "recall": {
+            "toolResults": 1,
+            "notes": 5,
+            "ids": [
+              "20034cbbd850",
+              "b371c796caeb",
+              "95c3bd4a35f4",
+              "a4076925dff0",
+              "ee253f0beedd"
+            ],
+            "byKind": {
+              "exchange": 4,
+              "fact": 1
+            },
+            "goldTerms": 14,
+            "goldTermsRecalled": 10,
+            "goldTermsAnswered": 8
+          },
+          "diagnosis": "answer"
+        }
+      ]
+    },
+    {
+      "episode_id": "75",
+      "domain": "OPENWORLD_QA",
+      "ingest": {
+        "steps": 40,
+        "chunks": 15,
+        "calls": 15,
+        "inputTokens": 1195559,
+        "outputTokens": 2285
+      },
+      "rehearsal": {
+        "passes": 1,
+        "writes": 2,
+        "writtenByKind": {
+          "episode": 1,
+          "fact": 1
+        },
+        "judged": 14,
+        "retained": 1,
+        "released": 13,
+        "durableSkipped": 0,
+        "durableSkippedByReason": {},
+        "durableUndecided": 0,
+        "rejected": 6,
+        "rejectedByReason": {
+          "ungrounded": 6
+        },
+        "invalidByCause": {},
+        "modelCalls": 3
+      },
+      "store": {
+        "sqliteSha256": "0be340482e5d6695f820419a0303ecfcbea41119401ce767aa609f29a37559ec"
+      },
+      "questions": [
+        {
+          "question_uuid": "ba4e3175-dea6-4ed3-86eb-cbf0c3b73d1d",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 10610,
+          "recall": {
+            "toolResults": 0,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 19,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 11
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "582edb99-632d-450c-b539-992f060f8ea0",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 10606,
+          "recall": {
+            "toolResults": 0,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 12,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 12
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "7c7e5444-4683-42d6-9b75-61384e0d2208",
+          "type": "A",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 70367,
+          "recall": {
+            "toolResults": 2,
+            "notes": 7,
+            "ids": [
+              "4ff421d8e958",
+              "89be94f25a5e",
+              "4f677a4e0a83",
+              "b90af779d133",
+              "03f0ff632b48",
+              "d0baaff94430",
+              "548d6dfc4604"
+            ],
+            "byKind": {
+              "exchange": 7
+            },
+            "goldTerms": 2,
+            "goldTermsRecalled": 2,
+            "goldTermsAnswered": 2
+          },
+          "diagnosis": "answer"
+        },
+        {
+          "question_uuid": "7af745de-5101-4c6f-8afe-4b550732bde5",
+          "type": "B",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 39340,
+          "recall": {
+            "toolResults": 2,
+            "notes": 5,
+            "ids": [
+              "b90af779d133",
+              "d0baaff94430",
+              "a5787c00de3d",
+              "8af8e7f5d3ce",
+              "4f677a4e0a83"
+            ],
+            "byKind": {
+              "exchange": 3,
+              "fact": 1,
+              "episode": 1
+            },
+            "goldTerms": 21,
+            "goldTermsRecalled": 19,
+            "goldTermsAnswered": 16
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "da0dbb58-cad9-46ba-969c-414a7352f8ad",
+          "type": "B",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 81921,
+          "recall": {
+            "toolResults": 2,
+            "notes": 12,
+            "ids": [
+              "d0baaff94430",
+              "4ff421d8e958",
+              "89be94f25a5e",
+              "b90af779d133",
+              "8af8e7f5d3ce",
+              "4f677a4e0a83",
+              "548d6dfc4604",
+              "579dee96fde8",
+              "876f24bcb9bb",
+              "e02c3997ab43",
+              "c036eb6f6d43",
+              "a13241a784fa"
+            ],
+            "byKind": {
+              "exchange": 11,
+              "episode": 1
+            },
+            "goldTerms": 19,
+            "goldTermsRecalled": 17,
+            "goldTermsAnswered": 13
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "523fef22-e0ae-4957-a9d1-d38904c53f1e",
+          "type": "B",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 62661,
+          "recall": {
+            "toolResults": 1,
+            "notes": 8,
+            "ids": [
+              "4f677a4e0a83",
+              "8af8e7f5d3ce",
+              "548d6dfc4604",
+              "579dee96fde8",
+              "876f24bcb9bb",
+              "a13241a784fa",
+              "c385263cc4ad",
+              "c036eb6f6d43"
+            ],
+            "byKind": {
+              "exchange": 7,
+              "episode": 1
+            },
+            "goldTerms": 14,
+            "goldTermsRecalled": 10,
+            "goldTermsAnswered": 4
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "cb16728c-5f7d-4fed-b69c-d1d805f25c3e",
+          "type": "C",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 120928,
+          "recall": {
+            "toolResults": 1,
+            "notes": 19,
+            "ids": [
+              "89be94f25a5e",
+              "4ff421d8e958",
+              "b90af779d133",
+              "d0baaff94430",
+              "3f28413eeaa4",
+              "579dee96fde8",
+              "03f0ff632b48",
+              "8af8e7f5d3ce",
+              "a13241a784fa",
+              "ee6eed447734",
+              "ccece09d131e",
+              "16b87e3a047b",
+              "16bc9d792622",
+              "afda36d00f11",
+              "c036eb6f6d43",
+              "3521650202ae",
+              "4f677a4e0a83",
+              "548d6dfc4604",
+              "cf64b29e06b2"
+            ],
+            "byKind": {
+              "exchange": 17,
+              "fact": 1,
+              "episode": 1
+            },
+            "goldTerms": 2,
+            "goldTermsRecalled": 1,
+            "goldTermsAnswered": 0
+          },
+          "diagnosis": "answer"
+        },
+        {
+          "question_uuid": "43d28da0-01c4-4690-a13e-80c309ed6cbf",
+          "type": "C",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 94651,
+          "recall": {
+            "toolResults": 2,
+            "notes": 15,
+            "ids": [
+              "4ff421d8e958",
+              "4f677a4e0a83",
+              "548d6dfc4604",
+              "89be94f25a5e",
+              "b90af779d133",
+              "d0baaff94430",
+              "3f28413eeaa4",
+              "03f0ff632b48",
+              "579dee96fde8",
+              "16bc9d792622",
+              "afda36d00f11",
+              "876f24bcb9bb",
+              "a13241a784fa",
+              "ee6eed447734",
+              "8af8e7f5d3ce"
+            ],
+            "byKind": {
+              "exchange": 13,
+              "fact": 1,
+              "episode": 1
+            },
+            "goldTerms": 4,
+            "goldTermsRecalled": 4,
+            "goldTermsAnswered": 4
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "ed4d2db0-b658-42f1-9742-53e3653ca85d",
+          "type": "C",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 125828,
+          "recall": {
+            "toolResults": 1,
+            "notes": 22,
+            "ids": [
+              "4ff421d8e958",
+              "89be94f25a5e",
+              "d0baaff94430",
+              "16bc9d792622",
+              "548d6dfc4604",
+              "b90af779d133",
+              "4f677a4e0a83",
+              "876f24bcb9bb",
+              "afda36d00f11",
+              "579dee96fde8",
+              "03f0ff632b48",
+              "3f28413eeaa4",
+              "c036eb6f6d43",
+              "3521650202ae",
+              "16b87e3a047b",
+              "cf64b29e06b2",
+              "3b09b8d088a4",
+              "e02c3997ab43",
+              "ccece09d131e",
+              "c385263cc4ad",
+              "55e8c81fefe2",
+              "8af8e7f5d3ce"
+            ],
+            "byKind": {
+              "exchange": 20,
+              "fact": 1,
+              "episode": 1
+            },
+            "goldTerms": 1,
+            "goldTermsRecalled": 1,
+            "goldTermsAnswered": 1
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "204112cf-c5e8-49ce-9ed3-647caefc9da2",
+          "type": "C",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 34470,
+          "recall": {
+            "toolResults": 1,
+            "notes": 4,
+            "ids": [
+              "4ff421d8e958",
+              "f75bfac2dc23",
+              "89be94f25a5e",
+              "8af8e7f5d3ce"
+            ],
+            "byKind": {
+              "exchange": 2,
+              "fact": 1,
+              "episode": 1
+            },
+            "goldTerms": 21,
+            "goldTermsRecalled": 19,
+            "goldTermsAnswered": 12
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "05e340dc-191e-4db5-8e5e-44d0a181ea4c",
+          "type": "D",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 53698,
+          "recall": {
+            "toolResults": 2,
+            "notes": 6,
+            "ids": [
+              "16b87e3a047b",
+              "4ff421d8e958",
+              "548d6dfc4604",
+              "89be94f25a5e",
+              "b90af779d133",
+              "d0baaff94430"
+            ],
+            "byKind": {
+              "exchange": 6
+            },
+            "goldTerms": 39,
+            "goldTermsRecalled": 24,
+            "goldTermsAnswered": 18
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "f9611fff-648c-4c71-b377-00426d21b46d",
+          "type": "D",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": false,
+          "answerTokens": 126204,
+          "recall": {
+            "toolResults": 2,
+            "notes": 12,
+            "ids": [
+              "8af8e7f5d3ce",
+              "4f677a4e0a83",
+              "548d6dfc4604",
+              "579dee96fde8",
+              "876f24bcb9bb",
+              "c385263cc4ad",
+              "a13241a784fa",
+              "b740e2caaad5",
+              "b90af779d133",
+              "d0baaff94430",
+              "89be94f25a5e",
+              "3521650202ae"
+            ],
+            "byKind": {
+              "episode": 1,
+              "exchange": 11
+            },
+            "goldTerms": 37,
+            "goldTermsRecalled": 31,
+            "goldTermsAnswered": 14
+          },
+          "diagnosis": "judge-split"
+        }
+      ]
+    },
+    {
+      "episode_id": "72",
+      "domain": "OPENWORLD_QA",
+      "ingest": {
+        "steps": 42,
+        "chunks": 25,
+        "calls": 25,
+        "inputTokens": 1706947,
+        "outputTokens": 2420
+      },
+      "rehearsal": {
+        "passes": 1,
+        "writes": 2,
+        "writtenByKind": {
+          "fact": 1,
+          "episode": 1
+        },
+        "judged": 19,
+        "retained": 9,
+        "released": 10,
+        "durableSkipped": 0,
+        "durableSkippedByReason": {},
+        "durableUndecided": 0,
+        "rejected": 4,
+        "rejectedByReason": {
+          "ungrounded": 4
+        },
+        "invalidByCause": {},
+        "modelCalls": 4
+      },
+      "store": {
+        "sqliteSha256": "86dfc89d4b7cad8248c805f86a06ea335f0cb7dec5ea6507cc094f20e07a5885"
+      },
+      "questions": [
+        {
+          "question_uuid": "e465644f-8d78-49f1-92fa-292e85ff4411",
+          "type": "B",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 156162,
+          "recall": {
+            "toolResults": 1,
+            "notes": 36,
+            "ids": [
+              "c57756416d38",
+              "2f17d21ab7c3",
+              "f6005428dff2",
+              "dd4ca1104a02",
+              "72b3e907be32",
+              "ec73d03dff20",
+              "1ad4ebaa1562",
+              "8b207677b6c6",
+              "38e1d357b88d",
+              "c13862585dd9",
+              "0cfe7d1223f9",
+              "d5b863e8487b",
+              "6a23718af349",
+              "b0dfc0c7f952",
+              "4bcba8b8f784",
+              "82c7a1df341a",
+              "5db5d732f438",
+              "fe733ef30eca",
+              "fe1c77473722",
+              "5b3549bdd993",
+              "15746b0a6785",
+              "de54cc27ac96",
+              "2bf757b945b6",
+              "1567cfcd7656",
+              "fb0ac9e75549",
+              "0243c73ba19e",
+              "c3d4bfb3b445",
+              "a57a501c938e",
+              "f1b299466d4e",
+              "be230f53e253",
+              "a47321e3c059",
+              "1ef8982d8cea",
+              "1964fa06e4ed",
+              "9f4a456f22f9",
+              "8b64b3bdeb1d",
+              "bd42cb796c8d"
+            ],
+            "byKind": {
+              "exchange": 31,
+              "episode": 1,
+              "fact": 4
+            },
+            "goldTerms": 20,
+            "goldTermsRecalled": 18,
+            "goldTermsAnswered": 9
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "3ba34d7b-efb9-408d-86e1-716cf5ee0474",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 57245,
+          "recall": {
+            "toolResults": 2,
+            "notes": 7,
+            "ids": [
+              "a47321e3c059",
+              "6a23718af349",
+              "82c7a1df341a",
+              "38e1d357b88d",
+              "15746b0a6785",
+              "8b207677b6c6",
+              "2f17d21ab7c3"
+            ],
+            "byKind": {
+              "exchange": 5,
+              "fact": 1,
+              "episode": 1
+            },
+            "goldTerms": 15,
+            "goldTermsRecalled": 11,
+            "goldTermsAnswered": 7
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "4ac29c6f-c539-49f7-8546-6f99d553219d",
+          "type": "B",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 34624,
+          "recall": {
+            "toolResults": 1,
+            "notes": 8,
+            "ids": [
+              "2f17d21ab7c3",
+              "c57756416d38",
+              "f6005428dff2",
+              "dd4ca1104a02",
+              "72b3e907be32",
+              "ec73d03dff20",
+              "1ad4ebaa1562",
+              "8b207677b6c6"
+            ],
+            "byKind": {
+              "episode": 1,
+              "exchange": 5,
+              "fact": 2
+            },
+            "goldTerms": 18,
+            "goldTermsRecalled": 11,
+            "goldTermsAnswered": 5
+          },
+          "diagnosis": "judge-split"
+        },
+        {
+          "question_uuid": "2ca5316b-4086-4197-9e73-766f75880e40",
+          "type": "C",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 28722,
+          "recall": {
+            "toolResults": 1,
+            "notes": 5,
+            "ids": [
+              "5b3549bdd993",
+              "15746b0a6785",
+              "8b64b3bdeb1d",
+              "a57a501c938e",
+              "72b3e907be32"
+            ],
+            "byKind": {
+              "exchange": 5
+            },
+            "goldTerms": 20,
+            "goldTermsRecalled": 18,
+            "goldTermsAnswered": 10
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "61d01250-18ad-4d90-8541-8827304371fa",
+          "type": "B",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 124863,
+          "recall": {
+            "toolResults": 2,
+            "notes": 23,
+            "ids": [
+              "2f17d21ab7c3",
+              "c57756416d38",
+              "1ad4ebaa1562",
+              "d5b863e8487b",
+              "0cfe7d1223f9",
+              "7e1843e81c40",
+              "4bcba8b8f784",
+              "fe733ef30eca",
+              "5db5d732f438",
+              "5b3549bdd993",
+              "15746b0a6785",
+              "de54cc27ac96",
+              "fb0ac9e75549",
+              "c3d4bfb3b445",
+              "0243c73ba19e",
+              "5375c808346b",
+              "a57a501c938e",
+              "f1b299466d4e",
+              "a47321e3c059",
+              "9f4a456f22f9",
+              "1964fa06e4ed",
+              "8b64b3bdeb1d",
+              "bd42cb796c8d"
+            ],
+            "byKind": {
+              "episode": 1,
+              "exchange": 20,
+              "fact": 2
+            },
+            "goldTerms": 20,
+            "goldTermsRecalled": 17,
+            "goldTermsAnswered": 9
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "9d747703-7c02-40ad-b3f2-853029d07e87",
+          "type": "A",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 20992,
+          "recall": {
+            "toolResults": 1,
+            "notes": 5,
+            "ids": [
+              "fb0ac9e75549",
+              "f1b299466d4e",
+              "a57a501c938e",
+              "15746b0a6785",
+              "1ef8982d8cea"
+            ],
+            "byKind": {
+              "exchange": 4,
+              "fact": 1
+            },
+            "goldTerms": 24,
+            "goldTermsRecalled": 15,
+            "goldTermsAnswered": 11
+          },
+          "diagnosis": "answer"
+        },
+        {
+          "question_uuid": "dd786cde-52fa-4e23-b92f-d44d2cb1caa0",
+          "type": "C",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 42227,
+          "recall": {
+            "toolResults": 1,
+            "notes": 5,
+            "ids": [
+              "15746b0a6785",
+              "5b3549bdd993",
+              "de54cc27ac96",
+              "2bf757b945b6",
+              "a57a501c938e"
+            ],
+            "byKind": {
+              "exchange": 5
+            },
+            "goldTerms": 16,
+            "goldTermsRecalled": 11,
+            "goldTermsAnswered": 1
+          },
+          "diagnosis": "answer"
+        },
+        {
+          "question_uuid": "a6f282b9-d6ae-496e-82fc-cd91c956a218",
+          "type": "C",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 72419,
+          "recall": {
+            "toolResults": 2,
+            "notes": 13,
+            "ids": [
+              "a57a501c938e",
+              "4bcba8b8f784",
+              "f6005428dff2",
+              "8b64b3bdeb1d",
+              "1ad4ebaa1562",
+              "6a23718af349",
+              "c57756416d38",
+              "15746b0a6785",
+              "2f17d21ab7c3",
+              "1ef8982d8cea",
+              "f1b299466d4e",
+              "fb0ac9e75549",
+              "dd4ca1104a02"
+            ],
+            "byKind": {
+              "exchange": 10,
+              "episode": 1,
+              "fact": 2
+            },
+            "goldTerms": 18,
+            "goldTermsRecalled": 14,
+            "goldTermsAnswered": 5
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "8f49c5c8-ca3f-4db9-8d55-8a215c0173d0",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 46370,
+          "recall": {
+            "toolResults": 2,
+            "notes": 7,
+            "ids": [
+              "5b3549bdd993",
+              "15746b0a6785",
+              "fb0ac9e75549",
+              "f1b299466d4e",
+              "b0dfc0c7f952",
+              "de54cc27ac96",
+              "8b64b3bdeb1d"
+            ],
+            "byKind": {
+              "exchange": 6,
+              "fact": 1
+            },
+            "goldTerms": 21,
+            "goldTermsRecalled": 12,
+            "goldTermsAnswered": 12
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "20fbfe24-9673-43c6-ab21-a345334f2875",
+          "type": "C",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 17162,
+          "recall": {
+            "toolResults": 1,
+            "notes": 4,
+            "ids": [
+              "8b64b3bdeb1d",
+              "f1b299466d4e",
+              "a57a501c938e",
+              "2f17d21ab7c3"
+            ],
+            "byKind": {
+              "exchange": 2,
+              "fact": 1,
+              "episode": 1
+            },
+            "goldTerms": 21,
+            "goldTermsRecalled": 18,
+            "goldTermsAnswered": 11
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "92b40004-6f1c-4262-9a17-c3495f8a87ed",
+          "type": "D",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 5016,
+          "recall": {
+            "toolResults": 0,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 47,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 7
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "67b1f1a4-06de-4d0d-bc48-525ad00713aa",
+          "type": "D",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 152334,
+          "recall": {
+            "toolResults": 1,
+            "notes": 36,
+            "ids": [
+              "2f17d21ab7c3",
+              "c57756416d38",
+              "f6005428dff2",
+              "dd4ca1104a02",
+              "72b3e907be32",
+              "ec73d03dff20",
+              "1ad4ebaa1562",
+              "8b207677b6c6",
+              "38e1d357b88d",
+              "c13862585dd9",
+              "d5b863e8487b",
+              "0cfe7d1223f9",
+              "6a23718af349",
+              "b0dfc0c7f952",
+              "4bcba8b8f784",
+              "82c7a1df341a",
+              "5db5d732f438",
+              "fe733ef30eca",
+              "fe1c77473722",
+              "5b3549bdd993",
+              "15746b0a6785",
+              "de54cc27ac96",
+              "1567cfcd7656",
+              "2bf757b945b6",
+              "fb0ac9e75549",
+              "c3d4bfb3b445",
+              "0243c73ba19e",
+              "a57a501c938e",
+              "f1b299466d4e",
+              "be230f53e253",
+              "a47321e3c059",
+              "1ef8982d8cea",
+              "9f4a456f22f9",
+              "1964fa06e4ed",
+              "8b64b3bdeb1d",
+              "bd42cb796c8d"
+            ],
+            "byKind": {
+              "episode": 1,
+              "exchange": 31,
+              "fact": 4
+            },
+            "goldTerms": 46,
+            "goldTermsRecalled": 35,
+            "goldTermsAnswered": 17
+          },
+          "diagnosis": null
+        }
+      ]
+    },
+    {
+      "episode_id": "162",
+      "domain": "SOFTWARE",
+      "ingest": {
+        "steps": 64,
+        "chunks": 16,
+        "calls": 16,
+        "inputTokens": 733457,
+        "outputTokens": 2524
+      },
+      "rehearsal": {
+        "passes": 1,
+        "writes": 5,
+        "writtenByKind": {
+          "fact": 3,
+          "episode": 1,
+          "preference": 1
+        },
+        "judged": 20,
+        "retained": 2,
+        "released": 18,
+        "durableSkipped": 0,
+        "durableSkippedByReason": {},
+        "durableUndecided": 0,
+        "rejected": 5,
+        "rejectedByReason": {
+          "ungrounded": 5
+        },
+        "invalidByCause": {},
+        "modelCalls": 6
+      },
+      "store": {
+        "sqliteSha256": "20ad6eeb766e06ba57fff46636c4f0a0e968f8408ea5d802f55da3b5aebf4af3"
+      },
+      "questions": [
+        {
+          "question_uuid": "01bf7439-7e28-4ab0-b05e-2233a0389de8",
+          "type": "A",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 35421,
+          "recall": {
+            "toolResults": 2,
+            "notes": 6,
+            "ids": [
+              "60a9164e946f",
+              "b8ae7a0b7972",
+              "e3436f6e0367",
+              "8a08215d9d66",
+              "ef25810f7edc",
+              "f81f27218e82"
+            ],
+            "byKind": {
+              "exchange": 6
+            },
+            "goldTerms": 10,
+            "goldTermsRecalled": 8,
+            "goldTermsAnswered": 4
+          },
+          "diagnosis": "answer"
+        },
+        {
+          "question_uuid": "b80e9e45-bb72-4787-90d9-8bd839144c53",
+          "type": "A",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 25097,
+          "recall": {
+            "toolResults": 1,
+            "notes": 5,
+            "ids": [
+              "ce258962b06a",
+              "b62923b9f5d9",
+              "64968c5b78ec",
+              "f81f27218e82",
+              "653c3a6edf1e"
+            ],
+            "byKind": {
+              "episode": 1,
+              "exchange": 3,
+              "fact": 1
+            },
+            "goldTerms": 11,
+            "goldTermsRecalled": 8,
+            "goldTermsAnswered": 6
+          },
+          "diagnosis": "answer"
+        },
+        {
+          "question_uuid": "2ec3edb6-7077-48f8-9304-795430ed7cfd",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 32718,
+          "recall": {
+            "toolResults": 2,
+            "notes": 6,
+            "ids": [
+              "ef25810f7edc",
+              "b8ae7a0b7972",
+              "3824eefd2865",
+              "4a51547dd2a5",
+              "2a2e3f4edc1f",
+              "653c3a6edf1e"
+            ],
+            "byKind": {
+              "exchange": 5,
+              "fact": 1
+            },
+            "goldTerms": 10,
+            "goldTermsRecalled": 8,
+            "goldTermsAnswered": 7
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "30b5e37b-be67-4f93-889f-a0b82cbf2027",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 36228,
+          "recall": {
+            "toolResults": 2,
+            "notes": 6,
+            "ids": [
+              "64968c5b78ec",
+              "e3436f6e0367",
+              "2a2e3f4edc1f",
+              "4a51547dd2a5",
+              "653c3a6edf1e",
+              "3824eefd2865"
+            ],
+            "byKind": {
+              "exchange": 5,
+              "fact": 1
+            },
+            "goldTerms": 16,
+            "goldTermsRecalled": 16,
+            "goldTermsAnswered": 12
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "035d5132-b19f-46c5-8a63-a376c57c1c97",
+          "type": "B",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 82907,
+          "recall": {
+            "toolResults": 3,
+            "notes": 9,
+            "ids": [
+              "ef25810f7edc",
+              "8a08215d9d66",
+              "e3436f6e0367",
+              "60a9164e946f",
+              "b8ae7a0b7972",
+              "2a2e3f4edc1f",
+              "64968c5b78ec",
+              "0adb14d2a2fc",
+              "d127c72c75f6"
+            ],
+            "byKind": {
+              "exchange": 9
+            },
+            "goldTerms": 16,
+            "goldTermsRecalled": 16,
+            "goldTermsAnswered": 9
+          },
+          "diagnosis": "answer"
+        },
+        {
+          "question_uuid": "4b29f36b-4518-428d-8ae0-b9baf2aef43a",
+          "type": "B",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 35204,
+          "recall": {
+            "toolResults": 2,
+            "notes": 7,
+            "ids": [
+              "a570ebc5f7c0",
+              "31f82902c3cb",
+              "74bb5743d334",
+              "b8ae7a0b7972",
+              "60a9164e946f",
+              "653c3a6edf1e",
+              "2e6d49320de9"
+            ],
+            "byKind": {
+              "exchange": 5,
+              "fact": 2
+            },
+            "goldTerms": 16,
+            "goldTermsRecalled": 12,
+            "goldTermsAnswered": 8
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "18ad066a-b411-410d-8835-546f65572205",
+          "type": "C",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 27593,
+          "recall": {
+            "toolResults": 2,
+            "notes": 6,
+            "ids": [
+              "4a51547dd2a5",
+              "4e6cfd486b37",
+              "d127c72c75f6",
+              "ef25810f7edc",
+              "8a08215d9d66",
+              "653c3a6edf1e"
+            ],
+            "byKind": {
+              "exchange": 4,
+              "preference": 1,
+              "fact": 1
+            },
+            "goldTerms": 10,
+            "goldTermsRecalled": 6,
+            "goldTermsAnswered": 3
+          },
+          "diagnosis": "answer"
+        },
+        {
+          "question_uuid": "bba42436-24f0-41db-81ab-a0289aa7480c",
+          "type": "C",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 37911,
+          "recall": {
+            "toolResults": 2,
+            "notes": 5,
+            "ids": [
+              "d127c72c75f6",
+              "ef25810f7edc",
+              "3824eefd2865",
+              "4a51547dd2a5",
+              "653c3a6edf1e"
+            ],
+            "byKind": {
+              "exchange": 4,
+              "fact": 1
+            },
+            "goldTerms": 11,
+            "goldTermsRecalled": 7,
+            "goldTermsAnswered": 7
+          },
+          "diagnosis": "answer"
+        },
+        {
+          "question_uuid": "bd2e5a17-aaba-4702-a660-54093f2d9062",
+          "type": "A",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 27782,
+          "recall": {
+            "toolResults": 1,
+            "notes": 5,
+            "ids": [
+              "b8ae7a0b7972",
+              "74bb5743d334",
+              "2a2e3f4edc1f",
+              "0adb14d2a2fc",
+              "4a51547dd2a5"
+            ],
+            "byKind": {
+              "exchange": 5
+            },
+            "goldTerms": 11,
+            "goldTermsRecalled": 6,
+            "goldTermsAnswered": 1
+          },
+          "diagnosis": "answer"
+        },
+        {
+          "question_uuid": "7eb51e6c-c8bb-4419-bb4b-d9a618a284cb",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 26106,
+          "recall": {
+            "toolResults": 2,
+            "notes": 5,
+            "ids": [
+              "ef25810f7edc",
+              "e3436f6e0367",
+              "4a51547dd2a5",
+              "74bb5743d334",
+              "653c3a6edf1e"
+            ],
+            "byKind": {
+              "exchange": 4,
+              "fact": 1
+            },
+            "goldTerms": 6,
+            "goldTermsRecalled": 6,
+            "goldTermsAnswered": 3
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "657fca25-a884-430a-a6d7-d4c3e4bea62a",
+          "type": "D",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 30148,
+          "recall": {
+            "toolResults": 2,
+            "notes": 6,
+            "ids": [
+              "653c3a6edf1e",
+              "2e6d49320de9",
+              "64968c5b78ec",
+              "c939d70f4164",
+              "4a51547dd2a5",
+              "4812631241d7"
+            ],
+            "byKind": {
+              "fact": 2,
+              "exchange": 4
+            },
+            "goldTerms": 43,
+            "goldTermsRecalled": 34,
+            "goldTermsAnswered": 22
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "e179534f-0b8b-451a-88cb-048f530edf1e",
+          "type": "D",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 38164,
+          "recall": {
+            "toolResults": 2,
+            "notes": 5,
+            "ids": [
+              "ef25810f7edc",
+              "8a08215d9d66",
+              "64968c5b78ec",
+              "2e6d49320de9",
+              "4812631241d7"
+            ],
+            "byKind": {
+              "exchange": 4,
+              "fact": 1
+            },
+            "goldTerms": 47,
+            "goldTermsRecalled": 40,
+            "goldTermsAnswered": 23
+          },
+          "diagnosis": null
+        }
+      ]
+    },
+    {
+      "episode_id": "147",
+      "domain": "SOFTWARE",
+      "ingest": {
+        "steps": 65,
+        "chunks": 16,
+        "calls": 16,
+        "inputTokens": 816038,
+        "outputTokens": 2047
+      },
+      "rehearsal": {
+        "passes": 1,
+        "writes": 1,
+        "writtenByKind": {
+          "fact": 1
+        },
+        "judged": 26,
+        "retained": 26,
+        "released": 0,
+        "durableSkipped": 0,
+        "durableSkippedByReason": {},
+        "durableUndecided": 1,
+        "rejected": 6,
+        "rejectedByReason": {
+          "ungrounded": 6
+        },
+        "invalidByCause": {},
+        "modelCalls": 2
+      },
+      "store": {
+        "sqliteSha256": "570db65afaa1e204b2803f28c357ca86dc24f5a5cc8141711a984c55b96b2bd5"
+      },
+      "questions": [
+        {
+          "question_uuid": "4926b984-0b52-40a9-bb95-18df312b4c8c",
+          "type": "A",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 203020,
+          "recall": {
+            "toolResults": 4,
+            "notes": 16,
+            "ids": [
+              "1f1cd9a1e5b9",
+              "ae610c613902",
+              "3f209e6b0b47",
+              "ad5a018c2288",
+              "01a10ed4c868",
+              "85f427f03ec7",
+              "fbc4f53cd29c",
+              "5a761c6079fc",
+              "254dfa448986",
+              "5074a1293d03",
+              "5d76fd301bed",
+              "78869f1ebf7b",
+              "547a2f43b8f2",
+              "64a7fdf54fda",
+              "1bdd5f4ab5fc",
+              "49e3ea9eee32"
+            ],
+            "byKind": {
+              "exchange": 16
+            },
+            "goldTerms": 10,
+            "goldTermsRecalled": 10,
+            "goldTermsAnswered": 8
+          },
+          "diagnosis": "answer"
+        },
+        {
+          "question_uuid": "9060e9bd-7e2c-4656-bd20-0cb114f6c7c4",
+          "type": "A",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 50980,
+          "recall": {
+            "toolResults": 2,
+            "notes": 7,
+            "ids": [
+              "7c2561b80dfb",
+              "78869f1ebf7b",
+              "fbc4f53cd29c",
+              "547a2f43b8f2",
+              "01a10ed4c868",
+              "85f427f03ec7",
+              "1bdd5f4ab5fc"
+            ],
+            "byKind": {
+              "fact": 1,
+              "exchange": 6
+            },
+            "goldTerms": 7,
+            "goldTermsRecalled": 6,
+            "goldTermsAnswered": 2
+          },
+          "diagnosis": "answer"
+        },
+        {
+          "question_uuid": "9e46175c-c9c4-49d8-943b-be87ce399730",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 61716,
+          "recall": {
+            "toolResults": 2,
+            "notes": 10,
+            "ids": [
+              "3f209e6b0b47",
+              "49e3ea9eee32",
+              "b44b2b23198d",
+              "ae610c613902",
+              "d9044c2c7ff2",
+              "1f1cd9a1e5b9",
+              "5a761c6079fc",
+              "57843f6c48b4",
+              "254dfa448986",
+              "78869f1ebf7b"
+            ],
+            "byKind": {
+              "exchange": 9,
+              "fact": 1
+            },
+            "goldTerms": 5,
+            "goldTermsRecalled": 5,
+            "goldTermsAnswered": 3
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "2616264c-34cb-4ffc-ada0-0402c8bef8da",
+          "type": "A",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 24411,
+          "recall": {
+            "toolResults": 1,
+            "notes": 1,
+            "ids": [
+              "fbc4f53cd29c"
+            ],
+            "byKind": {
+              "exchange": 1
+            },
+            "goldTerms": 3,
+            "goldTermsRecalled": 1,
+            "goldTermsAnswered": 1
+          },
+          "diagnosis": "retrieval"
+        },
+        {
+          "question_uuid": "9812e507-93f2-4357-a0f3-a4ef165fa00e",
+          "type": "B",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": false,
+          "answerTokens": 105055,
+          "recall": {
+            "toolResults": 1,
+            "notes": 20,
+            "ids": [
+              "3f209e6b0b47",
+              "49e3ea9eee32",
+              "ae610c613902",
+              "d9044c2c7ff2",
+              "1f1cd9a1e5b9",
+              "5a761c6079fc",
+              "57843f6c48b4",
+              "85f427f03ec7",
+              "547a2f43b8f2",
+              "254dfa448986",
+              "78869f1ebf7b",
+              "64a7fdf54fda",
+              "1bdd5f4ab5fc",
+              "ad5a018c2288",
+              "01a10ed4c868",
+              "7c2561b80dfb",
+              "fbc4f53cd29c",
+              "5074a1293d03",
+              "5d76fd301bed",
+              "a8a97fff16f5"
+            ],
+            "byKind": {
+              "exchange": 17,
+              "fact": 3
+            },
+            "goldTerms": 10,
+            "goldTermsRecalled": 9,
+            "goldTermsAnswered": 4
+          },
+          "diagnosis": "judge-split"
+        },
+        {
+          "question_uuid": "b4c726b2-eefd-4e6f-97ae-0dc388e36e26",
+          "type": "B",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 41977,
+          "recall": {
+            "toolResults": 1,
+            "notes": 5,
+            "ids": [
+              "3f209e6b0b47",
+              "49e3ea9eee32",
+              "ae610c613902",
+              "d9044c2c7ff2",
+              "1f1cd9a1e5b9"
+            ],
+            "byKind": {
+              "exchange": 4,
+              "fact": 1
+            },
+            "goldTerms": 12,
+            "goldTermsRecalled": 10,
+            "goldTermsAnswered": 3
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "e86447fc-fbb5-4d13-99cf-b052e962de44",
+          "type": "C",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 37810,
+          "recall": {
+            "toolResults": 1,
+            "notes": 5,
+            "ids": [
+              "85f427f03ec7",
+              "ae610c613902",
+              "1f1cd9a1e5b9",
+              "5074a1293d03",
+              "5a761c6079fc"
+            ],
+            "byKind": {
+              "exchange": 5
+            },
+            "goldTerms": 8,
+            "goldTermsRecalled": 6,
+            "goldTermsAnswered": 2
+          },
+          "diagnosis": "answer"
+        },
+        {
+          "question_uuid": "92a8a2e4-ad6d-4ae3-85c7-3b761e4ff062",
+          "type": "C",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 90593,
+          "recall": {
+            "toolResults": 2,
+            "notes": 7,
+            "ids": [
+              "78869f1ebf7b",
+              "ae610c613902",
+              "01a10ed4c868",
+              "fbc4f53cd29c",
+              "85f427f03ec7",
+              "5d76fd301bed",
+              "5074a1293d03"
+            ],
+            "byKind": {
+              "exchange": 7
+            },
+            "goldTerms": 13,
+            "goldTermsRecalled": 11,
+            "goldTermsAnswered": 7
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "f5ff3be8-bab6-47a3-91bd-3caf761edda2",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 152187,
+          "recall": {
+            "toolResults": 2,
+            "notes": 21,
+            "ids": [
+              "85f427f03ec7",
+              "547a2f43b8f2",
+              "fbc4f53cd29c",
+              "5a761c6079fc",
+              "5d76fd301bed",
+              "3f209e6b0b47",
+              "ae610c613902",
+              "1f1cd9a1e5b9",
+              "7c2561b80dfb",
+              "254dfa448986",
+              "01a10ed4c868",
+              "a8a97fff16f5",
+              "5074a1293d03",
+              "ad5a018c2288",
+              "78869f1ebf7b",
+              "d9044c2c7ff2",
+              "64a7fdf54fda",
+              "1bdd5f4ab5fc",
+              "57843f6c48b4",
+              "49e3ea9eee32",
+              "cfa0840921d5"
+            ],
+            "byKind": {
+              "exchange": 18,
+              "fact": 3
+            },
+            "goldTerms": 2,
+            "goldTermsRecalled": 2,
+            "goldTermsAnswered": 2
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "c89c55a2-3822-4d08-a800-606f495afe2b",
+          "type": "C",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 97064,
+          "recall": {
+            "toolResults": 1,
+            "notes": 22,
+            "ids": [
+              "5d76fd301bed",
+              "7c2561b80dfb",
+              "3f209e6b0b47",
+              "d9044c2c7ff2",
+              "a8a97fff16f5",
+              "547a2f43b8f2",
+              "ad5a018c2288",
+              "254dfa448986",
+              "1bdd5f4ab5fc",
+              "64a7fdf54fda",
+              "5074a1293d03",
+              "78869f1ebf7b",
+              "01a10ed4c868",
+              "ae610c613902",
+              "fbc4f53cd29c",
+              "1f1cd9a1e5b9",
+              "5a761c6079fc",
+              "49e3ea9eee32",
+              "85f427f03ec7",
+              "cfa0840921d5",
+              "b44b2b23198d",
+              "57843f6c48b4"
+            ],
+            "byKind": {
+              "exchange": 19,
+              "fact": 3
+            },
+            "goldTerms": 8,
+            "goldTermsRecalled": 8,
+            "goldTermsAnswered": 1
+          },
+          "diagnosis": "answer"
+        },
+        {
+          "question_uuid": "6be98a73-b729-4f84-8b0c-1d830c1d37d2",
+          "type": "D",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 9405,
+          "recall": {
+            "toolResults": 0,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 51,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 27
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "0e9b619e-68da-4a84-a741-886a433704a7",
+          "type": "D",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 97479,
+          "recall": {
+            "toolResults": 1,
+            "notes": 21,
+            "ids": [
+              "78869f1ebf7b",
+              "d9044c2c7ff2",
+              "7c2561b80dfb",
+              "547a2f43b8f2",
+              "a8a97fff16f5",
+              "3f209e6b0b47",
+              "fbc4f53cd29c",
+              "254dfa448986",
+              "1bdd5f4ab5fc",
+              "5a761c6079fc",
+              "64a7fdf54fda",
+              "5d76fd301bed",
+              "ae610c613902",
+              "ad5a018c2288",
+              "57843f6c48b4",
+              "01a10ed4c868",
+              "5074a1293d03",
+              "49e3ea9eee32",
+              "1f1cd9a1e5b9",
+              "85f427f03ec7",
+              "b44b2b23198d"
+            ],
+            "byKind": {
+              "exchange": 18,
+              "fact": 3
+            },
+            "goldTerms": 62,
+            "goldTermsRecalled": 55,
+            "goldTermsAnswered": 19
+          },
+          "diagnosis": "answer"
+        }
+      ]
+    },
+    {
+      "episode_id": "97",
+      "domain": "TEXT2SQL",
+      "ingest": {
+        "steps": 27,
+        "chunks": 2,
+        "calls": 2,
+        "inputTokens": 25038,
+        "outputTokens": 12
+      },
+      "rehearsal": {
+        "passes": 1,
+        "writes": 0,
+        "writtenByKind": {},
+        "judged": 5,
+        "retained": 5,
+        "released": 0,
+        "durableSkipped": 0,
+        "durableSkippedByReason": {},
+        "durableUndecided": 0,
+        "rejected": 3,
+        "rejectedByReason": {
+          "ungrounded": 3
+        },
+        "invalidByCause": {},
+        "modelCalls": 1
+      },
+      "store": {
+        "sqliteSha256": "0889f1eba43e9c278477e12e1ef647b198ffff63b9b0635923424b7bc9ceb292"
+      },
+      "questions": [
+        {
+          "question_uuid": "ee0bf1d3-c797-49f8-adac-34e37abd524b",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 21885,
+          "recall": {
+            "toolResults": 1,
+            "notes": 2,
+            "ids": [
+              "a6fa69ac661c",
+              "8fc80d82360e"
+            ],
+            "byKind": {
+              "exchange": 2
+            },
+            "goldTerms": 23,
+            "goldTermsRecalled": 18,
+            "goldTermsAnswered": 14
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "0b3e54ff-aca5-45f3-b394-b531ed40f290",
+          "type": "A",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 22996,
+          "recall": {
+            "toolResults": 1,
+            "notes": 2,
+            "ids": [
+              "a6fa69ac661c",
+              "8fc80d82360e"
+            ],
+            "byKind": {
+              "exchange": 2
+            },
+            "goldTerms": 85,
+            "goldTermsRecalled": 40,
+            "goldTermsAnswered": 39
+          },
+          "diagnosis": "retrieval"
+        },
+        {
+          "question_uuid": "2e8d5a51-f402-46b8-b736-1c9a815a2b7e",
+          "type": "A",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 22665,
+          "recall": {
+            "toolResults": 1,
+            "notes": 2,
+            "ids": [
+              "a6fa69ac661c",
+              "8fc80d82360e"
+            ],
+            "byKind": {
+              "exchange": 2
+            },
+            "goldTerms": 123,
+            "goldTermsRecalled": 47,
+            "goldTermsAnswered": 45
+          },
+          "diagnosis": "judge-split"
+        },
+        {
+          "question_uuid": "adef77bf-708a-450f-bd51-fb55ff3d036d",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 22503,
+          "recall": {
+            "toolResults": 1,
+            "notes": 2,
+            "ids": [
+              "a6fa69ac661c",
+              "8fc80d82360e"
+            ],
+            "byKind": {
+              "exchange": 2
+            },
+            "goldTerms": 93,
+            "goldTermsRecalled": 40,
+            "goldTermsAnswered": 37
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "ecbd4b94-442b-4af6-8d23-a18279ac5059",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 22288,
+          "recall": {
+            "toolResults": 1,
+            "notes": 2,
+            "ids": [
+              "8fc80d82360e",
+              "a6fa69ac661c"
+            ],
+            "byKind": {
+              "exchange": 2
+            },
+            "goldTerms": 47,
+            "goldTermsRecalled": 23,
+            "goldTermsAnswered": 22
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "15c3a6ed-4629-44f0-926f-985833d84391",
+          "type": "B",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 22653,
+          "recall": {
+            "toolResults": 1,
+            "notes": 2,
+            "ids": [
+              "a6fa69ac661c",
+              "8fc80d82360e"
+            ],
+            "byKind": {
+              "exchange": 2
+            },
+            "goldTerms": 128,
+            "goldTermsRecalled": 50,
+            "goldTermsAnswered": 48
+          },
+          "diagnosis": "judge-split"
+        },
+        {
+          "question_uuid": "760c7b41-a6c3-4abd-95a0-e4c5b36580ca",
+          "type": "B",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 23262,
+          "recall": {
+            "toolResults": 1,
+            "notes": 2,
+            "ids": [
+              "a6fa69ac661c",
+              "8fc80d82360e"
+            ],
+            "byKind": {
+              "exchange": 2
+            },
+            "goldTerms": 163,
+            "goldTermsRecalled": 56,
+            "goldTermsAnswered": 66
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "7154a7e2-d0a5-4ab1-9dd6-722f46cb315e",
+          "type": "B",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 22898,
+          "recall": {
+            "toolResults": 1,
+            "notes": 2,
+            "ids": [
+              "a6fa69ac661c",
+              "8fc80d82360e"
+            ],
+            "byKind": {
+              "exchange": 2
+            },
+            "goldTerms": 127,
+            "goldTermsRecalled": 54,
+            "goldTermsAnswered": 48
+          },
+          "diagnosis": "retrieval"
+        },
+        {
+          "question_uuid": "bf9595c7-29b2-46e2-9884-d5c7204c6441",
+          "type": "C",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 55325,
+          "recall": {
+            "toolResults": 2,
+            "notes": 2,
+            "ids": [
+              "8fc80d82360e",
+              "a6fa69ac661c"
+            ],
+            "byKind": {
+              "exchange": 2
+            },
+            "goldTerms": 65,
+            "goldTermsRecalled": 33,
+            "goldTermsAnswered": 25
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "f288487e-90cd-4dc4-b7a2-d4bf237b40ea",
+          "type": "C",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 22760,
+          "recall": {
+            "toolResults": 1,
+            "notes": 2,
+            "ids": [
+              "a6fa69ac661c",
+              "8fc80d82360e"
+            ],
+            "byKind": {
+              "exchange": 2
+            },
+            "goldTerms": 88,
+            "goldTermsRecalled": 42,
+            "goldTermsAnswered": 39
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "db6f3c5a-d7e1-4acc-b2e0-9fbc319ebedd",
+          "type": "D",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 23051,
+          "recall": {
+            "toolResults": 2,
+            "notes": 2,
+            "ids": [
+              "8fc80d82360e",
+              "a6fa69ac661c"
+            ],
+            "byKind": {
+              "exchange": 2
+            },
+            "goldTerms": 49,
+            "goldTermsRecalled": 44,
+            "goldTermsAnswered": 37
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "5dfdc827-85f9-4d8e-9b96-330681cb4477",
+          "type": "D",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 23382,
+          "recall": {
+            "toolResults": 1,
+            "notes": 2,
+            "ids": [
+              "8fc80d82360e",
+              "a6fa69ac661c"
+            ],
+            "byKind": {
+              "exchange": 2
+            },
+            "goldTerms": 92,
+            "goldTermsRecalled": 48,
+            "goldTermsAnswered": 57
+          },
+          "diagnosis": "judge-split"
+        }
+      ]
+    },
+    {
+      "episode_id": "103",
+      "domain": "TEXT2SQL",
+      "ingest": {
+        "steps": 17,
+        "chunks": 2,
+        "calls": 2,
+        "inputTokens": 20497,
+        "outputTokens": 12
+      },
+      "rehearsal": {
+        "passes": 1,
+        "writes": 6,
+        "writtenByKind": {
+          "procedure": 3,
+          "fact": 1,
+          "episode": 1,
+          "decision": 1
+        },
+        "judged": 6,
+        "retained": 0,
+        "released": 6,
+        "durableSkipped": 0,
+        "durableSkippedByReason": {},
+        "durableUndecided": 0,
+        "rejected": 2,
+        "rejectedByReason": {
+          "ungrounded": 2
+        },
+        "invalidByCause": {},
+        "modelCalls": 4
+      },
+      "store": {
+        "sqliteSha256": "90361b2851906fc42e4c7385cadd1ae76c3be609b270c31fe0fa497d760303b8"
+      },
+      "questions": [
+        {
+          "question_uuid": "3054eb3b-0261-44df-bce6-1d344e8a5f25",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 27144,
+          "recall": {
+            "toolResults": 2,
+            "notes": 5,
+            "ids": [
+              "73bff0a6f8ad",
+              "629a6f7e6ff4",
+              "cb198ee51648",
+              "090fff35852f",
+              "768dff2d6905"
+            ],
+            "byKind": {
+              "exchange": 2,
+              "procedure": 1,
+              "fact": 1,
+              "decision": 1
+            },
+            "goldTerms": 39,
+            "goldTermsRecalled": 33,
+            "goldTermsAnswered": 22
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "8049de40-1abb-48da-8014-ef9f71f1b75e",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 20213,
+          "recall": {
+            "toolResults": 1,
+            "notes": 5,
+            "ids": [
+              "629a6f7e6ff4",
+              "73bff0a6f8ad",
+              "6f66152e2e0d",
+              "768dff2d6905",
+              "e7b270971134"
+            ],
+            "byKind": {
+              "exchange": 2,
+              "episode": 1,
+              "decision": 1,
+              "procedure": 1
+            },
+            "goldTerms": 26,
+            "goldTermsRecalled": 23,
+            "goldTermsAnswered": 23
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "88a740bd-b220-43f3-94b6-3ed84be0e6c9",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 34017,
+          "recall": {
+            "toolResults": 2,
+            "notes": 5,
+            "ids": [
+              "629a6f7e6ff4",
+              "6f66152e2e0d",
+              "090fff35852f",
+              "73bff0a6f8ad",
+              "768dff2d6905"
+            ],
+            "byKind": {
+              "exchange": 2,
+              "episode": 1,
+              "fact": 1,
+              "decision": 1
+            },
+            "goldTerms": 107,
+            "goldTermsRecalled": 46,
+            "goldTermsAnswered": 37
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "c37fd9be-cecd-45d4-8091-8e4cd9c6d3fe",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 22570,
+          "recall": {
+            "toolResults": 1,
+            "notes": 6,
+            "ids": [
+              "629a6f7e6ff4",
+              "73bff0a6f8ad",
+              "5a27b155f3b8",
+              "090fff35852f",
+              "e7b270971134",
+              "768dff2d6905"
+            ],
+            "byKind": {
+              "exchange": 2,
+              "procedure": 2,
+              "fact": 1,
+              "decision": 1
+            },
+            "goldTerms": 117,
+            "goldTermsRecalled": 45,
+            "goldTermsAnswered": 34
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "b12e77bb-3038-472d-b66a-f9155b549c96",
+          "type": "A",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": false,
+          "answerTokens": 26872,
+          "recall": {
+            "toolResults": 2,
+            "notes": 5,
+            "ids": [
+              "73bff0a6f8ad",
+              "629a6f7e6ff4",
+              "768dff2d6905",
+              "cb198ee51648",
+              "e7b270971134"
+            ],
+            "byKind": {
+              "exchange": 2,
+              "decision": 1,
+              "procedure": 2
+            },
+            "goldTerms": 44,
+            "goldTermsRecalled": 29,
+            "goldTermsAnswered": 20
+          },
+          "diagnosis": "judge-split"
+        },
+        {
+          "question_uuid": "459d96a0-310f-4d5b-9ae1-6da4811a1178",
+          "type": "B",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 21834,
+          "recall": {
+            "toolResults": 1,
+            "notes": 5,
+            "ids": [
+              "e7b270971134",
+              "73bff0a6f8ad",
+              "629a6f7e6ff4",
+              "5a27b155f3b8",
+              "6f66152e2e0d"
+            ],
+            "byKind": {
+              "procedure": 2,
+              "exchange": 2,
+              "episode": 1
+            },
+            "goldTerms": 92,
+            "goldTermsRecalled": 37,
+            "goldTermsAnswered": 30
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "d9f0c594-fce1-427d-9fcc-dc21d4af9e96",
+          "type": "B",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 35054,
+          "recall": {
+            "toolResults": 2,
+            "notes": 5,
+            "ids": [
+              "629a6f7e6ff4",
+              "6f66152e2e0d",
+              "768dff2d6905",
+              "090fff35852f",
+              "73bff0a6f8ad"
+            ],
+            "byKind": {
+              "exchange": 2,
+              "episode": 1,
+              "decision": 1,
+              "fact": 1
+            },
+            "goldTerms": 141,
+            "goldTermsRecalled": 58,
+            "goldTermsAnswered": 47
+          },
+          "diagnosis": "retrieval"
+        },
+        {
+          "question_uuid": "af513e06-5789-47e1-863f-022f518e78a0",
+          "type": "B",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 20969,
+          "recall": {
+            "toolResults": 1,
+            "notes": 5,
+            "ids": [
+              "73bff0a6f8ad",
+              "629a6f7e6ff4",
+              "090fff35852f",
+              "768dff2d6905",
+              "6f66152e2e0d"
+            ],
+            "byKind": {
+              "exchange": 2,
+              "fact": 1,
+              "decision": 1,
+              "episode": 1
+            },
+            "goldTerms": 119,
+            "goldTermsRecalled": 55,
+            "goldTermsAnswered": 41
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "6aa92553-5bc1-40a0-bcd0-3838f5fa0fb9",
+          "type": "C",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 22934,
+          "recall": {
+            "toolResults": 1,
+            "notes": 8,
+            "ids": [
+              "73bff0a6f8ad",
+              "6f66152e2e0d",
+              "629a6f7e6ff4",
+              "cb198ee51648",
+              "e7b270971134",
+              "090fff35852f",
+              "768dff2d6905",
+              "5a27b155f3b8"
+            ],
+            "byKind": {
+              "exchange": 2,
+              "episode": 1,
+              "procedure": 3,
+              "fact": 1,
+              "decision": 1
+            },
+            "goldTerms": 52,
+            "goldTermsRecalled": 27,
+            "goldTermsAnswered": 19
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "0a1f5013-e845-49df-97be-580a8acc6619",
+          "type": "C",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 23108,
+          "recall": {
+            "toolResults": 1,
+            "notes": 8,
+            "ids": [
+              "6f66152e2e0d",
+              "73bff0a6f8ad",
+              "629a6f7e6ff4",
+              "cb198ee51648",
+              "e7b270971134",
+              "090fff35852f",
+              "768dff2d6905",
+              "5a27b155f3b8"
+            ],
+            "byKind": {
+              "episode": 1,
+              "exchange": 2,
+              "procedure": 3,
+              "fact": 1,
+              "decision": 1
+            },
+            "goldTerms": 126,
+            "goldTermsRecalled": 62,
+            "goldTermsAnswered": 38
+          },
+          "diagnosis": "retrieval"
+        },
+        {
+          "question_uuid": "0f820ca5-7a54-4538-a598-75fbcdce618e",
+          "type": "D",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 28156,
+          "recall": {
+            "toolResults": 2,
+            "notes": 5,
+            "ids": [
+              "73bff0a6f8ad",
+              "629a6f7e6ff4",
+              "6f66152e2e0d",
+              "cb198ee51648",
+              "5a27b155f3b8"
+            ],
+            "byKind": {
+              "exchange": 2,
+              "episode": 1,
+              "procedure": 2
+            },
+            "goldTerms": 37,
+            "goldTermsRecalled": 30,
+            "goldTermsAnswered": 27
+          },
+          "diagnosis": "judge-split"
+        },
+        {
+          "question_uuid": "fddec914-c335-4973-a1ab-9e9384dd8ae0",
+          "type": "D",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 66885,
+          "recall": {
+            "toolResults": 4,
+            "notes": 8,
+            "ids": [
+              "73bff0a6f8ad",
+              "768dff2d6905",
+              "6f66152e2e0d",
+              "e7b270971134",
+              "5a27b155f3b8",
+              "629a6f7e6ff4",
+              "090fff35852f",
+              "cb198ee51648"
+            ],
+            "byKind": {
+              "exchange": 2,
+              "decision": 1,
+              "episode": 1,
+              "procedure": 3,
+              "fact": 1
+            },
+            "goldTerms": 82,
+            "goldTermsRecalled": 50,
+            "goldTermsAnswered": 50
+          },
+          "diagnosis": null
+        }
+      ]
+    },
+    {
+      "episode_id": "197",
+      "domain": "WEB",
+      "ingest": {
+        "steps": 12,
+        "chunks": 3,
+        "calls": 3,
+        "inputTokens": 43218,
+        "outputTokens": 101
+      },
+      "rehearsal": {
+        "passes": 1,
+        "writes": 6,
+        "writtenByKind": {
+          "fact": 4,
+          "preference": 1,
+          "episode": 1
+        },
+        "judged": 6,
+        "retained": 0,
+        "released": 6,
+        "durableSkipped": 0,
+        "durableSkippedByReason": {},
+        "durableUndecided": 0,
+        "rejected": 3,
+        "rejectedByReason": {
+          "ungrounded": 3
+        },
+        "invalidByCause": {},
+        "modelCalls": 4
+      },
+      "store": {
+        "sqliteSha256": "7d827dd57455d131d1d80700a24940e3b1fc0679d8cdc07880de7262cef1a6eb"
+      },
+      "questions": [
+        {
+          "question_uuid": "6804c503-9ffd-4aeb-a221-76982187e680",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 31718,
+          "recall": {
+            "toolResults": 1,
+            "notes": 7,
+            "ids": [
+              "359ea0665ac6",
+              "4f6fdef0db17",
+              "e4cb7a0eaafa",
+              "846ac13415f9",
+              "6ccda93a5952",
+              "35f48da41ad0",
+              "b4279f7ddab3"
+            ],
+            "byKind": {
+              "episode": 1,
+              "exchange": 3,
+              "fact": 3
+            },
+            "goldTerms": 7,
+            "goldTermsRecalled": 7,
+            "goldTermsAnswered": 6
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "fce11c0d-e833-47ea-a206-19c296ecfa9d",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 32278,
+          "recall": {
+            "toolResults": 1,
+            "notes": 7,
+            "ids": [
+              "359ea0665ac6",
+              "4f6fdef0db17",
+              "e4cb7a0eaafa",
+              "846ac13415f9",
+              "6ccda93a5952",
+              "35f48da41ad0",
+              "b4279f7ddab3"
+            ],
+            "byKind": {
+              "episode": 1,
+              "exchange": 3,
+              "fact": 3
+            },
+            "goldTerms": 11,
+            "goldTermsRecalled": 8,
+            "goldTermsAnswered": 11
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "e38b061b-7d8e-4115-9aba-b080d3b2ea03",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 31604,
+          "recall": {
+            "toolResults": 1,
+            "notes": 7,
+            "ids": [
+              "359ea0665ac6",
+              "6ccda93a5952",
+              "e4cb7a0eaafa",
+              "846ac13415f9",
+              "4f6fdef0db17",
+              "35f48da41ad0",
+              "b4279f7ddab3"
+            ],
+            "byKind": {
+              "episode": 1,
+              "fact": 3,
+              "exchange": 3
+            },
+            "goldTerms": 6,
+            "goldTermsRecalled": 4,
+            "goldTermsAnswered": 5
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "bd13ed23-6423-4ae3-96f1-6057fe2efb4e",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 31665,
+          "recall": {
+            "toolResults": 1,
+            "notes": 7,
+            "ids": [
+              "e4cb7a0eaafa",
+              "846ac13415f9",
+              "6ccda93a5952",
+              "4f6fdef0db17",
+              "359ea0665ac6",
+              "35f48da41ad0",
+              "b4279f7ddab3"
+            ],
+            "byKind": {
+              "exchange": 3,
+              "fact": 3,
+              "episode": 1
+            },
+            "goldTerms": 8,
+            "goldTermsRecalled": 3,
+            "goldTermsAnswered": 4
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "b935408c-ccb9-4389-a683-f4d8c850915c",
+          "type": "B",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 53573,
+          "recall": {
+            "toolResults": 2,
+            "notes": 5,
+            "ids": [
+              "359ea0665ac6",
+              "35f48da41ad0",
+              "e4cb7a0eaafa",
+              "846ac13415f9",
+              "4f6fdef0db17"
+            ],
+            "byKind": {
+              "episode": 1,
+              "fact": 1,
+              "exchange": 3
+            },
+            "goldTerms": 12,
+            "goldTermsRecalled": 8,
+            "goldTermsAnswered": 5
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "7f27b472-3a19-434c-86ec-03f9f60f3ff5",
+          "type": "B",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 31079,
+          "recall": {
+            "toolResults": 1,
+            "notes": 5,
+            "ids": [
+              "e4cb7a0eaafa",
+              "846ac13415f9",
+              "35f48da41ad0",
+              "4f6fdef0db17",
+              "359ea0665ac6"
+            ],
+            "byKind": {
+              "exchange": 3,
+              "fact": 1,
+              "episode": 1
+            },
+            "goldTerms": 12,
+            "goldTermsRecalled": 7,
+            "goldTermsAnswered": 6
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "8df82f80-ac3a-4b86-958b-72538cc5de07",
+          "type": "B",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 31003,
+          "recall": {
+            "toolResults": 1,
+            "notes": 5,
+            "ids": [
+              "e4cb7a0eaafa",
+              "6ccda93a5952",
+              "846ac13415f9",
+              "359ea0665ac6",
+              "4f6fdef0db17"
+            ],
+            "byKind": {
+              "exchange": 3,
+              "fact": 1,
+              "episode": 1
+            },
+            "goldTerms": 6,
+            "goldTermsRecalled": 3,
+            "goldTermsAnswered": 4
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "a1cdf76a-2dc4-4c4f-90e1-7fadb3ff938f",
+          "type": "C",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 32015,
+          "recall": {
+            "toolResults": 2,
+            "notes": 7,
+            "ids": [
+              "4f6fdef0db17",
+              "6ccda93a5952",
+              "846ac13415f9",
+              "e4cb7a0eaafa",
+              "359ea0665ac6",
+              "35f48da41ad0",
+              "b4279f7ddab3"
+            ],
+            "byKind": {
+              "exchange": 3,
+              "fact": 3,
+              "episode": 1
+            },
+            "goldTerms": 7,
+            "goldTermsRecalled": 5,
+            "goldTermsAnswered": 5
+          },
+          "diagnosis": "answer"
+        },
+        {
+          "question_uuid": "51bea850-52a0-4be0-92d7-c4724faf0000",
+          "type": "C",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 53185,
+          "recall": {
+            "toolResults": 2,
+            "notes": 5,
+            "ids": [
+              "846ac13415f9",
+              "e4cb7a0eaafa",
+              "4f6fdef0db17",
+              "359ea0665ac6",
+              "89845f82f10c"
+            ],
+            "byKind": {
+              "exchange": 3,
+              "episode": 1,
+              "preference": 1
+            },
+            "goldTerms": 7,
+            "goldTermsRecalled": 7,
+            "goldTermsAnswered": 6
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "6aa72d17-bc99-4947-835d-1f2c8058a60d",
+          "type": "C",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 55216,
+          "recall": {
+            "toolResults": 2,
+            "notes": 7,
+            "ids": [
+              "e4cb7a0eaafa",
+              "846ac13415f9",
+              "4f6fdef0db17",
+              "6ccda93a5952",
+              "359ea0665ac6",
+              "35f48da41ad0",
+              "b4279f7ddab3"
+            ],
+            "byKind": {
+              "exchange": 3,
+              "fact": 3,
+              "episode": 1
+            },
+            "goldTerms": 8,
+            "goldTermsRecalled": 5,
+            "goldTermsAnswered": 6
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "83430b02-da1d-48db-8f25-46363457117a",
+          "type": "D",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 39981,
+          "recall": {
+            "toolResults": 5,
+            "notes": 5,
+            "ids": [
+              "e4cb7a0eaafa",
+              "846ac13415f9",
+              "4f6fdef0db17",
+              "35f48da41ad0",
+              "359ea0665ac6"
+            ],
+            "byKind": {
+              "exchange": 3,
+              "fact": 1,
+              "episode": 1
+            },
+            "goldTerms": 15,
+            "goldTermsRecalled": 11,
+            "goldTermsAnswered": 9
+          },
+          "diagnosis": "answer"
+        },
+        {
+          "question_uuid": "c9d9886c-93b8-447a-87c8-bf3e25456bd1",
+          "type": "D",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 30000,
+          "recall": {
+            "toolResults": 1,
+            "notes": 5,
+            "ids": [
+              "e4cb7a0eaafa",
+              "846ac13415f9",
+              "4f6fdef0db17",
+              "b4279f7ddab3",
+              "89845f82f10c"
+            ],
+            "byKind": {
+              "exchange": 3,
+              "fact": 1,
+              "preference": 1
+            },
+            "goldTerms": 5,
+            "goldTermsRecalled": 5,
+            "goldTermsAnswered": 4
+          },
+          "diagnosis": null
+        }
+      ]
+    },
+    {
+      "episode_id": "202",
+      "domain": "WEB",
+      "ingest": {
+        "steps": 31,
+        "chunks": 16,
+        "calls": 16,
+        "inputTokens": 854341,
+        "outputTokens": 1522
+      },
+      "rehearsal": {
+        "passes": 1,
+        "writes": 1,
+        "writtenByKind": {
+          "episode": 1
+        },
+        "judged": 6,
+        "retained": 0,
+        "released": 6,
+        "durableSkipped": 0,
+        "durableSkippedByReason": {},
+        "durableUndecided": 0,
+        "rejected": 2,
+        "rejectedByReason": {
+          "ungrounded": 2
+        },
+        "invalidByCause": {},
+        "modelCalls": 2
+      },
+      "store": {
+        "sqliteSha256": "d012d3acf589e141c2730c0d323e1c6a20e2659a480fab28a4adaab57d8f2342"
+      },
+      "questions": [
+        {
+          "question_uuid": "4cdf5ee7-e4fa-4294-822f-87005ab32ba4",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 26266,
+          "recall": {
+            "toolResults": 1,
+            "notes": 5,
+            "ids": [
+              "6bd6a3a3bdf4",
+              "e63b8489895a",
+              "89c1ddcf168a",
+              "cea8de8269f1",
+              "270c5f10e261"
+            ],
+            "byKind": {
+              "episode": 1,
+              "exchange": 3,
+              "fact": 1
+            },
+            "goldTerms": 29,
+            "goldTermsRecalled": 14,
+            "goldTermsAnswered": 17
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "3c33b35f-202e-4e2c-b2bd-15fde177b847",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 118879,
+          "recall": {
+            "toolResults": 2,
+            "notes": 12,
+            "ids": [
+              "9a20469467e0",
+              "6bd6a3a3bdf4",
+              "270c5f10e261",
+              "cea8de8269f1",
+              "e63b8489895a",
+              "cd8fcc6d2c8e",
+              "3102abc30f88",
+              "2e218c07b872",
+              "55237e8cdaf8",
+              "7b70c7829fd3",
+              "276919897152",
+              "5758ff984331"
+            ],
+            "byKind": {
+              "exchange": 11,
+              "episode": 1
+            },
+            "goldTerms": 13,
+            "goldTermsRecalled": 10,
+            "goldTermsAnswered": 8
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "7e733549-78b0-4522-9005-86ebee0a5f9e",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 44699,
+          "recall": {
+            "toolResults": 2,
+            "notes": 6,
+            "ids": [
+              "2e218c07b872",
+              "e63b8489895a",
+              "89c1ddcf168a",
+              "6bd6a3a3bdf4",
+              "cd8fcc6d2c8e",
+              "3102abc30f88"
+            ],
+            "byKind": {
+              "exchange": 4,
+              "fact": 1,
+              "episode": 1
+            },
+            "goldTerms": 15,
+            "goldTermsRecalled": 8,
+            "goldTermsAnswered": 6
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "125880f4-76a6-47bd-bfe4-8480b267499b",
+          "type": "A",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 191326,
+          "recall": {
+            "toolResults": 4,
+            "notes": 13,
+            "ids": [
+              "89c1ddcf168a",
+              "6bd6a3a3bdf4",
+              "cea8de8269f1",
+              "270c5f10e261",
+              "3102abc30f88",
+              "7b70c7829fd3",
+              "5758ff984331",
+              "276919897152",
+              "9a20469467e0",
+              "cd8fcc6d2c8e",
+              "55237e8cdaf8",
+              "2e218c07b872",
+              "e63b8489895a"
+            ],
+            "byKind": {
+              "fact": 1,
+              "episode": 1,
+              "exchange": 11
+            },
+            "goldTerms": 52,
+            "goldTermsRecalled": 24,
+            "goldTermsAnswered": 15
+          },
+          "diagnosis": "retrieval"
+        },
+        {
+          "question_uuid": "3d398b83-6d00-4114-848e-15148273ef71",
+          "type": "B",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 45312,
+          "recall": {
+            "toolResults": 1,
+            "notes": 8,
+            "ids": [
+              "7b70c7829fd3",
+              "89c1ddcf168a",
+              "6bd6a3a3bdf4",
+              "e63b8489895a",
+              "cd8fcc6d2c8e",
+              "2e218c07b872",
+              "9a20469467e0",
+              "cea8de8269f1"
+            ],
+            "byKind": {
+              "exchange": 6,
+              "fact": 1,
+              "episode": 1
+            },
+            "goldTerms": 15,
+            "goldTermsRecalled": 11,
+            "goldTermsAnswered": 12
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "90605869-0a08-4ac1-bd57-67d264393e9a",
+          "type": "B",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 32989,
+          "recall": {
+            "toolResults": 1,
+            "notes": 4,
+            "ids": [
+              "cea8de8269f1",
+              "3102abc30f88",
+              "cd8fcc6d2c8e",
+              "270c5f10e261"
+            ],
+            "byKind": {
+              "exchange": 4
+            },
+            "goldTerms": 21,
+            "goldTermsRecalled": 14,
+            "goldTermsAnswered": 11
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "9c6b769f-653c-4ec4-a155-0a544237bc3f",
+          "type": "B",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 33552,
+          "recall": {
+            "toolResults": 1,
+            "notes": 4,
+            "ids": [
+              "cea8de8269f1",
+              "270c5f10e261",
+              "3102abc30f88",
+              "7b70c7829fd3"
+            ],
+            "byKind": {
+              "exchange": 4
+            },
+            "goldTerms": 26,
+            "goldTermsRecalled": 11,
+            "goldTermsAnswered": 14
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "09332439-361e-47aa-ae77-97ae00dbd6a7",
+          "type": "C",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 388517,
+          "recall": {
+            "toolResults": 3,
+            "notes": 14,
+            "ids": [
+              "9a20469467e0",
+              "89c1ddcf168a",
+              "6bd6a3a3bdf4",
+              "3102abc30f88",
+              "55237e8cdaf8",
+              "cd8fcc6d2c8e",
+              "2e218c07b872",
+              "cea8de8269f1",
+              "270c5f10e261",
+              "276919897152",
+              "5758ff984331",
+              "7b70c7829fd3",
+              "e63b8489895a",
+              "bf35c759e322"
+            ],
+            "byKind": {
+              "exchange": 11,
+              "fact": 1,
+              "episode": 1,
+              "observation": 1
+            },
+            "goldTerms": 14,
+            "goldTermsRecalled": 12,
+            "goldTermsAnswered": 11
+          },
+          "diagnosis": "answer"
+        },
+        {
+          "question_uuid": "c2c41867-775e-4697-8634-f828f4dee13b",
+          "type": "C",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 76857,
+          "recall": {
+            "toolResults": 1,
+            "notes": 12,
+            "ids": [
+              "276919897152",
+              "5758ff984331",
+              "7b70c7829fd3",
+              "cd8fcc6d2c8e",
+              "2e218c07b872",
+              "55237e8cdaf8",
+              "cea8de8269f1",
+              "270c5f10e261",
+              "9a20469467e0",
+              "3102abc30f88",
+              "e63b8489895a",
+              "6bd6a3a3bdf4"
+            ],
+            "byKind": {
+              "exchange": 11,
+              "episode": 1
+            },
+            "goldTerms": 39,
+            "goldTermsRecalled": 24,
+            "goldTermsAnswered": 20
+          },
+          "diagnosis": "answer"
+        },
+        {
+          "question_uuid": "5fd0a363-67b2-4fc3-8870-01ab5fb4eb74",
+          "type": "C",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 48095,
+          "recall": {
+            "toolResults": 1,
+            "notes": 8,
+            "ids": [
+              "7b70c7829fd3",
+              "89c1ddcf168a",
+              "6bd6a3a3bdf4",
+              "3102abc30f88",
+              "cea8de8269f1",
+              "270c5f10e261",
+              "cd8fcc6d2c8e",
+              "2e218c07b872"
+            ],
+            "byKind": {
+              "exchange": 6,
+              "fact": 1,
+              "episode": 1
+            },
+            "goldTerms": 17,
+            "goldTermsRecalled": 10,
+            "goldTermsAnswered": 10
+          },
+          "diagnosis": null
+        },
+        {
+          "question_uuid": "f49e5eec-13a9-4878-9e9d-087cb3c4ba44",
+          "type": "D",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 98721,
+          "recall": {
+            "toolResults": 2,
+            "notes": 10,
+            "ids": [
+              "89c1ddcf168a",
+              "6bd6a3a3bdf4",
+              "e63b8489895a",
+              "cd8fcc6d2c8e",
+              "2e218c07b872",
+              "9a20469467e0",
+              "55237e8cdaf8",
+              "276919897152",
+              "270c5f10e261",
+              "7b70c7829fd3"
+            ],
+            "byKind": {
+              "fact": 1,
+              "episode": 1,
+              "exchange": 8
+            },
+            "goldTerms": 13,
+            "goldTermsRecalled": 12,
+            "goldTermsAnswered": 8
+          },
+          "diagnosis": "answer"
+        },
+        {
+          "question_uuid": "3b828783-a329-4a20-a1f8-b512f7f72b1f",
+          "type": "D",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 28953,
+          "recall": {
+            "toolResults": 1,
+            "notes": 4,
+            "ids": [
+              "cea8de8269f1",
+              "3102abc30f88",
+              "270c5f10e261",
+              "6bd6a3a3bdf4"
+            ],
+            "byKind": {
+              "exchange": 3,
+              "episode": 1
+            },
+            "goldTerms": 22,
+            "goldTermsRecalled": 16,
+            "goldTermsAnswered": 11
+          },
+          "diagnosis": null
+        }
+      ]
+    }
+  ],
+  "summary": {
+    "accuracy": 0.664323,
+    "byType": {
+      "B": {
+        "n": 34,
+        "accuracy": 0.754779
+      },
+      "A": {
+        "n": 47,
+        "accuracy": 0.648936
+      },
+      "C": {
+        "n": 39,
+        "accuracy": 0.641026
+      },
+      "D": {
+        "n": 24,
+        "accuracy": 0.604167
+      }
+    },
+    "byDomain": {
+      "EMBODIED_AI": {
+        "n": 24,
+        "accuracy": 0.694271
+      },
+      "Game": {
+        "n": 24,
+        "accuracy": 0.541667
+      },
+      "OPENWORLD_QA": {
+        "n": 24,
+        "accuracy": 0.791667
+      },
+      "SOFTWARE": {
+        "n": 24,
+        "accuracy": 0.479167
+      },
+      "TEXT2SQL": {
+        "n": 24,
+        "accuracy": 0.729167
+      },
+      "WEB": {
+        "n": 24,
+        "accuracy": 0.75
+      }
+    },
+    "judgeAgreement": 0.930556,
+    "judgeDisagreements": 10,
+    "diagnoses": {
+      "retrieval": 15,
+      "answer": 28,
+      "judge-split": 10
+    },
+    "questions": 144,
+    "episodes": 12
+  }
+}

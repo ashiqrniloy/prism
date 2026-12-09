@@ -13,9 +13,8 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { memoryFabricConfigSchema } from "@arnilo/prism-memory-system";
-import { memorySystemConfigSchema } from "@arnilo/prism-memory-system";
 import wiki from "@arnilo/prism-knowledge/wiki";
+import { memoryFabricConfigSchema, memorySystemConfigSchema } from "@arnilo/prism-memory-system";
 import { presetFields } from "../../packages/memory/system/src/ltm/config.ts";
 import {
   CLOSURE_202,
@@ -68,10 +67,11 @@ export function enumerateSurface() {
   const fabricTools = [...read("packages/memory/system/src/ltm/tools.ts").matchAll(/const \w+Name = "(memory\.[a-z]+)";/g)].map(
     (m) => m[1],
   );
-  const omTool = /options\.name \?\? "([a-z_]+)"/.exec(read("packages/memory/system/src/session/recall-tool.ts"))?.[1];
+  // Plan 219 Task 4: the session tier answers through `memory.recall` (one recall surface; the `recall` tool is retired).
+  const omTool = /const name = "(memory\.recall)";/.exec(read("packages/memory/system/src/session/recall-tool.ts"))?.[1];
   const wikiTool = /WIKI_INGEST_TOOL_NAME = "([a-z_]+)"/.exec(read("packages/knowledge/wiki/src/tools/ingest.ts"))?.[1];
   if (!omTool || !wikiTool || fabricTools.length === 0) throw new Error("feature-ledger: a tool name was not found in source");
-  const tools = [...fabricTools, omTool, wikiTool];
+  const tools = [...new Set([...fabricTools, omTool, wikiTool])];
 
   const fabricCommands = [...read("packages/memory/system/src/ltm/index.ts").matchAll(/name: "(memory(?::[a-z]+)?)",/g)].map((m) => m[1]);
   const omCommands = [
@@ -111,7 +111,8 @@ function presetMembership(presetKeys) {
       continue;
     }
     const fields = presetFields(preset);
-    const values = presetKeys.map((key) => fields[key]);
+    // A key may be a dotted path (`delivery.priming.inject`, plan 220 Task 5).
+    const values = presetKeys.map((key) => key.split(".").reduce((value, part) => value?.[part], fields));
     out[preset] = values.some((v) => v !== undefined && v !== false)
       ? "member"
       : values.some((v) => v === false)
@@ -121,11 +122,15 @@ function presetMembership(presetKeys) {
   return out;
 }
 
-/** The preset's own top-level fields, each mapped to the rows that claim it (`presetKeys`). */
+/** The preset's own fields, each mapped to the rows that claim it (`presetKeys`); `delivery.priming` by its fields. */
 function presetComponents(rows) {
   const out = {};
   for (const preset of PRESETS) {
-    out[preset] = Object.keys(presetFields(preset))
+    const fields = presetFields(preset);
+    out[preset] = Object.keys(fields)
+      .flatMap((field) =>
+        field === "delivery" ? Object.keys(fields.delivery?.priming ?? {}).map((key) => `delivery.priming.${key}`) : [field],
+      )
       .sort()
       .map((field) => ({ field, features: rows.filter((f) => f.presetKeys?.includes(field)).map((f) => f.id) }));
   }

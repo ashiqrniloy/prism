@@ -13,17 +13,18 @@ import {
   toolCallContent,
 } from "@arnilo/prism";
 import { providerPackage } from "@arnilo/prism/provider-kit";
+import memorySystem, { memoryFabricConfigSchema, parseMemoryNoteMetadata } from "@arnilo/prism-memory-system";
 import { validateAgainstJsonSchema } from "@arnilo/prism-memory-system/core";
 import { createSqliteMemoryStores } from "@arnilo/prism-memory-system/core/sqlite";
-import memorySystem, { memoryFabricConfigSchema, parseMemoryNoteMetadata } from "@arnilo/prism-memory-system";
 import { canonicalArm, historicalVariants, memoryConfigs, resolvedMemoryConfigs } from "../ablations.mjs";
+import { memoryProductHash } from "../acceptance.mjs";
 import { textOf, tokens } from "../injection-log.mjs";
 import { createAdmission, requireAttemptReservation, stableHash } from "../journal.mjs";
 import { METRIC_DEFINITIONS, METRIC_VERSION } from "../metrics.mjs";
-import { measuredProvider } from "../replay.mjs";
+import { measuredProvider, newWorkerUsage } from "../replay.mjs";
 import { summarize, writeReport } from "../report.mjs";
 import { liveProviders, loadEnv, refOf } from "../run.mjs";
-import { missingUsageCount } from "../usage.mjs";
+import { missingUsageCount, usageByRoute } from "../usage.mjs";
 import { variantProvenance } from "../variants.mjs";
 import { hash } from "./io.mjs";
 import { createPersona } from "./persona.mjs";
@@ -401,7 +402,12 @@ export async function runLifecycle(input = {}) {
       "One in-flight request can cross the token ceiling. Mock tokens are character estimates.",
     ],
   };
+  report.productHash = await memoryProductHash();
+  report.byRoute = {};
+  report.usageComplete = true;
+  report.usageMissingExchanges = 0;
   report.protocolHash = stableHash({
+    productHash: report.productHash,
     suite: report.suite,
     config: report.config,
     provider: report.provider,
@@ -438,13 +444,9 @@ export async function runLifecycle(input = {}) {
     turns: 0,
     mockInputTokens: 0,
     mockOutputTokens: 0,
-    calls: { observer: 0, reflector: 0, dropper: 0, embedding: 0, gatewayRetries: 0 },
+    calls: { stm: 0, rehearsal: 0, embedding: 0, gatewayRetries: 0 },
     workerErrors: [],
-    workerUsage: {
-      observer: { calls: 0, inputTokens: 0, outputTokens: 0 },
-      reflector: { calls: 0, inputTokens: 0, outputTokens: 0 },
-      dropper: { calls: 0, inputTokens: 0, outputTokens: 0 },
-    },
+    workerUsage: newWorkerUsage(),
     promotion: {
       sessions: 0,
       promoted: 0,
@@ -466,12 +468,12 @@ export async function runLifecycle(input = {}) {
       report.inputTokens = await replayUsage(live?.proxies ?? [], Number.MAX_SAFE_INTEGER);
       const rows = (
         await Promise.all(
-          (live?.proxies ?? []).map(async ({ usageLog }) => {
+          (live?.proxies ?? []).map(async ({ usageLog, provider }) => {
             try {
               return (await readFile(usageLog, "utf8"))
                 .split("\n")
                 .filter(Boolean)
-                .map((line) => JSON.parse(line));
+                .map((line) => ({ ...JSON.parse(line), provider }));
             } catch (error) {
               if (error.code === "ENOENT") return [];
               throw error;
@@ -479,6 +481,7 @@ export async function runLifecycle(input = {}) {
           }),
         )
       ).flat();
+      report.byRoute = usageByRoute(rows);
       report.cacheReadTokens = rows.reduce((n, row) => n + row.cacheReadTokens, 0);
       report.outputTokens = rows.reduce((n, row) => n + row.outputTokens, 0);
       const missing = missingUsageCount(rows);
@@ -498,7 +501,6 @@ export async function runLifecycle(input = {}) {
       loadEnv();
       const refs = [{ provider: options.provider, model: options.model }];
       if (options.embeddings) refs.push(refOf(options.embeddings));
-      if (policy.promote?.model) refs.push(refOf(policy.promote.model));
       live = await liveProviders(refs, temp, {
         beforeAttempt: account,
         onRetry: () => state.calls.gatewayRetries++,
@@ -666,31 +668,8 @@ export async function runLifecycle(input = {}) {
             await new Promise((resolve) => setTimeout(resolve, 20));
           }
         }
-        if (options.config.includes("fabric")) {
-          // The extractor is awaited, so this delta isolates its wire input from solver and workers.
-          await account();
-          const extractorStart = report.inputTokens;
-          const pass = await agent.commands.run("memory:consolidate", {}, { session });
-          if (pass.ok === true) {
-            await account();
-            report.consolidation.inputTokens += report.inputTokens - extractorStart;
-          }
-          if (pass.ok === false && !["empty", "disabled", "unchanged"].includes(pass.reason)) {
-            report.consolidation.failures += 1;
-            const reason =
-              typeof pass.reasonCode === "string" && /^[a-z][a-z0-9_]{0,39}$/.test(pass.reasonCode) ? pass.reasonCode : pass.reason;
-            throw Object.assign(new Error("LifecycleConsolidationError"), {
-              reason,
-              ...(Number.isSafeInteger(pass.modelCalls) ? { modelCalls: pass.modelCalls } : {}),
-              ...(Number.isSafeInteger(pass.corrections) ? { corrections: pass.corrections } : {}),
-            });
-          }
-          if (pass.ok === true) {
-            report.consolidation.passes += 1;
-            if (Number.isSafeInteger(pass.modelCalls)) report.consolidation.modelCalls += pass.modelCalls;
-            if (Number.isSafeInteger(pass.correctionCalls)) report.consolidation.correctionCalls += pass.correctionCalls;
-          }
-        }
+        // Plan 219 Task 3 retired the session-consolidation pass (its command) this step ran for fabric arms;
+        // the report keeps its `consolidation` counters at zero so the shape stays comparable with plan 202 evidence.
         histories
           .get(step.project)
           .push(
@@ -820,7 +799,7 @@ export async function runLifecycle(input = {}) {
     outputTokens: report.outputTokens ?? 0,
     extractorCalls: report.consolidation.modelCalls,
     correctionCalls: report.consolidation.correctionCalls,
-    workerCalls: report.calls.observer + report.calls.reflector + report.calls.dropper,
+    workerCalls: Object.values(report.workerUsage ?? {}).reduce((n, row) => n + row.calls, 0),
     embeddingCalls: report.calls.embedding,
     retries: report.calls.gatewayRetries,
   };

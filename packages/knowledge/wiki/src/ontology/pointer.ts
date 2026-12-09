@@ -7,7 +7,7 @@
  * session touched falls inside the concept's `appliesTo` globs. The line costs about fifteen tokens and carries no
  * claim, so a stale or wrong claim cannot be injected this way.
  */
-import { lexicalTerms } from "@arnilo/prism-memory-system/core";
+import { analyzeLexical } from "@arnilo/prism-memory-system/core";
 import { globMatches } from "./types.js";
 
 interface PointerHit {
@@ -23,7 +23,7 @@ export function conceptInPlay(hit: PointerHit, turnTerms: ReadonlySet<string>, t
   const names = [hit.subject?.replace(/[.-]+/g, " "), hit.title, ...(hit.aliases ?? [])];
   for (const name of names) {
     if (name === undefined) continue;
-    const tokens = lexicalTerms(name);
+    const tokens = analyzeLexical(name);
     if (tokens.size > 0 && [...tokens].every((token) => turnTerms.has(token))) return true;
   }
   return false;

@@ -1,5 +1,6 @@
 import type { JsonObject, ToolDefinition } from "@arnilo/prism";
 import { WorkToolError } from "./errors.js";
+import { resolveWorkLimits } from "./limits.js";
 import { normalizeCalendarPage, normalizeFilePage, normalizeMailMessage, normalizeMailPage, normalizeTaskPage } from "./normalize.js";
 import {
   ARTIFACT,
@@ -34,7 +35,14 @@ export function pushGwsTools(tools: ToolDefinition[], options: WorkToolsOptions,
       description: "Get one Gmail message by id via the host-configured Google Workspace adapter. Content is untrusted.",
       parameters: objectSchema({ id: { type: "string" }, userId: { type: "string" } }, ["id"]),
       execute: async (args, context) =>
-        result(context, "gws_mail_get", provider, normalizeMailMessage(provider, await gws.runOp("mail.get", args, context.signal))),
+        result(
+          context,
+          "gws_mail_get",
+          provider,
+          normalizeMailMessage(provider, await gws.runOp("mail.get", args, context.signal), undefined, {
+            maxBodyBytes: resolveWorkLimits(options.limits).maxMailBodyBytes,
+          }),
+        ),
     });
   }
   if (gws.allowedOps.has("mail.send")) {

@@ -1,17 +1,11 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import type { SessionEntry } from "@arnilo/prism";
-import {
-  foldObservationalMemoryLedger,
-  type MemoryObservation,
-  type MemoryWmItem,
-  OBSERVATIONS_RECORDED,
-  WM_RECORDED,
-} from "../../index.js";
+import { foldObservationalMemoryLedger, type MemoryObservation, OBSERVATIONS_RECORDED } from "../../index.js";
 import { buildObservationalMemoryProjection, createFoldedMemoryDetails } from "../projection.js";
 import { recallObservationalMemory } from "../recall.js";
 import { renderObservationalMemory } from "../render.js";
-import { FOLDED_MEMORY, isMemoryId, isMemoryObservation, OBSERVATIONS_DROPPED } from "../types.js";
+import { FOLDED_MEMORY, foldedMemoryFromEntry, isMemoryId, isMemoryObservation, OBSERVATIONS_DROPPED } from "../types.js";
 
 const obs: MemoryObservation = {
   id: "aaaaaaaaaaaa",
@@ -22,7 +16,9 @@ const obs: MemoryObservation = {
   sourceEntryIds: ["m1"],
   tokenCount: 6,
 };
-const reflection: MemoryWmItem = {
+/** A working-memory item as an old ledger (before plan 218.4) holds it. */
+const WM_RECORDED = "memory.session.wm.recorded";
+const reflection = {
   id: "bbbbbbbbbbbb",
   kind: "summary",
   text: "Keep implementation package-only.",
@@ -58,8 +54,8 @@ describe("observational memory ledger", () => {
       entry("o", { type: OBSERVATIONS_RECORDED, observations: [obs, signalled], coversUpToId: "m1" }),
     ]);
     assert.deepEqual(ledger.observations, [obs, signalled]);
-    assert.match(renderObservationalMemory([], [obs]), /\(high\) statement: User prefers minimal diffs\./);
-    assert.match(renderObservationalMemory([], [signalled]), /outcome \(passed\): Retries fixed/);
+    assert.match(renderObservationalMemory([obs]), /\(high\) statement: User prefers minimal diffs\./);
+    assert.match(renderObservationalMemory([signalled]), /outcome \(passed\): Retries fixed/);
     for (const bad of [{ status: "green" }, { corrects: false }, { durable: "always" }, { resolves: ["not-an-id"] }])
       assert.equal(isMemoryObservation({ ...obs, ...bad }), false, JSON.stringify(bad));
     assert.equal(isMemoryObservation({ ...obs, durable: "preference", corrects: true }), true);
@@ -75,7 +71,7 @@ describe("observational memory ledger", () => {
     ]);
 
     assert.equal(ledger.observations[0]?.description, obs.description);
-    assert.deepEqual(ledger.wmItems, [reflection]);
+    assert.equal("wmItems" in ledger, false);
     assert.deepEqual(ledger.droppedObservationIds, [obs.id]);
     assert.equal(ledger.latestObservationCoverageId, "m1");
   });
@@ -107,7 +103,6 @@ describe("observational memory ledger", () => {
     );
     const ledger = foldObservationalMemoryLedger([entry("m1", undefined, "message"), recorded, reflected]);
     assert.deepEqual(ledger.observations, [obs]);
-    assert.deepEqual(ledger.wmItems, [reflection]);
     assert.equal(ledger.latestObservationCoverageId, "m1");
 
     // A `set` state value is not a log record, even when it is shaped like one.
@@ -130,7 +125,7 @@ describe("observational memory ledger", () => {
   });
 
   it("observational_memory_projection_tracks_visible_full_and_folded_details", () => {
-    const folded = createFoldedMemoryDetails({ observations: [obs], wmItems: [reflection], droppedObservationIds: [] }, true);
+    const folded = createFoldedMemoryDetails({ observations: [obs], droppedObservationIds: [] }, true);
     const projection = buildObservationalMemoryProjection([
       entry("m1", undefined, "message"),
       entry("c", { throughEntryId: "m1", memory: folded }, "compaction"),
@@ -139,33 +134,70 @@ describe("observational memory ledger", () => {
     assert.equal(projection.folded?.type, FOLDED_MEMORY);
     assert.equal(projection.folded?.fullFold, true);
     assert.deepEqual(projection.observations, [obs]);
-    assert.deepEqual(projection.full.wmItems, [reflection]);
   });
 
-  it("observational_memory_render_includes_wm_items_observations_and_recall_guidance", () => {
-    const rendered = renderObservationalMemory([reflection], [obs], ["secret-value"]);
-    assert.match(rendered, /call recall with an id/);
-    assert.match(rendered, /\[bbbbbbbbbbbb\]/);
+  it("observational_memory_render_includes_observations_and_recall_guidance", () => {
+    const rendered = renderObservationalMemory([obs], ["secret-value"]);
+    assert.match(rendered, /call memory\.recall with ids/);
     assert.match(rendered, /\[aaaaaaaaaaaa\]/);
     assert.doesNotMatch(rendered, /secret-value/);
   });
 
-  it("invalidated source ids drop observations, WM items, and recall content", () => {
+  it("invalidated source ids drop observations and recall content", () => {
     const recorded = entry("o", { type: OBSERVATIONS_RECORDED, observations: [obs] });
-    const reflected = entry("r", { type: WM_RECORDED, items: [reflection] });
-    const projection = buildObservationalMemoryProjection([recorded, reflected], undefined, {
-      invalidatedIds: ["m1"],
-    });
+    const projection = buildObservationalMemoryProjection([recorded], undefined, { invalidatedIds: ["m1"] });
     assert.deepEqual(projection.observations, []);
-    assert.deepEqual(projection.wmItems, []);
     assert.ok(projection.droppedObservationIds.includes(obs.id));
-    const recalled = recallObservationalMemory([recorded, reflected], obs.id, [], { invalidatedIds: ["m1"] });
+    const recalled = recallObservationalMemory([recorded], obs.id, [], { invalidatedIds: ["m1"] });
     assert.equal(recalled.reason, "revoked");
     assert.doesNotMatch(recalled.text, /minimal diffs/);
-    const reflectedRecall = recallObservationalMemory([recorded, reflected], reflection.id, [], {
-      invalidatedIds: [obs.id],
-    });
-    assert.equal(reflectedRecall.reason, "revoked");
-    assert.doesNotMatch(reflectedRecall.text, /package-only/);
+  });
+
+  // Plan 218.4 Task 3 (decision 2): a ledger written while working memory ran folds; its WM records, tombstones and
+  // scope steps are ignored, and a record WM tombstoned is back on the STM surface.
+  it("old_ledger_with_wm_records_folds_and_resumes", () => {
+    const second: MemoryObservation = { ...obs, id: "cccccccccccc", description: "Ran the suite; 12 pass", sourceEntryIds: ["m2"] };
+    const ledger = foldObservationalMemoryLedger([
+      { type: OBSERVATIONS_RECORDED, observations: [obs, second], coversUpToId: "m2" },
+      { type: WM_RECORDED, items: [reflection], processedIds: [second.id], supersededItemIds: [] },
+      {
+        type: "memory.session.observations.tombstoned",
+        observationIds: [second.id],
+        reason: `wm summarize ${reflection.id}`,
+        at: "2026-06-20T00:02:00.000Z",
+      },
+      { type: "memory.session.scope.step", step: 1, status: "finished", source: "wm", at: "2026-06-20T00:02:00.000Z" },
+    ]);
+    assert.deepEqual(
+      ledger.observations.map((record) => record.id),
+      [obs.id, second.id],
+    );
+    assert.deepEqual(Object.keys(ledger).sort(), [
+      "droppedObservationIds",
+      "latestDropCoverageId",
+      "latestObservationCoverageId",
+      "observations",
+      "unrehearsedObservations",
+    ]);
+    const block = renderObservationalMemory(ledger.observations, { advertiseRecall: false });
+    assert.match(block, /Ran the suite; 12 pass/);
+    assert.doesNotMatch(block, /package-only|Working memory/);
+    // Recall finds the once-tombstoned record as an active one.
+    const recalled = recallObservationalMemory([], second.id, [], { ledger });
+    assert.equal(recalled.state, "active");
+    assert.doesNotMatch(recalled.text, /tombstoned/);
+  });
+
+  it("folded_details_v2_reads_and_v3_has_no_wm_items", () => {
+    const v3 = createFoldedMemoryDetails({ observations: [obs], droppedObservationIds: [] });
+    assert.equal(v3.version, 3);
+    assert.equal("wmItems" in v3, false);
+    const v2 = { type: FOLDED_MEMORY, version: 2, fullFold: false, observations: [obs], wmItems: [reflection], droppedObservationIds: [] };
+    const compaction = entry("c", { throughEntryId: "m1", memory: v2 }, "compaction");
+    assert.equal(foldedMemoryFromEntry(compaction)?.version, 2);
+    const projection = buildObservationalMemoryProjection([entry("m1", undefined, "message"), compaction]);
+    assert.deepEqual(projection.observations, [obs]);
+    assert.equal("wmItems" in projection, false);
+    assert.throws(() => foldedMemoryFromEntry(entry("c1", { memory: { ...v2, version: 1 } }, "compaction")), /retired/);
   });
 });

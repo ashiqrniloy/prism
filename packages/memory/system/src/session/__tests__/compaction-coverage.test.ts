@@ -70,7 +70,7 @@ function compactorOver(
     cover: async (_session, through) => {
       covers.push(through);
       cover(records, through);
-      return { observations: 0, wmItems: 0, processed: 0, dropped: 0, covered: { entries: 3, tokens: 42 } };
+      return { observations: 0, dropped: 0, covered: { entries: 3, tokens: 42 } };
     },
     pointFor: () => options.point ?? "mid-loop",
   });
@@ -236,7 +236,7 @@ async function harness(config: MemorySystemConfig, observer: { calls: number; fa
       providerPackage("observer-provider", [observerProvider(observer)]),
       noopTool,
       // The STM trigger is out of reach, so no background pass covers anything: only the compaction's own pass can.
-      memorySystem({ enabled: true, stm: { model: "observer/om", triggerTokens: 10_000_000 }, wm: false, ...config }),
+      memorySystem({ enabled: true, stm: { model: "observer/om", triggerTokens: 10_000_000 }, ...config }),
     ],
     slots: { store },
     hooks: (hooks: { on: (name: "compaction.completed", handler: (payload: unknown) => void) => void }) =>
@@ -359,7 +359,7 @@ describe("coverage past the snapshot (plan 218.3 Task 12)", () => {
         providerPackage("main-provider", [main]),
         providerPackage("observer-provider", [slowObserver]),
         big,
-        memorySystem({ enabled: true, stm: { model: "observer/om", triggerTokens: 500 }, wm: false }),
+        memorySystem({ enabled: true, stm: { model: "observer/om", triggerTokens: 500 } }),
       ],
       slots: { store: createMemorySessionStore() },
       hooks: (hooks: { on: (name: "compaction.completed", handler: (payload: unknown) => void) => void }) =>

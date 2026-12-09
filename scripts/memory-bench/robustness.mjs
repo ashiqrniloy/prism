@@ -147,7 +147,11 @@ export function verifyCleanupCriteria(value = CLEANUP_CRITERIA, files = {}) {
   const pins = value.pins ?? {};
   if (pins.robustnessCriteriaHash !== robustnessCriteriaHash()) fail("plan 202 robustness criteria changed");
   if (pins.threeTierCriteriaHash !== verifyThreeTierCriteria()) fail("plan 208 three-tier criteria changed");
-  if (pins.workOutcomeCriteriaHash !== robustnessCriteriaHash(workOutcome)) fail("plan 209 work-outcome criteria changed");
+  const workOutcomeHashes = [
+    ...(workOutcome.amendments ?? []).map((entry) => entry?.previousHash).filter((hash) => /^[0-9a-f]{64}$/.test(hash ?? "")),
+    robustnessCriteriaHash(workOutcome),
+  ];
+  if (!workOutcomeHashes.includes(pins.workOutcomeCriteriaHash)) fail("plan 209 work-outcome criteria changed");
 
   const gap = files.gapPredictions ?? readRepoJson(pins.gapPredictions?.path ?? "");
   if (gap.schemaVersion !== pins.gapPredictions.schemaVersion || gap.plan !== 210) fail("gap predictions schema changed");
@@ -306,9 +310,13 @@ export const MEMORY_MODEL_ROW_IDS = Object.freeze(
     ["S", 4],
     ["M", 7],
     ["R", 6],
-    ["T", 8],
+    ["T", 9],
     ["L", 4],
     ["Z", 4],
+    // Plan 219.3 Task 2 (owner decision denseLegExplored): the dense leg's rows.
+    ["D", 10],
+    // Plan 220.1 Task 7 (owner decision m41Harness): gate M-4.1's rows.
+    ["N", 10],
   ].flatMap(([prefix, count]) => Array.from({ length: count }, (_, index) => `${prefix}${index + 1}`)),
 );
 const MEMORY_MODEL_QA_ROWS = ["R5", "R6", "T7", "L4", "Z1"];
@@ -384,6 +392,18 @@ export function verifyMemoryModelCriteria(value = MEMORY_MODEL_CRITERIA, files =
     }
     for (const suite of row.scope.suites ?? [])
       if (MEMORY_MODEL_REMOVED_SUITES.includes(suite)) fail(`row ${id} reads removed suite ${suite} (owner decision qaSuitesRemoved)`);
+    // Plan 218.4 Task 5: a row the owner dropped keeps its text and carries the disposition and the decision behind it.
+    if (
+      row.disposition !== undefined &&
+      (typeof row.disposition !== "string" || !value.ownerDecisions?.[row.dispositionDecision]?.decision)
+    )
+      fail(`row ${id} carries a disposition without an owner decision`);
+    // Plan 220 Task 8: a row that reads its action another way than work-outcome-criteria.json names the owner decision.
+    if (
+      row.actionReading !== undefined &&
+      (row.actionReading?.value !== "anyWrongValue" || !value.ownerDecisions?.[row.actionReading.decision]?.decision)
+    )
+      fail(`row ${id} reads its action without an owner decision`);
     // Plan 218.1 Task 1: a row whose suite is not yet adopted names the owner decision that left it waiting.
     const awaiting = row.scope.awaitingSuite;
     if (awaiting !== undefined && (!awaiting?.for || !value.ownerDecisions?.[awaiting.decision]?.decision))
@@ -393,6 +413,13 @@ export function verifyMemoryModelCriteria(value = MEMORY_MODEL_CRITERIA, files =
     if (gate === "rule" || gate === "K-1") continue;
     for (const id of entry.rows ?? []) if (!rows[id]) fail(`gate ${gate} lists unknown row ${id}`);
     if (gate !== "A" && entry.rows.some((id) => rows[id].gate !== gate)) fail(`gate ${gate} lists a row of another gate`);
+    if (
+      entry.disposition !== undefined &&
+      (typeof entry.disposition !== "string" || !value.ownerDecisions?.[entry.dispositionDecision]?.decision)
+    )
+      fail(`gate ${gate} carries a disposition without an owner decision`);
+    if (entry.disposition !== undefined && entry.rows.some((id) => rows[id].disposition === undefined))
+      fail(`gate ${gate} is dropped but lists a row that is not`);
     // Plan 217 Task 6: a gate may defer one of its rows to a later gate that reads the same row, by an owner decision.
     for (const [id, deferral] of Object.entries(entry.deferred ?? {})) {
       if (!entry.rows.includes(id)) fail(`gate ${gate} defers ${id}, which it does not list`);
@@ -400,7 +427,7 @@ export function verifyMemoryModelCriteria(value = MEMORY_MODEL_CRITERIA, files =
       if (!value.ownerDecisions?.[deferral.decision]?.decision) fail(`gate ${gate} defers ${id} without an owner decision`);
     }
   }
-  for (const gate of ["M-1", "M-2", "M-3", "M-T", "M-4", "M-5", "K-1", "A"]) {
+  for (const gate of ["M-1", "M-2", "M-3", "M-T", "M-D", "M-4", "M-5", "K-1", "A"]) {
     if (!gates[gate]) fail(`gate ${gate} is missing`);
     if (!/^docs\/_evidence\/memory-bench\/[0-9.]+\/gates\/owner-gate-[a-z0-9]+\.json$/.test(gates[gate].record ?? ""))
       fail(`gate ${gate} names no owner-gate record`);
@@ -576,6 +603,24 @@ export function verifyMemoryModelBaselines(record, { task4Started = false, resol
   if (record?.kind !== "memory-model-baselines" || record.memoryModelCriteriaHash !== memoryModelCriteriaHash(value))
     fail("the record must pin the memory-model criteria hash");
   if (record.P?.productHash !== value.baselines.P.productHash) fail("P is not plan 210's slimmed product");
+  // Plan 219.2 Task 16: P is either rebuilt from a pinned revision or re-pinned to today's LTM-only preset by an owner
+  // decision; a record that is neither names a product no run can build.
+  const p = record.P;
+  if (p.mode === "re-pinned") {
+    const repin = p.repin ?? {};
+    if (typeof repin.decision !== "string" || !/owner/i.test(repin.decision)) fail("a re-pinned P needs the owner's decision");
+    if (typeof repin.pinnedTo !== "string" || !Object.keys(repin.arms ?? {}).length)
+      fail("a re-pinned P must name what it is pinned to and its arms");
+    if (
+      repin.revisionHunt?.target !== p.productHash ||
+      !Array.isArray(repin.revisionHunt.candidates) ||
+      repin.revisionHunt.candidates.some((row) => row.matches)
+    )
+      fail("a re-pinned P records the revision hunt that found no match");
+    if (!repin.preservation?.files?.length) fail("a re-pinned P needs its preservation evidence");
+  } else if (!/^[0-9a-f]{40}$/.test(p.revision ?? "") || !resolve(p.revision)) {
+    fail("P must be rebuilt from a revision that resolves, or re-pinned by an owner decision");
+  }
   const om = record.omBefore ?? {};
   if (om.revision === null) {
     if (task4Started) fail("OM-before must be pinned once plan 216 Task 4 starts");
@@ -586,21 +631,33 @@ export function verifyMemoryModelBaselines(record, { task4Started = false, resol
   return { P: record.P.productHash, omBefore: om.revision };
 }
 
+/** What a gate record says about P (plan 219.2 Task 16): which way it is pinned, and to what. */
+export function pBaselineStatement(record) {
+  const p = record.P;
+  if (p.mode === "re-pinned")
+    return { mode: "re-pinned", pinnedTo: p.repin.pinnedTo, decision: p.repin.decision, productHash: p.productHash };
+  return { mode: "rebuilt", revision: p.revision, productHash: p.productHash };
+}
+
 const ciModels = (entry) => (Array.isArray(entry?.models) && entry.models.length ? entry.models : null);
 function gainOf(entry, stats) {
+  if (entry?.crossRoute === true || entry?.decisive === false) return null;
   const models = ciModels(entry);
-  if (!models || models.some((model) => typeof model.ciLow !== "number" || typeof model.ciHigh !== "number")) return null;
+  if (!models || models.some((model) => model.crossRoute === true || typeof model.ciLow !== "number" || typeof model.ciHigh !== "number"))
+    return null;
   return models.some((model) => model.ciLow > stats.gainCiLowAbove) && models.every((model) => model.ciHigh >= 0);
 }
 function nonInferiorOf(entry, stats) {
+  if (entry?.crossRoute === true || entry?.decisive === false) return null;
   const models = ciModels(entry);
-  if (!models || models.some((model) => typeof model.ciLow !== "number")) return null;
+  if (!models || models.some((model) => model.crossRoute === true || typeof model.ciLow !== "number")) return null;
   return models.every((model) => model.ciLow >= -stats.nonInferiorPoints);
 }
 const measured = (entry) => (entry && (typeof entry.value === "number" || typeof entry.value === "string") ? entry.value : null);
 
 function memoryModelTest(test, entry, stats) {
   if (entry === undefined || entry === null) return null;
+  if (entry.crossRoute === true || entry.decisive === false) return null;
   if (test.requiresPanelCalibrated && entry.panelCalibrated !== true) return null;
   switch (test.kind) {
     case "gain":
@@ -652,6 +709,9 @@ function memoryModelTest(test, entry, stats) {
 export function memoryModelVerdict(rowId, evidence, value = MEMORY_MODEL_CRITERIA) {
   const row = value.rows[rowId];
   if (!row) throw new Error(`MemoryModelCriteria: unknown row ${rowId}`);
+  // Plan 218.4 Task 5: a dropped row is reported `dropped` whatever its evidence says; it is never a pass or a miss.
+  if (row.disposition !== undefined)
+    return { row: rowId, gate: row.gate, status: "dropped", disposition: row.disposition, decision: row.dispositionDecision, tests: [] };
   const tests = row.tests.map((test) => ({ id: test.id, pass: memoryModelTest(test, evidence?.tests?.[test.id], value.statistics) }));
   const qa = value.qaRows.includes(rowId);
   const coverage = evidence?.coverage;
@@ -695,15 +755,26 @@ export function memoryModelGateVerdict(gate, evidence, { value = MEMORY_MODEL_CR
       ? { row: id, gate, status: "deferred", to: deferred[id].to, decision: deferred[id].decision, tests: [] }
       : memoryModelVerdict(id, evidence?.rows?.[id], value),
   );
-  const decided = rows.filter((row) => row.status !== "deferred");
-  const status = !evidence
-    ? "pending"
-    : decided.some((row) => row.status === "miss")
-      ? "miss"
-      : decided.every((row) => row.status === "pass")
-        ? "pass"
-        : "missing";
-  return { gate, plan: entry.plan, partition, memoryModelCriteriaHash: expected, status, rows };
+  // A dropped row (an owner decision) leaves the gate's decision to its other rows; a dropped gate reads `dropped`.
+  const decided = rows.filter((row) => row.status !== "deferred" && row.status !== "dropped");
+  const status = entry.disposition
+    ? "dropped"
+    : !evidence
+      ? "pending"
+      : decided.some((row) => row.status === "miss")
+        ? "miss"
+        : decided.every((row) => row.status === "pass")
+          ? "pass"
+          : "missing";
+  return {
+    gate,
+    plan: entry.plan,
+    partition,
+    memoryModelCriteriaHash: expected,
+    status,
+    ...(entry.disposition ? { disposition: entry.disposition } : {}),
+    rows,
+  };
 }
 
 /** Hash of the ids a draw holds, so a committed draw can be re-derived and compared. */

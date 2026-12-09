@@ -545,3 +545,52 @@ describe("plan 079 channel durable recovery", () => {
     assert.equal((await journal.load(unresolved))?.record.state, "delivery_unknown", "an ambiguous reply is retained");
   });
 });
+
+describe("plan 248 Task 2: a stale persisted leaf heals", () => {
+  it("stale_persisted_binding_heals_on_the_next_turn", async () => {
+    const calls = { count: 0 };
+    const ids = new Set<string>();
+    const world = durableWorld(
+      textProvider(calls, (turn) => `answer ${turn}`),
+      ids,
+    );
+    const first = await world.first();
+    assert.equal((await first.runtime.admit(event())).status, "accepted");
+    await first.runtime.drain();
+    await first.runtime.stop();
+    const sessionId = [...ids][0];
+    assert.ok(sessionId !== undefined);
+
+    // Another writer moves the tip past the binding's leaf, as an approval resume did under 0.14.x.
+    const owner = ownershipFromIdentity(identity());
+    const other = await agentWith(
+      textProvider(calls, (turn) => `answer ${turn}`),
+      world.store,
+    );
+    const writer = await other.session({ id: sessionId });
+    await writer.run("elsewhere", { interactive: false, principal: identity().principal, ownership: owner });
+    const tipBefore = writer.leafId;
+    await writer.close();
+    const state = createChannelStateStore({ checkpoints: world.checkpoints, maxJournalRecordBytes: 4096 });
+    const key = {
+      ownership: owner,
+      connectionId: CONNECTION,
+      externalConversationId: CHAT,
+      externalActorId: ACTOR,
+      agentAlias: "default",
+    };
+    const stale = await state.loadBinding(key);
+    assert.ok(stale?.record.leafId !== undefined && stale.record.leafId !== tipBefore, "the stored leaf is behind the tip");
+
+    const second = await world.second();
+    assert.equal((await second.runtime.admit(event({ eventId: "2" }))).status, "accepted");
+    await second.runtime.drain();
+    assert.equal(second.delivered.at(-1)?.text, `answer ${calls.count}`);
+    const reader = await other.session({ id: sessionId });
+    const healed = await state.loadBinding(key);
+    assert.equal(healed?.record.leafId, reader.leafId, "the stored leaf is the new tip");
+    assert.notEqual(reader.leafId, tipBefore);
+    await reader.close();
+    await second.runtime.stop();
+  });
+});

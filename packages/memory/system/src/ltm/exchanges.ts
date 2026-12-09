@@ -16,8 +16,9 @@
 import { createHash } from "node:crypto";
 import type { Message, SecretRedactor, SessionEntry } from "@arnilo/prism";
 import type { MemoryConsentInput } from "@arnilo/prism-memory-system/core";
-import { lexicalTerms } from "@arnilo/prism-memory-system/core";
-import { normalizeScopedMemoryContent, scanScopedMemoryContent } from "@arnilo/prism-memory-system/core";
+import { analyzeLexical, normalizeScopedMemoryContent, scanScopedMemoryContent } from "@arnilo/prism-memory-system/core";
+import { FAILURE_TAG_PREFIX } from "./rehearsal-write.js";
+import { errorSignature } from "./triggers-match.js";
 import type { MemoryFabric, MemoryFabricWriteOptions, MemoryNoteScope } from "./types.js";
 
 /** Link edges one split part carries; a pathological turn is capped instead of writing a quadratic list. */
@@ -61,6 +62,11 @@ export interface ExchangeArchiveOptions {
   readonly redactor?: SecretRedactor;
   /** Opt-in condensed tool-step trace (plan 209 Task 2). Absent, an exchange stores dialogue only. */
   readonly steps?: ExchangeStepsOptions;
+  /**
+   * Plan 220.1 Task 9.1 (F11): replaces quotes of notes forgotten earlier in this process (`forgotten-quotes.ts`), so the
+   * turn that ran `memory.forget` does not archive the value again. Applied to the dialogue and the step trace.
+   */
+  readonly redactQuotes?: (text: string) => string;
 }
 
 export interface ExchangeStepsOptions {
@@ -68,7 +74,7 @@ export interface ExchangeStepsOptions {
   readonly maxSteps: number;
   /** The argument names a tool declares (its `parameters.properties`), so the summary reads the schema, not the tool name. */
   readonly argumentFields?: (tool: string) => ReadonlySet<string> | undefined;
-  /** Regex sources (`CONSOLIDATION_PATTERNS.outcomes`): a failed-then-passed run of a matching command tags the exchange `outcome:fixed`. */
+  /** Regex sources (`TRANSCRIPT_SIGNAL_PATTERNS.outcomes`): a failed-then-passed run of a matching command tags the exchange `outcome:fixed`. */
   readonly outcomePatterns?: readonly string[];
 }
 
@@ -135,6 +141,8 @@ export interface ExchangeStep {
   readonly outcome: "ok" | "error";
   /** First line of the error text, at most 200 characters. */
   readonly error?: string;
+  /** The error's 12-hex signature (plan 220.1 Task 2), the trigger matcher's and STM's failure records'. */
+  readonly signature?: string;
   /** The session entry id of the tool result, so `memory.read { around }` can reach the full output. */
   readonly entryId: string;
 }
@@ -184,11 +192,13 @@ export function summarizeSteps(
       const argument = call === undefined ? undefined : summarizeArgument(call.arguments, options.argumentFields?.(tool));
       const firstLine =
         block.error === undefined ? undefined : (block.error.message.split(/\r?\n/).find((line) => line.trim().length > 0) ?? "");
+      const signature = block.error === undefined ? undefined : errorSignature(block.error.message);
       steps.push({
         tool,
         ...(argument === undefined ? {} : { argument }),
         outcome: block.error === undefined ? "ok" : "error",
         ...(firstLine === undefined || flat(firstLine).length === 0 ? {} : { error: clip(flat(firstLine), MAX_ERROR_CHARS) }),
+        ...(signature === undefined ? {} : { signature }),
         entryId: entry.id,
       });
     }
@@ -247,9 +257,10 @@ export function renderSteps(
       !TOOL_NAME.test(step.tool) ||
       !scanScopedMemoryContent(text).ok ||
       (limits.redactor !== undefined && limits.redactor.redact(text) !== text);
+    const where = `(entry ${step.entryId}${step.signature === undefined ? "" : `, failure ${step.signature}`})`;
     const line = unsafe
-      ? `- ${tool} → ${step.outcome} (entry ${step.entryId})`
-      : `- ${tool}${argument === undefined ? "" : ` \`${argument}\``} → ${step.outcome}${error === undefined ? "" : `: ${error}`} (entry ${step.entryId})`;
+      ? `- ${tool} → ${step.outcome} ${where}`
+      : `- ${tool}${argument === undefined ? "" : ` \`${argument}\``} → ${step.outcome}${error === undefined ? "" : `: ${error}`} ${where}`;
     if (unsafe) dropped += 1;
     const overflow = steps.length - listed - 1;
     const reserve = overflow > 0 ? `\n- … ${overflow} more step(s)`.length : 0;
@@ -329,7 +340,7 @@ function chunkText(text: string, size: number): readonly string[] {
  * writes these (plan 210 Task 7); the ontology tier derives them for evidence notes stored without keywords.
  */
 export function exchangeKeywords(text: string): readonly string[] {
-  const terms = lexicalTerms(text);
+  const terms = analyzeLexical(text);
   const keywords = new Set<string>();
   for (const entity of text.match(
     /\b[A-Z][\p{L}\p{N}-]*(?:[ \t]+[A-Z][\p{L}\p{N}-]*)*|\b\d+(?:[./:-]\d+)*(?:\s?(?:kg|km|cm|mg|ml|hours?|minutes?|days?|years?))?/gu,
@@ -349,7 +360,7 @@ export function exchangeKeywords(text: string): readonly string[] {
     food: "restaurant dinner lunch breakfast cooking recipe",
   };
   for (const [category, words] of Object.entries(categories)) {
-    if ([...lexicalTerms(words)].some((term) => terms.has(term))) keywords.add(category);
+    if ([...analyzeLexical(words)].some((term) => terms.has(term))) keywords.add(category);
   }
   return [...keywords].sort();
 }
@@ -364,8 +375,9 @@ export function createExchangeArchive(options: ExchangeArchiveOptions): Exchange
   async function pair(input: ExchangePair, writeOptions: MemoryFabricWriteOptions = {}): Promise<ExchangeArchiveReport> {
     const report = emptyReport();
     if (!isFinalAssistant(input.assistant.message)) return { ...report, skipped: 1 };
-    const userText = normalizeScopedMemoryContent(messageText(input.user.message));
-    const assistantText = normalizeScopedMemoryContent(messageText(input.assistant.message));
+    const unquote = options.redactQuotes ?? ((text: string) => text);
+    const userText = unquote(normalizeScopedMemoryContent(messageText(input.user.message)));
+    const assistantText = unquote(normalizeScopedMemoryContent(messageText(input.assistant.message)));
     if (userText.length === 0) return { ...report, skipped: 1 };
     if (!scanScopedMemoryContent(`${userText}\n${assistantText}`).ok) {
       return { ...report, skipped: 1, refused: { trust: 1, secret: 0 } };
@@ -377,7 +389,7 @@ export function createExchangeArchive(options: ExchangeArchiveOptions): Exchange
     // The step trace is bounded to a quarter of the entry limit and appended to the last part, so the
     // dialogue keeps at least three quarters and stays verbatim.
     const steps = options.steps === undefined || input.between === undefined ? [] : summarizeSteps(input.between, options.steps);
-    const rendered =
+    const trace =
       steps.length === 0
         ? { block: "", dropped: 0 }
         : renderSteps(steps, {
@@ -385,7 +397,14 @@ export function createExchangeArchive(options: ExchangeArchiveOptions): Exchange
             maxChars: Math.floor(maxTextChars / 4),
             ...(options.redactor === undefined ? {} : { redactor: options.redactor }),
           });
+    // Redacted after rendering: `room` below is measured on the final block, so the parts still fit the entry limit.
+    const rendered = { ...trace, block: unquote(trace.block) };
     const fixed = rendered.block !== "" && hasFailedThenPassed(steps, options.steps?.outcomePatterns ?? []);
+    // Plan 220.1 Task 2: each failed step's signature tags the exchange, so a later session's Rehearsal counts it.
+    const failureTags = [
+      ...new Set(steps.flatMap((step) => (step.signature === undefined ? [] : [`${FAILURE_TAG_PREFIX}${step.signature}`]))),
+    ].sort();
+    const tags = [...(fixed ? ["outcome:fixed"] : []), ...failureTags];
     const room = maxTextChars - rendered.block.length;
     let contents = splitExchange(userText, assistantText, room);
     // A split part also carries `context`, which the store indexes with the text: split again with
@@ -419,7 +438,7 @@ export function createExchangeArchive(options: ExchangeArchiveOptions): Exchange
           session: sessionId || input.user.sessionId,
           tRef: input.user.timestamp,
           sourceEntryIds: [input.user.id, input.assistant.id],
-          ...(fixed ? { tags: ["outcome:fixed"] } : {}),
+          ...(tags.length ? { tags } : {}),
           ...(contents.length < 2 ? {} : { context: `part ${part + 1} of ${contents.length}` }),
           ...(links === undefined ? {} : { links }),
           ...(options.consent === undefined ? {} : { consent: options.consent }),

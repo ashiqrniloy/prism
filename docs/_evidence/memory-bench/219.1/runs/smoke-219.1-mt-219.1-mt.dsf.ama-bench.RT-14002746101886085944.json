@@ -1,0 +1,44 @@
+{
+  "kind": "219-ama-bench-job",
+  "plan": 219,
+  "task": 7,
+  "jobId": "219.1-mt.dsf.ama-bench.RT",
+  "attemptId": "219.1-mt.dsf.ama-bench.RT@1",
+  "arm": "RT",
+  "models": {
+    "answer": "commandcode/deepseek/deepseek-v4.1-flash",
+    "worker": "commandcode/deepseek/deepseek-v4.1-flash"
+  },
+  "partition": "dev",
+  "maxInputTokens": 60000000,
+  "usageSource": "wire-proxy",
+  "ingest": "producer",
+  "protocol": "42eda8eb27e663dea7347904bc97c9d3225b9a70ffd6091185788f78c63c95b0",
+  "productHash": "4f71fd9ff3c7ef5b0785229781ed5c627196531b3b79a963caa63db8abf02f28",
+  "status": "failed",
+  "inputTokens": 0,
+  "cacheReadTokens": 0,
+  "outputTokens": 0,
+  "usageComplete": true,
+  "usageMissingExchanges": 0,
+  "byRoute": {
+    "answer": {
+      "inputTokens": 0,
+      "cacheReadTokens": 0,
+      "outputTokens": 0,
+      "exchanges": 0,
+      "usageMissingExchanges": 0
+    },
+    "judges": {
+      "inputTokens": 0,
+      "cacheReadTokens": 0,
+      "outputTokens": 0,
+      "exchanges": 0,
+      "usageMissingExchanges": 0
+    }
+  },
+  "failure": {
+    "name": "PackageLoadError",
+    "message": "Package definition is invalid: name must be a valid npm package name."
+  }
+}

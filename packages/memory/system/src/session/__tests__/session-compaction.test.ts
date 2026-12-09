@@ -60,8 +60,8 @@ async function harness(config: MemorySystemConfig, options: { failOn?: number; s
     packages: [
       providerPackage("main-provider", [mainProvider(requests, options)]),
       noopTool,
-      // `wm: false` and a far STM trigger keep the background pass out of these runs: only the votes are under test.
-      memorySystem({ stm: { triggerTokens: 10_000_000 }, wm: false, ...config }),
+      // A far STM trigger keeps the background pass out of these runs: only the votes are under test.
+      memorySystem({ stm: { triggerTokens: 10_000_000 }, ...config }),
       ...((options.extra ?? []) as never[]),
     ],
     slots: { store: createMemorySessionStore() },

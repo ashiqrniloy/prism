@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, appendFile, readdir, stat, rm } from "node:fs/promises";
 import { tmpdir, cpus, platform, release } from "node:os";
 import { join, dirname } from "node:path";
+import { analyzeLexical, queryLexical } from "@arnilo/prism-memory-system/core";
 import { createMarkdownMemoryStores } from "@arnilo/prism-memory-system/core/fabric";
 import { renderNoteFile } from "../../packages/memory/core/src/fabric/okf.ts";
 import { noteRelPath } from "../../packages/memory/core/src/fabric/layout.ts";
@@ -112,7 +113,11 @@ export async function measureMarkdownScale(notes) {
     }
     for (let i = 0; i < 200; i++) {
       const start = performance.now();
-      const hits = await store.vectorStore.lexicalQuery({ ...scope, text: `protocol${i % Math.min(100, notes)}`, topK: 5 });
+      const hits = await queryLexical(store.vectorStore, {
+        ...scope,
+        terms: [...analyzeLexical(`protocol${i % Math.min(100, notes)}`)],
+        topK: 5,
+      });
       recalls.push(performance.now() - start);
       assert.ok(hits.length > 0);
     }

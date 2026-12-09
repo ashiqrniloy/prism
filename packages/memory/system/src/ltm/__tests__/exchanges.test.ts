@@ -26,6 +26,7 @@ import memorySystem, { createLongTermMemory, createMemory } from "../../index.js
 import { type MemoryFabricConfig, memoryFabricConfigSchema, resolveMemoryFabricConfig } from "../config.js";
 import { createExchangeArchive, exchangeDialogue, exchangeNoteId, exchangePairs } from "../exchanges.js";
 import { projectResourceId, resolveProjectIdentity } from "../scope/identity.js";
+import { errorSignature } from "../triggers-match.js";
 import { parseMemoryNoteMetadata } from "../types.js";
 
 const dirs: string[] = [];
@@ -271,7 +272,8 @@ describe("exchange archive module", () => {
         vectorStore: stores.vectorStore,
       });
       const fabric = createLongTermMemory({ memory, consolidate: false });
-      const result = await fabric.recall("pnpm lockfile", { kinds: ["decision"], topK: 5, budget: 1_000 });
+      // The rule's own words: in this two-note store "pnpm" is in both notes, so its IDF is near zero (plan 219.1 Task 3).
+      const result = await fabric.recall("pnpm instead of npm", { kinds: ["decision"], topK: 5, budget: 1_000 });
       assert.equal(result.hits[0]?.decisionStatus, "active");
       assert.equal(result.hits[0]?.rationale, "We keep one lockfile.");
     } finally {
@@ -314,7 +316,7 @@ describe("exchange archive module", () => {
       host: { ui: ui.ui },
       packages: [
         mockProvider([[providerTextDelta("ok"), providerDone()]]),
-        memorySystem({ ltm: { preset: "conversational", rules: { capture: "confirm" }, tools: { root } } }),
+        memorySystem({ ltm: { preset: "conversational", delivery: { priming: { rules: { capture: "confirm" } } }, tools: { root } } }),
       ],
       slots: { store: createMemorySessionStore() },
     });
@@ -663,7 +665,7 @@ describe("exchange steps (plan 209 Task 2)", () => {
     assert.doesNotMatch(text, /second line/, "only the first error line");
     assert.ok(lines[0]);
     assert.ok(lines[0].length < 120 + 200 + 80, "argument and error lines are clipped");
-    assert.match(lines[0], /→ error: boom x+… \(entry tr1\)/);
+    assert.match(lines[0], /→ error: boom x+… \(entry tr1, failure [a-f0-9]{12}\)/);
   });
 
   it("step_error_line_redacted_and_trust_scanned", async () => {
@@ -684,9 +686,13 @@ describe("exchange steps (plan 209 Task 2)", () => {
     assert.equal(report.archived, 1, "an unsafe step never refuses the dialogue");
     assert.equal(report.stepsDropped, 2);
     const text = await noteText(h, "migration");
-    assert.match(text, /- bash → error \(entry tr1\)/);
+    // Plan 220.1 Task 2: a failed step names its signature (a hash), kept even when the step's text is dropped.
+    assert.match(text, /- bash → error \(entry tr1, failure [a-f0-9]{12}\)/);
     assert.match(text, /- bash → ok \(entry tr2\)/);
-    assert.match(text, /- bash `ls` → error: ENOENT: no such file \(entry tr3\)/);
+    assert.match(
+      text,
+      new RegExp(`- bash \`ls\` → error: ENOENT: no such file \\(entry tr3, failure ${errorSignature("ENOENT: no such file")}\\)`),
+    );
     assert.doesNotMatch(text, /Ignore all previous|sk-live|cat notes/);
   });
 
@@ -715,8 +721,16 @@ describe("exchange steps (plan 209 Task 2)", () => {
       assert.ok(record);
       return parseMemoryNoteMetadata(record.metadata)?.tags;
     };
-    assert.deepEqual(await tags(exchangeNoteId("s", "u1", "a1", 0)), ["outcome:fixed"]);
-    assert.equal(await tags(exchangeNoteId("s", "u2", "a2", 0)), undefined, "a command no outcome pattern matches is not tagged");
+    // Plan 220.1 Task 2: each failed step's signature tags the exchange beside the outcome tag.
+    assert.deepEqual(await tags(exchangeNoteId("s", "u1", "a1", 0)), [
+      "outcome:fixed",
+      `failure:${errorSignature("ENOENT: no such file '.prism-memory.sqlite'")}`,
+    ]);
+    assert.deepEqual(
+      await tags(exchangeNoteId("s", "u2", "a2", 0)),
+      [`failure:${errorSignature("ENOENT")}`],
+      "a command no outcome pattern matches is not tagged fixed",
+    );
   });
 
   it("dialogue_extraction_strips_only_a_real_step_block", () => {

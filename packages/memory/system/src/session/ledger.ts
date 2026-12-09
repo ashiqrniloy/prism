@@ -2,60 +2,66 @@ import type { SessionEntry } from "@arnilo/prism";
 import {
   assertNotRetiredLedgerRecord,
   type BoundaryRecordedData,
+  type EpisodeEndedData,
   foldedMemoryFromEntry,
   isBoundaryRecordedData,
+  isEpisodeEndedData,
   isMemoryObservation,
-  isMemoryWmItem,
+  isNotesRecalledData,
   isObservationsDroppedData,
   isObservationsRecordedData,
   isObservationsRepeatedData,
-  isObservationsTombstonedData,
-  isScopeSetData,
-  isScopeStepData,
+  isRehearsalRecordedData,
   isTaskStateRecordedData,
-  isWmRecordedData,
   type MemoryBoundary,
   type MemoryObservation,
   type MemoryTaskState,
-  type MemoryTombstone,
-  type MemoryWmItem,
+  type NotesRecalledData,
+  type NotesRecalledVia,
   type ObservationsDroppedData,
   type ObservationsRecordedData,
   type ObservationsRepeatedData,
-  type ObservationsTombstonedData,
+  type RehearsalNoteDecision,
+  type RehearsalRecordedData,
+  type RehearsalReport,
+  rehearsalNoteVerdicts,
   type ScopeSetData,
-  type ScopeStepData,
-  type ScopeStepState,
   type TaskStateRecordedData,
-  type WmBudgetUnmet,
-  type WmRecordedData,
 } from "./types.js";
+
+/** A long-term note this session used, by channel (plan 219 Task 5): when, and the branch entry it was recorded after. */
+export type RecalledNoteUse = { readonly at: string; readonly entryId?: string };
+export interface RecalledNote {
+  readonly id: string;
+  readonly via: Readonly<Partial<Record<NotesRecalledVia, RecalledNoteUse>>>;
+}
 
 export interface ObservationalMemoryLedger {
   readonly taskState?: MemoryTaskState;
   readonly observations: readonly MemoryObservation[];
-  /** Every working-memory item recorded (plan 218 Task 2); `activeWmItems` leaves out the superseded ones. */
-  readonly wmItems: readonly MemoryWmItem[];
   readonly droppedObservationIds: readonly string[];
-  /** Why each dropped record left: `superseded by <id>`, or `dropped` (rehearsal or compaction). Read by `recall`. */
+  /**
+   * Why each record left the surface: `released: <reason>` (Rehearsal), `superseded by <id>` (an STM correction), or
+   * `dropped` (an older ledger's record). Read by `recall`.
+   */
   readonly dropReasons?: Readonly<Record<string, string>>;
-  /** Records whose surface WM removed (each got a verdict), by id. They leave the active set; `recall` still finds them. */
-  readonly tombstones?: Readonly<Record<string, MemoryTombstone>>;
+  /** The latest explicit episode end (plan 219 Task 2). Records after it belong to the current episode. */
+  readonly latestEpisodeEnd?: Omit<EpisodeEndedData, "type">;
+  /** Episode ends recorded. */
+  readonly episodes?: number;
+  /** The latest Rehearsal pass's report, and how many passes ran. */
+  readonly lastRehearsal?: RehearsalReport;
+  readonly rehearsals?: number;
+  /** New STM records have arrived since the last completed Rehearsal pass. */
+  readonly unrehearsedObservations?: true;
+  /** Rehearsal worker calls that ended on the output limit with no tool call, over every pass (plan 219.2 Task 2). */
+  readonly rehearsalOutputCapped?: number;
+  /** Long-term notes this session used (plan 219 Task 5), first use per channel, in ledger order. */
+  readonly recalledNotes?: readonly RecalledNote[];
+  /** What Rehearsal decided for a note this session; a decided note is not offered again. */
+  readonly noteDecisions?: Readonly<Record<string, RehearsalNoteDecision>>;
   /** Event boundary markers in ledger order, one per `(reason, entryId)` (plan 217 Task 3). */
   readonly boundaries?: readonly MemoryBoundary[];
-  /** WM items a later pass superseded by name. */
-  readonly supersededWmItemIds?: readonly string[];
-  /** The latest WM pass that processed records, when its protected records alone exceeded its target (plan 218 Task 3). */
-  readonly budgetUnmet?: WmBudgetUnmet;
-  /** Finished scope steps by ordinal string (`"1"`), reset per step on scope text changes or on clear. */
-  readonly scopeSteps?: Readonly<Record<string, ScopeStepState>>;
-  /**
-   * The current scope's steps from its latest `scope.set` (plan 218.3 Task 8): ordinal → step hash, and the ordinals the
-   * scope text itself checked. Absent before any `scope.set` (a config scope then applies), empty after a clear. With `scopeSteps` it gives the remaining steps
-   * without the scope text, so a frozen ledger snapshot orders the memory block.
-   */
-  readonly scopeStepHashes?: Readonly<Record<string, string>>;
-  readonly scopeCheckedSteps?: readonly number[];
   readonly latestObservationCoverageId?: string;
   readonly latestDropCoverageId?: string;
 }
@@ -65,12 +71,12 @@ export type ObservationalMemoryRecord =
   | TaskStateRecordedData
   | ObservationsRecordedData
   | ObservationsRepeatedData
-  | WmRecordedData
   | ObservationsDroppedData
-  | ObservationsTombstonedData
   | BoundaryRecordedData
-  | ScopeSetData
-  | ScopeStepData;
+  | EpisodeEndedData
+  | RehearsalRecordedData
+  | NotesRecalledData
+  | ScopeSetData;
 
 /** The key that makes a boundary marker unique: one marker per reason and branch entry. */
 export function boundaryKey(boundary: Pick<MemoryBoundary, "reason" | "entryId">): string {
@@ -80,34 +86,40 @@ export function boundaryKey(boundary: Pick<MemoryBoundary, "reason" | "entryId">
 /**
  * A branch entry (0.12 attach path, folded memory on a compaction entry) or a bare ledger record (a
  * package's session log). The fold reads both, so one ledger shape serves either storage. Anything
- * else is skipped.
+ * else is skipped, records of working memory (removed by plan 218.4) included: an old ledger's
+ * `memory.session.wm.recorded`, `memory.session.observations.tombstoned` and `memory.session.scope.step` records are
+ * ignored, so a record working memory tombstoned is back on the STM surface.
  */
 export type ObservationalMemoryLedgerSource = SessionEntry | ObservationalMemoryRecord;
 
 export function foldObservationalMemoryLedger(sources: readonly unknown[]): ObservationalMemoryLedger {
   const observations = new Map<string, MemoryObservation>();
-  const wmItems = new Map<string, MemoryWmItem>();
   const dropped = new Set<string>();
-  const superseded = new Set<string>();
   const repeats = new Map<string, { count: number; lastAt?: string }>();
   const boundaries = new Map<string, MemoryBoundary>();
   const dropReasons: Record<string, string> = {};
-  const tombstones: Record<string, MemoryTombstone> = {};
   let taskState: MemoryTaskState | undefined;
   let latestObservationCoverageId: string | undefined;
   let latestDropCoverageId: string | undefined;
-  let budgetUnmet: WmBudgetUnmet | undefined;
-  const scopeSteps = new Map<string, ScopeStepState>();
-  let scopeStepHashes: Readonly<Record<string, string>> | undefined;
-  let scopeCheckedSteps: readonly number[] | undefined;
+  let latestEpisodeEnd: Omit<EpisodeEndedData, "type"> | undefined;
+  let episodes = 0;
+  let lastRehearsal: RehearsalReport | undefined;
+  let rehearsals = 0;
+  let unrehearsedObservations = false;
+  let rehearsalOutputCapped = 0;
+  const recalled = new Map<string, Partial<Record<NotesRecalledVia, RecalledNoteUse>>>();
+  const noteDecisions: Record<string, RehearsalNoteDecision> = {};
+  const addObservation = (observation: unknown): void => {
+    if (!isMemoryObservation(observation) || observations.has(observation.id)) return;
+    observations.set(observation.id, observation);
+    unrehearsedObservations = true;
+  };
 
   for (const source of sources) {
     if (isSessionEntry(source)) {
       const folded = foldedMemoryFromEntry(source);
       if (folded) {
-        for (const observation of folded.observations)
-          if (isMemoryObservation(observation) && !observations.has(observation.id)) observations.set(observation.id, observation);
-        for (const item of folded.wmItems) if (isMemoryWmItem(item) && !wmItems.has(item.id)) wmItems.set(item.id, item);
+        for (const observation of folded.observations) addObservation(observation);
         for (const id of folded.droppedObservationIds ?? []) dropped.add(id);
       }
     }
@@ -116,23 +128,17 @@ export function foldObservationalMemoryLedger(sources: readonly unknown[]): Obse
     if (isTaskStateRecordedData(data)) {
       taskState = data.taskState;
     } else if (isObservationsRecordedData(data)) {
-      for (const observation of data.observations)
-        if (isMemoryObservation(observation) && !observations.has(observation.id)) observations.set(observation.id, observation);
+      for (const observation of data.observations) addObservation(observation);
       latestObservationCoverageId = data.coversUpToId ?? latestObservationCoverageId;
-    } else if (isWmRecordedData(data)) {
-      // Incremental (I6): a pass adds items and supersedes only the items it names; it never replaces the set.
-      for (const id of data.supersededItemIds ?? []) superseded.add(id);
-      for (const item of data.items) {
-        if (!isMemoryWmItem(item)) continue;
-        if (!wmItems.has(item.id)) wmItems.set(item.id, item);
-        superseded.delete(item.id);
-      }
-      // The latest pass that processed records decides; an empty attempt leaves the last verdict standing.
-      if (data.processedIds?.length) budgetUnmet = data.budgetUnmet;
     } else if (isObservationsDroppedData(data)) {
       for (const id of data.observationIds) {
         dropped.add(id);
-        dropReasons[id] ??= data.reason === "superseded" && data.supersededBy ? `superseded by ${data.supersededBy}` : "dropped";
+        dropReasons[id] ??=
+          data.by === "rehearsal" && data.reason !== undefined
+            ? `released: ${data.reason}`
+            : data.reason === "superseded" && data.supersededBy
+              ? `superseded by ${data.supersededBy}`
+              : "dropped";
       }
       latestDropCoverageId = data.coversUpToId ?? latestDropCoverageId;
     } else if (isObservationsRepeatedData(data)) {
@@ -141,29 +147,26 @@ export function foldObservationalMemoryLedger(sources: readonly unknown[]): Obse
         count: Math.max(seen?.count ?? 1, data.count),
         lastAt: laterTime(seen?.lastAt, data.lastAt),
       });
-    } else if (isObservationsTombstonedData(data)) {
-      for (const id of data.observationIds) tombstones[id] ??= { reason: data.reason, at: data.at };
+    } else if (isEpisodeEndedData(data)) {
+      const { type: _type, ...ended } = data;
+      latestEpisodeEnd = ended;
+      episodes += 1;
+    } else if (isRehearsalRecordedData(data)) {
+      lastRehearsal = data.report;
+      rehearsals += 1;
+      if (data.report.skipped === undefined) unrehearsedObservations = false;
+      const capped = data.report.outputCapped;
+      if (typeof capped === "number" && Number.isSafeInteger(capped) && capped > 0) rehearsalOutputCapped += capped;
+      for (const verdict of rehearsalNoteVerdicts(data)) noteDecisions[verdict.id] = verdict.decision;
+    } else if (isNotesRecalledData(data)) {
+      for (const id of data.noteIds) {
+        const via = recalled.get(id) ?? {};
+        via[data.via] ??= { at: data.at, ...(data.entryId === undefined ? {} : { entryId: data.entryId }) };
+        recalled.set(id, via);
+      }
     } else if (isBoundaryRecordedData(data)) {
       const { type: _type, ...boundary } = data;
       if (!boundaries.has(boundaryKey(boundary))) boundaries.set(boundaryKey(boundary), boundary);
-    } else if (isScopeSetData(data)) {
-      scopeStepHashes = data.cleared === true ? {} : (data.stepHashes ?? {});
-      scopeCheckedSteps = data.cleared === true ? undefined : data.checkedSteps;
-      if (data.cleared === true) {
-        scopeSteps.clear();
-      } else if (data.stepHashes) {
-        for (const [key, state] of scopeSteps) {
-          if (state.stepHash === undefined || data.stepHashes[key] !== state.stepHash) scopeSteps.delete(key);
-        }
-      }
-    } else if (isScopeStepData(data)) {
-      scopeSteps.set(String(data.step), {
-        step: data.step,
-        ...(data.stepHash === undefined ? {} : { stepHash: data.stepHash }),
-        ...(data.evidenceIds === undefined ? {} : { evidenceIds: data.evidenceIds }),
-        source: data.source,
-        at: data.at,
-      });
     }
   }
 
@@ -182,16 +185,15 @@ export function foldObservationalMemoryLedger(sources: readonly unknown[]): Obse
   return {
     observations: [...observations.values()],
     ...(boundaries.size ? { boundaries: [...boundaries.values()] } : {}),
-    wmItems: [...wmItems.values()],
     droppedObservationIds: [...dropped],
     ...(Object.keys(dropReasons).length ? { dropReasons } : {}),
-    ...(Object.keys(tombstones).length ? { tombstones } : {}),
-    supersededWmItemIds: [...superseded],
-    ...(budgetUnmet ? { budgetUnmet } : {}),
-    ...(scopeSteps.size ? { scopeSteps: Object.fromEntries(scopeSteps) } : {}),
-    ...(scopeStepHashes === undefined ? {} : { scopeStepHashes }),
-    ...(scopeCheckedSteps?.length ? { scopeCheckedSteps } : {}),
     ...(taskState ? { taskState } : {}),
+    ...(latestEpisodeEnd ? { latestEpisodeEnd, episodes } : {}),
+    ...(lastRehearsal ? { lastRehearsal, rehearsals } : {}),
+    ...(unrehearsedObservations ? { unrehearsedObservations: true } : {}),
+    ...(rehearsalOutputCapped ? { rehearsalOutputCapped } : {}),
+    ...(recalled.size ? { recalledNotes: [...recalled].map(([id, via]) => ({ id, via })) } : {}),
+    ...(Object.keys(noteDecisions).length ? { noteDecisions } : {}),
     latestObservationCoverageId,
     latestDropCoverageId,
   };
@@ -226,38 +228,10 @@ function isSessionEntry(source: unknown): source is SessionEntry {
   return typeof (source as SessionEntry).kind === "string" && typeof (source as SessionEntry).id === "string";
 }
 
-/** The STM surface: records neither dropped nor tombstoned (a record WM has not given a verdict yet). */
+/** The STM surface: records not dropped. */
 export function activeObservations(ledger: ObservationalMemoryLedger): readonly MemoryObservation[] {
   const dropped = new Set(ledger.droppedObservationIds);
-  const tombstones = ledger.tombstones ?? {};
-  return ledger.observations.filter((observation) => !dropped.has(observation.id) && !Object.hasOwn(tombstones, observation.id));
-}
-
-/**
- * Union id-keyed ledgers (local + shared branches). Coverage cursors and drop cursors are per branch
- * and are not merged; read-only consumers never use them.
- */
-export function mergeObservationalMemoryLedgers(...ledgers: readonly ObservationalMemoryLedger[]): ObservationalMemoryLedger {
-  const observations = new Map<string, MemoryObservation>();
-  const wmItems = new Map<string, MemoryWmItem>();
-  const dropped = new Set<string>();
-  const superseded = new Set<string>();
-  const tombstones: Record<string, MemoryTombstone> = {};
-  for (const ledger of ledgers) {
-    for (const observation of ledger.observations) if (!observations.has(observation.id)) observations.set(observation.id, observation);
-    for (const item of ledger.wmItems) if (!wmItems.has(item.id)) wmItems.set(item.id, item);
-    for (const id of ledger.droppedObservationIds) dropped.add(id);
-    for (const id of ledger.supersededWmItemIds ?? []) superseded.add(id);
-    for (const [id, tombstone] of Object.entries(ledger.tombstones ?? {})) tombstones[id] ??= tombstone;
-  }
-  return {
-    observations: [...observations.values()],
-    wmItems: [...wmItems.values()],
-    droppedObservationIds: [...dropped],
-    ...(Object.keys(tombstones).length ? { tombstones } : {}),
-    supersededWmItemIds: [...superseded],
-    ...(ledgers[0]?.taskState ? { taskState: ledgers[0].taskState } : {}),
-  };
+  return ledger.observations.filter((observation) => !dropped.has(observation.id));
 }
 
 export function observationBlockedByInvalidation(
@@ -266,15 +240,4 @@ export function observationBlockedByInvalidation(
 ): boolean {
   if (invalidated.has(observation.id)) return true;
   return observation.sourceEntryIds.some((id) => invalidated.has(id));
-}
-
-export function wmItemBlockedByInvalidation(item: Pick<MemoryWmItem, "id" | "citedIds">, invalidated: ReadonlySet<string>): boolean {
-  if (invalidated.has(item.id)) return true;
-  return item.citedIds.some((id) => invalidated.has(id));
-}
-
-/** The WM surface: items no later pass superseded by name. */
-export function activeWmItems(ledger: ObservationalMemoryLedger): readonly MemoryWmItem[] {
-  const superseded = new Set(ledger.supersededWmItemIds ?? []);
-  return ledger.wmItems.filter((item) => !superseded.has(item.id));
 }

@@ -5,7 +5,7 @@ import { bearerMatches, resolveToken } from "../auth.js";
 import { createChannel } from "../channel.js";
 import { RemoteError } from "../errors.js";
 import { hostOriginRejection, readBody, rejection } from "../http-gate.js";
-import { type ServedAgent, type ServerState, serveConnection } from "../serve.js";
+import { closeServerSessions, type ServedAgent, type ServerState, serveConnection } from "../serve.js";
 import type { RemoteTransport } from "../transport.js";
 
 export interface NetworkTransport {
@@ -38,6 +38,8 @@ export function serveNetwork(state: ServerState, options: NetworkTransport, auth
     push(text: string): void;
     principal?: Principal;
     pending: Map<string | number, (response: Response) => void>;
+    /** WebSocket: Bun wrote out the buffered data. */
+    drain?: () => void;
   };
   const connections = new Map<string, Connection>();
   let finish!: () => void;
@@ -45,7 +47,7 @@ export function serveNetwork(state: ServerState, options: NetworkTransport, auth
     finish = resolve;
   });
   let stopped = false;
-  const make = (send: (frame: JsonObject) => void, shutdown: () => void, principal?: Principal): Connection => {
+  const make = (send: (frame: JsonObject) => void | Promise<void>, shutdown: () => void, principal?: Principal): Connection => {
     let end!: () => void;
     const gone = new Promise<void>((resolve) => {
       end = resolve;
@@ -66,7 +68,7 @@ export function serveNetwork(state: ServerState, options: NetworkTransport, auth
             return;
           }
         }
-        send(frame);
+        await send(frame);
       },
       async close() {
         if (ended) return;
@@ -228,17 +230,42 @@ export function serveNetwork(state: ServerState, options: NetworkTransport, auth
         idleTimeout: Math.max(1, Math.ceil(state.limits.keepAliveMs / 1000)),
         open(ws) {
           upgrades--;
+          // `-1`: enqueued under backpressure, so the next frame waits for `drain`; `0`: dropped, the connection is unusable.
+          let backlog: Promise<void> | undefined;
+          let drained: (() => void) | undefined;
+          const drain = () => {
+            const wake = drained;
+            backlog = undefined;
+            drained = undefined;
+            wake?.();
+          };
           const connection = make(
-            (frame) => {
-              if (ws.send(JSON.stringify(frame)) <= 0) void connection.transport.close();
+            async (frame) => {
+              while (backlog) await backlog;
+              const sent = ws.send(JSON.stringify(frame));
+              if (sent === 0) {
+                void connection.transport.close();
+                throw new RemoteError("disconnected", "connection closed");
+              }
+              if (sent === -1)
+                backlog = new Promise<void>((resolve) => {
+                  drained = resolve;
+                });
             },
-            () => ws.close(),
+            () => {
+              drain();
+              ws.close();
+            },
             ws.data.principal,
           );
+          connection.drain = drain;
           attach(ws.data.id, connection);
         },
         message(ws, message) {
           connections.get(ws.data.id)?.push(typeof message === "string" ? message : message.toString());
+        },
+        drain(ws) {
+          connections.get(ws.data.id)?.drain?.();
         },
         close(ws) {
           void connections.get(ws.data.id)?.transport.close();
@@ -262,6 +289,7 @@ export function serveNetwork(state: ServerState, options: NetworkTransport, auth
       stopped = true;
       await Promise.all([...connections.values()].map((c) => c.transport.close()));
       await server?.stop(true);
+      await closeServerSessions(state);
       finish();
     },
   };

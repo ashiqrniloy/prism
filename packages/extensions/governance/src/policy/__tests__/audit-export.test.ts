@@ -2,6 +2,7 @@ import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { createSign, generateKeyPairSync } from "node:crypto";
 import type {
+  AuditCursor,
   AuditCursorStore,
   AuditExporter,
   AuditPageSource,
@@ -363,6 +364,154 @@ describe("audit export", () => {
       big.exportNext({ tenantId: TENANT, maxBytes: 1024 }),
       (error: AuditExportError) => error.code === "ERR_PRISM_POLICY_AUDIT_CAP",
     );
+  });
+
+  describe("a budget cut keeps the page tail", () => {
+    const tenRecords = Array.from({ length: 10 }, (_, index) => ({ id: `r${index}`, blob: "x".repeat(400) }));
+    function capture(): { sink: AuditWormSink; ids: string[]; artifacts: Uint8Array[] } {
+      const ids: string[] = [];
+      const artifacts: Uint8Array[] = [];
+      return {
+        ids,
+        artifacts,
+        sink: {
+          async write(input) {
+            const document = JSON.parse(JSON.parse(Buffer.from(input.artifactBytes).toString("utf8")).document);
+            ids.push(...document.records.map((entry: { record: { id: string } }) => entry.record.id));
+            artifacts.push(input.artifactBytes);
+            return { batchId: input.batchId, digest: input.digest };
+          },
+        },
+      };
+    }
+    async function drain(exp: AuditExporter, budgets: { maxRecords?: number; maxBytes?: number }, limit = 20): Promise<number[]> {
+      const sequences: number[] = [];
+      for (let index = 0; index < limit; index += 1) {
+        const result = await exp.exportNext({ tenantId: TENANT, ...budgets });
+        if (result.recordCount === 0) break;
+        for (let sequence = result.firstSequence; sequence <= result.lastSequence; sequence += 1) sequences.push(sequence);
+      }
+      return sequences;
+    }
+    function verifyAll(artifacts: Uint8Array[]): void {
+      let previousDigest: string | undefined;
+      for (const artifact of artifacts) {
+        const verified = run(artifact, previousDigest);
+        assert.ok(verified.ok, verified.errors.join("; "));
+        previousDigest = verified.batch?.nextDigest;
+      }
+    }
+    const allIds = tenRecords.map((record) => record.id);
+    const oneToTen = Array.from({ length: 10 }, (_, index) => index + 1);
+
+    it("byte_budget_cut_exports_every_record", async () => {
+      const w = capture();
+      const exp = exporter(createMemoryAuditCursorStore(), recordSource(tenRecords), w.sink);
+      const sequences = await drain(exp, { maxRecords: 5, maxBytes: 2200 });
+      assert.deepEqual(w.ids, allIds);
+      assert.deepEqual(sequences, oneToTen);
+      assert.ok(w.artifacts.length > 2, "the byte budget must cut pages");
+      verifyAll(w.artifacts);
+    });
+
+    it("record_cap_truncation_keeps_the_tail", async () => {
+      // A source that ignores `limit` and serves every record in one page.
+      const greedy: AuditPageSource = {
+        async read(input) {
+          return input.cursor === "done" ? { items: [] } : { items: tenRecords.map((record) => ({ record })), nextCursor: "done" };
+        },
+      };
+      const w = capture();
+      const store = createMemoryAuditCursorStore();
+      const exp = exporter(store, greedy, w.sink);
+      const first = await exp.exportNext({ tenantId: TENANT, maxRecords: 4 });
+      assert.equal(first.recordCount, 4);
+      const mid = await store.load(TENANT);
+      assert.equal(mid?.cursor, "", "the cursor stays on the cut page's token");
+      assert.equal(mid?.pageOffset, 4);
+      const sequences = [1, 2, 3, 4, ...(await drain(exp, { maxRecords: 4 }))];
+      assert.deepEqual(w.ids, allIds);
+      assert.deepEqual(sequences, oneToTen);
+      const end = await store.load(TENANT);
+      assert.equal(end?.cursor, "done");
+      assert.equal(end?.pageOffset, 0);
+      verifyAll(w.artifacts);
+    });
+
+    it("restart_mid_page_resumes_at_the_offset", async () => {
+      // Re-readable source: the same token always serves the same page; the
+      // end of the ledger is a token that serves an empty page.
+      const stable: AuditPageSource = {
+        async read(input) {
+          const start = input.cursor ? Number(input.cursor) : 0;
+          const items = tenRecords.slice(start, start + input.limit).map((record) => ({ record }));
+          return items.length === 0 ? { items } : { items, nextCursor: String(start + items.length) };
+        },
+      };
+      const w = capture();
+      const store = createMemoryAuditCursorStore();
+      const first = await exporter(store, stable, w.sink).exportNext({ tenantId: TENANT, maxRecords: 5, maxBytes: 2200 });
+      assert.ok(first.recordCount > 0 && first.recordCount < 5);
+      assert.equal((await store.load(TENANT))?.pageOffset, first.recordCount);
+      // A new process: no held page, same cursor store.
+      const rest = await drain(exporter(store, stable, w.sink), { maxRecords: 5, maxBytes: 2200 });
+      assert.deepEqual(w.ids, allIds, "the tail is exported once, with no duplicate");
+      assert.deepEqual([...Array.from({ length: first.recordCount }, (_, index) => index + 1), ...rest], oneToTen);
+      verifyAll(w.artifacts);
+    });
+
+    it("restart_mid_page_on_one_shot_source_fails_closed", async () => {
+      const store = createMemoryAuditCursorStore();
+      const shared = recordSource(tenRecords.slice(0, 3));
+      await exporter(store, shared, capture().sink).exportNext({ tenantId: TENANT, maxBytes: 2200 });
+      const before = await store.load(TENANT);
+      assert.equal(before?.pageOffset, 2);
+      // The final page's token was consumed: a new process cannot re-read it.
+      await assert.rejects(
+        exporter(store, shared, capture().sink).exportNext({ tenantId: TENANT, maxBytes: 2200 }),
+        (error: AuditExportError) => error.code === "ERR_PRISM_POLICY_AUDIT_STATE" && /partly exported page/.test(error.message),
+      );
+      assert.deepEqual(await store.load(TENANT), before, "the cursor is unchanged");
+    });
+
+    it("cursor_without_page_offset_loads_as_zero", async () => {
+      // A 0.14.x cursor, or a host store that does not keep pageOffset.
+      const saved: AuditCursor = {
+        tenantId: TENANT,
+        cursor: "2",
+        lastSequence: 2,
+        lastDigest: "0".repeat(64),
+        version: 1,
+        siemPending: [],
+      };
+      const legacy: AuditCursorStore = {
+        async load() {
+          return saved;
+        },
+        async save(input) {
+          return { ...input, version: input.version + 1 };
+        },
+      };
+      const w = capture();
+      const result = await exporter(legacy, recordSource(tenRecords), w.sink).exportNext({ tenantId: TENANT, maxRecords: 2 });
+      assert.deepEqual(w.ids, ["r2", "r3"]);
+      assert.equal(result.firstSequence, 3);
+    });
+
+    it("a failed batch on a held tail replays with its own budgets", async () => {
+      const w = worm();
+      const exp = exporter(createMemoryAuditCursorStore(), recordSource(tenRecords), w.sink);
+      await exp.exportNext({ tenantId: TENANT, maxRecords: 5, maxBytes: 2200 });
+      w.fail = true;
+      await assert.rejects(exp.exportNext({ tenantId: TENANT, maxRecords: 5, maxBytes: 2200 }));
+      w.fail = false;
+      const retried = await exp.exportNext({ tenantId: TENANT, maxRecords: 1 });
+      const fresh = exporter(createMemoryAuditCursorStore(), recordSource(tenRecords), worm().sink);
+      await fresh.exportNext({ tenantId: TENANT, maxRecords: 5, maxBytes: 2200 });
+      const expected = await fresh.exportNext({ tenantId: TENANT, maxRecords: 5, maxBytes: 2200 });
+      assert.equal(retried.batchId, expected.batchId, "the retry keeps its batch id");
+      assert.equal(retried.recordCount, expected.recordCount);
+    });
   });
 
   it("validates expected sequence boundaries and tenant", async () => {

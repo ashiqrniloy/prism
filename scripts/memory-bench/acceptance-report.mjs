@@ -1002,13 +1002,21 @@ export async function memoryModelReport({ gate, partition, evidencePath, write =
   const closed = existsSync(ownerRecord) ? closedGateCriteriaHash(JSON.parse(await readFile(ownerRecord, "utf8"))) : null;
   if (build && closed) throw new Error(`MemoryBenchArguments: gate ${gate} is closed; its evidence is not rebuilt`);
   // Plan 217 Task 6: `--build` computes gate M-1's evidence from its run reports (stm-gate.mjs), never by hand.
-  // Plan 218 Task 6: gate M-2's builder is wm-gate.mjs.
+  // Plan 218 Task 6's gate M-2 builder (wm-gate.mjs) left with working memory: gate M-2 was dropped (plan 218.4).
   if (build) {
-    if (!["M-1", "M-2"].includes(gate))
-      throw new Error(`MemoryBenchArguments: --build is gate M-1's (plan 217) or M-2's (plan 218); gate ${gate} has no builder yet`);
+    if (gate === "M-2")
+      throw new Error("MemoryBenchArguments: gate M-2 was dropped (plan 218.4): working memory was removed; its evidence is not rebuilt");
+    if (gate !== "M-1" && gate !== "M-3" && gate !== "M-T" && gate !== "M-4" && gate !== "M-4.1")
+      throw new Error(
+        `MemoryBenchArguments: --build is gate M-1's (plan 217), M-3's (plan 219), M-T's (plan 219.1), M-4's (plan 220) and M-4.1's (plan 220.1); gate ${gate} has no builder yet`,
+      );
     if (evidencePath) throw new Error(`MemoryBenchArguments: --build writes ${gate}/evidence.json; it takes no --evidence`);
-    if (gate === "M-1") await (await import("./stm-gate.mjs")).writeM1Evidence();
-    else await (await import("./wm-gate.mjs")).writeM2Evidence();
+    // Plan 219 Task 7: gate M-3's evidence from its run reports (rehearsal-gate.mjs).
+    if (gate === "M-4.1") await (await import("./m41-evidence.mjs")).writeM41Evidence();
+    else if (gate === "M-4") await (await import("./non-declarative-gate.mjs")).writeM4LiveEvidence();
+    else if (gate === "M-T") await (await import("./retrieval-gate.mjs")).writeMTLiveEvidence();
+    else if (gate === "M-3") await (await import("./rehearsal-gate.mjs")).writeM3Evidence();
+    else await (await import("./stm-gate.mjs")).writeM1Evidence();
   }
   const directory = new URL(`../../docs/_evidence/memory-bench/memory-model/${gate}/`, import.meta.url);
   const path = evidencePath ?? new URL("evidence.json", directory);

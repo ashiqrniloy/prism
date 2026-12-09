@@ -7,6 +7,11 @@
  * write flow, serialized per-path via `withFileMutationQueue`. Also ports `prepareEditArguments`
  * (tolerates models that send `edits` as a JSON string or as legacy top-level `oldText`/`newText`).
  *
+ * Unlike pi, a file with a NUL byte in its first 8 KiB or bytes that are not valid UTF-8 is refused
+ * before matching (a decode/encode round trip would corrupt it), and the result is spliced into the
+ * original text: matching runs on LF-normalised text, but only the matched spans change, so every
+ * other line keeps its own ending (`spliceReplacementsIntoOriginal`).
+ *
  * Drops pi's TUI (`renderCall`/`renderResult`, live preview cache, theme/syntax-highlight).
  *
  * Deviations from pi (documented):
@@ -27,12 +32,11 @@ import { atomicWriteUtf8File } from "./atomic-write.js";
 import { readFileBounded } from "./bounded-file.js";
 import {
   applyEditsToNormalizedContent,
-  detectLineEnding,
   generateChangedLinePreview,
   generateDiffString,
   generateUnifiedPatch,
   normalizeToLF,
-  restoreLineEndings,
+  spliceReplacementsIntoOriginal,
   stripBom,
 } from "./edit-diff.js";
 import { CODING_LOCAL_EFFECT } from "./effects.js";
@@ -43,6 +47,7 @@ import type { CodingLifecycleEvent } from "./lifecycle-events.js";
 import { DEFAULT_MAX_EDIT_FILE_BYTES, DEFAULT_MAX_EDIT_INPUT_BYTES, DEFAULT_MAX_EDITS, validateCodingLimit } from "./limits.js";
 import { resolveToCwd } from "./path-utils.js";
 import { type ReadBeforeWriteOptions, refuseReadBeforeWrite } from "./read-path-set.js";
+import { isBinaryBuffer } from "./repository/path.js";
 
 export interface Edit {
   oldText: string;
@@ -90,6 +95,9 @@ export interface EditToolOptions extends ReadBeforeWriteOptions {
   /** Optional consumer-gated lifecycle listener (file_changed / permission_denied). */
   onEvent?: (event: CodingLifecycleEvent) => void;
 }
+
+/** Throws on any invalid byte; keeps a leading BOM in the text so `stripBom` sees it. */
+const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 const defaultEditOperations: EditOperations = {
   readFile: (path, options) => readFileBounded(path, options.maxBytes, options.signal),
@@ -264,17 +272,22 @@ export function createEditTool(cwd: string, options?: EditToolOptions): ToolDefi
           }
           if (context.signal?.aborted) return errorResult(toolCallId, "Operation aborted");
 
-          const rawContent = buffer.toString("utf-8");
+          // Refuse what a UTF-8 round trip would corrupt; nothing is written.
+          if (isBinaryBuffer(buffer)) return errorResult(toolCallId, `edit refuses binary file ${prepared.path}`);
+          let rawContent: string;
+          try {
+            rawContent = STRICT_UTF8.decode(buffer);
+          } catch {
+            return errorResult(toolCallId, `edit refuses ${prepared.path}: not valid UTF-8; use write to replace the whole file`);
+          }
           // The model will not include an invisible BOM in oldText.
           const { bom, text: content } = stripBom(rawContent);
-          const originalEnding = detectLineEnding(content);
           const normalizedContent = normalizeToLF(content);
 
           // Apply exact matching. Throws on no-match / duplicate / overlap / empty / no-change.
-          let baseContent: string;
-          let newContent: string;
+          let applied: ReturnType<typeof applyEditsToNormalizedContent>;
           try {
-            ({ baseContent, newContent } = applyEditsToNormalizedContent(normalizedContent, edits, prepared.path));
+            applied = applyEditsToNormalizedContent(normalizedContent, edits, prepared.path);
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             return errorResult(toolCallId, message);
@@ -282,7 +295,9 @@ export function createEditTool(cwd: string, options?: EditToolOptions): ToolDefi
 
           if (context.signal?.aborted) return errorResult(toolCallId, "Operation aborted");
 
-          const finalContent = bom + restoreLineEndings(newContent, originalEnding);
+          const { baseContent, newContent } = applied;
+          // Only the matched spans change; every other byte (line endings, BOM) is the original.
+          const finalContent = bom + spliceReplacementsIntoOriginal(content, applied.replacements);
           await ops.writeFile(allowedPath, finalContent, { signal: context.signal });
           options?.onEvent?.({ type: "file_changed", path: allowedPath, op: "edit", toolCallId });
 

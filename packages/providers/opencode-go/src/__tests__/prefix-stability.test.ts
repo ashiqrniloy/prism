@@ -25,6 +25,15 @@ const anthropicModel: ModelConfig = {
   cache: { kind: "cache_control", maxBreakpoints: 4 },
 };
 
+// Plan 220.1 Task 12: the Responses route (subq-savant-1.4-free), stateless, so the prefix is the whole input each time.
+const responsesModel: ModelConfig = {
+  provider: "opencode-go",
+  model: "subq-savant-1.4-free",
+  capabilities: { input: ["text"], output: ["text"], reasoning: true, tools: true, streaming: true },
+  compat: { route: "responses", preserveThinking: true },
+  cache: { kind: "implicit" },
+};
+
 const provider = createOpenCodeGoProvider({ apiKey: async () => "unused-offline" });
 
 async function stable(model: ModelConfig): Promise<void> {
@@ -48,4 +57,5 @@ async function stable(model: ModelConfig): Promise<void> {
 describe("@arnilo/prism-ai/opencode-go wire prefix stability", () => {
   it("opencode_go_wire_prefix_stable_openai", () => stable(openaiModel));
   it("opencode_go_wire_prefix_stable_anthropic", () => stable(anthropicModel));
+  it("opencode_go_wire_prefix_stable_responses", () => stable(responsesModel));
 });

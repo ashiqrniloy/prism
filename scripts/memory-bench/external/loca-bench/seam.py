@@ -90,8 +90,12 @@ def self_check(code):
     return {"ok": True, "checked": sum(len(lines) for lines in UPSTREAM_LINES.values())}
 
 
-def pin_server(name, server, venv, node_modules, excel_venv):
-    """One server's stdio config with its command rewritten to the locked install. Unknown commands are refused."""
+def pin_server(name, server, venv, node_modules, excel_venv, workspace):
+    """One server's stdio config with its command rewritten to the locked install. Unknown commands are refused.
+
+    A server that names no `cwd` runs in the agent workspace, not the seam's (the pinned checkout): upstream's email server
+    writes a relative `emails_export.json`, which would otherwise dirty the checkout and fail its pin check.
+    """
     command, args = server["command"], list(server.get("args", []))
     python = os.path.join(venv, "bin", "python")
     if command == "python":
@@ -110,7 +114,7 @@ def pin_server(name, server, venv, node_modules, excel_venv):
         raise SystemExit(f"seam: refused server {name}: command {command!r} {args[:1]!r} is not pinned")
     if not os.path.exists(pinned[0]):
         raise SystemExit(f"seam: server {name}: {pinned[0]} is missing from the locked install")
-    return {**server, "command": pinned[0], "args": pinned[1:]}
+    return {**server, "cwd": server.get("cwd") or str(workspace), "command": pinned[0], "args": pinned[1:]}
 
 
 def load_instance(config_file, index):
@@ -154,7 +158,8 @@ def open_instance(args):
 
         mcp_config = setup_mcp_servers(json.loads(json.dumps(config["mcp_servers"])), Path(task_workspace), Path(agent_workspace))
         mcp_config["mcpServers"] = {
-            name: pin_server(name, server, args.venv, args.node_modules, args.excel_venv) for name, server in mcp_config["mcpServers"].items()
+            name: pin_server(name, server, args.venv, args.node_modules, args.excel_venv, agent_workspace)
+            for name, server in mcp_config["mcpServers"].items()
         }
         tool = MCPTool(mcp_config, validate_on_init=False, execution_timeout=120.0, fix_schema_for_openai=False)
         env = ToolEnvWrapperOpenAI(env, tools=[tool], max_tool_uses=args.max_tool_uses)
@@ -178,7 +183,8 @@ def pinned_setup(setup, args):
     def wrapped(mcp_configs, task_workspace, agent_workspace):
         config = setup(mcp_configs, task_workspace, agent_workspace)
         config["mcpServers"] = {
-            name: pin_server(name, server, args.venv, args.node_modules, args.excel_venv) for name, server in config["mcpServers"].items()
+            name: pin_server(name, server, args.venv, args.node_modules, args.excel_venv, agent_workspace)
+            for name, server in config["mcpServers"].items()
         }
         return config
 

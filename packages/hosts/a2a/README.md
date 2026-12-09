@@ -97,7 +97,7 @@ The gRPC and HTTP+JSON bindings, and replay of past events after a restart, are 
 | --- | --- | --- | --- |
 | `card` | `A2AAgentCard` | required | The card to serve. Each interface must be `JSONRPC`, `protocolVersion: "1.0"`, and `https:` (`http:` only on a loopback host). The first interface's path is the RPC path. |
 | `authorize` | `({ request, method, signal }) => { principal, ownership? } \| false`, optionally async | required | Verifies the caller. Without it, or when it returns `false` or throws, every call answers HTTP 401. |
-| `ownershipFor` | `(principal) => OwnershipScope` | absent | Ownership when `authorize` returns none. |
+| `ownershipFor` | `(principal) => OwnershipScope` | `{ userId: "<kind length>:<kind>:<id>" }` (no `userId` when the agent's own `ownership` sets one) | Ownership when `authorize` returns none. `() => ({})` turns principal isolation off: every principal shares stored contexts and tasks. |
 | `signing` | `{ key, keyId }` | absent | Signs the served card with ES256. `key` is an `env:` / `keyring:` ref to a PKCS#8 P-256 PEM. |
 | `credentials` | `CredentialResolver` | the agent's credentials slot, else `env:` | Resolves `signing.key`. |
 | `allowModifiedArguments` | boolean | `false` | Accept `modifiedArguments` in decisions. |
@@ -125,7 +125,7 @@ The handler's `close()` aborts working tasks and closes every open session.
 ## Security
 
 - **Deny by default.** `authorize` is required. The card is public discovery; every RPC call needs `authorize`. `securitySchemes` on the card only declares what `authorize` checks.
-- **Ownership comes from `authorize`, never from the request.** A context opens under the caller's ownership. A task or context of another principal, or of another scope, answers `-32001` TaskNotFound, never "forbidden". Without an ownership scope, contexts are unscoped: a multi-principal host should return one.
+- **Ownership comes from `authorize`, never from the request.** A context opens under the caller's ownership. A task or context of another principal, or of another scope, answers `-32001` TaskNotFound, never "forbidden". When neither `authorize` nor `ownershipFor` gives a scope, the scope is derived from the principal, so an evicted context or a task recovered after a restart stays with its principal.
 - **Secrets stay refs.** `signing.key` must be an `env:` or `keyring:` ref; a literal throws `A2ALiteralSecretError` at construction. No key material reaches the card, a response, or an error.
 - **Errors carry fixed text.** JSON-RPC errors never echo request or agent data. A failed run's message passes the kernel redactor and `options.redactor` and is bounded to 2 KiB.
 - **Bounded.** Request, response, stream, history, registry, and concurrency limits are enforced; see Configuration.

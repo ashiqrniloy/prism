@@ -1,0 +1,23 @@
+{
+  "method": "POST",
+  "path": "/v1/messages",
+  "requestBody": {
+    "model": "claude-haiku-5-5",
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Hello"
+          }
+        ]
+      }
+    ],
+    "stream": true,
+    "max_tokens": 128000
+  },
+  "status": 200,
+  "contentType": "text/event-stream",
+  "responseBody": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_07\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-haiku-5-5\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":5,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":1}}}\n\nevent: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n"
+}

@@ -1,6 +1,6 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import type { JsonObject, ProviderEvent, ProviderRequest } from "@arnilo/prism";
+import { createDefaultRetryPolicy, errorToErrorInfo, type JsonObject, type ProviderEvent, type ProviderRequest } from "@arnilo/prism";
 import { collectProviderEvents } from "@arnilo/prism/provider-kit";
 import {
   createKiloProvider,
@@ -161,6 +161,30 @@ describe("Kilo routes", () => {
     assert.equal(messages?.cacheReadTokens, 40);
     assert.equal(messages?.cacheWriteTokens, undefined, "a null write is not fabricated");
     assert.equal(mapKiloResponsesUsage({ output_tokens: 1 } as JsonObject)?.cost, undefined);
+  });
+
+  it("kilo_429_retry_after_is_honored", async () => {
+    // Plan 245 Task 2 (providers P1): the hint reaches the policy as a property, not only as message text.
+    const provider = createKiloProvider({
+      apiKey: async () => secret,
+      fetch: (async () =>
+        new Response('{"error":{"message":"rate limit exceeded"}}', {
+          status: 429,
+          headers: { "content-type": "application/json", "retry-after": "30" },
+        })) as typeof fetch,
+    });
+    const info = errorToErrorInfo(errorEvent(await collectProviderEvents(provider, request())));
+    assert.equal(info.retryAfterMs, 30_000);
+    const decision = createDefaultRetryPolicy({ random: () => 0.5 }).decide({ sessionId: "s", runId: "r", attempt: 1, error: info });
+    assert.deepEqual(decision, { retry: true, delayMs: 30_000 });
+  });
+
+  it("kilo_413_overflow_body_is_permanent_without_throwing", async () => {
+    // The body matches the overflow regex, so the shared builder's own class was context_overflow and
+    // the old redefine of the read-only property threw a TypeError (plan 245 Task 1).
+    const error = await classify(413, '{"error":{"message":"prompt is too long"}}');
+    assert.equal(error.failureClass, "permanent");
+    assert.match(error.message, /Kilo request failed: 413/);
   });
 
   it("kilo_error_mapping", async () => {

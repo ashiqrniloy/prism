@@ -6,6 +6,7 @@
  * reading plus the redacting error builder, so provider error text meets `redactSecrets`
  * in exactly one place. Classification is O(1) and makes no extra provider calls.
  */
+import type { ProviderFailureClass } from "../contracts.js";
 import { redactSecrets } from "../redaction.js";
 import { classifyProviderFailure } from "./transport.js";
 
@@ -18,6 +19,11 @@ interface RetryDecisionFields {
   readonly code: number;
   readonly errorCode?: string;
   readonly retryAfterMs?: number;
+  /**
+   * The package's own class, used instead of the classifier's answer (kilo's 413 is a byte-limit
+   * refusal even when the body reads like context overflow). The property is set once, read-only.
+   */
+  readonly failureClass?: ProviderFailureClass;
 }
 
 /** `error` object of a provider error envelope, or `undefined` for any other body shape. */
@@ -31,7 +37,9 @@ export function parseErrorBody(body: unknown): { error?: Record<string, unknown>
  * Build a redacted `Error` for a failed provider response. `code` carries the numeric HTTP
  * status so the Prism default retry policy (`transientCodes`) can classify it without
  * provider-specific core branches; the message includes the status, a safe error code, and
- * a retry-after hint, with the response body passed through `redactSecrets`.
+ * a retry-after hint, with the response body passed through `redactSecrets`. A finite
+ * `retryAfterMs >= 0` is also set as a property, so `errorToErrorInfo` copies it and the default
+ * retry policy paces the retry by it, as `httpStatusError` does on the default path.
  */
 export function providerHttpError(
   providerName: string,
@@ -45,8 +53,15 @@ export function providerHttpError(
   const suffix = bodyText ? ` ${redactSecrets(bodyText, secrets)}` : "";
   const error = new Error(`${parts.join(" ")}${suffix}`);
   Object.defineProperty(error, "code", { value: decision.code, enumerable: true, writable: false, configurable: false });
+  // The classifier reads a structured quota code from here (plan 245 Task 3); not enumerable, so
+  // serialized errors keep their shape (the code is also in the message as `code=`).
+  if (decision.errorCode) Object.defineProperty(error, "errorCode", { value: decision.errorCode, enumerable: false, writable: false, configurable: false });
+  const retryAfterMs = decision.retryAfterMs;
+  if (retryAfterMs !== undefined && Number.isFinite(retryAfterMs) && retryAfterMs >= 0) {
+    Object.defineProperty(error, "retryAfterMs", { value: retryAfterMs, enumerable: true, writable: false, configurable: false });
+  }
   Object.defineProperty(error, "failureClass", {
-    value: classifyProviderFailure(error),
+    value: decision.failureClass ?? classifyProviderFailure(error),
     enumerable: true,
     writable: false,
     configurable: false,

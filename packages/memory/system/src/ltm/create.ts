@@ -1,32 +1,20 @@
 import { randomUUID } from "node:crypto";
-import type { HookRegistrar, JsonObject, Message, ModelClient, ModelRef } from "@arnilo/prism";
-import { resolveRedactor } from "@arnilo/prism";
+import type { HookRegistrar, JsonObject } from "@arnilo/prism";
 import type { Memory, MemoryConsentInput, MemoryContextProviderOptions, RecallScoringOptions } from "@arnilo/prism-memory-system/core";
 import {
+  analyzeLexical,
   lexicalDice,
-  lexicalTerms,
   MemoryScopeError,
   MemoryValidationError,
   type MemoryVectorRecord,
   RECALL_OVERSAMPLE,
-  resolveMemoryWorkerLimits,
   scanScopedMemoryContent,
 } from "@arnilo/prism-memory-system/core";
 import { createMemoryId } from "../session/ids.js";
-import { foldObservationalMemoryLedger } from "../session/ledger.js";
 import { isMemoryId } from "../session/types.js";
 import { type MemoryConsolidationPlan, mergeNoteMetadata, planMemoryConsolidation } from "./consolidate.js";
-import { ConsolidationExtractionError } from "./consolidation/extract.js";
-import {
-  type ConsolidationExchangeCandidate,
-  type ConsolidationLifecycle,
-  consolidationReport,
-  createConsolidationLease,
-  runConsolidationPass,
-} from "./consolidation/pass.js";
-import type { ConsolidationExistingNote } from "./consolidation/prompts.js";
 import { createFabricCitationTracker } from "./context.js";
-import { exchangeDialogue } from "./exchanges.js";
+import { bindForgottenQuotes, createForgottenQuotes, quoteFingerprint, redactQuotes } from "./forgotten-quotes.js";
 import {
   assertEvidenceInput,
   assertLessonInput,
@@ -43,18 +31,40 @@ import {
   type RecordUsesOptions,
 } from "./lifecycle/index.js";
 import { runMaintenance } from "./lifecycle/maintain.js";
-import { noteImportance, storageStrength, strengthPrior } from "./lifecycle/strength.js";
+import { noteImportance, storageStrength } from "./lifecycle/strength.js";
 import { mergeNoteLinks } from "./links.js";
 import { createNoteNavigator } from "./navigation.js";
+import {
+  hasProcedureFields,
+  type MemoryProcedure,
+  PROCEDURE_POLICY_FLAG,
+  ProcedureRequiresEvidenceError,
+  procedureBody,
+  procedureScanText,
+  readsAsPolicyBypass,
+  validateProcedureInput,
+} from "./procedures.js";
 import { registerMemoryFabricContext } from "./provider.js";
-import { createFabricRecall, DEFAULT_RECALL_WINDOW, type FabricCandidate, noteInWindow, noteTime } from "./recall.js";
-import { createScopeRecall, resolveScopePriors } from "./scope/recall.js";
+import {
+  createFabricRecall,
+  DEFAULT_RECALL_WINDOW,
+  type FabricCandidate,
+  noteInWindow,
+  noteTime,
+  preferSemanticCandidates,
+} from "./recall.js";
+import { resolveActivationConfig } from "./retrieval/activation.js";
+import { createScopeRecall, type ScopeLexicalRecall } from "./scope/recall.js";
 import { createFabricConversationSearch } from "./search.js";
 import { createLongTermMemoryTools } from "./tools.js";
+import { type MemoryTrigger, TriggerOriginError, triggerReadsAsPolicyBypass, triggerScanText, validateTriggerInput } from "./triggers.js";
 import {
   type CreateMemoryFabricOptions,
+  cueText,
+  DEFAULT_EPISODE_MAX_EXCERPT_BYTES,
   defaultScopeFor,
   encodeMemoryNoteMetadata,
+  episodeImmutableError,
   estimateNoteTokens,
   type FabricScopeLevel,
   isDecisionScope,
@@ -65,9 +75,6 @@ import {
   MEMORY_NOTE_METADATA_KEY,
   type MemoryDecisionStatus,
   type MemoryFabric,
-  type MemoryFabricConsolidateOptions,
-  type MemoryFabricConsolidateResult,
-  type MemoryFabricConsolidateSource,
   type MemoryFabricForgetInput,
   type MemoryFabricForgetResult,
   type MemoryFabricRememberInput,
@@ -77,7 +84,6 @@ import {
   type MemoryNoteKind,
   type MemoryNoteLink,
   type MemoryNoteMetadata,
-  type MemoryNotePromotion,
   type MemoryNoteProvenance,
   type MemoryNoteScope,
   noteFields,
@@ -86,6 +92,8 @@ import {
   parsePromotionStamp,
   stampProvenance,
   validateAppliesTo,
+  validateCuesInput,
+  validateEpisodeInput,
   validateNoteKey,
 } from "./types.js";
 import { resolveMemoryFabricSettings } from "./workers.js";
@@ -94,47 +102,82 @@ const isIso = (value: unknown): value is string => typeof value === "string" && 
 
 /** One time-scoped archive recall scans metadata because core recall ranks by relevance only. */
 const ARCHIVE_WINDOW_PAGE = 200;
+/** A store with no metadata scan: the forget cascade reads this many lexical best matches per scope instead. */
+const FORGET_QUOTE_RECALL = 200;
 // shortcut: scan at most 5,000 archived metadata rows per time-window recall; add store-side date
 // filtering before an archive outgrows that bound.
 const ARCHIVE_WINDOW_SCAN_ROWS = 5_000;
 
-/**
- * Re-resolve the extractor's model with `parameters.maxTokens`, capped by the model's own limit (the
- * same rule compaction's `withOutputBudget` uses). No budget means the host's client, untouched.
- */
-function withOutputBudget(resolve: (ref?: ModelRef) => ModelClient, ref: string | undefined, maxTokens: number | undefined): ModelClient {
-  const base = resolve(ref);
-  if (maxTokens === undefined) return base;
-  const declared = base.model.limits?.maxOutputTokens;
-  const cap = Number.isSafeInteger(declared) && (declared as number) > 0 ? Math.min(maxTokens, declared as number) : maxTokens;
-  return resolve({ ...base.model, parameters: { ...base.model.parameters, maxTokens: cap } });
-}
-
 /** Storage identity of a note's scope: notes written before scopes existed are project notes. */
-function noteScopeKey(level: MemoryNoteScope | undefined, appliesTo: readonly string[] | undefined): string {
+export function noteScopeKey(level: MemoryNoteScope | undefined, appliesTo: readonly string[] | undefined): string {
   const resolved = level ?? "project";
-  return resolved === "path" ? `path|${[...(appliesTo ?? [])].sort().join(",")}` : resolved;
+  return resolved === "path" ? `path|${JSON.stringify([...(appliesTo ?? [])].sort())}` : resolved;
 }
 
-/**
- * Who wrote a durable note. Promotion wins (it derives from a reflection), then an explicit
- * `generatedBy`, then an agent when the caller named a session, else the host.
- */
-function resolveActor(writeOptions: MemoryFabricWriteOptions, promotedFrom?: MemoryNotePromotion): MemoryNoteActor {
-  if (promotedFrom !== undefined) return "promotion";
+/** One bounded candidate batch for recall and write-time checks. */
+/** The recall floor on a vector or hybrid store when the caller sets none: cosine similarity. */
+export const DEFAULT_RECALL_FLOOR = 0.35;
+
+export async function recallIndexedCandidates(
+  source: Memory,
+  query: string,
+  kinds: ReadonlySet<MemoryNoteKind>,
+  asOfMs: number,
+  limit: number,
+  options: {
+    recallWindow?: number;
+    minSimilarity?: number;
+    scoring?: RecallScoringOptions;
+    signal?: AbortSignal;
+    allowArchived?: boolean;
+    preferSemantic?: boolean;
+    /** Union statistics of every active scope and the caller's synonym groups. */
+    lexical?: ScopeLexicalRecall;
+  },
+): Promise<FabricCandidate[]> {
+  const { recallWindow, scoring, signal, allowArchived = false, lexical } = options;
+  // The default floor follows the store's mode, as `memory.recall`'s does: a cosine floor on a vector or hybrid store,
+  // none on a lexical one, where a weak match stays and the confidence reading labels it `partial` (gate M-T,
+  // 2026-12-05: a fixed 0.35 term share dropped a two-of-seven-term match before the reading saw it).
+  const minSimilarity = options.minSimilarity ?? (source.retrieval === "lexical" ? undefined : DEFAULT_RECALL_FLOOR);
+  const recalled = await source.recall(query, {
+    minSimilarity,
+    // The recall window, or a wider `limit` a gather or chronology recall asked for (`retrieval.modes.gather.window`).
+    topK: Math.min(Math.max(recallWindow ?? DEFAULT_RECALL_WINDOW, limit), limit * RECALL_OVERSAMPLE),
+    ...(scoring === undefined ? {} : { scoring }),
+    ...(signal === undefined ? {} : { signal }),
+    ...(lexical?.stats === undefined ? {} : { lexicalStats: lexical.stats }),
+    ...(lexical?.groups === undefined ? {} : { lexicalGroups: lexical.groups }),
+  });
+  const candidates: FabricCandidate[] = [];
+  for (const hit of recalled.hits) {
+    if (options.preferSemantic !== true && candidates.length >= limit) break;
+    const metadata = parseMemoryNoteMetadata(hit.metadata);
+    if (
+      metadata === undefined ||
+      !kinds.has(metadata.kind) ||
+      !isMemoryNoteValidAt(metadata, asOfMs) ||
+      !isActiveNote(metadata, { asOfMs, allowCandidate: true, allowArchived })
+    )
+      continue;
+    candidates.push({ hit, metadata });
+  }
+  return options.preferSemantic === true ? preferSemanticCandidates(candidates).slice(0, limit) : candidates;
+}
+
+/** Who wrote a durable note: an explicit `generatedBy`, then an agent when the caller named a session, else the host. */
+function resolveActor(writeOptions: MemoryFabricWriteOptions): MemoryNoteActor {
   return writeOptions.generatedBy ?? (writeOptions.sessionId === undefined ? "host" : "agent");
 }
 
 /** The one provenance stamp the fabric write paths share. */
 function provenanceFor(
   writeOptions: MemoryFabricWriteOptions,
-  promotedFrom?: MemoryNotePromotion,
   sourceEntryIds?: readonly string[],
   at = new Date().toISOString(),
 ): MemoryNoteProvenance {
-  return stampProvenance(resolveActor(writeOptions, promotedFrom), at, {
+  return stampProvenance(resolveActor(writeOptions), at, {
     ...(writeOptions.sessionId === undefined ? {} : { session: writeOptions.sessionId }),
-    ...(promotedFrom === undefined ? {} : { reflectionId: promotedFrom.reflectionId }),
     ...(sourceEntryIds === undefined ? {} : { sourceEntryIds }),
   });
 }
@@ -184,11 +227,29 @@ function assertRememberInput(input: MemoryFabricRememberInput, maxTextChars: num
   if (input.kind !== "decision" && (input.rationale !== undefined || input.decisionStatus !== undefined)) {
     throw new MemoryValidationError("rationale and decisionStatus are only valid for kind decision");
   }
+  if (input.kind !== "episode" && input.episode !== undefined) {
+    throw new MemoryValidationError('"episode" is only valid for kind episode');
+  }
+  if (input.kind !== "procedure" && hasProcedureFields(input)) {
+    throw new MemoryValidationError("when, steps and preconditions are only valid for kind procedure");
+  }
+  if ((input.kind === "trigger") !== (input.trigger !== undefined)) {
+    throw new MemoryValidationError('"trigger" is required exactly for kind trigger');
+  }
+  if (input.kind === "episode" && input.supersedes !== undefined) {
+    throw new MemoryValidationError(
+      "episode_immutable: an episode never supersedes another; write it with episode.corrects instead",
+      "episode_immutable",
+    );
+  }
   if (input.kind === "decision" && !isDecisionScope(input.scope)) {
     throw new MemoryValidationError("decision scope must be user, project or path");
   }
-  if (input.reflectionId !== undefined && !isMemoryId(input.reflectionId)) {
-    throw new MemoryValidationError("reflectionId must be a 12-hex observational memory id");
+  // Promotion from a working-memory item left with working memory (plan 218.4 Task 2); refused, never ignored.
+  if ("reflectionId" in input) {
+    throw new MemoryValidationError(
+      '"reflectionId" was retired (plan 218.4): working memory was removed, so there is no item to promote; pass content instead',
+    );
   }
   if (
     input.importance !== undefined &&
@@ -231,12 +292,12 @@ function toNoteMetadata(
   input: MemoryFabricRememberInput,
   kind: MemoryNoteKind,
   path?: string,
-  promotedFrom?: MemoryNotePromotion,
+  procedure?: MemoryProcedure,
+  trigger?: MemoryTrigger,
 ): MemoryNoteMetadata {
   return {
     v: 1,
     kind,
-    ...(promotedFrom === undefined ? {} : { promotedFrom }),
     ...(input.session === undefined ? {} : { session: input.session }),
     ...(input.tRef === undefined ? {} : { tRef: input.tRef }),
     ...(input.dates === undefined ? {} : { dates: input.dates }),
@@ -256,6 +317,10 @@ function toNoteMetadata(
     ...(input.subject === undefined ? {} : { subject: input.subject }),
     ...(input.overrides === undefined ? {} : { overrides: input.overrides }),
     ...(input.promotion === undefined ? {} : { promotion: input.promotion }),
+    ...(input.episode === undefined ? {} : { episode: input.episode }),
+    ...(input.cues === undefined ? {} : { cues: input.cues }),
+    ...(procedure === undefined ? {} : { procedure }),
+    ...(trigger === undefined ? {} : { trigger }),
     ...(path === undefined ? {} : { path }),
     ...(input.contentHash === undefined ? {} : { contentHash: input.contentHash }),
   };
@@ -263,7 +328,7 @@ function toNoteMetadata(
 
 /**
  * Opt-in notes over the host's existing stores: `fact`/`procedure`/`file` and the other durable kinds are
- * tagged vector records. `episode` is reserved for the stored episode kind (plan 219) and is not writable yet.
+ * tagged vector records. An `episode` is written once and never modified (plan 219 Task 1, design I8).
  *
  * Creating a fabric starts nothing: no workers, no timers, no tools.
  */
@@ -278,20 +343,9 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
   }
   const limits = memory.limits;
   const settings = resolveMemoryFabricSettings(options);
-  const redactor = resolveRedactor(options.redactor, options.secrets);
-  const promotion = options.promote?.enabled === true ? options.promote : undefined;
-  const consolidationLimits = promotion === undefined ? undefined : resolveMemoryWorkerLimits(options.workerLimits);
-  const consolidationLease = createConsolidationLease();
-  const consolidationLifecycles = new Map<Memory, ConsolidationLifecycle>();
-  const lifecycleFor = (target: Memory): ConsolidationLifecycle => {
-    let lifecycle = consolidationLifecycles.get(target);
-    if (lifecycle === undefined) {
-      lifecycle = createFabricLifecycle(target);
-      consolidationLifecycles.set(target, lifecycle);
-    }
-    return lifecycle;
-  };
-
+  const episodeMaxExcerptBytes = options.episodes?.maxExcerptBytes ?? DEFAULT_EPISODE_MAX_EXCERPT_BYTES;
+  if (!Number.isSafeInteger(episodeMaxExcerptBytes) || episodeMaxExcerptBytes < 0)
+    throw new MemoryValidationError("episodes.maxExcerptBytes must be a non-negative safe integer");
   // Active scope memories, narrowest first, as the package resolved them. A direct caller that passes
   // no bindings keeps one memory: every scope writes there and no scope is "disabled".
   const orderedMemories = options.scopes === undefined ? [memory] : options.scopes.map((binding) => binding.memory);
@@ -317,6 +371,14 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
       if ((await candidate.getEntry(id, signal === undefined ? {} : { signal })) !== undefined) return candidate;
     }
     return undefined;
+  }
+
+  /** `episode.corrects` must name a stored episode in an active scope, other than the one being written. */
+  async function assertCorrectableEpisode(id: string, self: string | undefined, signal: AbortSignal | undefined): Promise<void> {
+    const owner = id === self ? undefined : await memoryWithNote(id, signal);
+    const row = owner === undefined ? undefined : await owner.getEntry(id, signal === undefined ? {} : { signal });
+    if (row === undefined || parseMemoryNoteMetadata(row.metadata)?.kind !== "episode")
+      throw new MemoryValidationError("episode.corrects must reference an accessible, distinct episode");
   }
 
   /**
@@ -351,47 +413,6 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
       links.push({ id, relation: EVIDENCE_RELATION });
     }
     return links;
-  }
-
-  /**
-   * `fact`/`procedure` promoted from an observational-memory reflection.
-   *
-   * 0.12 required the reflection to be bound to a closed work scope; work scopes were deleted with the
-   * observational-memory attach surface (plan 157 Task 1 (h)), so the gate is now the reflection's
-   * presence in the ledger. A future scope source restores the narrower gate.
-   */
-  async function rememberReflection(
-    kind: "fact" | "procedure",
-    reflectionId: string,
-    input: MemoryFabricRememberInput,
-    writeOptions: MemoryFabricWriteOptions,
-  ): Promise<MemoryNote> {
-    if (observational === undefined) {
-      throw new MemoryValidationError(
-        `kind "${kind}" with reflectionId requires createLongTermMemory({ observational }) with an attached session`,
-      );
-    }
-    const entries = await observational.session.entries();
-    const ledger = foldObservationalMemoryLedger(entries);
-    // `reflectionId` names a working-memory item since plan 218 Task 2 (plan 219 retires this promotion path).
-    const reflection = ledger.wmItems.find((item) => item.id === reflectionId);
-    if (reflection === undefined) throw new MemoryValidationError(`unknown session working-memory item: ${reflectionId}`);
-    // The evidence the item still points at: STM records it cites.
-    const support = new Set(reflection.citedIds);
-    const evidence = [
-      ...new Set([
-        ...(input.sourceEntryIds ?? []),
-        ...ledger.observations.filter((item) => support.has(item.id)).flatMap((item) => item.sourceEntryIds),
-      ]),
-    ];
-    return rememberIndexed(
-      kind,
-      evidence.length === 0 ? input : { ...input, sourceEntryIds: evidence },
-      reflection.text,
-      undefined,
-      writeOptions,
-      { reflectionId },
-    );
   }
 
   interface IndexedRowWrite {
@@ -429,7 +450,8 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
     content: string,
     path: string | undefined,
     writeOptions: MemoryFabricWriteOptions,
-    promotedFrom?: MemoryNotePromotion,
+    procedure?: { readonly fields?: MemoryProcedure; readonly quarantine?: boolean },
+    trigger?: MemoryTrigger,
   ): Promise<MemoryNote> {
     const signal = writeOptions.signal;
     const { level, memory: target } = writeTarget(kind, input);
@@ -437,21 +459,23 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
     // Evidence is checked before any write: an unreadable or foreign id rejects the whole note.
     const evidenceLinks = input.evidence === undefined ? undefined : await resolveEvidence(level, target, input.evidence, signal);
     const ingestedAt = new Date().toISOString();
-    const generated = provenanceFor(writeOptions, promotedFrom, input.sourceEntryIds, ingestedAt);
-    const consolidate = settings.consolidate && input.id === undefined && input.supersedes === undefined;
+    const generated = provenanceFor(writeOptions, input.sourceEntryIds, ingestedAt);
+    // An episode never folds into another: each one is its own event (I8). A trigger neither: its cue is its identity.
+    const consolidate =
+      settings.consolidate && kind !== "episode" && kind !== "trigger" && input.id === undefined && input.supersedes === undefined;
     const rawCandidates = consolidate
       ? await recallCandidates(content, new Set([kind]), Date.now(), 1, signal, undefined, undefined, target)
       : [];
     // The write path scores candidates on the active mode's [0,1] similarity: term-set Dice in
     // lexical mode, pre-fusion cosine in hybrid mode (never the RRF rank). Only notes in the same
     // scope may fold together: a project note never absorbs a user preference or a path note.
-    const newTerms = settings.retrieval === "lexical" ? lexicalTerms(content) : undefined;
+    const newTerms = settings.retrieval === "lexical" ? analyzeLexical(content) : undefined;
     const candidates: FabricCandidate[] = rawCandidates
       .map((item) => ({
         ...item,
         hit: {
           ...item.hit,
-          score: newTerms === undefined ? (item.hit.similarity ?? item.hit.score) : lexicalDice(newTerms, lexicalTerms(item.hit.text)),
+          score: newTerms === undefined ? (item.hit.similarity ?? item.hit.score) : lexicalDice(newTerms, analyzeLexical(item.hit.text)),
         },
       }))
       .filter((item) => noteScopeKey(item.metadata.scope, item.metadata.appliesTo) === incomingScope);
@@ -489,6 +513,7 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
         }
         throw new MemoryValidationError("supersedes must reference an accessible, distinct fabric note");
       }
+      if (metadata.kind === "episode") throw episodeImmutableError(row.id, "superseded");
       candidate = { hit: { ...row, score: 1 }, metadata };
       plan = { action: "supersede", id: row.id };
     }
@@ -520,7 +545,7 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
           metadata: {
             ...(candidate.hit.metadata ?? {}),
             status: "retired",
-            auditVerb: promotedFrom !== undefined ? "superseded-by-om" : "superseded",
+            auditVerb: "superseded",
             [MEMORY_NOTE_METADATA_KEY]: encodeMemoryNoteMetadata({
               ...candidate.metadata,
               validTo: ingestedAt,
@@ -568,14 +593,19 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
         },
         kind,
         path,
-        promotedFrom,
+        procedure?.fields,
+        trigger,
       ),
       scope: level,
       ...(created > 0 ? { created } : {}),
       ...(input.appliesTo === undefined ? {} : { appliesTo: input.appliesTo }),
       ...(links === undefined ? {} : { links }),
     };
-    const metadata = plan.action === "update" && candidate !== undefined ? mergeNoteMetadata(candidate.metadata, incoming) : incoming;
+    const merged = plan.action === "update" && candidate !== undefined ? mergeNoteMetadata(candidate.metadata, incoming) : incoming;
+    // A procedure step that reads as bypassing a gate is quarantined (plan 220 Task 2): a flagged candidate, never delivered.
+    const metadata =
+      procedure?.quarantine === true ? { ...merged, flags: [...new Set([...(merged.flags ?? []), PROCEDURE_POLICY_FLAG])] } : merged;
+    if (procedure?.quarantine === true) status = "candidate";
     if (kind === "decision" && decisionStatus !== "active" && status === undefined) status = "candidate";
     // D14: importance is evidence, not a constant. A host value still wins; otherwise S at [0,1).
     importance ??= noteImportance(storageStrength(metadata, options.lifecycle?.storageWeights));
@@ -620,28 +650,38 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
         "working_memory_retired",
       );
     }
-    if (kind === "episode") {
-      throw new MemoryValidationError(
-        'episode_kind_not_available: kind "episode" is reserved for the stored episode kind and cannot be written yet',
-        "episode_kind_not_available",
-      );
-    }
     if (!isMemoryNoteKind(kind)) throw new MemoryValidationError(`Unknown memory note kind: ${String(kind)}`);
     assertRememberInput(input, limits.maxEntryTextChars);
+    if (input.cues !== undefined) {
+      // Cues are validated by name and trust-scanned with the note; redaction is the store's, as for every field.
+      validateCuesInput(input.cues);
+      const scan = scanScopedMemoryContent(cueText(input.cues));
+      if (!scan.ok) throw new MemoryValidationError(`cues refused by the trust scan: ${scan.class}`);
+    }
+    if (kind === "episode") {
+      if (input.episode === undefined) throw new MemoryValidationError('kind "episode" requires the episode fields');
+      validateEpisodeInput(input.episode, {
+        maxExcerptBytes: episodeMaxExcerptBytes,
+        ...(input.sourceEntryIds === undefined ? {} : { sourceEntryIds: input.sourceEntryIds }),
+      });
+      const scan = scanScopedMemoryContent(
+        [input.episode.title, input.content ?? "", ...(input.episode.excerpts ?? []).map((excerpt) => excerpt.text)].join("\n"),
+      );
+      if (!scan.ok) throw new MemoryValidationError(`episode refused by the trust scan: ${scan.class}`);
+      if (input.episode.corrects !== undefined) await assertCorrectableEpisode(input.episode.corrects, input.id, writeOptions.signal);
+    }
+    // I8: a stored episode is never rewritten, whatever kind the new write names.
+    if (input.id !== undefined) {
+      const existing = await memoryWithNote(input.id, writeOptions.signal);
+      const row = existing === undefined ? undefined : await existing.getEntry(input.id, { signal: writeOptions.signal });
+      if (row !== undefined && (kind === "episode" || parseMemoryNoteMetadata(row.metadata)?.kind === "episode"))
+        throw episodeImmutableError(input.id, "rewritten");
+    }
     if (kind === "decision") {
       const scan = scanScopedMemoryContent(`${input.content ?? ""}\n${input.rationale ?? ""}`);
       if (!scan.ok) throw new MemoryValidationError(`decision refused by the trust scan: ${scan.class}`);
     }
     if (kind !== "file" && input.path !== undefined) throw new MemoryValidationError('"path" is only valid for kind "file"');
-    if (input.reflectionId !== undefined) {
-      if (kind !== "fact" && kind !== "procedure") {
-        throw new MemoryValidationError('"reflectionId" is only valid for kind "fact" or "procedure"');
-      }
-      if (input.content !== undefined) {
-        throw new MemoryValidationError('"reflectionId" derives content from observational memory; content is not accepted');
-      }
-      return rememberReflection(kind, input.reflectionId, input, writeOptions);
-    }
     let path: string | undefined;
     if (kind === "file") {
       path = input.path;
@@ -650,171 +690,40 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
       }
       if (path.length > limits.maxEntryTextChars) throw new MemoryValidationError(`path exceeds ${limits.maxEntryTextChars} characters`);
     }
-    const content = input.content ?? path;
+    // Procedural memory (plan 220 Task 2): one validator for every writer; steps and preconditions join the body.
+    const procedure = kind === "procedure" ? validateProcedureInput(input) : undefined;
+    if (procedure !== undefined) {
+      if (input.evidence === undefined && writeOptions.generatedBy !== "rehearsal") throw new ProcedureRequiresEvidenceError();
+      const scan = scanScopedMemoryContent(procedureScanText(procedure));
+      if (!scan.ok) throw new MemoryValidationError(`procedure refused by the trust scan: ${scan.class}`);
+    }
+    // Conditioned responses (plan 220 Task 4): only the four authors; tool output has no door (memory.insert refuses the kind).
+    let trigger: MemoryTrigger | undefined;
+    if (kind === "trigger") {
+      trigger = validateTriggerInput(input.trigger);
+      if ((trigger.origin === "rehearsal") !== (writeOptions.generatedBy === "rehearsal"))
+        throw new TriggerOriginError("trigger_origin: origin rehearsal is Rehearsal's write, and only Rehearsal writes it");
+      if (trigger.origin === "lesson" && input.evidence === undefined)
+        throw new TriggerOriginError("trigger_origin: a lesson trigger cites its lesson as evidence");
+      const scan = scanScopedMemoryContent(`${input.content ?? ""}\n${triggerScanText(trigger)}`);
+      if (!scan.ok) throw new MemoryValidationError(`trigger refused by the trust scan: ${scan.class}`);
+    }
+    const content = (kind === "procedure" ? procedureBody(input.content, procedure) : input.content) ?? path;
     if (content === undefined) throw new MemoryValidationError(`content is required for kind "${kind}"`);
-    return rememberIndexed(kind, input, content, path, writeOptions);
-  }
-
-  /**
-   * Archived exchanges the pass has not consolidated, read through the same scoped recall the tools
-   * use, with the session tail as the query. Bounded and scope-tagged; text is bounded by the pass.
-   */
-  async function gatherExchanges(
-    entries: readonly import("@arnilo/prism").SessionEntry[],
-    limit: number,
-    levels: Map<string, FabricScopeLevel>,
-    signal?: AbortSignal,
-  ): Promise<readonly ConsolidationExchangeCandidate[]> {
-    const query = [...entries]
-      .reverse()
-      .flatMap((entry) => (entry.kind === "message" && entry.message?.role === "user" ? messageTextOf(entry.message) : []))
-      .join("\n")
-      .slice(0, 2_000);
-    if (query.trim().length === 0 || limit < 1) return [];
-    const found = new Map<string, ConsolidationExchangeCandidate>();
-    for (const binding of options.scopes ?? [{ level: "project" as const, memory }]) {
-      const rows = await recallCandidates(query, EXCHANGE_KINDS, Date.now(), limit, signal, undefined, undefined, binding.memory);
-      for (const { hit, metadata } of rows) {
-        if (metadata.consolidatedAt !== undefined || found.has(hit.id)) continue;
-        const level: FabricScopeLevel = metadata.scope === undefined || metadata.scope === "path" ? binding.level : metadata.scope;
-        levels.set(hit.id, level);
-        found.set(hit.id, {
-          id: hit.id,
-          text: exchangeDialogue(hit.text),
-          level,
-          ...(metadata.tRef === undefined ? {} : { tRef: metadata.tRef }),
-        });
-      }
-    }
-    return [...found.values()].slice(0, limit);
-  }
-
-  /** Mark the exchanges a pass read, so the next pass gathers only new history. */
-  async function markExchangesConsolidated(
-    ids: readonly string[],
-    at: string,
-    levels: ReadonlyMap<string, FabricScopeLevel>,
-  ): Promise<void> {
-    for (const id of ids) {
-      const level = levels.get(id);
-      if (level === undefined) continue;
-      await memoryForScope(level).patchMetadata(id, (current) => {
-        const metadata = parseMemoryNoteMetadata(current);
-        return metadata === undefined
-          ? current
-          : { ...current, [MEMORY_NOTE_METADATA_KEY]: encodeMemoryNoteMetadata({ ...metadata, consolidatedAt: at }) };
-      });
-    }
-  }
-
-  /**
-   * One consolidation pass over the session tail. The extractor client resolves only when candidates
-   * exist, so a turn or command with nothing to consolidate makes no model call.
-   */
-  async function consolidate(
-    session: MemoryFabricConsolidateSource,
-    consolidateOptions: MemoryFabricConsolidateOptions = {},
-  ): Promise<MemoryFabricConsolidateResult> {
-    if (promotion === undefined) return { ran: false, reason: "disabled" };
-    if (!consolidationLease.enter(session.id)) return { ran: false, reason: "busy" };
-    try {
-      const entries = await session.entries();
-      if (consolidateOptions.signal?.aborted) throw consolidateOptions.signal.reason;
-      const exchangeLevels = new Map<string, FabricScopeLevel>();
-      const exchanges =
-        options.exchanges?.enabled === true
-          ? await gatherExchanges(entries, promotion.maxCandidates, exchangeLevels, consolidateOptions.signal)
-          : [];
-      const result = await runConsolidationPass({
-        sessionId: session.id,
-        entries,
-        ...(consolidateOptions.cursor === undefined ? {} : { cursor: consolidateOptions.cursor }),
-        remember,
-        memory,
-        ...(options.scopes === undefined ? {} : { scopes: options.scopes }),
-        lifecycleFor,
-        config: promotion,
-        resolveClient: () => {
-          if (options.resolveModelClient === undefined) {
-            throw new MemoryValidationError("consolidation needs resolveModelClient to reach a model");
-          }
-          return withOutputBudget(options.resolveModelClient, promotion.model, promotion.maxOutputTokens);
-        },
-        limits: consolidationLimits!,
-        ...(redactor === undefined ? {} : { redactor }),
-        ...(options.secrets === undefined ? {} : { secrets: options.secrets }),
-        root: options.promoteRoot ?? process.cwd(),
-        ...(options.repositoryRules === true ? { repositoryRules: true } : {}),
-        ...(exchanges.length === 0 ? {} : { exchanges }),
-        ...(exchanges.length === 0
-          ? {}
-          : { markExchangesConsolidated: (ids: readonly string[], at: string) => markExchangesConsolidated(ids, at, exchangeLevels) }),
-        ...(consolidateOptions.signal === undefined ? {} : { signal: consolidateOptions.signal }),
-        recallExisting: async (query, scope, limit) => {
-          // A disabled scope has no existing notes to reconcile against; consolidation must still run
-          // in a configuration that turns `user` or `agent` off (plan 188.9 Task 9 found this).
-          if (scoped && !scopeMemories.has(scope === "path" ? "project" : scope)) return [];
-          const source = memoryForScope(scope === "path" ? "project" : scope);
-          const recalled = await source.recall(query, { topK: limit });
-          const notes: ConsolidationExistingNote[] = [];
-          for (const hit of recalled.hits) {
-            const metadata = parseMemoryNoteMetadata(hit.metadata);
-            if (metadata === undefined) continue;
-            if (metadata.scope !== undefined && metadata.scope !== scope) continue;
-            if (!isActiveNote(metadata, { allowCandidate: true })) continue;
-            notes.push({
-              id: hit.id,
-              text: hit.text,
-              scope: metadata.scope ?? scope,
-              kind: metadata.kind,
-              ...(metadata.key === undefined ? {} : { key: metadata.key }),
-              ...(metadata.tRef === undefined ? {} : { tRef: metadata.tRef }),
-            });
-          }
-          return notes;
-        },
-      });
-      const report = result.report;
-      // The pass wrote to this session's project scope, so maintain it now: archive and capacity only.
-      // Widening compares projects and belongs to the scheduled pass; a maintenance failure never
-      // fails a consolidation that already wrote its notes.
-      if (options.vectorStore?.scanMetadata !== undefined) {
-        const project = options.scopes?.find((binding) => binding.level === "project")?.memory;
-        if (project !== undefined) {
-          try {
-            await maintain({
-              scope: project.scope.resourceId,
-              ...(consolidateOptions.signal === undefined ? {} : { signal: consolidateOptions.signal }),
-            });
-          } catch {
-            // Reported by the next scheduled pass; the notes the consolidation wrote are already durable.
-          }
-        }
-      }
-      return {
-        ran: report.modelCalls > 0 || report.retired > 0,
-        ...(report.modelCalls === 0 && report.retired === 0 ? { reason: "empty" as const } : {}),
-        ...(result.cursor === undefined ? {} : { cursor: result.cursor }),
-        report,
-      };
-    } catch (error) {
-      // A failed extraction writes nothing and keeps the cursor, so the material is retried next
-      // pass. The reason is counted in a report instead of thrown away: `memory:status` reads it.
-      if (!(error instanceof ConsolidationExtractionError)) throw error;
-      return {
-        ran: false,
-        reason: "failed",
-        reasonCode: error.reasonCode,
-        report: consolidationReport(new Date().toISOString(), {
-          modelCalls: error.modelCalls,
-          ...(error.correctionCalls === 0 ? {} : { correctionCalls: error.correctionCalls }),
-          failures: { [error.reasonCode]: 1 },
-          ...(error.reasonCode === "output_truncated" ? { outputLimited: 1 } : {}),
-        }),
-      };
-    } finally {
-      consolidationLease.exit(session.id);
-    }
+    if (kind === "procedure" && content.length > limits.maxEntryTextChars)
+      throw new MemoryValidationError(`content exceeds ${limits.maxEntryTextChars} characters`);
+    // A procedure or trigger that reads as bypassing a gate is quarantined: a flagged candidate, never delivered or fired.
+    const quarantine =
+      (kind === "procedure" && readsAsPolicyBypass(content)) || (kind === "trigger" && triggerReadsAsPolicyBypass(content));
+    return rememberIndexed(
+      kind,
+      input,
+      content,
+      path,
+      writeOptions,
+      procedure === undefined && !quarantine ? undefined : { ...(procedure === undefined ? {} : { fields: procedure }), quarantine },
+      trigger,
+    );
   }
 
   /**
@@ -889,30 +798,21 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
     source: Memory = memory,
     allowArchived = false,
     window?: { readonly from?: number; readonly to?: number },
+    preferSemantic?: boolean,
+    lexical?: ScopeLexicalRecall,
   ): Promise<FabricCandidate[]> {
     const scanned =
       allowArchived && window !== undefined ? await scanArchivedWindow(source, kinds, asOfMs, limit, window, signal) : undefined;
     if (scanned !== undefined) return scanned;
-    const recalled = await source.recall(query, {
+    return recallIndexedCandidates(source, query, kinds, asOfMs, limit, {
+      recallWindow: options.recallWindow,
       minSimilarity,
-      topK: Math.min(options.recallWindow ?? DEFAULT_RECALL_WINDOW, limit * RECALL_OVERSAMPLE),
-      ...(scoring === undefined ? {} : { scoring }),
-      ...(signal === undefined ? {} : { signal }),
+      scoring,
+      signal,
+      allowArchived,
+      preferSemantic,
+      ...(lexical === undefined ? {} : { lexical }),
     });
-    const candidates: FabricCandidate[] = [];
-    for (const hit of recalled.hits) {
-      if (candidates.length >= limit) break;
-      const metadata = parseMemoryNoteMetadata(hit.metadata);
-      if (
-        metadata === undefined ||
-        !kinds.has(metadata.kind) ||
-        !isMemoryNoteValidAt(metadata, asOfMs) ||
-        !isActiveNote(metadata, { asOfMs, allowCandidate: true, allowArchived })
-      )
-        continue;
-      candidates.push({ hit, metadata });
-    }
-    return candidates;
   }
 
   /** Tombstone one note. Scope is the memory instance's own thread scope. */
@@ -924,34 +824,98 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
     const held = input.hold === true;
     const target = await memoryWithNote(input.id, forgetOptions.signal);
     if (target === undefined) return { id: input.id, deleted: 0, held };
-    return { id: input.id, deleted: await target.forget({ ids: [input.id], hold: held }, signal), held };
+    // The quotes go first, then the note: a store that keeps a file map (markdown) rewrites it on the removal, which then
+    // also drops the corrected rows' old text. A legal hold deletes and redacts nothing.
+    const text = held ? undefined : (await target.getEntry(input.id, signal))?.text;
+    if (text !== undefined) await forgetQuotes(text, forgetOptions.signal);
+    const deleted = await target.forget({ ids: [input.id], hold: held }, signal);
+    return { id: input.id, deleted, held };
+  }
+
+  // Plan 220.1 Task 9.1 (F11): a forget also reaches the verbatim history that quoted the note. The stored exchange and
+  // episode rows of every writable scope lose each quoted run (`forgotten-quotes.ts`), and the in-process registry lets
+  // the exchange archive redact a turn written after the forget (the deleting session's own turn).
+  const forgottenQuotes = createForgottenQuotes();
+  async function forgetQuotes(text: string, signal: AbortSignal | undefined): Promise<void> {
+    const fingerprint = quoteFingerprint(text);
+    if (fingerprint === undefined) return;
+    forgottenQuotes.add(text);
+    const readOptions = signal === undefined ? {} : { signal };
+    for (const scopeMemory of orderedMemories) {
+      for (const record of await verbatimHistory(scopeMemory, text, signal)) {
+        const metadata = parseMemoryNoteMetadata(record.metadata);
+        const nextText = redactQuotes(record.text, [fingerprint]);
+        if (nextText !== record.text) await scopeMemory.correct(record.id, nextText, readOptions);
+        const excerpts = metadata?.episode?.excerpts;
+        if (excerpts === undefined || !excerpts.some((excerpt) => redactQuotes(excerpt.text, [fingerprint]) !== excerpt.text)) continue;
+        await scopeMemory.patchMetadata(
+          record.id,
+          (current) => {
+            const fabric = current[MEMORY_NOTE_METADATA_KEY] as JsonObject | undefined;
+            const episode = fabric?.episode as JsonObject | undefined;
+            if (fabric === undefined || episode === undefined || !Array.isArray(episode.excerpts)) return current;
+            const redacted = (episode.excerpts as JsonObject[]).map((excerpt) =>
+              typeof excerpt.text === "string" ? { ...excerpt, text: redactQuotes(excerpt.text, [fingerprint]) } : excerpt,
+            );
+            return { ...current, [MEMORY_NOTE_METADATA_KEY]: { ...fabric, episode: { ...episode, excerpts: redacted } } };
+          },
+          readOptions,
+        );
+      }
+    }
+  }
+
+  /** Every exchange and episode row of one scope (a metadata scan), or the lexical best matches when the store cannot scan. */
+  async function verbatimHistory(source: Memory, text: string, signal: AbortSignal | undefined) {
+    const store = options.vectorStore;
+    const readOptions = signal === undefined ? {} : { signal };
+    const history = (metadata: JsonObject | undefined): boolean => {
+      const kind = parseMemoryNoteMetadata(metadata)?.kind;
+      return kind === "exchange" || kind === "episode";
+    };
+    if (store?.scanMetadata === undefined) {
+      const { hits } = await source.recall(text, { topK: FORGET_QUOTE_RECALL, ...readOptions });
+      return hits.filter((hit) => history(hit.metadata));
+    }
+    const ids: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await store.scanMetadata({
+        scope: { tenantId: source.scope.tenantId, resourceId: source.scope.resourceId },
+        limit: ARCHIVE_WINDOW_PAGE,
+        ...(cursor === undefined ? {} : { cursor }),
+        ...readOptions,
+      });
+      for (const row of page.rows) if (history(row.metadata)) ids.push(row.id);
+      cursor = page.nextCursor;
+    } while (cursor !== undefined);
+    const records = [];
+    for (let offset = 0; offset < ids.length; offset += ARCHIVE_WINDOW_PAGE)
+      records.push(...(await source.get(ids.slice(offset, offset + ARCHIVE_WINDOW_PAGE), readOptions)));
+    return records;
   }
 
   const tracker = createFabricCitationTracker();
-  const priors = resolveScopePriors(options.scopePriors);
-  // Two bounded strength priors after fusion (plan 188.4 Task 3): used notes rank above equally
-  // relevant neglected ones, and relevance still dominates.
-  const noteStrengthPrior =
-    options.lifecycle === undefined && options.clock === undefined
-      ? undefined
-      : (metadata: MemoryNoteMetadata): number =>
-          strengthPrior(metadata, options.clock?.() ?? 0, {
-            ...(options.lifecycle === undefined
-              ? {}
-              : {
-                  decay: options.lifecycle.decay,
-                  storageWeights: options.lifecycle.storageWeights,
-                  weights: options.lifecycle.recall,
-                }),
-          });
+  // One bounded activation score (plan 219.1 Task 4). The strength terms need the scope-session clock: a library
+  // caller with neither a lifecycle nor a clock ranks by relevance and the scope term only.
+  const activation = resolveActivationConfig(options.activation);
   const loadCandidates = createScopeRecall({
-    // Read-only levels (the team store) join fusion, shadowing, and the priors but never a write.
+    // Read-only levels (the team store) join shadowing and activation but never a write.
     scopes: [...(options.scopes ?? [{ level: "project", memory }]), ...(options.readOnlyScopes ?? [])],
     recallCandidates,
-    priors,
-    ...(noteStrengthPrior === undefined ? {} : { strengthPrior: noteStrengthPrior }),
+    activation,
+    ...(options.lifecycle === undefined && options.clock === undefined
+      ? {}
+      : {
+          strength: () => ({
+            clock: options.clock?.() ?? 0,
+            ...(options.lifecycle === undefined
+              ? {}
+              : { decay: options.lifecycle.decay, storageWeights: options.lifecycle.storageWeights }),
+          }),
+        }),
   });
-  /** Link targets may live in any active scope; the narrowest scope wins an id collision. */
+  /** Notes by id across every active scope; the narrowest scope wins an id collision. */
   async function getNotesAcrossScopes(ids: readonly string[], signal?: AbortSignal): Promise<readonly MemoryVectorRecord[]> {
     const found = new Map<string, MemoryVectorRecord>();
     for (const scopeMemory of orderedMemories) {
@@ -971,12 +935,12 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
   const recall = createFabricRecall({
     loadCandidates,
     limits,
-    memory,
-    getNotes: getNotesAcrossScopes,
-    priors,
     onRecall: options.onRecall,
     ...(options.queryExpansion === true ? { queryExpansion: true } : {}),
     ...(options.recallWindow === undefined ? {} : { recallWindow: options.recallWindow }),
+    gather: activation.modes.gather,
+    metamemory: activation.metamemory,
+    readNotes: (ids, signal) => getNotesAcrossScopes(ids, signal),
   });
   const lifecycles = orderedMemories.map((scopeMemory) => createFabricLifecycle(scopeMemory));
   const routedVerify = async (id: string, verifyOptions: { readonly signal?: AbortSignal } = {}): Promise<boolean> => {
@@ -1013,9 +977,8 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
       maintainOptions,
     );
 
-  return {
+  const fabric: MemoryFabric = {
     remember,
-    consolidate,
     recall,
     maintain,
     searchConversation: createFabricConversationSearch({ observational: options.observational }),
@@ -1035,7 +998,8 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
         options.touchedPaths,
       ),
     tools: createLongTermMemoryTools({
-      ...(options.gather === true ? { gather: true } : {}),
+      modes: activation.modes,
+      metamemory: activation.metamemory,
       memory,
       remember,
       recall,
@@ -1050,21 +1014,13 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
         ...(options.readOnlyScopes ?? []).map((binding) => binding.level),
       ],
       ...(options.touchedPaths === undefined ? {} : { touchedPaths: options.touchedPaths }),
+      cues: { time: activation.time, context: activation.context },
       lifecycle: {
         verify: (id, signal) => routedVerify(id, signal === undefined ? {} : { signal }),
         pin: (id, pinned, signal) => routedPin(id, pinned, signal === undefined ? {} : { signal }),
       },
     }),
   };
-}
-
-/** The one kind an exchange candidate carries; a pass never gathers anything else from the store. */
-const EXCHANGE_KINDS: ReadonlySet<MemoryNoteKind> = new Set<MemoryNoteKind>(["exchange"]);
-
-function messageTextOf(message: Message): string {
-  return message.content
-    .filter((block) => block.type === "text")
-    .map((block) => (block.type === "text" ? block.text : ""))
-    .join("\n")
-    .trim();
+  bindForgottenQuotes(fabric, forgottenQuotes);
+  return fabric;
 }

@@ -26,7 +26,7 @@ import { assertStructuredOutputRequestSupported } from "./structured-output.js";
 import { trimTrailingSlashes } from "../trim-trailing-slashes.js";
 import { mapSystemOneUsage, normalizeSystemOnePath, postSystemOne, warnIfPlaintextRemote } from "./systemone.js";
 import { compileSystemOneQuestions, compileSystemOneState, renderSystemOneOutput } from "./systemone-schema.js";
-import { resolveProviderMediaMessages } from "./media.js";
+import { budgetProviderMedia, resolveProviderMediaMessages } from "./media.js";
 import { askSystemOneDecisions } from "./systemone-decisions.js";
 import { assertNotAborted, resolveProviderApiKey } from "./routed-provider.js";
 import {
@@ -75,8 +75,9 @@ export function createSystemOneDecisionProvider(options: SystemOneDecisionProvid
         const structuredOutput = requireStructuredOutput(options.label, request);
         apiKey = await resolveProviderApiKey(options.apiKey);
         const booleanThreshold = readBooleanThreshold(options.label, request.options?.compat);
-        const media = await resolveProviderMediaMessages(request.messages, request.model, { signal: request.signal });
-        const compiled = compileSystemOneState(request.messages, media);
+        const messages = budgetProviderMedia(request.messages);
+        const media = await resolveProviderMediaMessages(messages, request.model, { signal: request.signal });
+        const compiled = compileSystemOneState(messages, media);
         const response = await postSystemOne(
           {
             model: request.model.model,

@@ -471,3 +471,31 @@ async function runSession(
   await session.close();
   return { result, requests, entries: entries as readonly { kind: string; data?: unknown }[] };
 }
+
+describe("OpenAI Chat codec: reasoning_details provenance (plan 245 Task 5)", () => {
+  const replayed = (blocks: readonly ContentBlock[]) =>
+    (
+      openAIChatBody(request({ messages: [{ role: "assistant", content: [...blocks, text("answer")] }] }), {
+        reasoningReplay: "reasoning_details",
+      }).messages as readonly JsonObject[]
+    )[0]!;
+
+  it("codex_reasoning_is_not_sent_as_chat_reasoning_details", () => {
+    const data = JSON.stringify({ provider: "openai-codex", item: { type: "reasoning", encrypted_content: "enc" } });
+    for (const block of [
+      { type: "thinking", text: "", redacted: true, data, provider: "openai-codex" },
+      { type: "thinking", text: "", redacted: true, data },
+    ] as ContentBlock[]) {
+      assert.equal("reasoning_details" in replayed([block]), false);
+    }
+  });
+
+  it("chat_reasoning_details_replay_only_to_their_own_provider", () => {
+    const entry = { type: "reasoning.text", index: 0, text: "r" };
+    const own: ContentBlock = { type: "thinking", text: "r", data: JSON.stringify(entry), provider: spec().provider };
+    const foreign: ContentBlock = { type: "thinking", text: "r", data: JSON.stringify(entry), signature: JSON.stringify([entry]), provider: "other" };
+    assert.deepEqual(replayed([own]).reasoning_details, [entry]);
+    assert.equal("reasoning_details" in replayed([foreign]), false, "neither data nor the signature list of a foreign block");
+    assert.deepEqual(replayed([{ type: "thinking", text: "r", data: JSON.stringify(entry) }]).reasoning_details, [entry], "legacy entry replays");
+  });
+});

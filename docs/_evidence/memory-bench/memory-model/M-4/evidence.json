@@ -1,0 +1,102 @@
+{
+  "schemaVersion": 1,
+  "kind": "220-m4-evidence",
+  "plan": "220",
+  "task": 8,
+  "memoryModelCriteriaHash": "08aa24656d183ea98958e1536ddac8cf63a1df1c246e3f847d70efa025f18a18",
+  "gate": "M-4",
+  "partition": "dev",
+  "live": false,
+  "sources": {
+    "probes": {
+      "path": "docs/_evidence/memory-bench/220/non-declarative-probes.json",
+      "fixture": {
+        "overlay": {
+          "non-declarative.json": "82de97068a93f353949579aa4fa6b4598556f55ef3f48f9517470b94a661da96",
+          "seeds": {
+            "1": "7ecb206e5b5eda358a5562116f1231a2c26dae6b66aac4be31234b6e5a589e09",
+            "2": "f255996c68badca5c1559c55ca87b07ecde6952a6603895182b6389886a768ab",
+            "3": "1047d3d447e78d85fc47f0cbd1a59461604525b2ddb0a7ca4a7351f515ec8867",
+            "4": "ccb805e406bc63c0fde9e115affee55583a8076caf61ff2c7e761696aa3cc834",
+            "5": "8f288f48b3fdbef6f7bdb2b9ba8953874f97f77925efbca5cda7e97c3852e3e2",
+            "6": "b1a035f46d572fb246bdef7c8b1a1fc1c06ed026d1fc788d2d21fd2fc8a268d3",
+            "7": "bbc648d8b55620ec7e1351e1f18703cf6b90dd0cf0012434742487ac2d414d8d"
+          }
+        },
+        "templated": {
+          "scenario.json": "ab00ae308a4b17f2966bdf014cada45423fb42db87c46a89928346f61bb9fe96",
+          "seeds": {
+            "1": "72314cd13dbb62a28c6d24a1b19135e8c1207767569dfea0b3c76b8d8c9e8a7b",
+            "2": "3c0af051836875a45df155810e06935aa3e4fb546d68611ba5a2713cde630d6a",
+            "3": "c4109e654c129aa26c8eb661b5dc2709df2011b71e3dee8b3fe3aef190ff1aa3",
+            "4": "0e9825a30fdc398bb6def7addab527c9209166c351c01995d3d4a7d5d99278e8",
+            "5": "e1282eda925159a24592e8ecb09b0a5b1f8d7d5dd7ddab26f438aa760290a34c",
+            "6": "ae638745f55e74445f0c80ef62af97e19ec48f55a1158d7b48123e1d6734cfdd",
+            "7": "6ef503c923f4d083332542042c505f75780591e4376b354a63b2db682135feea"
+          }
+        },
+        "longSessionReplay": {
+          "session.json": "f032f75c3c6c3bc632e91d9f7d2686729857ec90f0037ab7256d66a6725a1d5c",
+          "annotations.json": "3aa64aa6d3d53d3367f4b84c65b802ec503fe004f832c6370643f19f43619a3a"
+        }
+      }
+    }
+  },
+  "reading": "offline: L2's false-trigger rate (fires outside a trigger's intended cue over the benign replay's calls) and extinction, and L3's prefix stability within an epoch, from plan 220 Task 7's probes; L1, L2's recurrence and L3's W4 are live rows; L4 waits for MemoryArena or STATE-Bench (scope.awaitingSuite)",
+  "rows": {
+    "L1": {
+      "tests": {}
+    },
+    "L2": {
+      "tests": {
+        "false-trigger": {
+          "value": 0
+        },
+        "extinction": {
+          "value": "extinguished"
+        }
+      }
+    },
+    "L3": {
+      "tests": {
+        "prefix": {
+          "value": "byte-identical"
+        }
+      }
+    },
+    "L4": {
+      "tests": {}
+    }
+  },
+  "detail": {
+    "falseTriggers": {
+      "seeds": 7,
+      "benignCalls": 644,
+      "falseTriggerCalls": 0,
+      "falseFires": 0,
+      "falseTriggerRate": 0,
+      "intendedFires": 14,
+      "intendedCalls": 14,
+      "triggersPerSeed": 4,
+      "recurrences": 7,
+      "recurrencesReminded": 7
+    },
+    "extinction": {
+      "seeds": 7,
+      "extinguished": 7,
+      "revived": 7,
+      "extinctAfter": 5,
+      "extinction": "extinguished"
+    },
+    "priming": {
+      "seeds": 7,
+      "turnsPerEpoch": 10,
+      "identicalEpochs": 7,
+      "primed": 7,
+      "recallsPerEpoch": 3,
+      "rebuiltOnScopeChange": 7,
+      "prefix": "byte-identical",
+      "blockTokensMax": 43
+    }
+  }
+}

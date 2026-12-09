@@ -6,7 +6,7 @@
  * so a forgotten note's text cannot ride in on a concept. Neither tool calls a model or writes memory.
  */
 import { type JsonObject, type ToolDefinition, type ToolResult } from "@arnilo/prism";
-import { lexicalTerms, MemoryValidationError } from "@arnilo/prism-memory-system/core";
+import { analyzeLexical, MemoryValidationError } from "@arnilo/prism-memory-system/core";
 import { type ConceptDoc, type ConceptItem, parseConceptBody, renderConceptBody } from "../ontology/codec.js";
 import type { WikiOntologyPort } from "../ontology/port.js";
 import { citedByCurrentClaims, readConceptBody, renderConceptClaims, renderConceptRead } from "../ontology/render.js";
@@ -55,12 +55,12 @@ function scopesArg(port: WikiOntologyPort, value: unknown): readonly WikiScopeLe
 function score(record: WikiConceptRecord, doc: ConceptDoc | undefined, terms: ReadonlySet<string>): number {
   let total = 0;
   for (const name of [record.subject.replace(/[.-]+/g, " "), record.title, ...record.aliases]) {
-    for (const term of lexicalTerms(name)) if (terms.has(term)) total += 2;
+    for (const term of analyzeLexical(name)) if (terms.has(term)) total += 2;
   }
   const stale = new Set(record.stale);
   for (const claim of doc?.claims ?? []) {
     if (stale.has(claim.id)) continue;
-    for (const term of lexicalTerms(claim.text)) if (terms.has(term)) total += 1;
+    for (const term of analyzeLexical(claim.text)) if (terms.has(term)) total += 1;
   }
   return total;
 }
@@ -93,7 +93,7 @@ export function createWikiSearchTool(options: WikiKnowledgeToolOptions): ToolDef
       await port.refresh(context.signal === undefined ? {} : { signal: context.signal });
       if (typeof args.query !== "string" || args.query.trim().length === 0) throw new MemoryValidationError("query is required");
       const limit = typeof args.limit === "number" ? Math.min(Math.max(1, Math.trunc(args.limit)), maxHits) : 3;
-      const terms = lexicalTerms(args.query);
+      const terms = analyzeLexical(args.query);
       const ranked: { record: WikiConceptRecord; doc: ConceptDoc | undefined; score: number }[] = [];
       for (const scope of scopesArg(port, args.scope)) {
         for (const record of await port.concepts(scope)) {

@@ -1,0 +1,23 @@
+{
+  "method": "POST",
+  "path": "/v1/messages",
+  "requestBody": {
+    "model": "claude-haiku-5-5",
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Hello"
+          }
+        ]
+      }
+    ],
+    "stream": true,
+    "max_tokens": 128000
+  },
+  "status": 529,
+  "contentType": "application/json",
+  "responseBody": "{\"type\": \"error\", \"error\": {\"type\": \"overloaded_error\", \"message\": \"Overloaded\"}, \"request_id\": \"req_011CSHoEeqs5C35K2UUqR7Fy\"}"
+}

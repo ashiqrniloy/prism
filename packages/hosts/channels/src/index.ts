@@ -15,6 +15,8 @@ export type { ChannelApprovalStore } from "./approvals.js";
 export { createChannelApprovalStore } from "./approvals.js";
 export { createMemoryCheckpointStore, createMemoryLeaseStore } from "./memory-stores.js";
 export {
+  ChannelAuthorizeRequiredError,
+  CHANNEL_AUTHORIZE_REQUIRED_CODE,
   ChannelTokenLiteralError,
   CHANNEL_TOKEN_LITERAL_CODE,
   type ChannelSecretSource,

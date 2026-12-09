@@ -1,0 +1,42 @@
+{
+  "kind": "219-ama-bench-job",
+  "plan": 219,
+  "task": 7,
+  "jobId": "219.1-mt.hy4f.ama-bench.full-r",
+  "attemptId": "219.1-mt.hy4f.ama-bench.full-r@1",
+  "arm": "full-r",
+  "models": {
+    "answer": "opencode-go/hy4-flash",
+    "worker": "opencode-go/hy4-flash"
+  },
+  "partition": "dev",
+  "maxInputTokens": 60000000,
+  "usageSource": "wire-proxy",
+  "productHash": "9f184ac5955d84d8a930f7c182e195b733451d513075b6b8e2cad57c12607593",
+  "status": "failed",
+  "inputTokens": 0,
+  "cacheReadTokens": 0,
+  "outputTokens": 0,
+  "usageComplete": true,
+  "usageMissingExchanges": 0,
+  "byRoute": {
+    "answer": {
+      "inputTokens": 0,
+      "cacheReadTokens": 0,
+      "outputTokens": 0,
+      "exchanges": 0,
+      "usageMissingExchanges": 0
+    },
+    "judges": {
+      "inputTokens": 0,
+      "cacheReadTokens": 0,
+      "outputTokens": 0,
+      "exchanges": 0,
+      "usageMissingExchanges": 0
+    }
+  },
+  "failure": {
+    "name": "Error",
+    "message": "ENOENT: no such file or directory, open '.cache/memory-bench/219/ama-bench/open_end_qa_set.jsonl'"
+  }
+}

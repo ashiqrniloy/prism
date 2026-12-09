@@ -2,7 +2,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { parseArgs } from "node:util";
-import { DEFAULT_PROMOTION_MIN_SCORE, DEFAULT_PROMOTION_WEIGHTS } from "../../packages/memory/system/src/ltm/consolidation/score.ts";
 
 export function calibrateInjection(items, { minBinN = 20, auditedGold = false } = {}) {
   if (!Number.isSafeInteger(minBinN) || minBinN < 1) throw new Error("CalibrationMinBinN");
@@ -71,104 +70,6 @@ export function calibrateConsolidation(pairs, { mode = "lexical" } = {}) {
   return { mode, threshold: selected?.threshold ?? null, selected, table };
 }
 
-export function calibratePromotion(rows, { audit } = {}) {
-  const keys = Object.keys(DEFAULT_PROMOTION_WEIGHTS);
-  if (
-    !Array.isArray(rows) ||
-    rows.some(
-      (row) =>
-        typeof row.persona !== "string" ||
-        !row.persona.trim() ||
-        typeof row.label !== "boolean" ||
-        keys.some((key) => !Number.isFinite(row.signals?.[key]) || row.signals[key] < 0 || row.signals[key] > 1),
-    )
-  )
-    throw new Error("CalibrationPromotionRows");
-  const personas = [...new Set(rows.map((row) => row.persona))].sort();
-  if (personas.length < 2) throw new Error("Calibration requires at least two personas");
-  const heldoutPersonas = personas.filter((_, index) => (index + 1) % 5 === 0);
-  if (!heldoutPersonas.length) heldoutPersonas.push(personas.at(-1));
-  const heldoutSet = new Set(heldoutPersonas);
-  const train = rows.filter((row) => !heldoutSet.has(row.persona));
-  const heldout = rows.filter((row) => heldoutSet.has(row.persona));
-  const score = (row, weights) => keys.reduce((sum, key) => sum + row.signals[key] * weights[key], 0);
-  // Match scorePromotion's hard gates and explicit bypass on already-computed signals.
-  const accepted = (row, value, minScore) =>
-    row.signals.derivability !== 1 && (row.signals.explicit === 1 || (row.signals.ephemerality !== 1 && value >= minScore));
-  const evaluate = (items, weights, minScore) => {
-    let tp = 0,
-      fp = 0,
-      fn = 0;
-    for (const row of items) {
-      if (accepted(row, score(row, weights), minScore)) row.label ? tp++ : fp++;
-      else if (row.label) fn++;
-    }
-    return {
-      n: items.length,
-      tp,
-      fp,
-      fn,
-      precision: tp + fp ? tp / (tp + fp) : null,
-      recall: tp + fn ? tp / (tp + fn) : null,
-      f1: 2 * tp + fp + fn ? (2 * tp) / (2 * tp + fp + fn) : 0,
-    };
-  };
-  const better = (a, b) =>
-    a &&
-    (!b ||
-      a.train.f1 > b.train.f1 ||
-      (a.train.f1 === b.train.f1 &&
-        (a.train.precision > b.train.precision || (a.train.precision === b.train.precision && a.minScore > b.minScore))));
-  const fit = (weights) => {
-    const values = train.map((row) => score(row, weights));
-    const thresholds = [
-      ...new Set([DEFAULT_PROMOTION_MIN_SCORE, values.reduce((max, value) => Math.max(max, value), -Infinity) + 1, ...values]),
-    ].sort((a, b) => a - b);
-    let best = null;
-    for (const minScore of thresholds) {
-      const candidate = { weights, minScore, train: evaluate(train, weights, minScore) };
-      if (candidate.train.precision !== null && candidate.train.precision >= 0.8 && better(candidate, best)) best = candidate;
-    }
-    return best;
-  };
-  let selected = fit({ ...DEFAULT_PROMOTION_WEIGHTS });
-  // A bounded coordinate search calibrates each shipped term without an exponential grid.
-  for (let pass = 0; pass < 2; pass++)
-    for (const key of keys) {
-      const base = selected?.weights ?? DEFAULT_PROMOTION_WEIGHTS;
-      for (const multiplier of [0, 0.5, 1, 2]) {
-        const candidate = fit({ ...base, [key]: DEFAULT_PROMOTION_WEIGHTS[key] * multiplier });
-        if (better(candidate, selected)) selected = candidate;
-      }
-    }
-  const checkedAudit = audit ? { n: audit.n, kappa: audit.kappa, errorRate: audit.errorRate, provisional: audit.provisional } : null;
-  if (
-    checkedAudit &&
-    (!Number.isSafeInteger(checkedAudit.n) ||
-      checkedAudit.n < 0 ||
-      typeof checkedAudit.provisional !== "boolean" ||
-      (checkedAudit.kappa !== null && (!Number.isFinite(checkedAudit.kappa) || Math.abs(checkedAudit.kappa) > 1)) ||
-      (checkedAudit.errorRate !== null &&
-        (!Number.isFinite(checkedAudit.errorRate) || checkedAudit.errorRate < 0 || checkedAudit.errorRate > 1)))
-  )
-    throw new Error("CalibrationGoldAudit");
-  return {
-    precisionFloor: 0.8,
-    search: "two coordinate passes; each default weight multiplied by 0, 0.5, 1 or 2",
-    split: { train: personas.filter((persona) => !heldoutSet.has(persona)), heldout: heldoutPersonas },
-    audit: checkedAudit,
-    provisional: !checkedAudit || checkedAudit.provisional || !checkedAudit.n || checkedAudit.kappa === null || checkedAudit.kappa < 0.6,
-    selected,
-    heldout: selected ? evaluate(heldout, selected.weights, selected.minScore) : null,
-    baseline: {
-      weights: DEFAULT_PROMOTION_WEIGHTS,
-      minScore: DEFAULT_PROMOTION_MIN_SCORE,
-      train: evaluate(train, DEFAULT_PROMOTION_WEIGHTS, DEFAULT_PROMOTION_MIN_SCORE),
-      heldout: evaluate(heldout, DEFAULT_PROMOTION_WEIGHTS, DEFAULT_PROMOTION_MIN_SCORE),
-    },
-  };
-}
-
 export function calibrateRetention(reports) {
   const table = reports.map((report) => {
     const { archiveRegret, graveyardIndex } = report.metrics ?? {};
@@ -208,29 +109,9 @@ export async function calibrateFiles({ kind, pairs, reports, goldReport, mode = 
       ],
     };
   }
-  if (kind === "promotion") {
-    if (!pairs || !goldReport) throw new Error("Calibration requires pairs and gold-report");
-    const gold = JSON.parse(await readFile(goldReport, "utf8"));
-    const rows = (await readFile(pairs, "utf8"))
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line));
-    const audit = gold.fields?.shouldPromote;
-    if (!/^[a-f0-9]{64}$/.test(gold.dataset ?? "") || !audit || !["synthetic-construction", "judge-panel"].includes(gold.provenance))
-      throw new Error("CalibrationGoldAudit");
-    const result = calibratePromotion(rows, { audit });
-    return {
-      kind,
-      dataset: gold.dataset,
-      provenance: gold.provenance,
-      ...result,
-      provisional:
-        result.provisional || gold.provenance === "synthetic-construction" || gold.provisional !== false || gold.status !== "complete",
-      limitations: [
-        "Only training personas select weights and minScore. Held-out labels are evaluated once; construction or unaudited gold cannot establish production defaults.",
-      ],
-    };
-  }
+  // Plan 219 Task 3 retired session consolidation, whose promotion weights and minScore this kind fitted.
+  if (kind === "promotion")
+    throw new Error("CalibrationKind: promotion calibration fitted the session-consolidation gate, retired by plan 219 Task 3");
   if (kind === "consolidation") {
     if (!pairs || !goldReport) throw new Error("Calibration requires pairs and gold-report");
     const gold = JSON.parse(await readFile(goldReport, "utf8"));

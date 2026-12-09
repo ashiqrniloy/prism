@@ -9,6 +9,10 @@ export const MIN_SCRYPT_N = 16384;
 
 export const DEFAULT_FILE_MODE = 0o600;
 export const DEFAULT_KEYCHAIN_TIMEOUT_MS = 5000;
+/** How long a credential-file write waits for `<path>.lock` before failing with `credential_store_busy`. */
+export const DEFAULT_LOCK_TIMEOUT_MS = 10_000;
+/** A lock file older than this was left by a writer that died, and is replaced. */
+export const LOCK_STALE_MS = 60_000;
 
 export interface EncryptedCredentialStoreLimits {
   readonly maxFileBytes?: number;
@@ -69,6 +73,8 @@ export interface EncryptedCredentialStoreOptions {
   readonly scrypt?: Partial<ScryptParameters>;
   readonly fileMode?: number;
   readonly limits?: EncryptedCredentialStoreLimits;
+  /** How long a write waits for the `<path>.lock` file before failing with `credential_store_busy`. Default 10,000. */
+  readonly lockTimeoutMs?: number;
 }
 
 export interface KeychainCredentialStoreOptions {
@@ -85,4 +91,6 @@ export interface RotateEncryptedCredentialStoreOptions {
   readonly scrypt?: Partial<ScryptParameters>;
   readonly fileMode?: number;
   readonly limits?: EncryptedCredentialStoreLimits;
+  /** How long a write waits for the `<path>.lock` file before failing with `credential_store_busy`. Default 10,000. */
+  readonly lockTimeoutMs?: number;
 }

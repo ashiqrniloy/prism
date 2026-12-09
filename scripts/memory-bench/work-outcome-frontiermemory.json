@@ -1,0 +1,65 @@
+{
+  "kind": "220.1-frontiermemory-pins",
+  "plan": "220.1",
+  "task": 11,
+  "decision": "m41ExternalSuites",
+  "upstream": {
+    "code": "https://github.com/letta-ai/frontiermemory",
+    "tasks": "https://hub.harborframework.com/datasets/letta-ai/frontier-memory",
+    "corpus": "https://huggingface.co/datasets/letta-ai/frontier-memory-corpus"
+  },
+  "licences": {
+    "code": "Apache-2.0",
+    "tasks": "per task, THIRD_PARTY_NOTICES.md (CC BY 4.0, MIT, Apache-2.0, BSD-3-Clause)",
+    "corpus": "CC BY 4.0, gated: evaluation only, not republished"
+  },
+  "pin": {
+    "code": {
+      "repository": "https://github.com/letta-ai/frontiermemory",
+      "commit": "e3fb91b76776749453a21169e209b81a6af5406b",
+      "licenseSha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "noticesSha256": "4c7a65465346b6d5d31adbc3dd56129775e7d7cb723aac1c4f0cbf76b9d57ad3",
+      "tasksJsonSha256": "8c40478e75b580f465be5adec31cd3ff1345b9dccd43cae8a14cbf5cb0e618a6"
+    },
+    "python": "3.12",
+    "uv": "0.13.8",
+    "harbor": "0.24.0",
+    "tasks": {
+      "dataset": "letta-ai/frontier-memory@v1.2",
+      "checksums": {
+        "apex-brightpath-market-share": "eb36c7457049127234839cb997b7bf478c7bee08812b95477c73b459bd7a8ca2",
+        "apex-brightpath-seat-surplus": "78cf6c5c272fadf448e5e3d14df61d6ea7f25372dc4a241f9a0e45251c52c6ff",
+        "apex-eurogrid-curtailment": "431d9231a1a527552ad633a6a98028e0fca9444c865c9ce5f88643d01e8d9c3a",
+        "automationbench-marketing-content-gap-analysis": "4f495ebf4ae0fe79e419b6bcab3279128cb7f1d5b5b63653958a4483ea9aa726",
+        "automationbench-sales-chatgpt-proposal-customization": "f4f5c3d1b622ce1031d9f2ee6e30fe7710d01b4ec781703ccdaf6b0a152a319b",
+        "automationbench-sales-partnership-contract": "7700382a4a072577ef7650bdd7d22f7d7fc7c599ff979c9db712678af7108983",
+        "awilix-release-tier-explicit": "0abdf756ab7d36d3c0ce378dc930b691ce3d34ebaf739b989b76ba7ce362185f",
+        "awilix-release-tier-implicit": "58d61d3eecd59595081eb7522abefbbdd45c2bef6e2387852235904c1f1a0f35",
+        "build-word2vec-pipeline": "ce75a9ff4c7dfafa7dca2bc5176f4252ebb02a3f96269a0e095730bf18ad49b5",
+        "cattrs-compositional-changelog": "9d1ad9eaa43bc5bbc7b63aaecb73305fc1044c83637affe9b621d55eb48cc9ae",
+        "cookie-store-compositional-changelog": "7956ee6960a36d980eeb9d53a5272ca4e3dba95a888e6463f7e22fcdf9a07df9",
+        "customer-delivery-contextual-preferences": "7740ffa31853def89b28da88dccfb330114ed74e45a25e79936ad658a16ed920",
+        "dapt-intrusion-detection-workflow-learning": "5ecb42ddbb44c21ae93355c8fe73473a36eb19215d7fbc5c5d2bee1fc29fb8a1",
+        "enterpriseops-csm-26d1b04a": "17075d84843c2f07ea0a862f66b057bd0b9e9b11e567c42ca04a348fcecf49e6",
+        "enterpriseops-teams-2725d17f": "4e53d681e00466d3018ab246700e89f984db27e7e678b5706c93656574944ff9"
+      }
+    },
+    "corpus": {
+      "repo": "letta-ai/frontier-memory-corpus",
+      "revision": "v1.2",
+      "digest": "5ae336b7354a4cf32be050ac2ccb30c5df7d7e10279a77a65b7d2d9a9794cc60",
+      "files": 800,
+      "smokeDigest": "8af6564e6252b583704589e07e18181881b490283d7c499db6892758f798cc7a"
+    }
+  },
+  "lockSha256": "957bf0c14740f831e4e96b11d4eb1b2f7c09322487d488ad7c28e6c5f1bf16f7",
+  "judgedTasks": [
+    "apex-brightpath-market-share",
+    "apex-brightpath-seat-surplus",
+    "apex-eurogrid-curtailment"
+  ],
+  "offlineTasks": [
+    "dapt-intrusion-detection-workflow-learning",
+    "automationbench-marketing-content-gap-analysis"
+  ]
+}

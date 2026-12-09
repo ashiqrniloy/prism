@@ -7,13 +7,13 @@ import {
   createRoutedProvider,
   mapOpenAIChatUsage,
   normalizeUsage,
+  type ProviderTransportConfig,
   parseRetryAfterMs,
   providerHttpError,
-  type ProviderTransportConfig,
-  resolveReasoningObject,
   type RoutedProviderRoute,
-  sanitizeCacheKey,
+  resolveReasoningObject,
   type SecretSource,
+  sanitizeCacheKey,
 } from "@arnilo/prism/provider-kit";
 import { KILO_DEFAULT_BASE_URL, routeForKiloModel } from "./models.js";
 
@@ -139,17 +139,18 @@ export function kiloHttpError(response: Response, bodyText: string, secrets: rea
           /^https:\/\/(?:[A-Za-z0-9-]+\.)*kilo\.ai(?:\/|$)/.test(url) ? match : `${head}[redacted]${tail}`,
         )
       : bodyText;
-  const error = providerHttpError(
+  return providerHttpError(
     "Kilo",
-    { status: response.status, code: response.status, retryAfterMs: parseRetryAfterMs(response.headers) },
+    {
+      status: response.status,
+      code: response.status,
+      retryAfterMs: parseRetryAfterMs(response.headers),
+      // A 413 is a byte-limit refusal, never context overflow, even if the body says "too long".
+      ...(response.status === 413 ? { failureClass: "permanent" as const } : {}),
+    },
     hint + body,
     secrets,
   );
-  if (response.status === 413) {
-    // A 413 is a byte-limit refusal, never context overflow, even if the body says "too long".
-    Object.defineProperty(error, "failureClass", { value: "permanent", enumerable: true });
-  }
-  return error;
 }
 
 export interface KiloProviderOptions {

@@ -1,3 +1,25 @@
+/** Read current reports and the nested usage emitted by early Gate M-3 runners. */
+export const reportUsage = (report) => (report?.inputTokens === undefined ? (report?.usage ?? report) : report);
+
+export function usageByRoute(rows, prior = {}) {
+  const groups = new Map(Object.entries(prior).map(([route, totals]) => [route, [totals]]));
+  for (const row of rows) {
+    const route = row.model ? `${row.provider}/${row.model}` : row.provider;
+    if (!groups.has(route)) groups.set(route, []);
+    groups.get(route).push(row);
+  }
+  return Object.fromEntries(
+    [...groups].map(([route, group]) => [
+      route,
+      {
+        ...sumUsage(group),
+        exchanges: group.reduce((n, row) => n + (row.exchanges ?? 1), 0),
+        usageMissingExchanges: missingUsageCount(group) + group.reduce((n, row) => n + (row.usageMissingExchanges ?? 0), 0),
+      },
+    ]),
+  );
+}
+
 /** Shared wire-usage checks for the public and lifecycle harnesses (plan 188.7 Task 2). */
 export function missingUsageCount(rows) {
   return rows.filter((row) => row.status >= 200 && row.status < 300 && !row.rawUsage?.input_tokens && !row.rawUsage?.prompt_tokens).length;

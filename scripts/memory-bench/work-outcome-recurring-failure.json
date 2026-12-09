@@ -1,0 +1,43 @@
+{
+  "seed": "prism-220-recurring-failure",
+  "draw": "SHA-256(\"prism-220-recurring-failure:\" + id), ascending inside the family stratum",
+  "source": "work-outcome/personas.mjs family=recurring-failure (project-owned synthetic generator); ids only",
+  "strata": {
+    "recurring-failure-coding": [
+      4,
+      4,
+      4
+    ]
+  },
+  "part": "dev | heldout-a | heldout-b; dev is plan 220 Task 8's gate M-4 (and plan 221's gate M-5); heldout-a and heldout-b belong to the memory model's gate A",
+  "residualPool": {
+    "recurring-failure-coding": 0
+  },
+  "idsHash": "efd6bd1d569bdc7081fdb172db7272c8483973878ef2c2e45f37b9db71ddadd5",
+  "abilities": {
+    "dev": {
+      "recurring-failure-coding": [
+        "rf3",
+        "rf11",
+        "rf4",
+        "rf7"
+      ]
+    },
+    "heldout-a": {
+      "recurring-failure-coding": [
+        "rf10",
+        "rf5",
+        "rf8",
+        "rf9"
+      ]
+    },
+    "heldout-b": {
+      "recurring-failure-coding": [
+        "rf0",
+        "rf2",
+        "rf6",
+        "rf1"
+      ]
+    }
+  }
+}

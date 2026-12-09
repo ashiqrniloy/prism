@@ -486,3 +486,121 @@ describe("createOpenApiTools execute", () => {
     assert.deepEqual(result.value, { status: 200, body: "plain text" });
   });
 });
+
+describe("createOpenApiTools path arguments (plan 251 Task 1)", () => {
+  const TRAVERSAL_DOC: JsonObject = {
+    openapi: "3.1.0",
+    info: { title: "traversal", version: "1.0.0" },
+    servers: [{ url: "https://api.example.com/v1" }],
+    paths: {
+      "/repos/{owner}/{repo}/{leaf}": {
+        get: {
+          operationId: "getLeaf",
+          parameters: [
+            { name: "owner", in: "path", required: true, schema: { type: "string" } },
+            { name: "repo", in: "path", required: true, schema: { type: "string" } },
+            { name: "leaf", in: "path", required: true, schema: { type: "string" } },
+          ],
+          responses: { "200": { description: "ok" } },
+        },
+      },
+      "/repos/{owner}/{repo}": {
+        get: {
+          operationId: "getRepo",
+          parameters: [
+            { name: "owner", in: "path", required: true, schema: { type: "string" } },
+            { name: "repo", in: "path", required: true, schema: { type: "string" } },
+          ],
+          responses: { "200": { description: "ok" } },
+        },
+        delete: {
+          operationId: "deleteRepo",
+          parameters: [
+            { name: "owner", in: "path", required: true, schema: { type: "string" } },
+            { name: "repo", in: "path", required: true, schema: { type: "string" } },
+          ],
+          responses: { "204": { description: "deleted" } },
+        },
+      },
+      "/admin/users": {
+        get: { operationId: "listAdminUsers", responses: { "200": { description: "ok" } } },
+      },
+    },
+  };
+
+  function traversalTools(): { tools: Map<string, ToolDefinition>; calls: string[]; credentialCalls: { count: number } } {
+    const calls: string[] = [];
+    const credentialCalls = { count: 0 };
+    const list = createOpenApiTools({
+      document: TRAVERSAL_DOC,
+      operations: ["getLeaf", "getRepo", "deleteRepo"],
+      server: "https://api.example.com/v1",
+      credentials: () => {
+        credentialCalls.count += 1;
+        return { headers: { Authorization: "Bearer SECRET" } };
+      },
+      fetch: fakeFetch((url) => {
+        calls.push(url);
+        return jsonResponse(200, { ok: true });
+      }),
+    });
+    return { tools: new Map(list.map((tool) => [tool.name, tool])), calls, credentialCalls };
+  }
+
+  async function refused(tool: ToolDefinition | undefined, args: JsonObject, message: RegExp): Promise<void> {
+    assert.ok(tool);
+    await assert.rejects(Promise.resolve(tool.execute(args, context({ idempotencyKey: "k" }))), (error: unknown) => {
+      assert.ok(error instanceof OpenApiToolError, `expected OpenApiToolError, got ${String(error)}`);
+      assert.equal(error.code, "ERR_PRISM_OPENAPI_SCHEMA_BOUNDS");
+      assert.match(error.message, message);
+      return true;
+    });
+  }
+
+  it("dot_segment_path_argument_is_refused", async () => {
+    const { tools, calls, credentialCalls } = traversalTools();
+    await refused(
+      tools.get("getLeaf"),
+      { owner: "..", repo: "admin", leaf: "users" },
+      /path parameter owner must not be empty or a dot segment/,
+    );
+    assert.deepEqual(calls, []);
+    assert.equal(credentialCalls.count, 0);
+  });
+
+  it("double_dot_cannot_leave_the_base_path", async () => {
+    const { tools, calls } = traversalTools();
+    await refused(tools.get("getRepo"), { owner: "..", repo: ".." }, /dot segment/);
+    await refused(tools.get("getRepo"), { owner: "a", repo: "." }, /path parameter repo/);
+    assert.deepEqual(calls, []);
+  });
+
+  it("empty_path_argument_is_refused", async () => {
+    const { tools, calls } = traversalTools();
+    await refused(tools.get("getRepo"), { owner: "", repo: "x" }, /path parameter owner must not be empty/);
+    assert.deepEqual(calls, []);
+  });
+
+  it("slash_in_a_value_stays_one_segment", async () => {
+    const { tools, calls } = traversalTools();
+    await tools.get("getRepo")?.execute({ owner: "a", repo: "admin/users" }, context());
+    await tools.get("getRepo")?.execute({ owner: "...", repo: "%2e%2e" }, context());
+    assert.deepEqual(calls, [
+      "https://api.example.com/v1/repos/a/admin%2Fusers",
+      "https://api.example.com/v1/repos/.../%252e%252e",
+    ]);
+  });
+
+  it("delete_with_dot_segment_is_refused", async () => {
+    const { tools, calls } = traversalTools();
+    await refused(tools.get("deleteRepo"), { owner: "..", repo: "admin" }, /dot segment/);
+    assert.deepEqual(calls, []);
+  });
+
+  it("ordinary_values_are_unchanged", async () => {
+    const { tools, calls, credentialCalls } = traversalTools();
+    await tools.get("getLeaf")?.execute({ owner: "o", repo: "r", leaf: "l" }, context());
+    assert.deepEqual(calls, ["https://api.example.com/v1/repos/o/r/l"]);
+    assert.equal(credentialCalls.count, 1);
+  });
+});

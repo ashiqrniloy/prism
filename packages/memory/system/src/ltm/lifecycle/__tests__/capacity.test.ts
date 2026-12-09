@@ -137,6 +137,67 @@ describe("capacity budgets (plan 188.4 Task 5)", () => {
     assert.equal((await memory.getEntry(fact.id))?.metadata?.status, undefined, "facts are not in the exchange tier");
   });
 
+  it("episode_budget_evicts_episodes_only", async () => {
+    const { store, memory } = makeMemory();
+    const lifecycle = resolveLifecycleConfig({ capacity: { project: { notes: 1 } }, episodeCapacity: { notes: 1 } });
+    const fabric = createLongTermMemory({ memory, vectorStore: store, lifecycle, clock: () => 0 });
+    const fact = await fabric.remember({ kind: "fact", content: "Canary checks use the previous image." });
+    const writeEpisode = (day: string) =>
+      fabric.remember({
+        kind: "episode",
+        content: `Canary rollback rehearsal on ${day}`,
+        episode: {
+          title: "Canary rollback rehearsal",
+          startedAt: `2026-11-${day}T09:00:00.000Z`,
+          endedAt: `2026-11-${day}T10:00:00.000Z`,
+          outcome: "done",
+        },
+      });
+    const newest = await writeEpisode("03");
+    const oldest = await writeEpisode("01");
+    const middle = await writeEpisode("02");
+    assert.deepEqual(await fabric.maintain(), { archived: 0, merged: 0, evicted: 2, overBudget: [] });
+    for (const episode of [oldest, middle]) {
+      assert.equal((await memory.getEntry(episode.id))?.metadata?.status, "archived");
+    }
+    for (const note of [fact, newest]) {
+      assert.equal((await memory.getEntry(note.id))?.metadata?.status, undefined);
+    }
+    const { hits } = await fabric.recall("canary rollback", { kinds: ["episode"], to: "2026-11-01", includeArchived: true });
+    assert.deepEqual(
+      hits.map(({ id }) => id),
+      [oldest.id],
+    );
+    assert.equal((await fabric.maintain()).evicted, 0);
+  });
+
+  it("episode_capacity_counts_excerpts_and_preserves_pins", async () => {
+    const { store, memory } = makeMemory();
+    const lifecycle = resolveLifecycleConfig({ episodeCapacity: { tokens: 50 } });
+    const fabric = createLongTermMemory({ memory, vectorStore: store, lifecycle, clock: () => 0 });
+    const writeEpisode = (day: string) =>
+      fabric.remember({
+        kind: "episode",
+        content: "Canary rollback",
+        sourceEntryIds: ["e1"],
+        episode: {
+          title: "Canary rollback rehearsal",
+          startedAt: `2026-11-${day}T09:00:00.000Z`,
+          endedAt: `2026-11-${day}T10:00:00.000Z`,
+          excerpts: [{ sourceId: "e1", text: "Canary rollback output checked. ".repeat(20) }],
+          outcome: "done",
+        },
+      });
+    const oldest = await writeEpisode("01");
+    const newest = await writeEpisode("02");
+    assert.equal(await fabric.pin(oldest.id), true);
+    const report = await fabric.maintain();
+    assert.equal(report.evicted, 1);
+    assert.equal(report.overBudget[0]?.limitTokens, 50);
+    assert.equal((await memory.getEntry(newest.id))?.metadata?.status, "archived");
+    assert.equal((await memory.getEntry(oldest.id))?.metadata?.status, undefined);
+  });
+
   it("demoted_exchange_still_recalled_lexically", async () => {
     const { store, memory } = makeMemory();
     const lifecycle = resolveLifecycleConfig({ exchangeCapacity: { hotTokens: 1 } });

@@ -122,12 +122,13 @@ export async function captureSession(tree) {
   return {
     product,
     requests: requests.map((request) => ({ role: request.role, text: normalizeRequestText(request.text) })),
-    // The rehearsal (dropper) runs only past its target; a replay whose pool stays under it cannot show the Task 6
-    // change (an omitted `rehearsal` is off without `wm` and `ltm`), so that difference does not apply to it.
+    // Rehearsal runs mid-episode only past its backstop (plan 219 Task 2: `rehearsalTriggerTokens`; a pinned older
+    // revision answers the dropper's `targetTokens`); a replay whose pool stays under it cannot show the Task 6 change
+    // (an omitted `rehearsal` is off without `ltm`), so that difference does not apply to it.
     rehearsal: {
       activeObservationPool: final.tokens.activeObservationPool,
-      targetTokens: final.thresholds.targetTokens,
-      crossed: final.tokens.activeObservationPool > final.thresholds.targetTokens,
+      targetTokens: final.thresholds.rehearsalTriggerTokens ?? final.thresholds.targetTokens,
+      crossed: final.tokens.activeObservationPool > (final.thresholds.rehearsalTriggerTokens ?? final.thresholds.targetTokens),
       dropped: final.observations.dropped,
     },
     // Plan 218 Task 2 renamed the status count to `wmItems`; a pinned older revision still answers `reflections`.

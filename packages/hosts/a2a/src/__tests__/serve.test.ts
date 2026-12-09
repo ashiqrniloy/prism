@@ -102,8 +102,12 @@ function textAgent(options: { store?: SessionStore; input?: readonly string[]; d
   });
 }
 
-function approvalAgent(store: SessionStore = createMemorySessionStore(), executed: string[] = []): Promise<Agent> {
-  let turn = 0;
+/** `turns` is the provider's script position; share it across agents that stand for restarts of one process. */
+function approvalAgent(
+  store: SessionStore = createMemorySessionStore(),
+  executed: string[] = [],
+  turns: { n: number } = { n: 0 },
+): Promise<Agent> {
   return createAgent({
     id: "a2a-approvals",
     model: { provider: "mock", model: "mock" },
@@ -113,8 +117,8 @@ function approvalAgent(store: SessionStore = createMemorySessionStore(), execute
         {
           id: "mock",
           async *generate() {
-            if (++turn % 2 === 1) {
-              yield { type: "tool_call" as const, call: toolCallContent(`call-${turn}`, "publish_draft", { path: "a.txt" }) };
+            if (++turns.n % 2 === 1) {
+              yield { type: "tool_call" as const, call: toolCallContent(`call-${turns.n}`, "publish_draft", { path: "a.txt" }) };
               yield providerDone();
               return;
             }
@@ -355,13 +359,15 @@ describe("serveA2A", () => {
   it("suspended_task_is_recovered_from_the_session_after_restart", async () => {
     const store = createMemorySessionStore();
     const executed: string[] = [];
-    const first = serve(await approvalAgent(store, executed));
+    // One provider script across the restarts: a fresh script would ask for a new call after the resume.
+    const turns = { n: 0 };
+    const first = serve(await approvalAgent(store, executed, turns));
     const task = (await body(await first(rpc("SendMessage", textMessage("publish", { contextId: "ctx-r" }), { user: "alice" })))).result
       .task;
     const approvalId = task.status.message.parts[0].data.approvalId;
     await first.close();
 
-    const second = serve(await approvalAgent(store, executed));
+    const second = serve(await approvalAgent(store, executed, turns));
     assert.equal((await body(await second(rpc("GetTask", { id: task.id }, { user: "bob" })))).error?.code, -32001);
     const recovered = await body(await second(rpc("GetTask", { id: task.id }, { user: "alice" })));
     assert.equal(recovered.result.status.state, "TASK_STATE_INPUT_REQUIRED");
@@ -386,7 +392,7 @@ describe("serveA2A", () => {
     assert.equal(resumed.result.task.status.state, "TASK_STATE_COMPLETED");
     assert.deepEqual(executed, []);
     // A settled task is not in the new process's registry after another restart.
-    const third = serve(await approvalAgent(store, executed));
+    const third = serve(await approvalAgent(store, executed, turns));
     assert.equal((await body(await third(rpc("GetTask", { id: task.id }, { user: "alice" })))).error?.code, -32001);
     await second.close();
     await third.close();

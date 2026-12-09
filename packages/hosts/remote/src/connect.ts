@@ -66,7 +66,11 @@ export async function connectAgent(endpoint: ConnectEndpoint, options: ConnectAg
   const agentSubscribers = new Set<ReturnType<typeof createChannel<AgentEvent>>>();
   let source = { agent: "", agentId: "", endpointId: options.endpointId ?? "" };
 
-  const offered: RemoteCapabilities = { agentEvents: true, ...(ui ? { hostUi: true, "hostUi.secret": true } : {}) };
+  const offered: RemoteCapabilities = {
+    agentEvents: true,
+    "settled.compact": true,
+    ...(ui ? { hostUi: true, "hostUi.secret": true } : {}),
+  };
   const dispatcher: Dispatcher = createDispatcher({
     transport,
     role: "client",

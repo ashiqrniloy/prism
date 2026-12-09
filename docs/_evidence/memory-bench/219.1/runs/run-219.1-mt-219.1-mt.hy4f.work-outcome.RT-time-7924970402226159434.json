@@ -1,0 +1,56 @@
+{
+  "productHash": "4f71fd9ff3c7ef5b0785229781ed5c627196531b3b79a963caa63db8abf02f28",
+  "protocol": "52527611e9a2923bc166527463ce536e47fe709742cb756817533b4002ee7142",
+  "kind": "209-work-outcome-job",
+  "plan": 209,
+  "task": 6,
+  "jobId": "219.1-mt.hy4f.work-outcome.RT-time",
+  "attemptId": "219.1-mt.hy4f.work-outcome.RT-time@1",
+  "arm": "RT-time",
+  "models": {
+    "answer": "commandcode/tencent/hy4-flash",
+    "simulator": "commandcode/tencent/hy4-flash",
+    "worker": "commandcode/tencent/hy4-flash"
+  },
+  "worker": "commandcode/tencent/hy4-flash",
+  "partition": "dev",
+  "maxInputTokens": 160000000,
+  "usageSource": "wire-proxy",
+  "status": "failed",
+  "inputTokens": 1833327,
+  "cacheReadTokens": 1020032,
+  "outputTokens": 599266,
+  "usageComplete": false,
+  "usageMissingExchanges": 4,
+  "byRoute": {
+    "answer": {
+      "inputTokens": 1777004,
+      "cacheReadTokens": 1017984,
+      "outputTokens": 519205,
+      "exchanges": 300,
+      "usageMissingExchanges": 0
+    },
+    "simulator": {
+      "inputTokens": 56323,
+      "cacheReadTokens": 2048,
+      "outputTokens": 80061,
+      "exchanges": 88,
+      "usageMissingExchanges": 0
+    },
+    "judges": {
+      "inputTokens": 0,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0,
+      "outputTokens": 0,
+      "accountedInputTokens": 4145728,
+      "accountedOutputTokens": 4096,
+      "usageMissingExchanges": 4,
+      "usageComplete": false,
+      "wireAttempts": 4
+    }
+  },
+  "failure": {
+    "name": "QuotaExhausted",
+    "message": "Provider usage limit reached"
+  }
+}

@@ -28,6 +28,25 @@ const approvedGate = (overrides = {}) => ({
   sessionBenchScreen: { approved: true, approvedBy: "owner", text: "yes", ruleHash: screenRuleHash(), rule, ...overrides },
 });
 
+test("frozen_screen_rule_still_reads", async () => {
+  // Plan 218.4 Task 5: the a1c6df8d screen and Task 11's test rule are frozen. Their hashes, their arms (STM+WM among
+  // them) and their live pins verify against the gate as approved, read from the frozen 218.3 arm data.
+  assert.equal(gate.sessionBenchScreen.ruleHash, screenRuleHash());
+  assert.equal(screenRuleHash().slice(0, 8), "a1c6df8d");
+  assert.deepEqual(gate.sessionBenchScreen.rule, JSON.parse(JSON.stringify(rule)));
+  assert.ok(rule.arms.includes("STM+WM") && SESSION_BENCH_TEST_RULE.arms.includes("STM+WM"));
+  assert.equal(gate.sessionBenchTest.ruleHash, testRuleHash());
+  assert.deepEqual(liveConfigHashes(rule).configHashes, gate.sessionBench.screenLive.configHashes);
+  assert.deepEqual(liveConfigHashes().configHashes, gate.sessionBench.live.configHashes);
+  // The STM+WM decision branch reads the frozen evidence: the screen of record's verdict re-derives from its report.
+  const evidence = JSON.parse(readFileSync(new URL(`../../../${rule.evidence}`, import.meta.url), "utf8"));
+  assert.equal(evidence.verdict.ruleHash, screenRuleHash());
+  assert.equal(evidence.verdict.summary.wmPolicy, "deterministic");
+  // It reads, but never runs again.
+  const { assertRunnableRule } = await import("./live.mjs");
+  assert.throws(() => assertRunnableRule(rule), /frozen/);
+});
+
 test("screen_rule_is_fixed_before_the_run", () => {
   assert.ok(assertScreenGate(approvedGate()));
   assert.throws(() => assertScreenGate({ sessionBench: gate.sessionBench }), /no sessionBenchScreen/);
@@ -335,8 +354,8 @@ test("one_tool_call_per_turn_covers_memory_tools", async () => {
       const tools = request.messages.filter((m) => m.role === "tool");
       if (!tools.length && (request.tools ?? []).some((t) => t.name === "read_file")) {
         yield providerToolCall(toolCallContent("c1", "list_files", {}));
-        yield providerToolCall(toolCallContent("c2", "recall", { query: "deploy" }));
-        yield providerToolCall(toolCallContent("c3", "recall", { query: "flag" }));
+        yield providerToolCall(toolCallContent("c2", "memory.recall", { query: "deploy" }));
+        yield providerToolCall(toolCallContent("c3", "memory.recall", { query: "flag" }));
         yield providerDone();
         return;
       }
@@ -356,4 +375,31 @@ test("one_tool_call_per_turn_covers_memory_tools", async () => {
   });
   assert.equal(run.meter.deferredToolCalls, 2);
   assert.equal(seen.filter((text) => text.includes(DEFERRED_TOOL_CALL_TEXT)).length, 2);
+});
+
+test("stm_check_rule_is_the_screens_on_three_sessions_and_waits_for_the_owner", async () => {
+  // Plan 218.4 Task 5: the paid STM-only check keeps the screen's treatment (same shared hash) on its validation sessions.
+  const { SESSION_BENCH_STM_CHECK_RULE: check, STM_CHECK_GATE, stmCheckRuleHash, stmCheckVerdict } = await import("./stm-check.mjs");
+  const { assertRunnableRule, assertTestGate, runLive } = await import("./live.mjs");
+  assert.deepEqual(check.arms, ["STM-only"]);
+  assert.deepEqual(check.sessions, ["sb-rt-11", "sb-sc-18", "sb-id-14"]);
+  assert.ok(assertDevOnly(check.sessions));
+  assert.equal(liveConfigHashes(check).sharedConfigHash, gate.sessionBench.screenLive.sharedConfigHash);
+  assert.notEqual(liveConfigHashes(check).configHashes["STM-only"], gate.sessionBench.screenLive.configHashes["STM-only"]);
+  for (const key of ["model", "worker", "workerFaults", "window", "faults"]) assert.equal(check[key], rule[key], key);
+  assert.deepEqual(check.sampling, rule.sampling);
+  assert.deepEqual(check.limits, rule.limits);
+  assert.ok(assertRunnableRule(check));
+  // The committed gate holds exactly this rule, and the run refuses until the owner approves it.
+  const record = JSON.parse(readFileSync(STM_CHECK_GATE, "utf8"));
+  assert.equal(record.sessionBenchStmCheck.ruleHash, stmCheckRuleHash());
+  assert.deepEqual(record.sessionBenchStmCheck.rule, JSON.parse(JSON.stringify(check)));
+  if (record.sessionBenchStmCheck.approved !== true) {
+    assert.throws(() => assertTestGate(record, check), /owner's word/);
+    await assert.rejects(runLive({ rule: check, gatePath: STM_CHECK_GATE, log: () => {} }), /owner's word/);
+  }
+  const report = (passed) => ({ complete: true, scores: { "STM-only": { overall: { tasksPassed: passed, tasks: 34 } } } });
+  assert.equal(stmCheckVerdict(report(23)).status, "holds");
+  assert.equal(stmCheckVerdict(report(22)).status, "owner");
+  assert.equal(stmCheckVerdict({ complete: false, rows: 1 }).status, "incomplete");
 });

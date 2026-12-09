@@ -1,5 +1,5 @@
 import { type JsonObject, resolveRedactor } from "@arnilo/prism";
-import { assertAccessConstraint } from "@arnilo/prism-memory-system/core";
+import { analyzeLexical, assertAccessConstraint, queryLexical } from "@arnilo/prism-memory-system/core";
 import { MemoryLimitError, MemoryValidationError } from "@arnilo/prism-memory-system/core";
 import { indexInvalidations, recordBlocked } from "@arnilo/prism-memory-system/core";
 import type {
@@ -148,9 +148,11 @@ export async function retrieveContext(query: string, options: RetrieveContextOpt
       return lists;
     });
 
-    const lexicalQuery = options.store.lexicalQuery;
+    const store = options.store;
+    // The shared analyzer and BM25F scorer (memory-core, I14): analysis sees the redacted query only.
+    const lexicalTerms = [...analyzeLexical(safeQuery)];
     const lexicalLists =
-      useLexical && lexicalQuery
+      useLexical && store.lexicalQuery
         ? await span(telemetry, "retrieval.lexical", undefined, root, async (leg) => {
             const lists = await queryScopes(
               scopes,
@@ -158,13 +160,13 @@ export async function retrieveContext(query: string, options: RetrieveContextOpt
               recheck,
               Boolean(authorization && options.onAccessDenied),
               async (scope, onDeniedSources) => {
-                const found = await lexicalQuery({
+                const found = await queryLexical(store, {
                   tenantId: scope.tenantId,
                   resourceId: scope.resourceId,
                   threadId: scope.corpusId,
-                  text: safeQuery,
+                  terms: lexicalTerms,
                   topK: limits.queryCandidates,
-                  signal: options.signal,
+                  ...(options.signal ? { signal: options.signal } : {}),
                   ...(authorization ? { authorization } : {}),
                   ...(onDeniedSources ? { onDeniedSources } : {}),
                 });

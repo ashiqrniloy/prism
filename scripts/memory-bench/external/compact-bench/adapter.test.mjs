@@ -163,7 +163,7 @@ test("prism_summary_is_what_the_model_sees_after_compaction", async () => {
   assert.equal(turns.length, 24);
   assert.ok(turns.every((turn) => turn.reply.length > 0));
 
-  for (const arm of ["memory-off", "WM"]) {
+  for (const arm of ["memory-off", "STM-only"]) {
     const result = await summarizeHistory({
       H,
       track: "retention",
@@ -200,9 +200,14 @@ test("prism_summary_is_what_the_model_sees_after_compaction", async () => {
       // The memory carries an early detail the kept tail does not.
       assert.ok(result.block.includes("src/mod0/file0.py"));
       assert.equal(keptPart.includes("src/mod0/file0.py"), false);
-      assert.ok(result.counts.wm.compactions >= 1);
+      assert.ok(result.counts.compactionStats.compactions >= 1);
     }
   }
+  // Gate M-2's WM arm left with working memory (plan 218.4 Task 5): refused by name, never replayed as STM.
+  await assert.rejects(
+    summarizeHistory({ H, track: "retention", arm: "WM", workerProviders: [compactBenchWorkerMock()], workerModel: "cb-worker/mock" }),
+    /SessionBenchArmRetired: WM/,
+  );
 });
 
 // --- pass-through ---
@@ -464,149 +469,31 @@ test("seam_self_check_holds_on_the_pinned_checkout", () => {
   assert.deepEqual(JSON.parse(out), { ok: true, checked: 6 });
 });
 
-// --- Task 3 Step 1: the WM engagement probe ---
+// --- Task 3: the frozen screen (plan 218.4 Task 5) ---
 
-test("wm_probe_counts_engagement_without_scoring", async () => {
-  const { runWmProbe, wmProbeEvidence } = await import("./wm-probe.mjs");
-  const H = syntheticHistory(12);
-  let calls = 0;
-  const run = await runWmProbe({
-    histories: [
-      { id: "a", H },
-      { id: "b", H: syntheticHistory(1) },
-    ],
-    workerProviders: [compactBenchWorkerMock()],
-    workerModel: "cb-worker/mock",
-    usageNow: async () => {
-      calls++;
-      return { inputTokens: calls * 100, outputTokens: calls * 10, cacheReadTokens: 0 };
-    },
-    rule: { ...(await import("./wm-probe.mjs")).WM_PROBE_RULE, sessions: 2, threshold: 1 },
-  });
-  assert.equal(run.rows.length, 2);
-  // The one-task history is far below every trigger: never engaged.
-  assert.equal(run.rows.find((row) => row.id === "b").engaged, false);
-  for (const row of run.rows) assert.deepEqual(row.worker, { inputTokens: 100, outputTokens: 10, cacheReadTokens: 0 });
-  const evidence = wmProbeEvidence({
-    run,
-    draw: { sha256: "d".repeat(64), retentionIdsHash: "e".repeat(64) },
-    criteriaHash: "c".repeat(64),
-    startedAt: "t0",
-    finishedAt: "t1",
-  });
-  const text = JSON.stringify(evidence);
-  // Ids and counts only: no S, no history line, no annotated detail, no recall score.
-  for (const forbidden of ['"S"', '"block"', '"chunks"', "src/mod", "ValueError", "SECRET_TOKEN", '"recall"', '"hits"']) {
-    assert.equal(text.includes(forbidden), false, forbidden);
-  }
-  assert.equal(evidence.summary.sessions, 2);
-  assert.equal(evidence.summary.spent.inputTokens, 200);
-  // A failed session's tokens count toward the spend, and the wire log (every attempt) wins when given.
-  const failedRun = await runWmProbe({
-    histories: [{ id: "x", H }],
-    summarize: async () => {
-      throw new Error("CompactBenchAdapter: the memory worker did not settle");
-    },
-    usageNow: async () => {
-      calls++;
-      return { inputTokens: calls * 100, outputTokens: 0, cacheReadTokens: 0 };
-    },
-  });
-  assert.deepEqual(failedRun.failed[0].worker, { inputTokens: 100, outputTokens: 0, cacheReadTokens: 0 });
-  const failedEvidence = (wire) =>
-    wmProbeEvidence({
-      run: failedRun,
-      draw: { sha256: "d", retentionIdsHash: "e" },
-      criteriaHash: "c",
-      startedAt: "t0",
-      finishedAt: "t1",
-      wire,
-    });
-  assert.equal(failedEvidence().summary.spent.inputTokens, 100);
-  const withWire = failedEvidence({ totals: { inputTokens: 900, outputTokens: 0, cacheReadTokens: 0 }, sessions: [] });
-  assert.equal(withWire.summary.spent.inputTokens, 900);
-  // A finished session whose id the cache key sanitizes ("cid:x" -> "cid_x") is in the log, never counted twice.
-  const sanitized = wmProbeEvidence({
-    run: { ...run, rows: run.rows.map((row) => ({ ...row, id: `cid:${row.id}` })), failed: [] },
-    draw: { sha256: "d", retentionIdsHash: "e" },
-    criteriaHash: "c",
-    startedAt: "t0",
-    finishedAt: "t1",
-    wire: { totals: { inputTokens: 200, outputTokens: 0, cacheReadTokens: 0 }, sessions: ["cid_a", "cid_b"] },
-  });
-  assert.equal(sanitized.summary.spent.inputTokens, 200);
-  assert.equal(evidence.rule.scoring, "none: S is discarded unread and never scored");
-  // The probe module never reaches the scorer.
-  const source = readFileSync(join(import.meta.dir, "wm-probe.mjs"), "utf8");
-  assert.equal(/scoreRetention|child_process|execFile|\.atoms\b/.test(source), false);
-});
+const M2_GATE = new URL("../../../../docs/_evidence/memory-bench/218/gates/owner-gate-m2.json", import.meta.url);
 
-test("screen_branch_follows_the_probe_gate", async () => {
-  const { assertWmProbeGate, WM_PROBE_GATE, WM_PROBE_RULE, wmProbeBranch, wmProbeRuleHash } = await import("./wm-probe.mjs");
-  const rows = (engaged) => Array.from({ length: 30 }, (_, i) => ({ id: `s${i}`, engaged: i < engaged }));
-  assert.deepEqual(wmProbeBranch({ rows: rows(14) }), { branch: "B", engaged: 14, of: 30 });
-  assert.deepEqual(wmProbeBranch({ rows: rows(15) }), { branch: "A", engaged: 15, of: 30 });
-  assert.equal(wmProbeBranch({ rows: rows(30), ceilingHit: true }).branch, "stop");
-  assert.equal(wmProbeBranch({ rows: rows(26).slice(0, 26), failures: 4 }).branch, "stop");
-  assert.equal(wmProbeBranch({ rows: rows(27).slice(0, 27), failures: 3 }).branch, "A");
-  assert.equal(wmProbeBranch({ rows: rows(20).slice(0, 20) }).branch, "stop");
-  // The committed gate record approves exactly this rule; a changed threshold is refused, not re-approved.
-  const gate = JSON.parse(readFileSync(WM_PROBE_GATE, "utf8"));
-  assert.equal(assertWmProbeGate(gate).ruleHash, wmProbeRuleHash());
-  assert.equal(gate.compactBenchWmProbe.rule.threshold, 15);
-  assert.equal(gate.compactBenchWmProbe.drawSha256, sha256(readFileSync(COMPACT_BENCH_DRAW_FILE, "utf8")));
-  assert.throws(() => assertWmProbeGate(gate, { ...WM_PROBE_RULE, threshold: 10 }), /a changed rule is a refusal/);
-  assert.throws(() => assertWmProbeGate({ compactBenchWmProbe: { ...gate.compactBenchWmProbe, approved: false } }), /not approved/);
-  assert.throws(() => assertWmProbeGate({}), /no compactBenchWmProbe/);
-});
-
-test("screen_branch_reads_the_reprobe_on_the_new_product_hash", async () => {
-  const { WM_PROBE_EVIDENCE, WM_PROBE_PRE_READING_PRODUCT, wmProbeReadingsFile, wmProbeRuleHash, wmProbeScreenBranch } = await import(
-    "./wm-probe.mjs"
+test("frozen_compact_bench_screen_still_reads", async () => {
+  // The screen ran once (Branch A, WM as its candidate); WM left with working memory. Its rule verifies against the
+  // gate as approved, its recorded verdict re-derives from the evidence's scores, and nothing runs again.
+  const { assertScreenGate, CompactBenchScreenFrozen, runScreenArm, SCREEN_EVIDENCE, SCREEN_RULE, screenRuleHash, screenVerdict } =
+    await import("./screen.mjs");
+  const gate = JSON.parse(readFileSync(M2_GATE, "utf8"));
+  assert.equal(screenRuleHash().slice(0, 8), "697cb31d");
+  assert.equal(assertScreenGate(gate, { probeBranch: { branch: gate.compactBenchScreen.branch } }).ruleHash, screenRuleHash());
+  assert.deepEqual(SCREEN_RULE.branches.A.arms, ["memory-off", "OM-before", "STM-only", "WM"]);
+  const evidence = JSON.parse(readFileSync(new URL(`../../../../${SCREEN_EVIDENCE}`, import.meta.url), "utf8"));
+  assert.equal(evidence.ruleHash, screenRuleHash());
+  const scores = Object.fromEntries(
+    Object.entries(evidence.sessions)
+      .filter(([key]) => key.endsWith("/context"))
+      .map(([key, rows]) => [key.split("/")[0], rows]),
   );
-  const committed = JSON.parse(readFileSync(WM_PROBE_EVIDENCE, "utf8"));
-  const legacy = committed.kind === "compact-bench-wm-probe-v1" ? committed : committed.readings.find((r) => r.reading === "pre-218.2");
-  const pre = { ...legacy };
-  const after = "a".repeat(64);
-  // The pre-218.2 reading alone never starts Step 2, whatever product is current.
-  const preOnly = wmProbeReadingsFile(null, { ...pre, reading: "pre-218.2", productHash: WM_PROBE_PRE_READING_PRODUCT.productHash });
-  for (const productHash of [WM_PROBE_PRE_READING_PRODUCT.productHash, after])
-    assert.throws(() => wmProbeScreenBranch(preOnly, { productHash }), /cannot start Step 2/);
-  // A legacy single-reading file becomes the pre-218.2 reading with its recovered product hash.
-  const legacyFile = wmProbeReadingsFile(
-    { ...pre, kind: "compact-bench-wm-probe-v1", reading: undefined, productHash: undefined },
-    { ...pre, reading: "post-218.2", productHash: after, verdict: { branch: "B", engaged: 12, of: 30 } },
-  );
-  assert.deepEqual(
-    legacyFile.readings.map((r) => [r.reading, r.productHash]),
-    [
-      ["pre-218.2", WM_PROBE_PRE_READING_PRODUCT.productHash],
-      ["post-218.2", after],
-    ],
-  );
-  // The re-probe's verdict selects the branch, but only on the product it was read on and under the approved rule.
-  assert.deepEqual(wmProbeScreenBranch(legacyFile, { productHash: after }), { branch: "B", engaged: 12, of: 30 });
-  assert.throws(() => wmProbeScreenBranch(legacyFile, { productHash: "b".repeat(64) }), /re-probe/);
-  // An owner rebind waives kernel edits only: the reading stands while the memory packages hash as when it was read.
-  const memoryHash = "d".repeat(64);
-  const rebinds = [{ approved: true, from: after, memoryHash }];
-  const kernelMoved = { productHash: "b".repeat(64), rebinds };
-  assert.deepEqual(wmProbeScreenBranch(legacyFile, { ...kernelMoved, memoryHash }), { branch: "B", engaged: 12, of: 30 });
-  assert.throws(() => wmProbeScreenBranch(legacyFile, { ...kernelMoved, memoryHash: "e".repeat(64) }), /re-probe/);
-  assert.throws(() => wmProbeScreenBranch(legacyFile, kernelMoved), /re-probe/);
-  assert.throws(
-    () => wmProbeScreenBranch(legacyFile, { ...kernelMoved, memoryHash, rebinds: [{ ...rebinds[0], approved: false }] }),
-    /re-probe/,
-  );
-  assert.throws(
-    () => wmProbeScreenBranch(legacyFile, { ...kernelMoved, memoryHash, rebinds: [{ ...rebinds[0], from: "f".repeat(64) }] }),
-    /re-probe/,
-  );
-  const otherRule = { ...legacyFile, readings: legacyFile.readings.map((r) => ({ ...r, ruleHash: "0".repeat(64) })) };
-  assert.throws(() => wmProbeScreenBranch(otherRule, { productHash: after }), /different rule/);
-  assert.equal(legacyFile.readings.at(-1).ruleHash, wmProbeRuleHash());
-  // A reading without its product hash is refused.
-  assert.throws(() => wmProbeReadingsFile(null, { ...pre, reading: "post-218.2", productHash: undefined }), /product hash/);
+  assert.equal(screenVerdict({ branch: evidence.branch, scores }).decision, evidence.verdict.decision);
+  for (const arm of ["WM", "session"]) await assert.rejects(runScreenArm({ arm, histories: [], dir: tmpdir() }), CompactBenchScreenFrozen);
+  const run = await promisify(execFile)(process.execPath, [join(import.meta.dir, "screen.mjs"), "--offline"]).catch((error) => error);
+  assert.equal(run.code, 2);
+  assert.match(run.stderr, /CompactBenchScreenFrozen/);
 });
 
 test("mask_tail_reference_matches_the_memory_arm_character_count", async () => {
@@ -645,7 +532,7 @@ test("screen_rule_is_fixed_in_the_gate_record_before_the_run", async () => {
   assert.throws(() => assertScreenGate(approved, { probeBranch: { branch: "B", engaged: 12, of: 30 } }), /approval is for Branch A/);
   assert.throws(() => assertScreenGate(approved, { probeBranch: { branch: "stop" } }), /selected no branch/);
   // The committed gate record carries no screen approval until the owner gives one.
-  const committed = JSON.parse(readFileSync((await import("./wm-probe.mjs")).WM_PROBE_GATE, "utf8"));
+  const committed = JSON.parse(readFileSync(M2_GATE, "utf8"));
   if (committed.compactBenchScreen?.approved === true) assert.equal(committed.compactBenchScreen.ruleHash, screenRuleHash());
 });
 

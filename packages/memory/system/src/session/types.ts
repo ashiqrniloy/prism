@@ -1,33 +1,32 @@
 import type { SessionEntry } from "@arnilo/prism";
 
 export const OBSERVATIONS_RECORDED = "memory.session.observations.recorded";
-/** A working-memory pass (plan 218 Task 2): the items it added and the WM items it superseded by name. */
-export const WM_RECORDED = "memory.session.wm.recorded";
 export const OBSERVATIONS_DROPPED = "memory.session.observations.dropped";
 export const TASK_STATE_RECORDED = "memory.session.task_state.recorded";
 /** Habituation (plan 217 Task 3): an identical event repeated; the record carries the event's new absolute count. */
 export const OBSERVATIONS_REPEATED = "memory.session.observations.repeated";
 /** An event boundary (plan 217 Task 3): an outcome, a task-state change, or a user turn after an idle gap. */
 export const BOUNDARY_RECORDED = "memory.session.boundary.recorded";
-/**
- * A tombstone (plan 217 Task 4): an STM record whose surface was removed (by plan 218's WM). It leaves the context
- * block and the active set, and `recall` still finds it by id with its reason.
- */
-export const OBSERVATIONS_TOMBSTONED = "memory.session.observations.tombstoned";
-/** Longest tombstone reason the ledger accepts, in characters. */
-export const MAX_TOMBSTONE_REASON_LENGTH = 200;
 export const FOLDED_MEMORY = "memory.session.folded";
 /** Context pin and compaction marker records the package appends beside the worker records. */
 export const CONTEXT_PINNED = "memory.session.context.pinned";
 export const SESSION_COMPACTED = "memory.session.compacted";
 /** The ledger record each scope set or clear appends: the scope's hash and size, never its text. */
 export const SCOPE_SET = "memory.session.scope.set";
-/** A finished scope step (plan 218.3 Task 7): ordinal, step-text hash, source and evidence ids only. */
-export const SCOPE_STEP = "memory.session.scope.step";
+/** An explicit episode end (plan 219 Task 2): written after the episode-end Rehearsal pass. */
+export const EPISODE_ENDED = "memory.session.episode.ended";
+/** One Rehearsal pass's report: counts only, no text (plan 219 Task 2). */
+export const REHEARSAL_RECORDED = "memory.session.rehearsal.recorded";
+/**
+ * Long-term notes this session used (plan 219 Task 5): `cited` (the agent wrote `[id]` for a note it was shown: the
+ * `recalled` event), `probation` (delivered once as an unverified candidate) or `shown` (delivered or recalled, not
+ * cited). Ids only. One record per note per channel per session (habituated); Rehearsal reads them.
+ */
+export const NOTES_RECALLED = "memory.session.notes.recalled";
 
 /** The record-type prefix the observational package wrote before the 2026-11-08 rename. */
 export const RETIRED_LEDGER_TYPE_PREFIX = "om.";
-/** The whole-log reflector's record type, retired with it by plan 218 Task 2 (WM items replace reflections). */
+/** The whole-log reflector's record type, retired with it by plan 218 Task 2. */
 export const RETIRED_REFLECTIONS_RECORDED = "memory.session.reflections.recorded";
 
 /**
@@ -40,7 +39,7 @@ export class MemorySessionLedgerError extends Error {
     super(
       recordType === RETIRED_REFLECTIONS_RECORDED || recordType === `${FOLDED_MEMORY}@1`
         ? `Session memory: ledger record type "${recordType}" was retired with the whole-log reflector (plan 218); ` +
-            "working-memory items replace reflections. Export the session with memory:session:view before upgrading, or start a new session."
+            "Export the session with memory:session:view before upgrading, or start a new session."
         : `Session memory: ledger record type "${recordType.slice(0, 64)}" was retired with @arnilo/prism-memory-observational. ` +
             "Export the session with that package's om:view before upgrading, or start a new session; records now use memory.session.* types.",
     );
@@ -84,7 +83,7 @@ export const memoryAttributionValues: readonly MemoryAttribution[] = ["user", "a
 
 /**
  * How an `outcome` or `result` was verified (plan 218.2 Task 2), set by the STM worker from the cited messages: the
- * check passed, failed, passed in part, or was not run or not shown. Salience and protections read it.
+ * check passed, failed, passed in part, or was not run or not shown. The rendered block marks it.
  */
 export type MemoryEventStatus = "passed" | "failed" | "partial" | "unknown";
 export const memoryEventStatusValues: readonly MemoryEventStatus[] = ["passed", "failed", "partial", "unknown"];
@@ -135,7 +134,36 @@ export interface MemoryObservation {
    * said in passing cannot be summarised away. `supersedes` never removes one.
    */
   readonly verbatim?: true;
+  /**
+   * A failed tool call (plan 220.1 Task 2): written by code from the `tool_result`'s `error`, never by the model, on a
+   * `kind: "error"` record only. `signature` is the 12-hex {@link errorSignature} of the error message (the trigger
+   * matcher's); the message itself is not kept here.
+   */
+  readonly failure?: MemoryObservationFailure;
   readonly tokenCount: number;
+}
+
+/** The structured failure of a deterministic STM `error` record (plan 220.1 Task 2). */
+export interface MemoryObservationFailure {
+  readonly tool: string;
+  /** The error's `code` (or `name`), at most 64 characters. */
+  readonly code?: string;
+  readonly signature: string;
+}
+
+const FAILURE_TOOL = /^[\w.:-]{1,64}$/;
+
+/** Whether `value` is a well-formed {@link MemoryObservationFailure}. */
+export function isMemoryObservationFailure(value: unknown): value is MemoryObservationFailure {
+  if (!isRecord(value)) return false;
+  return (
+    Object.keys(value).every((key) => key === "tool" || key === "code" || key === "signature") &&
+    typeof value.tool === "string" &&
+    FAILURE_TOOL.test(value.tool) &&
+    (value.code === undefined || (typeof value.code === "string" && value.code.length > 0 && value.code.length <= 64)) &&
+    typeof value.signature === "string" &&
+    /^[a-f0-9]{12}$/.test(value.signature)
+  );
 }
 
 export const memoryObservationFallbackValues = ["output_cap", "worker_error"] as const;
@@ -159,30 +187,6 @@ export interface ScopeSetData {
   readonly at: string;
   /** Present on `memory:scope { clear: true }`. */
   readonly cleared?: true;
-  /** Step ordinal → sha256(stepText).slice(0, 16) at set time, so a scope change resets only changed steps. */
-  readonly stepHashes?: Readonly<Record<string, string>>;
-  /** Step ordinals whose scope line was a checked box (`- [x]`) at set time (plan 218.3 Task 8: the block's step order reads it). */
-  readonly checkedSteps?: number[];
-}
-
-export interface ScopeStepData {
-  readonly type: typeof SCOPE_STEP;
-  readonly step: number;
-  readonly status: "finished";
-  /** sha256(stepText).slice(0, 16) when marked finished, so a scope change detects text edits without storing text. */
-  readonly stepHash?: string;
-  /** STM passed-outcome record ids cited by WM; absent for a host/user command. */
-  readonly evidenceIds?: readonly MemoryId[];
-  readonly source: "wm" | "command";
-  readonly at: string;
-}
-
-export interface ScopeStepState {
-  readonly step: number;
-  readonly stepHash?: string;
-  readonly evidenceIds?: readonly MemoryId[];
-  readonly source: "wm" | "command";
-  readonly at: string;
 }
 
 export interface TaskStateRecordedData {
@@ -190,113 +194,175 @@ export interface TaskStateRecordedData {
   readonly taskState: MemoryTaskState;
 }
 
-/** What a working-memory item is (plan 218 Task 2): a kept STM event, a summary of several, or a derived fact. */
-export type MemoryWmItemKind = "event" | "summary" | "fact";
-export const memoryWmItemKindValues: readonly MemoryWmItemKind[] = ["event", "summary", "fact"];
-
-/**
- * One working-memory item. `citedIds` are the STM records (and, for a `fact`, the WM items) it rests on; `text`
- * is one line.
- */
-export interface MemoryWmItem {
-  readonly id: MemoryId;
-  readonly kind: MemoryWmItemKind;
-  readonly text: string;
-  readonly relevance: MemoryRelevance;
-  readonly citedIds: readonly MemoryId[];
-  /** WM items this one replaced by name (`summarize` and `derive` only). */
-  readonly supersedes?: readonly MemoryId[];
-  /** Why a `keep` kept the record. */
-  readonly reason?: string;
-  /**
-   * The scope step the WM model said needs this item later (plan 218 Task 3). Marked, the item is protected: the
-   * records it cites are never discarded and Rehearsal keeps it.
-   */
-  readonly neededLater?: string;
-  readonly observedFrom?: string;
-  readonly observedTo?: string;
-  /**
-   * Derived from what the item rests on (Task 4.1): `assistant` when it rests only on assistant proposals, `mixed` when
-   * on both user and assistant content. Absent when a source has none, or rests only on assistant actions.
-   */
-  readonly attribution?: MemoryAttribution;
-  readonly tokenCount: number;
-}
-
 export interface ObservationsRecordedData {
   readonly type: typeof OBSERVATIONS_RECORDED;
   readonly observations: readonly unknown[];
   readonly coversUpToId?: string;
+  /** Failed tool calls of the batch STM could not record as a failure (plan 220.1 Task 2): skipped and counted. */
+  readonly failuresSkipped?: number;
 }
 
 /**
- * One WM pass. `processedIds` are the STM records that received a verdict (each is also tombstoned). A pass that
- * recorded no item and processed no record (or failed) is an empty attempt: the next one waits for `wm.triggerTokens` of
- * new records. A record written before plan 218.5 Task 3 may carry `boundaries` (a boundary count the retired boundary
- * trigger read); it is ignored.
+ * Why Rehearsal released a record from the STM surface (plan 219 Task 2): `done` (no longer needed), `written` (kept
+ * in long-term memory), `superseded` (a later record replaces it), `duplicate` (another record says the same), or
+ * `irrelevant` (off the episode and the project).
  */
-export interface WmRecordedData {
-  readonly type: typeof WM_RECORDED;
-  readonly items: readonly unknown[];
-  readonly supersededItemIds?: readonly string[];
-  readonly processedIds?: readonly string[];
-  /**
-   * The pass's compression (plan 218 Task 3): `processedTokens` are the surface tokens of the records it gave a verdict,
-   * `itemTokens` those of the items it wrote, `targetTokens` is `wm.targetRatio` × the batch's tokens.
-   */
-  readonly compression?: WmCompression;
-  /** Present when the batch's protected records alone exceed the target: the pass discarded no more to meet it. */
-  readonly budgetUnmet?: WmBudgetUnmet;
-  /** Present on the first WM pass after a scope change (plan 218 Task 4): what it re-judged. */
-  readonly rejudge?: WmRejudge;
-  /** Present when the pass was offered earlier records for coming scope steps (plan 218.3 Task 8). */
-  readonly lookAhead?: WmLookAhead;
-  /**
-   * `protection_lapsed` (plan 218.2 Task 3): batch records whose link protection (a request or error no outcome named in
-   * `resolves`) ended once `wm.protectRequestTasks` newer user requests were recorded, so this pass could discard them.
-   */
-  readonly protectionLapsed?: readonly string[];
-}
+export type MemoryReleaseReason = "done" | "written" | "superseded" | "duplicate" | "irrelevant";
+export const memoryReleaseReasonValues: readonly MemoryReleaseReason[] = ["done", "written", "superseded", "duplicate", "irrelevant"];
 
 /**
- * Re-judgment after a scope change (plan 218 Task 4). `scopeHash` is the scope it answered (absent after a clear),
- * `offered` the discarded records it was sent and `kept` the ids it kept back into WM. A record
- * written before plan 218.3 Task 4 may carry `chunkDropped`; it is ignored.
+ * Records leaving the STM surface. Rehearsal's releases carry `by: "rehearsal"` and a reason; the only other writer is
+ * STM's own correction, `reason: "superseded"` with `supersededBy` (a record the user corrected is replaced, not
+ * released). Older ledgers' records carry neither and read as dropped.
  */
-export interface WmRejudge {
-  readonly scopeHash?: string;
-  readonly offered: number;
-  readonly kept: readonly string[];
-}
-
-/**
- * WM's look-ahead on one pass (plan 218.3 Task 8): `offered` earlier records matching remaining scope steps, their
- * `tokens`, and the ids it `kept` back into WM (each as an event whose `neededLater` names the matched step).
- */
-export interface WmLookAhead {
-  readonly offered: number;
-  readonly tokens: number;
-  readonly kept: readonly string[];
-}
-
-export interface WmCompression {
-  readonly processedTokens: number;
-  readonly itemTokens: number;
-  readonly targetTokens: number;
-}
-
-/** `budget_unmet` (plan 218 Task 3): the protected share of a WM batch alone exceeds `wm.targetRatio`'s target. */
-export interface WmBudgetUnmet {
-  readonly protectedTokens: number;
-  readonly targetTokens: number;
-}
-
 export interface ObservationsDroppedData {
-  readonly reason?: "superseded";
+  readonly reason?: MemoryReleaseReason;
   readonly supersededBy?: MemoryId;
+  readonly by?: "rehearsal";
   readonly type: typeof OBSERVATIONS_DROPPED;
   readonly observationIds: readonly string[];
   readonly coversUpToId?: string;
+}
+
+/** What starts a Rehearsal pass. */
+export type RehearsalTrigger = "episode_end" | "backstop" | "command" | "api" | "dispose";
+export const rehearsalTriggerValues: readonly RehearsalTrigger[] = ["episode_end", "backstop", "command", "api", "dispose"];
+
+/** One Rehearsal pass's counts (plan 219 Task 2). No text: ids and numbers only. */
+export interface RehearsalReport {
+  readonly trigger: RehearsalTrigger;
+  readonly policy: "model" | "lowest-relevance";
+  /** Records the pass judged (the active STM surface before it). */
+  readonly judged: number;
+  readonly retained: number;
+  readonly released: number;
+  /** Records with no verdict from the model; they stay on the surface (counted in `retained`). */
+  readonly undecided: number;
+  /** Notes written, by kind. */
+  readonly written: Readonly<Record<string, number>>;
+  /** Writes the gates refused, by reason (`trust`, `secret`, `ephemeral`, `derivable`, `scope`, `ungrounded`, `invalid`, …). */
+  readonly rejected: Readonly<Record<string, number>>;
+  /** Stable cause codes and counts for invalid writes; absent when none were classified. */
+  readonly invalidByCause?: Readonly<Record<string, number>>;
+  /** Releases refused by a protection. */
+  readonly protectedRefusals: number;
+  /** `durable` user records the pass decided not to write (`skip`). */
+  readonly durableSkipped: number;
+  /** Skipped records by their last accepted reason, absent when none were skipped. */
+  readonly durableSkippedByReason?: Readonly<Partial<Record<"one_off" | "already_stored" | "superseded" | "unsafe", number>>>;
+  /** `durable` records with neither a write nor an accepted skip at an episode end. */
+  readonly durableUndecided: number;
+  readonly tokensBefore: number;
+  readonly tokensAfter: number;
+  /** `rehearsal.targetRatio` × `tokensBefore`, rounded down. */
+  readonly targetTokens: number;
+  /** The surface is still above `targetTokens` after the pass (the protections kept more). */
+  readonly targetUnmet: boolean;
+  readonly modelCalls: number;
+  /** Estimated tokens (4 characters each) of the cues the pass's written notes carry. */
+  readonly cueTokens: number;
+  /**
+   * Worker calls that ended on the model's output limit with no tool call (plan 219.2 Task 2); absent when none did.
+   * Raise the section's `outputTokens`, or lower its `thinkingLevel`, when it is present.
+   */
+  readonly outputCapped?: number;
+  /**
+   * Present when the pass did not finish: the dispose pass timed out, a pass failed, or every model call ended on the
+   * output limit before any tool call (`output_cap`: nothing judged, every record retained).
+   * An episode end with no new STM records is recorded as `empty`.
+   */
+  readonly skipped?: "timeout" | "error" | "output_cap" | "empty";
+  /** Long-term notes the pass judged (plan 219 Task 5); absent when it was offered none. */
+  readonly notes?: RehearsalNotesReport;
+}
+
+/** How a long-term note reached Rehearsal (plan 219 Task 5): R1 is reported by channel. */
+export type RehearsalNoteChannel = "recalled" | "probation" | "shown" | "reconsolidate";
+export const rehearsalNoteChannelValues: readonly RehearsalNoteChannel[] = ["recalled", "probation", "shown", "reconsolidate"];
+
+/** What Rehearsal did with one offered note. `used` is a citation counted as the session's use without a decision. */
+export type RehearsalNoteDecision = "strengthen" | "correct" | "flag" | "used" | "none";
+export const rehearsalNoteDecisionValues: readonly RehearsalNoteDecision[] = ["strengthen", "correct", "flag", "used", "none"];
+
+/** The note side of a pass's report: counts only. */
+export interface RehearsalNotesReport {
+  readonly offered: number;
+  /** Offered notes by channel; a note reached by two channels counts in both. */
+  readonly byChannel: Readonly<Partial<Record<RehearsalNoteChannel, number>>>;
+  readonly strengthened: number;
+  readonly corrected: number;
+  readonly flagged: number;
+  /** Cited candidates no decision covered, counted as the session's use at an episode end or dispose (verify by citation). */
+  readonly usedByCitation: number;
+  /** Shown or delivered candidates no decision covered whose use a passed outcome naming their entities proved (plan 219.2 Task 4). Absent when 0. */
+  readonly usedByOutcome?: number;
+  /** Notes whose strengthen was refused because a correction or a failed outcome followed their use (plan 219.2 Task 5: per note, a retried strengthen counts once). */
+  readonly contradicted: number;
+  /** The same counts per note kind (plan 219.2 Task 4): where each kind's offered notes stood. */
+  readonly byKind: Readonly<Record<string, RehearsalNotesKindReport>>;
+}
+
+/** One note kind's offered notes in a pass (plan 219.2 Task 4). A note in two states counts in both. */
+export interface RehearsalNotesKindReport {
+  readonly offered: number;
+  /** The agent cited it. */
+  readonly cited: number;
+  /** A passed outcome after its use names one of its entities. */
+  readonly passed: number;
+  /** A correction or a failed outcome followed its use. */
+  readonly harmed: number;
+  /** Counted as this session's use: strengthened, or used by citation or by outcome. */
+  readonly used: number;
+  /** Notes whose strengthen was refused as contradicted. */
+  readonly contradicted: number;
+}
+
+/**
+ * How code paired a correction or a failed outcome with a note (plan 219.2 Task 5): the note's `key`, one of its cue
+ * entities or `appliesTo` paths, an episode's whole title, or shared terms outside the generic workflow words.
+ */
+export type RehearsalHarmPairing = "key" | "entity" | "title" | "terms";
+
+/** One note decision kept in the ledger, so a note is judged once per session. */
+export interface RehearsalNoteVerdict {
+  readonly id: string;
+  readonly decision: RehearsalNoteDecision;
+  /** How the harm that followed the note's use was paired with it (plan 219.2 Task 5). Absent when no harm was paired. */
+  readonly harm?: readonly RehearsalHarmPairing[];
+}
+
+export interface RehearsalRecordedData {
+  readonly type: typeof REHEARSAL_RECORDED;
+  readonly at: string;
+  readonly report: RehearsalReport;
+  /** The notes this pass decided (plan 219 Task 5); a later pass in the session does not offer them again. */
+  readonly notes?: readonly RehearsalNoteVerdict[];
+}
+
+/** Which channel a {@link NOTES_RECALLED} record names. */
+export type NotesRecalledVia = "cited" | "probation" | "shown";
+export const notesRecalledViaValues: readonly NotesRecalledVia[] = ["cited", "probation", "shown"];
+
+export interface NotesRecalledData {
+  readonly type: typeof NOTES_RECALLED;
+  readonly at: string;
+  readonly via: NotesRecalledVia;
+  /** 12-hex long-term note ids, at most {@link MAX_NOTES_RECALLED} per record. */
+  readonly noteIds: readonly string[];
+  /** The last branch entry when the event was recorded: what came after it is evidence around the use. */
+  readonly entryId?: string;
+}
+
+/** Note ids one {@link NOTES_RECALLED} record names. */
+export const MAX_NOTES_RECALLED = 32;
+
+export interface EpisodeEndedData {
+  readonly type: typeof EPISODE_ENDED;
+  readonly at: string;
+  /** The last branch entry of the episode, when the branch had one. */
+  readonly entryId?: string;
+  /** The episode scope's hash, when one was set. */
+  readonly scopeHash?: string;
 }
 
 /**
@@ -332,24 +398,15 @@ export interface BoundaryRecordedData extends MemoryBoundary {
   readonly type: typeof BOUNDARY_RECORDED;
 }
 
-/** Why and when a record's surface was removed. */
-export interface MemoryTombstone {
-  readonly reason: string;
-  readonly at: string;
-}
-
-export interface ObservationsTombstonedData extends MemoryTombstone {
-  readonly type: typeof OBSERVATIONS_TOMBSTONED;
-  readonly observationIds: readonly string[];
-}
-
 export interface FoldedMemoryDetails {
   readonly type: typeof FOLDED_MEMORY;
-  /** 2 since plan 218 Task 2 (`wmItems` replaced `reflections`); a version 1 payload fails as a retired type. */
-  readonly version: 2;
+  /**
+   * 3 since plan 218.4 Task 3 (working memory removed, no `wmItems`). A version 2 payload still reads; its `wmItems`
+   * are ignored. A version 1 payload fails as a retired type.
+   */
+  readonly version: 2 | 3;
   readonly fullFold: boolean;
   readonly observations: readonly unknown[];
-  readonly wmItems: readonly unknown[];
   readonly droppedObservationIds?: readonly string[];
 }
 
@@ -394,30 +451,8 @@ function isEventSignals(value: Record<string, unknown>): boolean {
     (value.durable === undefined || (memoryDurableValues as readonly unknown[]).includes(value.durable)) &&
     (value.resolves === undefined || (isStringArray(value.resolves) && value.resolves.every(isMemoryId))) &&
     (value.fallback === undefined || (memoryObservationFallbackValues as readonly unknown[]).includes(value.fallback)) &&
-    (value.verbatim === undefined || value.verbatim === true)
-  );
-}
-
-export function isMemoryWmItem(value: unknown): value is MemoryWmItem {
-  if (!isRecord(value)) return false;
-  return (
-    isMemoryId(value.id) &&
-    typeof value.kind === "string" &&
-    (memoryWmItemKindValues as readonly string[]).includes(value.kind) &&
-    typeof value.text === "string" &&
-    value.text.length > 0 &&
-    !value.text.includes("\n") &&
-    isRelevance(value.relevance) &&
-    isStringArray(value.citedIds) &&
-    value.citedIds.length > 0 &&
-    value.citedIds.every(isMemoryId) &&
-    (value.supersedes === undefined || (isStringArray(value.supersedes) && value.supersedes.every(isMemoryId))) &&
-    (value.reason === undefined || typeof value.reason === "string") &&
-    (value.neededLater === undefined || (typeof value.neededLater === "string" && value.neededLater.length > 0)) &&
-    (value.observedFrom === undefined || isIsoTime(value.observedFrom)) &&
-    (value.observedTo === undefined || isIsoTime(value.observedTo)) &&
-    isAttribution(value.attribution) &&
-    isNonNegativeNumber(value.tokenCount)
+    (value.verbatim === undefined || value.verbatim === true) &&
+    (value.failure === undefined || (value.kind === "error" && isMemoryObservationFailure(value.failure)))
   );
 }
 
@@ -430,48 +465,15 @@ export function isObservationsRecordedData(value: unknown): value is Observation
   );
 }
 
-export function isWmRecordedData(value: unknown): value is WmRecordedData {
-  return (
-    isRecord(value) &&
-    value.type === WM_RECORDED &&
-    Array.isArray(value.items) &&
-    (value.supersededItemIds === undefined || (isStringArray(value.supersededItemIds) && value.supersededItemIds.every(isMemoryId))) &&
-    (value.processedIds === undefined || (isStringArray(value.processedIds) && value.processedIds.every(isMemoryId))) &&
-    (value.compression === undefined || isTokenRecord(value.compression, ["processedTokens", "itemTokens", "targetTokens"])) &&
-    (value.budgetUnmet === undefined || isTokenRecord(value.budgetUnmet, ["protectedTokens", "targetTokens"])) &&
-    (value.rejudge === undefined || isWmRejudge(value.rejudge)) &&
-    (value.lookAhead === undefined || isWmLookAhead(value.lookAhead)) &&
-    (value.protectionLapsed === undefined || (isStringArray(value.protectionLapsed) && value.protectionLapsed.every(isMemoryId)))
-  );
-}
-
-function isWmRejudge(value: unknown): value is WmRejudge {
-  return (
-    isRecord(value) &&
-    (value.scopeHash === undefined || typeof value.scopeHash === "string") &&
-    Number.isSafeInteger(value.offered) &&
-    (value.offered as number) >= 0 &&
-    isStringArray(value.kept) &&
-    value.kept.every(isMemoryId)
-  );
-}
-
-function isWmLookAhead(value: unknown): value is WmLookAhead {
-  return isRecord(value) && isTokenRecord(value, ["offered", "tokens"]) && isStringArray(value.kept) && value.kept.every(isMemoryId);
-}
-
-function isTokenRecord(value: unknown, keys: readonly string[]): boolean {
-  return isRecord(value) && keys.every((key) => Number.isSafeInteger(value[key]) && (value[key] as number) >= 0);
-}
-
 export function isObservationsDroppedData(value: unknown): value is ObservationsDroppedData {
   return (
     isRecord(value) &&
     value.type === OBSERVATIONS_DROPPED &&
     isStringArray(value.observationIds) &&
     value.observationIds.every(isMemoryId) &&
-    (value.reason === undefined || value.reason === "superseded") &&
+    (value.reason === undefined || (memoryReleaseReasonValues as readonly unknown[]).includes(value.reason)) &&
     (value.supersededBy === undefined || isMemoryId(value.supersededBy)) &&
+    (value.by === undefined || value.by === "rehearsal") &&
     (value.coversUpToId === undefined || typeof value.coversUpToId === "string")
   );
 }
@@ -501,28 +503,13 @@ export function isBoundaryRecordedData(value: unknown): value is BoundaryRecorde
   );
 }
 
-export function isObservationsTombstonedData(value: unknown): value is ObservationsTombstonedData {
-  return (
-    isRecord(value) &&
-    value.type === OBSERVATIONS_TOMBSTONED &&
-    isStringArray(value.observationIds) &&
-    value.observationIds.length > 0 &&
-    value.observationIds.every(isMemoryId) &&
-    typeof value.reason === "string" &&
-    value.reason.trim().length > 0 &&
-    value.reason.length <= MAX_TOMBSTONE_REASON_LENGTH &&
-    isIsoTime(value.at)
-  );
-}
-
 export function isFoldedMemoryDetails(value: unknown): value is FoldedMemoryDetails {
   return (
     isRecord(value) &&
     value.type === FOLDED_MEMORY &&
-    value.version === 2 &&
+    (value.version === 2 || value.version === 3) &&
     typeof value.fullFold === "boolean" &&
     Array.isArray(value.observations) &&
-    Array.isArray(value.wmItems) &&
     (value.droppedObservationIds === undefined || isStringArray(value.droppedObservationIds))
   );
 }
@@ -587,23 +574,51 @@ export function isScopeSetData(value: unknown): value is ScopeSetData {
     (value.hash === undefined || typeof value.hash === "string") &&
     isNonNegativeNumber(value.bytes) &&
     isIsoTime(value.at) &&
-    (value.cleared === undefined || value.cleared === true) &&
-    (value.stepHashes === undefined ||
-      (isRecord(value.stepHashes) && Object.values(value.stepHashes).every((entry) => typeof entry === "string"))) &&
-    (value.checkedSteps === undefined ||
-      (Array.isArray(value.checkedSteps) && value.checkedSteps.every((step) => Number.isSafeInteger(step) && (step as number) >= 1)))
+    (value.cleared === undefined || value.cleared === true)
   );
 }
 
-export function isScopeStepData(value: unknown): value is ScopeStepData {
-  if (!isRecord(value) || value.type !== SCOPE_STEP) return false;
+export function isEpisodeEndedData(value: unknown): value is EpisodeEndedData {
   return (
-    Number.isSafeInteger(value.step) &&
-    (value.step as number) >= 1 &&
-    value.status === "finished" &&
-    (value.stepHash === undefined || typeof value.stepHash === "string") &&
-    (value.evidenceIds === undefined || (isStringArray(value.evidenceIds) && value.evidenceIds.every(isMemoryId))) &&
-    (value.source === "wm" || value.source === "command") &&
-    isIsoTime(value.at)
+    isRecord(value) &&
+    value.type === EPISODE_ENDED &&
+    isIsoTime(value.at) &&
+    (value.entryId === undefined || typeof value.entryId === "string") &&
+    (value.scopeHash === undefined || typeof value.scopeHash === "string")
+  );
+}
+
+export function isNotesRecalledData(value: unknown): value is NotesRecalledData {
+  return (
+    isRecord(value) &&
+    value.type === NOTES_RECALLED &&
+    isIsoTime(value.at) &&
+    (notesRecalledViaValues as readonly unknown[]).includes(value.via) &&
+    Array.isArray(value.noteIds) &&
+    value.noteIds.length > 0 &&
+    value.noteIds.length <= MAX_NOTES_RECALLED &&
+    value.noteIds.every(isMemoryId) &&
+    (value.entryId === undefined || typeof value.entryId === "string")
+  );
+}
+
+/** The note verdicts of a Rehearsal record; malformed entries are dropped, not trusted. */
+export function rehearsalNoteVerdicts(value: RehearsalRecordedData): readonly RehearsalNoteVerdict[] {
+  const notes = (value as { notes?: unknown }).notes;
+  if (!Array.isArray(notes)) return [];
+  return notes.filter(
+    (item): item is RehearsalNoteVerdict =>
+      isRecord(item) && isMemoryId(item.id) && (rehearsalNoteDecisionValues as readonly unknown[]).includes(item.decision),
+  );
+}
+
+export function isRehearsalRecordedData(value: unknown): value is RehearsalRecordedData {
+  if (!isRecord(value) || value.type !== REHEARSAL_RECORDED || !isIsoTime(value.at) || !isRecord(value.report)) return false;
+  const report = value.report;
+  return (
+    (rehearsalTriggerValues as readonly unknown[]).includes(report.trigger) &&
+    ["judged", "retained", "released", "modelCalls"].every((key) => isNonNegativeNumber(report[key])) &&
+    isRecord(report.written) &&
+    isRecord(report.rejected)
   );
 }

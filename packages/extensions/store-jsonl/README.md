@@ -59,7 +59,10 @@ read from `metadata.title` on a session's entries.
 
 Cost per call:
 
-- `append` parses that session's file (O(session length)) and appends one line.
+- `append` costs one `stat` before and one after its line when this instance last read or wrote the file:
+  the parse is cached under the file's `(size, mtimeMs)`, so append cost does not grow with the session.
+  A file changed by another process or instance (size or mtime differs) is read and parsed again
+  (O(session length)). `appendMany` reads the file once and rewrites it (write-temp-and-rename).
 - `list(sessionId)` and `get(id)` parse the session's file; `get` scans the directory.
 - `listSessions` reads the directory plus the **first and last line** of each session file (two chunk
   reads per file) — never the transcript. `messageCount` therefore counts the sampled message entries
@@ -72,8 +75,14 @@ Fail-closed behavior:
 
 - A session id outside `[A-Za-z0-9][A-Za-z0-9._-]{0,127}` (a path separator, `..`, an absolute path)
   throws `JsonlSessionStoreError` with code `invalid_session_id`, before any filesystem call.
-- A line that does not parse stays quarantined: reads skip it, and `append` refuses to touch the file
-  (`Invalid JSONL at line N`) so a corrupt session never silently gains entries.
+- A torn last line (not newline-terminated and not JSON, the remains of a crash mid-write) is repaired on
+  the next `append` or `appendMany`: the fragment is appended to `<sessionId>.jsonl.torn` with the session
+  file's mode, the session is truncated to its last complete line, and one `warn` (session id and byte
+  count, never the fragment) goes to `logger`. Reads never write; `listSessions` and `deleteSession` use the
+  last complete line, and `deleteSession` also removes the sidecar.
+- Any other line that does not parse stays quarantined: reads skip it, and `append` refuses to touch the
+  file (`JsonlSessionStoreError` code `corrupt_session_file`, `Invalid JSONL at line N`) so a corrupt
+  session never silently gains entries. The store does not guess at mid-file corruption.
 - `listSessions` and `deleteSession` apply the ownership scope from the sampled first and last lines;
   a session whose stamps do not match is invisible and cannot be deleted.
 - A corrupt or missing `.idempotency.json` costs dedup only; it never blocks an append.

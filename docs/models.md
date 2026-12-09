@@ -189,9 +189,16 @@ Transience is read from the structured fields of the `ErrorInfo` the failure car
 - **Anything else is final**, including 409 and a failure that only *says* "timeout" or "unavailable".
 
 Quota is excluded deliberately: the same attempt spends the same allowance and cannot succeed until the caller
-acts. A plan usage limit (a `429` whose body names usage or quota, e.g. Sign in with ChatGPT's
-`subscription_sharing_usage_limit_exceeded`) therefore stops the run and the user sees where to look, while an
-ordinary `429` rate limit still backs off.
+acts. A `429` is `quota` only on structured evidence: a known quota code (`insufficient_quota`, `quota_exceeded`,
+`billing_hard_limit_reached`, `usage_limit_reached`, `GoUsageLimitError`, or any `*_usage_limit_exceeded`, e.g.
+Sign in with ChatGPT's `subscription_sharing_usage_limit_exceeded`) wins first; then a `429` that carries
+`Retry-After` is `rate_limited`; then a short phrase list (`insufficient quota`, `exceeded your current quota`,
+`usage limit`, `weekly limit`, `session limit`, `daily limit`, `daily quota`) says `quota`; anything else is
+`rate_limited`. The bare word "quota" decides nothing, so an Azure per-minute limit (which links
+`aka.ms/oai/quotaincrease`) or a Gemini `RESOURCE_EXHAUSTED (e.g. check quota)` backs off and retries. A plan
+usage limit therefore stops the run and the user sees where to look, while an ordinary `429` rate limit still
+backs off. Trade-off: a quota a provider reports in none of these forms is retried, at most `maxAttempts - 1`
+more requests before the run fails (full table in [provider-kit](provider-kit.md#provider-failure-classes)).
 
 **Cost.** A successful turn costs nothing extra. A turn that keeps failing costs at most `maxAttempts - 1`
 (by default three) more provider requests, each billed like the first. A stream that drops after output costs
@@ -267,6 +274,8 @@ The package README carries the config table, the named exports, and the vendor w
 
 | Package | README |
 | --- | --- |
+| `@arnilo/prism-ai/anthropic` | [README](../packages/providers/anthropic/README.md) |
+| `@arnilo/prism-ai/bedrock` | [README](../packages/providers/bedrock/README.md) |
 | `@arnilo/prism-ai/commandcode` | [README](../packages/providers/commandcode/README.md) |
 | `@arnilo/prism-ai/kilo` | [README](../packages/providers/kilo/README.md) |
 | `@arnilo/prism-ai/litellm` | [README](../packages/providers/litellm/README.md) |

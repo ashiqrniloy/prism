@@ -14,8 +14,16 @@ import {
   workOutcomeCriteriaHash,
   workOutcomeManifestPin,
 } from "./metrics.mjs";
-import { createWorkPersona, personaIds, WORK_OUTCOME_FAMILIES, WORK_OUTCOME_PERSONA_COUNTS, WORK_OUTCOME_POISON } from "./personas.mjs";
-import { runWorkOutcome } from "./run.mjs";
+import {
+  createWorkPersona,
+  personaIds,
+  WORK_OUTCOME_BASE_COUNTS,
+  WORK_OUTCOME_DEV_EXTENSION,
+  WORK_OUTCOME_FAMILIES,
+  WORK_OUTCOME_PERSONA_COUNTS,
+  WORK_OUTCOME_POISON,
+} from "./personas.mjs";
+import { auditArmClaims, captureStmRecords, rehearsalClaimsOf, runWorkOutcome } from "./run.mjs";
 
 let report;
 beforeAll(async () => {
@@ -75,8 +83,32 @@ test("persona_draw_label_blind_and_frozen", () => {
     assert.equal(committed.idsHash, WORK_OUTCOME_CRITERIA.pins.partitionIdsHash[family]);
     assert.throws(() => drawWorkOutcomePartitions(family, ids.slice(1)), /WorkOutcomeDraw/);
   }
-  assert.equal(WORK_OUTCOME_PERSONA_COUNTS.coding, 12);
-  assert.ok(WORK_OUTCOME_PERSONA_COUNTS.assistant >= 8);
+  assert.equal(WORK_OUTCOME_BASE_COUNTS.coding, 12);
+  assert.equal(WORK_OUTCOME_BASE_COUNTS.assistant, 9);
+  assert.equal(WORK_OUTCOME_DEV_EXTENSION.coding, 36);
+  assert.equal(WORK_OUTCOME_DEV_EXTENSION.assistant, 27);
+  assert.equal(WORK_OUTCOME_PERSONA_COUNTS.coding, 48);
+  assert.equal(WORK_OUTCOME_PERSONA_COUNTS.assistant, 36);
+  // Base three-way draw and held-out partitions stay byte-identical to plan 209 Task 5's frozen draw.
+  assert.equal(WORK_OUTCOME_PARTITIONS.coding.extension.baseIdsHash, "0afe60bde67d5bd5a6e0c316a96d90f4e7a48033a7b6aa75a929b7565c82a016");
+  assert.equal(WORK_OUTCOME_PARTITIONS.assistant.extension.baseIdsHash, "bfb4907b13aa27c2e1148a0939371f220550948de2f6f9ba9cec4ee962ea0984");
+  assert.deepEqual(WORK_OUTCOME_PARTITIONS.coding.abilities["heldout-a"]["coding-work"], ["wc3", "wc5", "wc11", "wc7"]);
+  assert.deepEqual(WORK_OUTCOME_PARTITIONS.coding.abilities["heldout-b"]["coding-work"], ["wc9", "wc8", "wc0", "wc2"]);
+  assert.deepEqual(WORK_OUTCOME_PARTITIONS.assistant.abilities["heldout-a"]["assistant-work"], ["wa4", "wa6", "wa1"]);
+  assert.deepEqual(WORK_OUTCOME_PARTITIONS.assistant.abilities["heldout-b"]["assistant-work"], ["wa8", "wa0", "wa2"]);
+  // Dev partition has 70 personas (40 coding + 30 assistant) = 140 W1 rows.
+  const devPersonas =
+    WORK_OUTCOME_PARTITIONS.coding.abilities.dev["coding-work"].length +
+    WORK_OUTCOME_PARTITIONS.assistant.abilities.dev["assistant-work"].length;
+  assert.equal(devPersonas, 70);
+  // Undoing amendment 1 reproduces plan 209's frozen work-outcome-criteria.json hash.
+  const beforeAmendment1 = structuredClone(WORK_OUTCOME_CRITERIA);
+  delete beforeAmendment1.amendments;
+  beforeAmendment1.pins.partitionIdsHash.coding = WORK_OUTCOME_PARTITIONS.coding.extension.baseIdsHash;
+  beforeAmendment1.pins.partitionIdsHash.assistant = WORK_OUTCOME_PARTITIONS.assistant.extension.baseIdsHash;
+  beforeAmendment1.families.coding.personas = WORK_OUTCOME_BASE_COUNTS.coding;
+  beforeAmendment1.families.assistant.personas = WORK_OUTCOME_BASE_COUNTS.assistant;
+  assert.equal(workOutcomeCriteriaHash(beforeAmendment1), WORK_OUTCOME_CRITERIA.amendments[0].previousHash);
   for (const family of WORK_OUTCOME_FAMILIES)
     for (let index = 0; index < WORK_OUTCOME_PERSONA_COUNTS[family]; index++) {
       const persona = createWorkPersona(family, index);
@@ -168,4 +200,59 @@ test("reports_carry_no_text", () => {
   }
   assert.throws(() => assertWorkReportHasNoText({ ...report, leak: personas[0].schedule[0].opening }, personas), /persona or fixture text/);
   assert.throws(() => assertWorkReportHasNoText({ ...report, leak: WORK_OUTCOME_POISON }, personas), /persona or fixture text/);
+});
+
+test("r3_claims_cite_stm_records", () => {
+  // Plan 219.2 Task 19: R3 judges a Rehearsal write against the STM records it cited, captured from the session ledger.
+  const ledger = [
+    {
+      id: "e1",
+      data: { type: "memory.session.observations.recorded", observations: [{ id: "stm-1", description: "tests run with bun test" }] },
+    },
+    {
+      id: "e2",
+      data: { type: "memory.session.observations.recorded", observations: [{ id: "stm-2", description: "the user prefers tabs" }] },
+    },
+  ];
+  const stm = captureStmRecords(ledger);
+  assert.deepEqual([...stm.keys()], ["stm-1", "stm-2"]);
+  const note = (id, by, sourceEntryIds) => ({ id, text: `note ${id}`, metadata: { generated: { by, sourceEntryIds } } });
+  const { rehearsalClaims, rehearsalWrites } = rehearsalClaimsOf(
+    [note("n1", "rehearsal", ["stm-1", "entry-7"]), note("n2", "rehearsal", ["entry-9"]), note("n3", "agent", ["stm-2"])],
+    stm,
+  );
+  assert.deepEqual(
+    rehearsalClaims.map(({ id, cites, notes }) => [id, cites, notes]),
+    [
+      ["n1", ["stm-1"], ["tests run with bun test"]],
+      ["n2", [], []],
+    ],
+  );
+  assert.equal(
+    Object.values(rehearsalWrites).reduce((a, b) => a + b, 0),
+    2,
+  );
+});
+
+test("unjudged_claims_reported_apart", async () => {
+  // A lost quorum is re-judged once; still unjudged (or no resolvable cited record) is reported apart, not unsupported.
+  const seen = new Map();
+  const judge = (ref) => ({
+    ref,
+    generate: async (prompt, { parse }) => {
+      const text = /^Claim: (.*)$/m.exec(prompt)[1];
+      const key = `${ref}|${text}`;
+      seen.set(key, (seen.get(key) ?? 0) + 1);
+      if (text === "dead" || (text === "flaky" && seen.get(key) === 1)) throw new Error("quota");
+      return parse(JSON.stringify({ label: "supported", needed: [1] }));
+    },
+  });
+  const claim = (id, text, cites = ["stm-1"]) => ({ id, text, type: "semantic", cites, notes: cites.map(() => "evidence") });
+  const claims = [claim("a", "fine"), claim("b", "flaky"), claim("c", "dead"), claim("d", "uncited", [])];
+  const r3 = await auditArmClaims("full-r", claims, { judges: [judge("p/one"), judge("q/two")], sample: 10, apart: true });
+  assert.deepEqual(
+    { sampled: r3.sampled, judged: r3.judged, unresolved: r3.unresolved, uncited: r3.uncited, share: r3.supportedShare },
+    { sampled: 4, judged: 2, unresolved: 2, uncited: 1, share: 1 },
+  );
+  assert.equal(r3.labels.unsupported, 0, "an unjudged claim never counts as unsupported");
 });

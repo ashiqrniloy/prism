@@ -52,7 +52,7 @@ function jsonDecision(value: unknown): string {
 }
 
 function _hooksPackage(raw: object, options: HooksJsonOptions = {}): ReturnType<typeof hooksJson> {
-  return hooksJson({ ...options, config: { ...(raw as HooksJsonConfig), allowCommands: "all" } });
+  return hooksJson({ allowCommands: "all", ...options, config: raw as HooksJsonConfig });
 }
 
 async function toolAgent(options: {
@@ -100,7 +100,7 @@ function parseHooksConfig<T>(value: T): T {
 
 function compileFixture(config: object, options: HooksJsonOptions & { readonly trusted?: "all" | Readonly<Record<string, string>> } = {}) {
   const { trusted, ...rest } = options;
-  return hooksJson({ ...rest, config: { ...(config as HooksJsonConfig), allowCommands: trusted ?? "all" } });
+  return hooksJson({ ...rest, allowCommands: trusted ?? "all", config: config as HooksJsonConfig });
 }
 
 async function loadHooks(hooks: ReturnType<typeof hooksJson>) {

@@ -2,10 +2,121 @@
   "kind": "memory-model-baselines",
   "plan": 216,
   "task": 2,
-  "memoryModelCriteriaHash": "019cb2e9b1f7089a4f516aeea0c8e4dd61de894ab50816689960c2580c334804",
+  "memoryModelCriteriaHash": "108ab43c2081d343c8fcc19452145cd13c3a6d2ad0616fa945a0230c55cc5382",
   "P": {
     "record": "docs/_evidence/memory-bench/210/slimmed/record.json",
-    "productHash": "867f82771643fe716c4d214c0ff26250cd842d1da6ee44dac5aabfdefed8759c"
+    "productHash": "867f82771643fe716c4d214c0ff26250cd842d1da6ee44dac5aabfdefed8759c",
+    "mode": "re-pinned",
+    "repin": {
+      "decision": "owner, 2026-12-02 (plan 219.2 Task 16): re-pin P to today's LTM-only preset",
+      "pinnedTo": "long-term memory alone: ltm `conversational` preset with STM and Rehearsal off, the arm every gate M-3 suite already ran as `P`",
+      "why": "No commit reproduces productHash. It was fingerprinted on an uncommitted tree just before plan 216 Tasks 1-3 removed the fabric package's scoped/ and state code (37ee1a24 carries that removal and the record together), and plan 210's slimmed fabric package no longer exists. The work-outcome, AMA-Bench and lifecycle runners import today's memory-system package, so they cannot run on an old tree either. `productHash` stays as the identity of plan 210's recorded product; it is never run.",
+      "arms": {
+        "work-outcome": {
+          "fabric": {
+            "preset": "conversational"
+          }
+        },
+        "ama-bench": {
+          "ltm": {
+            "preset": "conversational"
+          }
+        },
+        "locomo": {
+          "config": "fabric-x-tools",
+          "sessionTiers": false
+        }
+      },
+      "revisionHunt": {
+        "fingerprint": "sourceFingerprint([\"packages/memory/fabric/src\"]) over `git archive <commit>`, tests included and excluded",
+        "target": "867f82771643fe716c4d214c0ff26250cd842d1da6ee44dac5aabfdefed8759c",
+        "candidates": [
+          {
+            "revision": "37ee1a24f14c2e0e4a29a39fa1c71b3a83d52510",
+            "date": "2026-11-08",
+            "fingerprint": "78b692360533e2fa",
+            "matches": false
+          },
+          {
+            "revision": "ab3606f33749724d1e81867213c228edeead4b34",
+            "date": "2026-11-08",
+            "fingerprint": "10aa2ce6d80c93be",
+            "matches": false
+          },
+          {
+            "revision": "d9785f968725d2a0e8c73cc5c92ec4e02092398b",
+            "date": "2026-11-07",
+            "fingerprint": "e25a02e4f989d7bd",
+            "matches": false
+          },
+          {
+            "revision": "20119d6ba680bf32c14104e23af20ae97e3832f9",
+            "date": "2026-11-07",
+            "fingerprint": "246a3c3dc378ae95",
+            "matches": false
+          },
+          {
+            "revision": "a4e09001fd8851214d13a484140bca487c741dc4",
+            "date": "2026-11-07",
+            "fingerprint": "1420d45233431ad5",
+            "matches": false
+          },
+          {
+            "revision": "74bf75986e298df5774ea3572b14f601fdd58471",
+            "date": "2026-11-05",
+            "fingerprint": "6f899a5fa57955d8",
+            "matches": false
+          },
+          {
+            "revision": "2815742a2bbf839b611d3fcedbdff9c5bbf42be5",
+            "date": "2026-11-03",
+            "fingerprint": "15149a5c0571a375",
+            "matches": false
+          },
+          {
+            "revision": "875366bb1f4d6a2256532e4a0f394811eaf16790",
+            "date": "2026-11-03",
+            "fingerprint": "3f549701ff3e8bc1",
+            "matches": false
+          },
+          {
+            "revision": "c539e38cdeb070018d1efffc4a0147bb35fd15ff",
+            "date": "2026-10-31",
+            "fingerprint": "f82ed5c9eb1a27c4",
+            "matches": false
+          },
+          {
+            "revision": "5c2570df52a084b43120ee4e77921746a029480e",
+            "date": "2026-10-27",
+            "fingerprint": "57aa47d94eb3cad6",
+            "matches": false
+          },
+          {
+            "revision": "9bac1bd0c24af76b5c9c0df21b3f0f103de1937f",
+            "date": "2026-10-23",
+            "fingerprint": "dbce0697d29605f7",
+            "matches": false
+          },
+          {
+            "revision": "140091766ab830573054befc8210314b54667950",
+            "date": "2026-10-22",
+            "fingerprint": "fbdede0330469a41",
+            "matches": false
+          }
+        ],
+        "result": "no commit matches; c8d97b33 (2026-11-09) deleted the package"
+      },
+      "preservation": {
+        "chain": "plan 216 Task 8: the session-tier and LTM moves preserve plan 210's slimmed behaviour at the Task 3 golden point (37ee1a24)",
+        "files": [
+          "docs/_evidence/memory-bench/216/preservation.json",
+          "docs/_evidence/memory-bench/216/equivalence.json",
+          "packages/memory/system/src/ltm/__tests__/fixtures/removal-byte-identical.json"
+        ],
+        "since": "plan 219 added episodes, probation, one recall surface and the Rehearsal write path to LTM; `P` here is that LTM with the session tiers off, so it measures what STM, Rehearsal and their notes add to it, not what plan 219 added beside it"
+      },
+      "gateRecord": "a gate that compares against P states `mode: re-pinned` and quotes `repin.pinnedTo` (robustness.mjs `pBaselineStatement`)"
+    }
   },
   "omBefore": {
     "arm": "OM-before",

@@ -1,4 +1,4 @@
-import { type JsonObject } from "@arnilo/prism";
+import { type JsonObject, type MediaHostnameResolver } from "@arnilo/prism";
 import { type ArtifactBodyStore } from "@arnilo/prism/artifacts";
 import type { CheckpointStore } from "@arnilo/prism-extensions/workflows";
 import { createCheckpointWorkDraftStore, createMemoryWorkDraftStore } from "./drafts.js";
@@ -11,6 +11,8 @@ import { DEFAULT_M365_OPS } from "./microsoft365.js";
 import type { Microsoft365Adapter, Microsoft365Op, WorkDraftStore, WorkLimits, WorkTokenProvider } from "./types.js";
 
 const GRAPH_ORIGIN = "https://graph.microsoft.com";
+/** Hosts Graph redirects `/drive/items/{id}/content` to (pre-authenticated download URLs). */
+const GRAPH_DOWNLOAD_HOSTS: readonly string[] = ["sharepoint.com", "1drv.com"];
 
 export interface Microsoft365HttpAdapterOptions {
   readonly identity: AgentIdentity;
@@ -19,6 +21,14 @@ export interface Microsoft365HttpAdapterOptions {
   readonly allowedOps?: readonly Microsoft365Op[];
   readonly limits?: WorkLimits;
   readonly fetch?: typeof globalThis.fetch;
+  /**
+   * Hosts `file.get` may follow Graph's one redirect to: a hostname that equals or ends with `.` +
+   * an entry. The hop is https only, SSRF-checked and pinned, and carries no `Authorization` header.
+   * Default `["sharepoint.com", "1drv.com"]`.
+   */
+  readonly downloadHosts?: readonly string[];
+  /** DNS resolver for the download hop (and the Graph request that precedes it); default system DNS. */
+  readonly resolver?: MediaHostnameResolver;
   readonly draftStore?: WorkDraftStore;
   readonly checkpoints?: CheckpointStore;
   readonly bodies?: ArtifactBodyStore;
@@ -46,7 +56,15 @@ export function createMicrosoft365HttpAdapter(options: Microsoft365HttpAdapterOp
     allowedOrigins: [GRAPH_ORIGIN],
     limits,
     ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+    ...(options.resolver === undefined ? {} : { resolver: options.resolver }),
   });
+  if (
+    options.downloadHosts !== undefined &&
+    (!Array.isArray(options.downloadHosts) || !options.downloadHosts.every((host) => typeof host === "string" && host.length > 0))
+  ) {
+    throw new WorkToolError("ERR_PRISM_WORK_INPUT", "downloadHosts must be an array of hostnames");
+  }
+  const downloadHosts = [...(options.downloadHosts ?? GRAPH_DOWNLOAD_HOSTS)];
   const draftStore: WorkDraftStore =
     options.draftStore ??
     (options.checkpoints
@@ -79,7 +97,12 @@ export function createMicrosoft365HttpAdapter(options: Microsoft365HttpAdapterOp
         case "mail.list":
           return request({ url: listUrl(mailPath(args), args, limits.maxItemsPerPage), signal });
         case "mail.get":
-          return request({ url: graphUrl(`${userPath(args)}/messages/${encodeURIComponent(reqString(args, "id"))}`), signal });
+          return request({
+            url: graphUrl(`${userPath(args)}/messages/${encodeURIComponent(reqString(args, "id"))}`),
+            // Graph converts HTML bodies to text when asked; normalizeMailMessage converts any HTML that remains.
+            headers: { prefer: 'outlook.body-content-type="text"' },
+            signal,
+          });
         case "mail.send":
           return request({
             url: graphUrl("/me/sendMail"),
@@ -110,6 +133,7 @@ export function createMicrosoft365HttpAdapter(options: Microsoft365HttpAdapterOp
             url: graphUrl(`/me/drive/items/${encodeURIComponent(reqString(args, "id"))}/content`),
             responseType: "bytes",
             maxResponseBytes: limits.maxFileBytes,
+            followRedirect: { hosts: downloadHosts },
             signal,
           });
         case "file.add":

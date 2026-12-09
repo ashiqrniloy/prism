@@ -1,4 +1,5 @@
 import type { EventOrigin, JsonObject, RunController, ToolCallContent, ToolCapabilityKind, ToolDefinition, ToolResult } from "../index.js";
+import { invokeExternalTool } from "../loop/run-controller.js";
 import { DriverError } from "./errors.js";
 import { ALL_TOOL_EFFECTS } from "./normalize/effects.js";
 
@@ -12,7 +13,10 @@ export interface BridgedToolDefinition {
 
 export interface ToolBridge {
   readonly tools: readonly BridgedToolDefinition[];
-  /** Runs one call through `RunController.executeTools`, so `tool.call` and `tool.execute` fire as for any tool. */
+  /**
+   * Runs one call through `RunController.executeTools`, so `tool.call` and `tool.execute` fire as for any tool.
+   * The call runs under its session id (a reused or empty vendor id gets a new one); the result carries the vendor's id.
+   */
   invoke(call: ToolCallContent): Promise<ToolResult>;
 }
 
@@ -46,7 +50,7 @@ export function bridgeTools(run: RunController, names: readonly string[], option
     tools,
     async invoke(call) {
       if (!bridged.has(call.name)) throw new DriverError("unknown_tool", `${call.name} was not bridged to this run`);
-      const [result] = await run.executeTools([call], { origin: options.origin });
+      const result = await invokeExternalTool(run, call, options.origin);
       if (result === undefined) throw new DriverError("unknown_tool", `${call.name} produced no result`);
       return result;
     },

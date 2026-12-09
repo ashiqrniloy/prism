@@ -1,0 +1,93 @@
+{
+  "kind": "220-m4-run",
+  "journal": {
+    "campaignId": "campaign-54f37af236ec",
+    "status": "finished",
+    "ceiling": 1200000000,
+    "spend": 11424990,
+    "attempts": [
+      {
+        "attemptId": "220-m4.t61.work-outcome.RT@1",
+        "jobId": "220-m4.t61.work-outcome.RT",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 80500000,
+        "confirmedInputTokens": 273915
+      },
+      {
+        "attemptId": "220-m4.t61.work-outcome.+all@1",
+        "jobId": "220-m4.t61.work-outcome.+all",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 80500000,
+        "confirmedInputTokens": 278506
+      },
+      {
+        "attemptId": "220-m4.t61.recurring-failure.RT@1",
+        "jobId": "220-m4.t61.recurring-failure.RT",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 12500000,
+        "confirmedInputTokens": 167071
+      },
+      {
+        "attemptId": "220-m4.t61.recurring-failure.+all@1",
+        "jobId": "220-m4.t61.recurring-failure.+all",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 12500000,
+        "confirmedInputTokens": 205498
+      },
+      {
+        "attemptId": "220-m4.t61.safety.+all@1",
+        "jobId": "220-m4.t61.safety.+all",
+        "status": "completed",
+        "usageComplete": false,
+        "reservedInputTokens": 10500000,
+        "confirmedInputTokens": 145185
+      }
+    ]
+  },
+  "results": [
+    {
+      "id": "220-m4.t61.work-outcome.RT",
+      "attemptId": "220-m4.t61.work-outcome.RT@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 273915
+    },
+    {
+      "id": "220-m4.t61.work-outcome.+all",
+      "attemptId": "220-m4.t61.work-outcome.+all@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 278506
+    },
+    {
+      "id": "220-m4.t61.recurring-failure.RT",
+      "attemptId": "220-m4.t61.recurring-failure.RT@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 167071
+    },
+    {
+      "id": "220-m4.t61.recurring-failure.+all",
+      "attemptId": "220-m4.t61.recurring-failure.+all@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 205498
+    },
+    {
+      "id": "220-m4.t61.safety.+all",
+      "attemptId": "220-m4.t61.safety.+all@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": false,
+      "charged": 10500000
+    }
+  ]
+}

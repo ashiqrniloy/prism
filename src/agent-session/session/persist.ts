@@ -9,7 +9,6 @@ import {
   runStateBounds,
   saveAgentRunState,
 } from "../../agent-run-state.js";
-import { createMemoryRunStateCell } from "../../run-state-cell.js";
 import type {
   AgentRunState,
   AgentRunStatus,
@@ -25,8 +24,9 @@ import type {
 import { AgentLoopStateError, AgentRunStateError } from "../../contracts.js";
 import { redactRunLedgerRecord } from "../../redaction.js";
 import { isFlushableRunLedger } from "../../run-ledger.js";
-import { createSessionEntry } from "../../session-stores.js";
 import { ceilingsOf, type RunLimitTracker } from "../../run-limits.js";
+import { createMemoryRunStateCell } from "../../run-state-cell.js";
+import { createSessionEntry } from "../../session-stores.js";
 import { snapshotLoadedSkillBodies } from "../../skill-load.js";
 import { createSuspendedRunEntry } from "../../suspended-run.js";
 import { isDurableLoop, randomId } from "../helpers.js";
@@ -226,16 +226,47 @@ export async function writeRunCheckpoint(
     maxStateBytes: input.limits.limits.maxRunStateBytes,
     bounds: runStateBounds(ceilingsOf(session.agent)),
   });
-  const { version: _version, ...state } = saved.state;
-  await session.appendEntry(
-    createSessionEntry({
-      sessionId: session.id,
-      parentId: session.currentLeafId,
-      runId: input.runId,
-      kind: "run_checkpoint",
-      data: state as unknown as SessionEntry["data"],
-    }),
-  );
+  await session.appendEntry(runCheckpointEntry(session.id, session.currentLeafId, saved.state));
+}
+
+/** A `run_checkpoint` entry holding a saved (redacted, bounded) running state. */
+export function runCheckpointEntry(
+  sessionId: string,
+  parentId: string | undefined,
+  saved: StoredAgentRunState & { readonly version?: number },
+): SessionEntry {
+  const { version: _version, ...state } = saved;
+  return createSessionEntry({
+    sessionId,
+    parentId,
+    runId: state.runId,
+    kind: "run_checkpoint",
+    data: state as unknown as SessionEntry["data"],
+  });
+}
+
+/**
+ * Plan 241 Task 9: the running checkpoint a resume claims a suspension with, built from the stored suspension
+ * state alone (pure): the run id, counters, wall deadline, tool grant, loop state, stall window and session
+ * limits, as `writeRunCheckpoint` writes them. The pending calls, input and decisions stay on the suspension.
+ */
+export function runCheckpointValue(stored: StoredAgentRunState): StoredAgentRunState {
+  return {
+    schemaVersion: stored.schemaVersion,
+    agentId: stored.agentId,
+    definitionRevision: stored.definitionRevision,
+    fingerprint: stored.fingerprint,
+    runId: stored.runId,
+    sessionId: stored.sessionId,
+    model: stored.model,
+    status: "running",
+    counters: stored.counters,
+    ...(stored.deadlineAt !== undefined ? { deadlineAt: stored.deadlineAt } : {}),
+    ...(stored.toolNames !== undefined ? { toolNames: stored.toolNames } : {}),
+    ...(stored.loopState !== undefined ? { loopState: stored.loopState } : {}),
+    ...(stored.toolRoundDigests !== undefined ? { toolRoundDigests: stored.toolRoundDigests } : {}),
+    ...(stored.sessionLimits !== undefined ? { sessionLimits: stored.sessionLimits } : {}),
+  };
 }
 
 /** Plan 231 Task 3: the checkpoint `session.continue()` restores, read from a `run_checkpoint` entry (fail closed). */
@@ -324,6 +355,7 @@ export async function cleanupRun(input: {
   session.activeLoopHistory = undefined;
   session.activeGatedRound = undefined;
   session.activeNestedRound = undefined;
+  session.activeToolCallIds = undefined;
   session.activeProviderTurnAbort = undefined;
   session.pendingSoftInterrupt = false;
   session.pendingSteers = [];

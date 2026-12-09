@@ -1,5 +1,5 @@
 import type { Message, SessionContext } from "@arnilo/prism";
-import { estimateTextBytes, estimateTextTokens } from "@arnilo/prism";
+import { estimateTextBytes, estimateTextTokens, UNTRUSTED_EXTERNAL_TRUST } from "@arnilo/prism";
 
 export const DEFAULT_TOOL_RESULT_FOLD_MIN_AGE_TURNS = 2;
 export const DEFAULT_TOOL_RESULT_FOLD_MIN_BYTES = 4_096;
@@ -128,7 +128,7 @@ export function planToolResultFoldBatch(
     rows.push({
       toolCallId: block.toolCallId,
       toolName: block.name,
-      text: toolResultFoldText(block.result, block.error, message.content),
+      text: toolResultFoldText(block.result, block.error, message.content, message.metadata),
       turn: turns[index] ?? context.turn,
     });
   }
@@ -159,7 +159,7 @@ async function foldToolResultMessage(
   const block = message.content.find((part) => part.type === "tool_result");
   if (block?.type !== "tool_result") return message;
   if (context.restrictToToolCallIds && !context.restrictToToolCallIds.has(block.toolCallId)) return message;
-  const text = toolResultFoldText(block.result, block.error, message.content);
+  const text = toolResultFoldText(block.result, block.error, message.content, message.metadata);
   if (options.excludeTools.includes(block.name)) return message;
   const textBytes = estimateTextBytes(text);
   const folded = await maybeFold({
@@ -237,9 +237,17 @@ function formatByteCount(bytes: number): string {
 }
 
 /** Text the fold summarizes for one tool result: the payload JSON, then any text blocks.
- *  Shared with the attention compiler so both hash/summarize the same bytes. */
-export function toolResultFoldText(result: unknown, error: unknown, extra?: readonly { readonly type: string }[]): string {
-  const parts = [JSON.stringify(error ?? result ?? null)];
+ *  Shared with the attention compiler so both hash/summarize the same bytes. An untrusted result
+ *  (`metadata.trust`) folds its wrapped payload even when it errored, so the fold never reads the
+ *  raw error ahead of the envelope. */
+export function toolResultFoldText(
+  result: unknown,
+  error: unknown,
+  extra?: readonly { readonly type: string }[],
+  metadata?: Readonly<Record<string, unknown>>,
+): string {
+  const untrusted = metadata?.trust === UNTRUSTED_EXTERNAL_TRUST && result !== undefined;
+  const parts = [JSON.stringify(untrusted ? result : (error ?? result ?? null))];
   for (const block of extra ?? []) {
     if (block.type === "text" && "text" in block && typeof block.text === "string") parts.push(block.text);
   }

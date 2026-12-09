@@ -1,5 +1,7 @@
 import { MemoryValidationError } from "@arnilo/prism-memory-system/core";
 import { mergeNoteLinks } from "./links.js";
+import { mergeProcedure } from "./procedures.js";
+import { mergeTrigger } from "./triggers.js";
 import type { MemoryNoteKind, MemoryNoteMetadata } from "./types.js";
 
 /**
@@ -67,7 +69,6 @@ export function mergeNoteMetadata(existing: MemoryNoteMetadata, incoming: Memory
   const validFrom = incoming.validFrom ?? existing.validFrom;
   const context = incoming.context ?? existing.context;
   const supersedes = incoming.supersedes ?? existing.supersedes;
-  const promotedFrom = incoming.promotedFrom ?? existing.promotedFrom;
   const path = existing.path ?? incoming.path;
   const scope = incoming.scope ?? existing.scope;
   const appliesTo = incoming.appliesTo ?? existing.appliesTo;
@@ -81,6 +82,10 @@ export function mergeNoteMetadata(existing: MemoryNoteMetadata, incoming: Memory
   const lastSession = existing.lastSession;
   // A trust flag survives an ordinary rewrite; only `memory.replace` or a clean human edit clears it.
   const flags = existing.flags;
+  // A procedure keeps its outcome counters across a rewrite; the structure is the newest writer's (plan 220 Task 2).
+  const procedure = incoming.kind === "procedure" ? mergeProcedure(existing.procedure, incoming.procedure) : undefined;
+  // A trigger keeps its pairing counters across a rewrite of the same id (plan 220 Task 4).
+  const trigger = incoming.kind === "trigger" ? mergeTrigger(existing.trigger, incoming.trigger) : undefined;
   return {
     v: 1,
     kind: incoming.kind,
@@ -95,7 +100,6 @@ export function mergeNoteMetadata(existing: MemoryNoteMetadata, incoming: Memory
     ...(links === undefined ? {} : { links }),
     ...(sourceEntryIds === undefined ? {} : { sourceEntryIds }),
     ...(supersedes === undefined ? {} : { supersedes }),
-    ...(promotedFrom === undefined ? {} : { promotedFrom }),
     ...(path === undefined ? {} : { path }),
     ...(scope === undefined ? {} : { scope }),
     ...(appliesTo === undefined ? {} : { appliesTo }),
@@ -108,6 +112,8 @@ export function mergeNoteMetadata(existing: MemoryNoteMetadata, incoming: Memory
     ...(harmful === undefined ? {} : { harmful }),
     ...(lastSession === undefined ? {} : { lastSession }),
     ...(flags === undefined ? {} : { flags }),
+    ...(procedure === undefined ? {} : { procedure }),
+    ...(trigger === undefined ? {} : { trigger }),
   };
 }
 

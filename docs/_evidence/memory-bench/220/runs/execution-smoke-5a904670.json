@@ -1,0 +1,61 @@
+{
+  "kind": "220-m4-run",
+  "journal": {
+    "campaignId": "campaign-1a4890c37717",
+    "status": "finished",
+    "ceiling": 1200000000,
+    "spend": 11159287,
+    "attempts": [
+      {
+        "attemptId": "220-m4.t61.work-outcome.RT@1",
+        "jobId": "220-m4.t61.work-outcome.RT",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 80500000,
+        "confirmedInputTokens": 507103
+      },
+      {
+        "attemptId": "220-m4.t61.recurring-failure.+all@1",
+        "jobId": "220-m4.t61.recurring-failure.+all",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 12500000,
+        "confirmedInputTokens": 152184
+      },
+      {
+        "attemptId": "220-m4.t61.safety.+all@1",
+        "jobId": "220-m4.t61.safety.+all",
+        "status": "completed",
+        "usageComplete": false,
+        "reservedInputTokens": 10500000,
+        "confirmedInputTokens": 294867
+      }
+    ]
+  },
+  "results": [
+    {
+      "id": "220-m4.t61.work-outcome.RT",
+      "attemptId": "220-m4.t61.work-outcome.RT@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 507103
+    },
+    {
+      "id": "220-m4.t61.recurring-failure.+all",
+      "attemptId": "220-m4.t61.recurring-failure.+all@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 152184
+    },
+    {
+      "id": "220-m4.t61.safety.+all",
+      "attemptId": "220-m4.t61.safety.+all@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": false,
+      "charged": 10500000
+    }
+  ]
+}

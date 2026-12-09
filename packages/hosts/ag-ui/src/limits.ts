@@ -13,6 +13,10 @@ export const DEFAULT_MAX_STREAM_EVENTS = 10_000;
 export const DEFAULT_MAX_STREAM_BYTES = 10 * 1024 * 1024;
 export const DEFAULT_MAX_QUEUED_EVENTS = 4096;
 export const DEFAULT_REQUEST_TIMEOUT_MS = 120_000;
+/** A thread's session handle idle this long is closed (plan 247 Task 4). */
+export const DEFAULT_IDLE_SESSION_MS = 900_000;
+/** Session handles one handler holds; at the cap the least recently used idle one is closed, else 429. */
+export const DEFAULT_MAX_OPEN_SESSIONS = 256;
 
 /** Full AG-UI request/projection caps. The host sets each; clients are bounded by the host's value. */
 export const DEFAULT_MAX_INPUT_TOOLS = 32;
@@ -59,6 +63,10 @@ export interface AgUiLimitOptions {
   readonly maxStreamBytes?: number;
   readonly maxQueuedEvents?: number;
   readonly requestTimeoutMs?: number;
+  /** A thread's held session handle idle this long is closed; the next request reopens it from the store. */
+  readonly idleSessionMs?: number;
+  /** Thread session handles the handler holds at once. */
+  readonly maxOpenSessions?: number;
   readonly maxInputTools?: number;
   readonly maxInputContexts?: number;
   readonly maxInputInterrupts?: number;
@@ -103,6 +111,8 @@ export interface ResolvedAgUiLimits {
   readonly maxStreamBytes: number;
   readonly maxQueuedEvents: number;
   readonly requestTimeoutMs: number;
+  readonly idleSessionMs: number;
+  readonly maxOpenSessions: number;
   readonly maxInputTools: number;
   readonly maxInputContexts: number;
   readonly maxInputInterrupts: number;
@@ -146,6 +156,8 @@ export const DEFAULT_AG_UI_LIMITS: ResolvedAgUiLimits = {
   maxStreamBytes: DEFAULT_MAX_STREAM_BYTES,
   maxQueuedEvents: DEFAULT_MAX_QUEUED_EVENTS,
   requestTimeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
+  idleSessionMs: DEFAULT_IDLE_SESSION_MS,
+  maxOpenSessions: DEFAULT_MAX_OPEN_SESSIONS,
   maxInputTools: DEFAULT_MAX_INPUT_TOOLS,
   maxInputContexts: DEFAULT_MAX_INPUT_CONTEXTS,
   maxInputInterrupts: DEFAULT_MAX_INPUT_INTERRUPTS,

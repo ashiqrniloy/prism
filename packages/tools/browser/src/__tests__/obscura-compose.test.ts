@@ -68,6 +68,7 @@ class FakeObscuraContext {
   setDefaultNavigationTimeout(): void {}
   async route(): Promise<void> {}
   async unroute(): Promise<void> {}
+  async routeWebSocket(): Promise<void> {}
   async newCDPSession(): Promise<PlaywrightCdpSession> {
     return {
       send: async (method: string) => {

@@ -9,8 +9,8 @@
  */
 import type { SessionEntry } from "@arnilo/prism";
 import { MemoryValidationError } from "@arnilo/prism-memory-system/core";
-import { gatherConsolidationCandidates } from "./consolidation/gather.js";
 import type { ExchangePair } from "./exchanges.js";
+import { transcriptSignals } from "./transcript-signals.js";
 import type { MemoryNoteScope } from "./types.js";
 
 export const LESSON_TAG = "lesson";
@@ -90,7 +90,7 @@ const SIGNAL_TEXT: Record<LessonSignal, string> = {
 const REMEMBER = /\bremember\b/i;
 
 /**
- * The lesson signal of one completed exchange, by the consolidation gatherer's own pattern matching
+ * The lesson signal of one completed exchange, by the transcript signals' pattern matching
  * over the user turn, plus the turn's step trace (`fixed`) and any approval denial between the user
  * entry and the reply. Correction wins, then remember, then fixed, then denial. No model call.
  */
@@ -104,12 +104,11 @@ export function lessonSignal(
   if (start < 0 || end < start) return undefined;
   const window = entries.slice(0, end + 1);
   const cursor = start > 0 ? entries[start - 1]!.id : undefined;
-  const userCandidates = gatherConsolidationCandidates(window, {
-    ...(cursor === undefined ? {} : { cursor }),
-    maxCandidates: 8,
-  }).filter((candidate) => candidate.evidenceIds.includes(pair.user.id));
-  if (userCandidates.some((candidate) => candidate.source === "correction")) return "correction";
-  if (userCandidates.some((candidate) => candidate.source === "explicit" && REMEMBER.test(candidate.text))) return "remember";
+  const userSignals = transcriptSignals(window, cursor === undefined ? {} : { cursor }).signals.filter((signal) =>
+    signal.entryIds.includes(pair.user.id),
+  );
+  if (userSignals.some((signal) => signal.source === "correction")) return "correction";
+  if (userSignals.some((signal) => signal.source === "explicit" && REMEMBER.test(signal.text))) return "remember";
   if (options.fixed === true) return "fixed";
   for (const entry of entries.slice(start + 1, end)) {
     if (entry.kind === "event" && entry.event?.type === "decision.resolved") {

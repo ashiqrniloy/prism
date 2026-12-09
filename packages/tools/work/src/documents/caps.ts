@@ -15,6 +15,10 @@ export const DEFAULT_MAX_SHEETS = 100;
 
 export const DEFAULT_MAX_IMAGES = 100;
 
+export const DEFAULT_MAX_UNCOMPRESSED_BYTES = 64 * 1024 * 1024; // 64 MiB
+
+export const DEFAULT_MAX_COMPRESSION_RATIO = 200;
+
 export interface DocumentCaps {
   /** Maximum generated or parsed file size in bytes (default 32 MiB, hard 512 MiB). */
   readonly maxBytes?: number;
@@ -28,6 +32,13 @@ export interface DocumentCaps {
   readonly maxSheets?: number;
   /** Maximum embedded images (default 100, hard 1,000). */
   readonly maxImages?: number;
+  /**
+   * Maximum uncompressed bytes of an OOXML package: the sum of the sizes its ZIP
+   * central directory declares, and the bytes inflated to check them (default 64 MiB).
+   */
+  readonly maxUncompressedBytes?: number;
+  /** Maximum uncompressed/compressed ratio of a package part over 1 MiB (default 200). */
+  readonly maxCompressionRatio?: number;
 }
 
 export interface ResolvedDocumentCaps {
@@ -37,6 +48,8 @@ export interface ResolvedDocumentCaps {
   readonly maxSlides: number;
   readonly maxSheets: number;
   readonly maxImages: number;
+  readonly maxUncompressedBytes: number;
+  readonly maxCompressionRatio: number;
 }
 
 /** A host-set cap: a positive integer. The host's value is the cap (plan 239 Task 5). */
@@ -59,6 +72,8 @@ export function resolveDocumentCaps(caps?: DocumentCaps): ResolvedDocumentCaps {
     maxSlides: resolveCap("maxSlides", caps?.maxSlides, DEFAULT_MAX_SLIDES),
     maxSheets: resolveCap("maxSheets", caps?.maxSheets, DEFAULT_MAX_SHEETS),
     maxImages: resolveCap("maxImages", caps?.maxImages, DEFAULT_MAX_IMAGES),
+    maxUncompressedBytes: resolveCap("maxUncompressedBytes", caps?.maxUncompressedBytes, DEFAULT_MAX_UNCOMPRESSED_BYTES),
+    maxCompressionRatio: resolveCap("maxCompressionRatio", caps?.maxCompressionRatio, DEFAULT_MAX_COMPRESSION_RATIO),
   };
 }
 

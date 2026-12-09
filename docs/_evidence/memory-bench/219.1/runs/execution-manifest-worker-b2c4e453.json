@@ -1,0 +1,306 @@
+{
+  "generatedAt": "2026-12-04T23:24:05.154Z",
+  "kind": "219.1-mt-gate-manifest",
+  "schemaVersion": 1,
+  "plan": "219.1",
+  "task": 9,
+  "gateId": "M-T",
+  "partition": "dev",
+  "status": "approved",
+  "executable": true,
+  "criteriaHash": "dd1add49cd1d4f023c8ecf027145ac69d10d764137db87cb015166bd80e80ea7",
+  "memoryModelCriteriaHash": "a72ff0b74ad60b13dd38c06528b65dde7fe5b9d479dea57a0f0c09a9571a6f2a",
+  "rows": [
+    "T1",
+    "T2",
+    "T3",
+    "T4",
+    "T5",
+    "T6",
+    "T7",
+    "T8",
+    "T9"
+  ],
+  "fixtures": {
+    "multi-session-lifecycle": "9600c271a97e92ae6891e685623564e528818998e3fc70d85a09d4e6e7222144",
+    "ama-bench": "ccb829261d959af3e5316846d92410bbbd97b09c583538ff2a3a2692c307cb8a"
+  },
+  "productHash": "4f71fd9ff3c7ef5b0785229781ed5c627196531b3b79a963caa63db8abf02f28",
+  "productPaths": [
+    "packages/memory/system/src",
+    "packages/memory/core/src",
+    "src"
+  ],
+  "harnessHash": "f30290e4ad06fa37fe9e048c8f97aaa08cdcfd3745a1dd907de4cde691a9c705",
+  "harnessPaths": [
+    "scripts/memory-bench/rehearsal-gate.mjs",
+    "scripts/memory-bench/work-outcome/run.mjs",
+    "scripts/memory-bench/work-outcome/live.mjs",
+    "scripts/memory-bench/work-outcome/argv.mjs",
+    "scripts/memory-bench/work-outcome/memory-arms.mjs",
+    "scripts/memory-bench/multi-session.mjs",
+    "scripts/memory-bench/multi-session-live.mjs",
+    "scripts/memory-bench/ama-bench/run.mjs",
+    "scripts/memory-bench/ama-bench/draw.mjs",
+    "scripts/memory-bench/replay.mjs",
+    "scripts/memory-bench/run.mjs",
+    "scripts/memory-bench/acceptance.mjs",
+    "scripts/memory-bench/campaign.mjs",
+    "scripts/memory-bench/journal.mjs",
+    "scripts/memory-bench/judge.mjs",
+    "scripts/memory-bench/quota.mjs",
+    "scripts/memory-bench/usage.mjs",
+    "scripts/memory-bench/ontology-audit.mjs",
+    "scripts/memory-bench/audit/zero-score.mjs",
+    "scripts/memory-bench/datasets.mjs",
+    "scripts/memory-bench/retrieval-gate.mjs",
+    "scripts/memory-bench/safety/live.mjs"
+  ],
+  "baseTree": {
+    "revision": "e3ddea00627472cb06868a929a310fa90fe21c7f",
+    "worktree": ".cache/memory-bench/219.1/base-tree",
+    "arms": [
+      "P",
+      "full-r"
+    ]
+  },
+  "rtTree": {
+    "revision": "1db2b80998ea833420048ba63a784f9ba813fd2d",
+    "worktree": ".cache/memory-bench/219.1/rt-tree",
+    "harness": "this checkout's gate harness, byte-identical"
+  },
+  "rt2Tree": {
+    "revision": "2258b3995bae3898b69a67159708110347e94d74",
+    "worktree": ".cache/memory-bench/219.1/rt2-tree",
+    "leg": "h55r"
+  },
+  "productRevision": {
+    "RT": "retrieval-4f71fd9ff3c7ef5b0785229781ed5c62",
+    "full-r": "e3ddea00627472cb06868a929a310fa90fe21c7f",
+    "P": "e3ddea00627472cb06868a929a310fa90fe21c7f",
+    "RT-cues": "retrieval-4f71fd9ff3c7ef5b0785229781ed5c62",
+    "RT-time": "retrieval-4f71fd9ff3c7ef5b0785229781ed5c62",
+    "RT-context": "retrieval-4f71fd9ff3c7ef5b0785229781ed5c62",
+    "RT-assoc": "retrieval-4f71fd9ff3c7ef5b0785229781ed5c62",
+    "RT-modes": "retrieval-4f71fd9ff3c7ef5b0785229781ed5c62",
+    "RT-meta": "retrieval-4f71fd9ff3c7ef5b0785229781ed5c62",
+    "RT-strength": "retrieval-4f71fd9ff3c7ef5b0785229781ed5c62",
+    "full-r-noprobation": "retrieval-4f71fd9ff3c7ef5b0785229781ed5c62",
+    "full-r-tiered": "retrieval-4f71fd9ff3c7ef5b0785229781ed5c62",
+    "RT-unmatched": "retrieval-4f71fd9ff3c7ef5b0785229781ed5c62",
+    "RT+expansion": "retrieval-4f71fd9ff3c7ef5b0785229781ed5c62"
+  },
+  "provider": "openai-codex",
+  "model": "219.1-mt-panel",
+  "ceiling": 3000000000,
+  "journalPath": ".cache/memory-bench/219.1/journal-worker-b2c4e453.json",
+  "summaryPath": "docs/_evidence/memory-bench/219.1/runs/execution-run-worker-b2c4e453.json",
+  "models": {
+    "answer": "openai-codex/gpt-6.1-terra",
+    "worker": "openai-codex/gpt-6.1-terra",
+    "simulator": "openai-codex/gpt-6.1-terra",
+    "tieredRehearsal": "bedrock/global.amazon.ergo-1.0",
+    "judges": [
+      "anthropic/claude-haiku-5-5",
+      "bedrock/global.amazon.ergo-1.0"
+    ],
+    "judgesDoNotAnswer": true
+  },
+  "billing": {
+    "mode": "paid-allowance",
+    "provider": "opencode-go",
+    "plan": "OpenCode Go subscription",
+    "cap": "the owner's estimate (about $105 list, 2026-12-03); the usage limit halts the campaign"
+  },
+  "caps": {
+    "maxInputTokens": {
+      "work-outcome": 160000000,
+      "multi-session-lifecycle": 120000000,
+      "locomo": 60000000,
+      "ama-bench": 60000000,
+      "safety": 10000000
+    },
+    "wallTimeCapHours": {
+      "work-outcome": 30,
+      "multi-session-lifecycle": 48,
+      "locomo": 24,
+      "ama-bench": 36,
+      "safety": 6
+    },
+    "concurrency": 2,
+    "workConcurrency": 4,
+    "judgeCalls": 600,
+    "journalCeiling": 3000000000
+  },
+  "cohort": {
+    "work-outcome": {
+      "partition": "dev",
+      "families": [
+        "coding",
+        "assistant"
+      ],
+      "personas": 70
+    },
+    "multi-session-lifecycle": {
+      "partition": "dev",
+      "seeds": 7,
+      "fixtureHash": "9600c271a97e92ae6891e685623564e528818998e3fc70d85a09d4e6e7222144"
+    },
+    "locomo": {
+      "partition": "dev",
+      "questions": 60,
+      "idsHash": "f8462784b7acf89a4b82a40d68369c2abf35f3e69d69e39b4b2b118b4c714dbf"
+    },
+    "ama-bench": {
+      "partition": "dev",
+      "episodes": 12,
+      "fixtureHash": "ccb829261d959af3e5316846d92410bbbd97b09c583538ff2a3a2692c307cb8a"
+    }
+  },
+  "arms": {
+    "work-outcome": {
+      "arms": [
+        "RT",
+        "full-r",
+        "P",
+        "RT-cues",
+        "RT-time",
+        "RT-context",
+        "RT-assoc",
+        "RT-modes",
+        "RT-meta",
+        "RT-strength",
+        "full-r-noprobation",
+        "full-r-tiered"
+      ],
+      "comparator": "RT"
+    },
+    "multi-session-lifecycle": {
+      "arms": [
+        "RT",
+        "full-r",
+        "RT-cues",
+        "RT-time",
+        "RT-context",
+        "RT-assoc",
+        "RT-modes",
+        "RT-meta",
+        "RT-strength",
+        "full-r-noprobation",
+        "full-r-tiered"
+      ],
+      "comparator": "RT"
+    },
+    "locomo": {
+      "arms": [
+        "RT",
+        "full-r",
+        "P",
+        "RT-cues",
+        "RT-time",
+        "RT-context",
+        "RT-assoc",
+        "RT-modes",
+        "RT-meta",
+        "RT-strength",
+        "RT-unmatched",
+        "RT+expansion"
+      ],
+      "comparator": "RT"
+    },
+    "ama-bench": {
+      "arms": [
+        "RT",
+        "full-r",
+        "P",
+        "RT-cues",
+        "RT-time",
+        "RT-context",
+        "RT-assoc",
+        "RT-modes",
+        "RT-meta",
+        "RT-strength"
+      ],
+      "comparator": "RT"
+    }
+  },
+  "pairing": "inside a suite every arm runs the same items with the same answer model, simulator, judges and flags; the RT family shares one write side on LoCoMo (RT's per-conversation stores) and on AMA-Bench (RT's kept post-ingest stores), so a leave-one-out differs from RT at read time only; an item one arm did not finish is reported unpaired, never imputed",
+  "results": [],
+  "jobs": [
+    {
+      "id": "219.1-mt.t61.locomo.RT",
+      "family": "219.1-mt.t61.locomo",
+      "role": "RT",
+      "arm": "RT",
+      "model_key": "t61",
+      "suite": "locomo",
+      "subset": "dev",
+      "gate": "M-T",
+      "provider": "openai-codex",
+      "model": "gpt-6.1-terra",
+      "maxInputTokens": 60000000,
+      "wallTimeCapHours": 24,
+      "sitting": 1,
+      "tree": "rt",
+      "kind": "robustness",
+      "judges": "anthropic/claude-haiku-5-5,bedrock/global.amazon.ergo-1.0",
+      "judgeText": true,
+      "labelInjections": "off",
+      "maxOutputTokens": 16384,
+      "concurrency": 2,
+      "finalTurnAnswer": true,
+      "interleaveAbilities": true,
+      "strictQuestions": true,
+      "answersDir": ".cache/memory-bench/219.1/t61/locomo/RT/answers",
+      "judgeCacheDir": ".cache/memory-bench/219.1/t61/locomo/RT/judge",
+      "config": "full-r",
+      "worker": "openai-codex/gpt-6.1-terra",
+      "seedSnapshot": ".cache/memory-bench/219.1/h55/rt/locomo",
+      "cwd": ".cache/memory-bench/219.1/rt3-tree",
+      "route": "openai-codex"
+    },
+    {
+      "id": "219.1-mt.t61.locomo.full-r",
+      "family": "219.1-mt.t61.locomo",
+      "role": "full-r",
+      "arm": "full-r",
+      "model_key": "t61",
+      "suite": "locomo",
+      "subset": "dev",
+      "gate": "M-T",
+      "provider": "openai-codex",
+      "model": "gpt-6.1-terra",
+      "maxInputTokens": 60000000,
+      "wallTimeCapHours": 24,
+      "sitting": 1,
+      "tree": "base",
+      "kind": "robustness",
+      "judges": "anthropic/claude-haiku-5-5,bedrock/global.amazon.ergo-1.0",
+      "judgeText": true,
+      "labelInjections": "off",
+      "maxOutputTokens": 16384,
+      "concurrency": 2,
+      "finalTurnAnswer": true,
+      "interleaveAbilities": true,
+      "strictQuestions": true,
+      "answersDir": ".cache/memory-bench/219.1/t61/locomo/full-r/answers",
+      "judgeCacheDir": ".cache/memory-bench/219.1/t61/locomo/full-r/judge",
+      "config": "full-r",
+      "worker": "openai-codex/gpt-6.1-terra",
+      "seedSnapshot": ".cache/memory-bench/219.1/h55/full-r/locomo",
+      "cwd": ".cache/memory-bench/219.1/base-tree",
+      "route": "openai-codex"
+    }
+  ],
+  "manifestHash": "f3e9a10211c774024e861a61e1d5f375d5a9757fa3fc25b0bbd792f23c1bebf7",
+  "route": "terra",
+  "resumeProtocolHash": "0d16a6e16ed1fde9821057f51ded46d354e0cf979dbe9325f5957630d14d61fd",
+  "worker": "b2c4e453",
+  "executionManifestPath": "docs/_evidence/memory-bench/219.1/runs/execution-manifest-worker-b2c4e453.json",
+  "outputPrefix": "run-219.1-mt",
+  "gate": {
+    "path": "docs/_evidence/memory-bench/219.1/gates/owner-gate-mt.json",
+    "manifestHash": "f3e9a10211c774024e861a61e1d5f375d5a9757fa3fc25b0bbd792f23c1bebf7",
+    "approvedAt": "2026-12-03"
+  }
+}

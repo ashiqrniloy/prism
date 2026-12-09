@@ -33,6 +33,7 @@ export async function globLocal(
   let scannedEntries = 0;
   let scannedFiles = 0;
   let seen = 0;
+  let filesSkippedProtected = 0;
   let truncated = false;
   let truncatedBy: RepositoryGlobResult["truncatedBy"] = null;
 
@@ -99,6 +100,10 @@ export async function globLocal(
       scannedEntries++;
       if (event.entry.kind === "file") scannedFiles++;
       if (event.entry.kind !== "file") continue;
+      if (request.skipPath?.(event.entry.path) === true) {
+        if (matchesAnyPattern(event.entry.path)) filesSkippedProtected++;
+        continue;
+      }
       if (maybeCollect(event.entry.path)) break;
     }
   } catch (error) {
@@ -110,6 +115,7 @@ export async function globLocal(
         scannedEntries,
         scannedFiles,
         offset,
+        filesSkippedProtected,
         nextOffset: collected.length > 0 || offset > 0 ? offset + collected.length : undefined,
       };
     }
@@ -121,6 +127,7 @@ export async function globLocal(
         scannedEntries,
         scannedFiles,
         offset,
+        filesSkippedProtected,
         nextOffset: offset + collected.length,
       };
     }
@@ -134,6 +141,7 @@ export async function globLocal(
     scannedEntries,
     scannedFiles,
     offset,
+    filesSkippedProtected,
     nextOffset: truncated ? offset + collected.length : undefined,
   };
 }

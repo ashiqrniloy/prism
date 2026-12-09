@@ -1,0 +1,259 @@
+{
+  "kind": "219-m3-run",
+  "journal": {
+    "campaignId": "campaign-43ebf56e4f4a",
+    "status": "finished",
+    "ceiling": 3000000000,
+    "spend": 15489353,
+    "attempts": [
+      {
+        "attemptId": "219-m3.hy4.work-outcome.full-r@1",
+        "jobId": "219-m3.hy4.work-outcome.full-r",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 80500000,
+        "confirmedInputTokens": 909641
+      },
+      {
+        "attemptId": "219-m3.hy4.multi-session-lifecycle.full-r@1",
+        "jobId": "219-m3.hy4.multi-session-lifecycle.full-r",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 200500000,
+        "confirmedInputTokens": 2859217
+      },
+      {
+        "attemptId": "219-m3.hy4.ama-bench.full-r@1",
+        "jobId": "219-m3.hy4.ama-bench.full-r",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 120500000,
+        "confirmedInputTokens": 0
+      },
+      {
+        "attemptId": "219-m3.hy4.work-outcome.full-r-noprobation@1",
+        "jobId": "219-m3.hy4.work-outcome.full-r-noprobation",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 80500000,
+        "confirmedInputTokens": 1450203
+      },
+      {
+        "attemptId": "219-m3.hy4.work-outcome.full-r-nosteps@1",
+        "jobId": "219-m3.hy4.work-outcome.full-r-nosteps",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 80500000,
+        "confirmedInputTokens": 882227
+      },
+      {
+        "attemptId": "219-m3.hy4.work-outcome.full-r-tiered@1",
+        "jobId": "219-m3.hy4.work-outcome.full-r-tiered",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 80500000,
+        "confirmedInputTokens": 1374100
+      },
+      {
+        "attemptId": "219-m3.hy4.work-outcome.fold@1",
+        "jobId": "219-m3.hy4.work-outcome.fold",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 80500000,
+        "confirmedInputTokens": 293990
+      },
+      {
+        "attemptId": "219-m3.hy4.multi-session-lifecycle.full-r-noprobation@1",
+        "jobId": "219-m3.hy4.multi-session-lifecycle.full-r-noprobation",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 200500000,
+        "confirmedInputTokens": 2779913
+      },
+      {
+        "attemptId": "219-m3.hy4.multi-session-lifecycle.full-r-tiered@1",
+        "jobId": "219-m3.hy4.multi-session-lifecycle.full-r-tiered",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 200500000,
+        "confirmedInputTokens": 3715279
+      },
+      {
+        "attemptId": "219-m3.hy4.f4.beam-100k.f4-readtime@1",
+        "jobId": "219-m3.hy4.f4.beam-100k.f4-readtime",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 80500000,
+        "confirmedInputTokens": 712754
+      },
+      {
+        "attemptId": "219-m3.hy4.f4.beam-100k.oracle@1",
+        "jobId": "219-m3.hy4.f4.beam-100k.oracle",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 80500000,
+        "confirmedInputTokens": 2428
+      },
+      {
+        "attemptId": "219-m3.hy4.f4.locomo.f4-readtime@1",
+        "jobId": "219-m3.hy4.f4.locomo.f4-readtime",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 264937
+      },
+      {
+        "attemptId": "219-m3.hy4.f4.locomo.oracle@1",
+        "jobId": "219-m3.hy4.f4.locomo.oracle",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 1281
+      },
+      {
+        "attemptId": "219-m3.hy4.f4.longmemeval-m.f4-readtime@1",
+        "jobId": "219-m3.hy4.f4.longmemeval-m.f4-readtime",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 60500000,
+        "confirmedInputTokens": 234262
+      },
+      {
+        "attemptId": "219-m3.hy4.f4.longmemeval-m.oracle@1",
+        "jobId": "219-m3.hy4.f4.longmemeval-m.oracle",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 60500000,
+        "confirmedInputTokens": 9121
+      }
+    ]
+  },
+  "results": [
+    {
+      "id": "219-m3.hy4.ama-bench.full-r",
+      "attemptId": "219-m3.hy4.ama-bench.full-r@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 0
+    },
+    {
+      "id": "219-m3.hy4.work-outcome.full-r",
+      "attemptId": "219-m3.hy4.work-outcome.full-r@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 909641
+    },
+    {
+      "id": "219-m3.hy4.work-outcome.full-r-noprobation",
+      "attemptId": "219-m3.hy4.work-outcome.full-r-noprobation@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 1450203
+    },
+    {
+      "id": "219-m3.hy4.work-outcome.full-r-nosteps",
+      "attemptId": "219-m3.hy4.work-outcome.full-r-nosteps@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 882227
+    },
+    {
+      "id": "219-m3.hy4.work-outcome.full-r-tiered",
+      "attemptId": "219-m3.hy4.work-outcome.full-r-tiered@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 1374100
+    },
+    {
+      "id": "219-m3.hy4.work-outcome.fold",
+      "attemptId": "219-m3.hy4.work-outcome.fold@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 293990
+    },
+    {
+      "id": "219-m3.hy4.multi-session-lifecycle.full-r",
+      "attemptId": "219-m3.hy4.multi-session-lifecycle.full-r@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 2859217
+    },
+    {
+      "id": "219-m3.hy4.f4.beam-100k.f4-readtime",
+      "attemptId": "219-m3.hy4.f4.beam-100k.f4-readtime@1",
+      "answersDir": ".cache/memory-bench/219/f4/beam-100k/f4-readtime/answers",
+      "status": "partial",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 712754
+    },
+    {
+      "id": "219-m3.hy4.f4.beam-100k.oracle",
+      "attemptId": "219-m3.hy4.f4.beam-100k.oracle@1",
+      "answersDir": ".cache/memory-bench/219/f4/beam-100k/oracle/answers",
+      "status": "partial",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 2428
+    },
+    {
+      "id": "219-m3.hy4.f4.locomo.f4-readtime",
+      "attemptId": "219-m3.hy4.f4.locomo.f4-readtime@1",
+      "answersDir": ".cache/memory-bench/219/f4/locomo/f4-readtime/answers",
+      "status": "partial",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 264937
+    },
+    {
+      "id": "219-m3.hy4.f4.locomo.oracle",
+      "attemptId": "219-m3.hy4.f4.locomo.oracle@1",
+      "answersDir": ".cache/memory-bench/219/f4/locomo/oracle/answers",
+      "status": "partial",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 1281
+    },
+    {
+      "id": "219-m3.hy4.f4.longmemeval-m.f4-readtime",
+      "attemptId": "219-m3.hy4.f4.longmemeval-m.f4-readtime@1",
+      "answersDir": ".cache/memory-bench/219/f4/longmemeval-m/f4-readtime/answers",
+      "status": "partial",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 234262
+    },
+    {
+      "id": "219-m3.hy4.f4.longmemeval-m.oracle",
+      "attemptId": "219-m3.hy4.f4.longmemeval-m.oracle@1",
+      "answersDir": ".cache/memory-bench/219/f4/longmemeval-m/oracle/answers",
+      "status": "partial",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 9121
+    },
+    {
+      "id": "219-m3.hy4.multi-session-lifecycle.full-r-tiered",
+      "attemptId": "219-m3.hy4.multi-session-lifecycle.full-r-tiered@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 3715279
+    },
+    {
+      "id": "219-m3.hy4.multi-session-lifecycle.full-r-noprobation",
+      "attemptId": "219-m3.hy4.multi-session-lifecycle.full-r-noprobation@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 2779913
+    }
+  ]
+}

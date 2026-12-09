@@ -19,6 +19,7 @@ import type {
   SheetModel,
   SlideData,
 } from "./types.js";
+import { assertOoxmlBounds } from "./zip-bounds.js";
 
 export interface SecretRedactor {
   redact(text: string): string;
@@ -193,6 +194,7 @@ export async function importDocument(bytes: Uint8Array, options: ParseDocumentOp
 
     const caps = resolveDocumentCaps(userCaps);
     validateByteCap(bytes.byteLength, caps);
+    assertOoxmlBounds(bytes, kind, caps);
     const fidelity = reportImportFidelity(bytes, kind);
     span?.setAttribute("documents.fidelity_issues", fidelity.issues.length);
 

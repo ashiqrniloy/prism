@@ -13,23 +13,11 @@ export interface Edit {
   newText: string;
 }
 
-export function detectLineEnding(content: string): "\r\n" | "\n" {
-  const crlfIdx = content.indexOf("\r\n");
-  const lfIdx = content.indexOf("\n");
-  if (lfIdx === -1) return "\n";
-  if (crlfIdx === -1) return "\n";
-  return crlfIdx < lfIdx ? "\r\n" : "\n";
-}
-
 export function normalizeToLF(text: string): string {
   return text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
 }
 
-export function restoreLineEndings(text: string, ending: "\r\n" | "\n"): string {
-  return ending === "\r\n" ? text.replace(/\n/g, "\r\n") : text;
-}
-
-interface TextReplacement {
+export interface TextReplacement {
   matchIndex: number;
   matchLength: number;
   newText: string;
@@ -144,6 +132,8 @@ interface MatchedEdit {
 export interface AppliedEditsResult {
   baseContent: string;
   newContent: string;
+  /** The matched regions in `baseContent` offsets, sorted by `matchIndex`, with LF-normalised `newText`. */
+  replacements: readonly TextReplacement[];
 }
 
 /**
@@ -190,7 +180,63 @@ export function applyEditsToNormalizedContent(normalizedContent: string, edits: 
   if (normalizedContent === newContent) {
     throw getNoChangeError(path, normalizedEdits.length);
   }
-  return { baseContent: normalizedContent, newContent };
+  return { baseContent: normalizedContent, newContent, replacements: matchedEdits };
+}
+
+/**
+ * Positions in the LF-normalised text at which `normalizeToLF` removed the `\r` of a CRLF pair,
+ * ascending: the `\n` of that pair sits at this normalised offset. Size is the CRLF count.
+ */
+function removedCrPositions(original: string): number[] {
+  const positions: number[] = [];
+  for (let i = original.indexOf("\r"); i !== -1; i = original.indexOf("\r", i + 1)) {
+    if (original.charCodeAt(i + 1) === 10) positions.push(i - positions.length);
+  }
+  return positions;
+}
+
+const LINE_ENDING = /\r\n|\r|\n/g;
+
+/**
+ * The line ending inserted text takes for a region starting at `start`: the first ending at or
+ * after `start` — inside the region if it has one, else the ending of the line it sits on; for an
+ * unterminated last line the ending before it; with no ending in the file, `\n`.
+ */
+function regionLineEnding(original: string, start: number): string {
+  LINE_ENDING.lastIndex = start;
+  const next = LINE_ENDING.exec(original);
+  if (next) return next[0];
+  const lf = original.lastIndexOf("\n", start - 1);
+  const cr = original.lastIndexOf("\r", start - 1);
+  if (lf === -1 && cr === -1) return "\n";
+  if (lf > cr) return cr === lf - 1 ? "\r\n" : "\n";
+  return "\r";
+}
+
+/**
+ * Splice replacements matched on `normalizeToLF(original)` back into `original` (BOM already
+ * stripped). Each normalised span maps to its original span through the CR-removal offsets, so
+ * every byte outside the matched spans — CRLF, LF and lone CR endings included — is unchanged.
+ * Inserted text takes the region's line ending (`regionLineEnding`).
+ */
+export function spliceReplacementsIntoOriginal(original: string, replacements: readonly TextReplacement[]): string {
+  const removed = removedCrPositions(original);
+  let removedBefore = 0;
+  const toOriginal = (normalizedOffset: number): number => {
+    while (removedBefore < removed.length && removed[removedBefore] < normalizedOffset) removedBefore++;
+    return normalizedOffset + removedBefore;
+  };
+  let result = "";
+  let cursor = 0;
+  for (const replacement of replacements) {
+    const start = toOriginal(replacement.matchIndex);
+    const end = toOriginal(replacement.matchIndex + replacement.matchLength);
+    const ending = regionLineEnding(original, start);
+    result += original.slice(cursor, start);
+    result += ending === "\n" ? replacement.newText : replacement.newText.replace(/\n/g, ending);
+    cursor = end;
+  }
+  return result + original.slice(cursor);
 }
 
 /** Generate a standard unified patch. */

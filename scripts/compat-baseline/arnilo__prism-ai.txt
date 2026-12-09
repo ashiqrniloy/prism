@@ -1,3 +1,42 @@
+./anthropic ANTHROPIC_API_VERSION	const ANTHROPIC_API_VERSION = "2023-06-01"
+./anthropic ANTHROPIC_DEFAULT_API_KEY_REF	const ANTHROPIC_DEFAULT_API_KEY_REF = "env:ANTHROPIC_API_KEY"
+./anthropic ANTHROPIC_DEFAULT_BASE_URL	const ANTHROPIC_DEFAULT_BASE_URL = "https://api.anthropic.com/v1"
+./anthropic ANTHROPIC_DEFAULT_THINKING_BUDGET	const ANTHROPIC_DEFAULT_THINKING_BUDGET = 10000
+./anthropic ANTHROPIC_MESSAGES_ROUTE	const ANTHROPIC_MESSAGES_ROUTE: RoutedProviderRoute<"anthropic-messages">
+./anthropic AnthropicCapabilitySupport	interface AnthropicCapabilitySupport { readonly supported?: boolean; }
+./anthropic AnthropicModelCapabilities	interface AnthropicModelCapabilities { readonly effort?: AnthropicCapabilitySupport & Readonly<Record<string, AnthropicCapabilitySupport | boolean | null | undefined>>; readonly image_input?: AnthropicCapabilitySupport; readonly pdf_input?: AnthropicCapabilitySupport; readonly structured_outputs?: AnthropicCapabilitySupport; readonly thinking?: AnthropicCapabilitySupport & { readonly types?: { readonly adaptive?: AnthropicCapabilitySupport; readonly enabled?: AnthropicCapabilitySupport; }; }; }
+./anthropic AnthropicModelConfig	interface AnthropicModelConfig extends Omit<ModelConfig, "provider" | "compat"> { readonly compat?: JsonObject & { readonly adaptiveThinking?: boolean; readonly preserveThinking?: boolean; readonly thinking?: boolean | JsonObject; readonly reasoning_effort?: string; }; readonly provider?: "anthropic"; }
+./anthropic AnthropicModelEntry	interface AnthropicModelEntry { readonly capabilities?: AnthropicModelCapabilities | null; readonly created_at?: string; readonly display_name?: string; readonly id: string; readonly lifecycle?: "active" | "deprecated" | "retired"; readonly line?: string | null; readonly max_input_tokens?: number | null; readonly max_tokens?: number | null; readonly type?: string; }
+./anthropic AnthropicProviderConfig	interface AnthropicProviderConfig { readonly apiKey?: string; readonly baseUrl?: string; readonly models?: readonly ModelConfig[]; readonly transport?: ProviderTransportConfig; }
+./anthropic AnthropicProviderOptions	interface AnthropicProviderOptions { readonly apiKey?: SecretSource; readonly baseUrl?: string; readonly fetch?: typeof fetch; readonly id?: string; readonly transport?: ProviderTransportConfig; }
+./anthropic AnthropicProviderPackageOptions	interface AnthropicProviderPackageOptions { readonly fetch?: typeof fetch; readonly id?: string; }
+./anthropic ListAnthropicModelsOptions	interface ListAnthropicModelsOptions { readonly apiKey?: SecretSource; readonly baseUrl?: string; readonly fetch?: typeof fetch; readonly provider?: string; readonly signal?: AbortSignal; }
+./anthropic anthropic	function anthropic(options?: AnthropicProviderPackageOptions & AnthropicProviderConfig): PackageInstance
+./anthropic anthropicModels	const anthropicModels: readonly ModelConfig[]
+./anthropic anthropicThinking	function anthropicThinking(request: ProviderRequest): JsonObject | undefined
+./anthropic createAnthropicProvider	function createAnthropicProvider(options?: AnthropicProviderOptions): RoutedProvider
+./anthropic default	const definition: import("@arnilo/prism").PackageDefinition<AnthropicProviderConfig>
+./anthropic defineAnthropicModel	function defineAnthropicModel(config: AnthropicModelConfig): ModelConfig
+./anthropic listAnthropicModels	function listAnthropicModels(options?: ListAnthropicModelsOptions): Promise<ModelConfig[]>
+./anthropic mapAnthropicModel	function mapAnthropicModel(entry: AnthropicModelEntry, options?: { readonly provider?: string; }): ModelConfig
+./bedrock BEDROCK_CHAT_ROUTE	const BEDROCK_CHAT_ROUTE: RoutedProviderRoute<"openai-chat">
+./bedrock BEDROCK_DEFAULT_API_KEY_REF	const BEDROCK_DEFAULT_API_KEY_REF = "env:BEDROCK_API_KEY"
+./bedrock BEDROCK_DEFAULT_REGION	const BEDROCK_DEFAULT_REGION = "us-east-1"
+./bedrock BEDROCK_MESSAGES_ROUTE	const BEDROCK_MESSAGES_ROUTE: RoutedProviderRoute<"anthropic-messages">
+./bedrock BEDROCK_RESPONSES_ROUTE	const BEDROCK_RESPONSES_ROUTE: RoutedProviderRoute<"openai-responses">
+./bedrock BedrockGuardrail	interface BedrockGuardrail { readonly identifier: string; readonly version: string; }
+./bedrock BedrockModelConfig	interface BedrockModelConfig extends Omit<ModelConfig, "provider" | "compat"> { readonly compat?: JsonObject & { readonly route?: BedrockRoute; readonly preserveThinking?: boolean; readonly thinking?: boolean | JsonObject; readonly reasoning_effort?: string; }; readonly provider?: "bedrock"; }
+./bedrock BedrockProviderConfig	interface BedrockProviderConfig { readonly apiKey?: string; readonly baseUrl?: string; readonly endpoint?: "runtime" | "mantle"; readonly guardrail?: BedrockGuardrail; readonly mantlePathPrefix?: "/v1" | "/openai/v1"; readonly models?: readonly ModelConfig[]; readonly region?: string; readonly transport?: ProviderTransportConfig; }
+./bedrock BedrockProviderOptions	interface BedrockProviderOptions { readonly apiKey?: SecretSource; readonly baseUrl?: string; readonly endpoint?: "runtime" | "mantle"; readonly fetch?: typeof fetch; readonly guardrail?: BedrockGuardrail; readonly id?: string; readonly mantlePathPrefix?: "/v1" | "/openai/v1"; readonly region?: string; readonly transport?: ProviderTransportConfig; }
+./bedrock BedrockProviderPackageOptions	interface BedrockProviderPackageOptions { readonly fetch?: typeof fetch; readonly id?: string; }
+./bedrock BedrockRoute	type BedrockRoute = "openai" | "anthropic" | "responses"
+./bedrock bedrock	function bedrock(options?: BedrockProviderPackageOptions & BedrockProviderConfig): PackageInstance
+./bedrock bedrockModels	const bedrockModels: readonly ModelConfig[]
+./bedrock bedrockRuntimeBaseUrl	function bedrockRuntimeBaseUrl(region?: string): string
+./bedrock createBedrockProvider	function createBedrockProvider(options?: BedrockProviderOptions): RoutedProvider
+./bedrock default	const definition: import("@arnilo/prism").PackageDefinition<BedrockProviderConfig>
+./bedrock defineBedrockModel	function defineBedrockModel(config: BedrockModelConfig): ModelConfig
+./bedrock routeForBedrockModel	function routeForBedrockModel(modelId: string): BedrockRoute
 ./commandcode COMMAND_CODE_CHAT_ROUTE	const COMMAND_CODE_CHAT_ROUTE: RoutedProviderRoute<"openai-chat">
 ./commandcode COMMAND_CODE_DEFAULT_API_KEY_REF	const COMMAND_CODE_DEFAULT_API_KEY_REF = "env:COMMAND_CODE_API_KEY"
 ./commandcode COMMAND_CODE_DEFAULT_BASE_URL	const COMMAND_CODE_DEFAULT_BASE_URL = "https://api.commandcode.ai/provider/v1"
@@ -212,10 +251,10 @@
 ./openai-codex OpenAICodexAuthError	class OpenAICodexAuthError extends Error { constructor(code: string, message: string); readonly code: string; }
 ./openai-codex OpenAICodexAuthMethod	type OpenAICodexAuthMethod = Extract<AuthMethod, { kind: "oauth"; }>
 ./openai-codex OpenAICodexCredentialRecord	interface OpenAICodexCredentialRecord { readonly access: string; readonly clientId: string; readonly earliestRefreshAt?: number; readonly expires: number; readonly hostId: string; readonly idToken?: string; readonly refresh: string; readonly scope: string; readonly sub?: string; readonly v: 1; }
-./openai-codex OpenAICodexCredentialSlot	interface OpenAICodexCredentialSlot { delete?(ref: string): Promise<void>; resolve(ref: string, request?: ProviderRequest): Promise<Secret | undefined>; store?(ref: string, secret: Secret): Promise<void>; }
+./openai-codex OpenAICodexCredentialSlot	interface OpenAICodexCredentialSlot { delete?(ref: string, request?: ProviderRequest): Promise<void>; resolve(ref: string, request?: ProviderRequest): Promise<Secret | undefined>; store?(ref: string, secret: Secret, request?: ProviderRequest): Promise<void>; }
 ./openai-codex OpenAICodexModelConfig	interface OpenAICodexModelConfig extends Omit<ModelConfig, "provider" | "compat"> { readonly compat?: JsonObject & { readonly route?: string; readonly reasoning?: JsonObject; }; readonly provider?: "openai-codex"; }
 ./openai-codex OpenAICodexModelEntry	interface OpenAICodexModelEntry { readonly auto_compact_token_limit?: number | null; readonly context_window?: number; readonly default_reasoning_level?: string; readonly description?: string; readonly display_name?: string; readonly input_modalities?: readonly string[]; readonly max_context_window?: number; readonly slug: string; readonly supported_in_api?: boolean; readonly supported_reasoning_levels?: readonly (string | { readonly effort?: string; })[]; readonly supports_parallel_tool_calls?: boolean; readonly supports_reasoning_summary_parameter?: boolean; readonly visibility?: string; }
-./openai-codex OpenAICodexOAuthConfig	interface OpenAICodexOAuthConfig { readonly appName?: string; readonly callback?: "listen" | "paste"; readonly callbackPort?: number; readonly credential: string; readonly fetch?: typeof fetch; readonly now?: () => number; readonly signal?: AbortSignal; readonly slot?: OpenAICodexCredentialSlot; }
+./openai-codex OpenAICodexOAuthConfig	interface OpenAICodexOAuthConfig { readonly appName?: string; readonly callback?: "listen" | "paste"; readonly callbackPort?: number; readonly credential: string; readonly fetch?: typeof fetch; readonly now?: () => number; readonly signal?: AbortSignal; readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>; readonly slot?: OpenAICodexCredentialSlot; }
 ./openai-codex OpenAICodexPlanUsageNotGrantedError	class OpenAICodexPlanUsageNotGrantedError extends OpenAICodexAuthError { constructor(message: string); }
 ./openai-codex OpenAICodexProviderConfig	interface OpenAICodexProviderConfig { readonly appName?: string; readonly baseUrl?: string; readonly callbackPort?: number; readonly credential?: string; readonly models?: readonly ModelConfig[]; readonly transport?: ProviderTransportConfig; }
 ./openai-codex OpenAICodexProviderPackageOptions	interface OpenAICodexProviderPackageOptions { readonly callback?: "listen" | "paste"; readonly fetch?: typeof fetch; readonly id?: string; }
@@ -248,13 +287,14 @@
 ./opencode-go OPENCODE_GO_DEFAULT_API_KEY_REF	const OPENCODE_GO_DEFAULT_API_KEY_REF = "env:OPENCODE_GO_API_KEY"
 ./opencode-go OPENCODE_GO_DEFAULT_BASE_URL	const OPENCODE_GO_DEFAULT_BASE_URL = "https://opencode.ai/zen/go/v1"
 ./opencode-go OPENCODE_GO_MESSAGES_ROUTE	const OPENCODE_GO_MESSAGES_ROUTE: RoutedProviderRoute<"anthropic-messages">
+./opencode-go OPENCODE_GO_RESPONSES_ROUTE	const OPENCODE_GO_RESPONSES_ROUTE: RoutedProviderRoute<"openai-responses">
 ./opencode-go OPENCODE_SESSION_ID_MAX_LENGTH	const OPENCODE_SESSION_ID_MAX_LENGTH = 128
 ./opencode-go OpenCodeGoModelConfig	interface OpenCodeGoModelConfig extends Omit<ModelConfig, "provider" | "compat"> { readonly compat?: JsonObject & { readonly route?: OpenCodeGoRoute; readonly preserveThinking?: boolean; readonly reasoning_effort?: string; readonly thinking?: boolean | JsonObject; readonly reasoning?: JsonObject; }; readonly provider?: "opencode-go"; }
 ./opencode-go OpenCodeGoModelEntry	interface OpenCodeGoModelEntry { readonly capabilities?: { readonly structured_output?: boolean | "json_schema"; }; readonly created?: number; readonly id: string; readonly object?: string; readonly owned_by?: string; }
 ./opencode-go OpenCodeGoProviderConfig	interface OpenCodeGoProviderConfig { readonly apiKey?: string; readonly baseUrl?: string; readonly models?: readonly ModelConfig[]; readonly transport?: ProviderTransportConfig; }
 ./opencode-go OpenCodeGoProviderOptions	interface OpenCodeGoProviderOptions { readonly apiKey?: SecretSource; readonly baseUrl?: string; readonly fetch?: typeof fetch; readonly id?: string; readonly transport?: ProviderTransportConfig; }
 ./opencode-go OpenCodeGoProviderPackageOptions	interface OpenCodeGoProviderPackageOptions { readonly fetch?: typeof fetch; readonly id?: string; }
-./opencode-go OpenCodeGoRoute	type OpenCodeGoRoute = "openai" | "anthropic"
+./opencode-go OpenCodeGoRoute	type OpenCodeGoRoute = "openai" | "anthropic" | "responses"
 ./opencode-go createOpenCodeGoProvider	function createOpenCodeGoProvider(options?: OpenCodeGoProviderOptions): RoutedProvider
 ./opencode-go default	const definition: import("@arnilo/prism").PackageDefinition<OpenCodeGoProviderConfig>
 ./opencode-go defineOpenCodeGoModel	function defineOpenCodeGoModel(config: OpenCodeGoModelConfig): ModelConfig

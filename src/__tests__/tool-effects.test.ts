@@ -1,6 +1,6 @@
-import assert from "node:assert/strict";
 import { describe, it } from "bun:test";
-import type { ToolCallContent, ToolDefinition, ToolEffectKey, ToolEffectStore } from "../index.js";
+import assert from "node:assert/strict";
+import type { AgentEvent, ToolCallContent, ToolCallRecord, ToolDefinition, ToolEffectKey, ToolEffectStore } from "../index.js";
 import {
   askEveryTool,
   createAgent,
@@ -13,9 +13,9 @@ import {
   providerTextDelta,
   toolCallContent,
 } from "../index.js";
+import { providerPackage } from "../provider-kit/index.js";
 import { assertToolEffectStoreConforms } from "../testing/tool-effect-store-conformance.js";
 import { deriveToolEffectKey, toolEffectArgumentsHash } from "../tool-effects.js";
-import { providerPackage } from "../provider-kit/index.js";
 
 const ownership = { tenantId: "tenant", accountId: "account", userId: "user" };
 const context = { sessionId: "session", runId: "run", toolCallId: "call" };
@@ -61,6 +61,19 @@ function invoke(
 describe("ToolEffectStore", () => {
   it("conforms against the dependency-free memory store", async () => {
     await assertToolEffectStoreConforms(() => createMemoryToolEffectStore());
+  });
+
+  it("oversized_result_is_refused_with_limit_and_claim_survives", async () => {
+    await assertToolEffectStoreConforms(() => createMemoryToolEffectStore({ limits: { maxResultBytes: 1024 } }), {
+      maxResultBytes: 1024,
+    });
+    const base = createMemoryToolEffectStore();
+    const accepting: ToolEffectStore = {
+      ...base,
+      // Silently drops an oversized result instead of refusing it.
+      complete: (input) => base.complete(JSON.stringify(input.result ?? "").length > 64 * 1024 ? { ...input, result: undefined } : input),
+    };
+    await assert.rejects(() => assertToolEffectStoreConforms(() => accepting), /must refuse an oversized result/);
   });
 
   it("expires pending safely, dispatched as unknown, and never cleans unknown", async () => {
@@ -217,13 +230,12 @@ describe("tool effect dispatch", () => {
     assert.equal(calls, 0);
   });
 
-  it("turns post-dispatch throws and result overflow into unknown without replay", async () => {
+  it("turns post-dispatch throws and error results into unknown without replay", async () => {
     for (const tool of [
       mutation(() => {
         throw new Error("remote commit may have succeeded");
       }),
       mutation(() => ({ toolCallId: "call", name: "mutate", error: { message: "remote outcome failed" } })),
-      mutation(() => ({ toolCallId: "call", name: "mutate", value: "x".repeat(70 * 1024) })),
     ]) {
       const store = createMemoryToolEffectStore();
       const first = await invoke(store, tool);
@@ -231,6 +243,131 @@ describe("tool effect dispatch", () => {
       assert.equal(first.error?.code, "ERR_PRISM_TOOL_EFFECT_UNKNOWN");
       assert.equal(duplicate.error?.code, "ERR_PRISM_TOOL_EFFECT_UNKNOWN");
     }
+  });
+
+  // Probe kernel-run/p6.ts case h: a durable tool that succeeded with a result over the store's cap.
+  function deployTool(onRun: () => void): ToolDefinition {
+    return {
+      name: "deploy",
+      effect: { kind: "external_mutation", idempotency: "optional" },
+      execute: (args) => {
+        onRun();
+        return { toolCallId: "call", name: "deploy", value: "x".repeat(Number(args.size)) };
+      },
+    };
+  }
+
+  function deploy(store: ToolEffectStore, tool: ToolDefinition, size: number, id = "call", extra = {}) {
+    return dispatchToolCall({
+      call: { type: "tool_call", id, name: "deploy", arguments: { size } },
+      registry: createToolRegistry([tool]),
+      context: { ...context, toolCallId: id },
+      ownership: { tenantId: "t1" },
+      effectStore: store,
+      ...extra,
+    });
+  }
+
+  function deployKey(size: number, id = "call"): ToolEffectKey {
+    const base = {
+      ownership: { tenantId: "t1" },
+      sessionId: "session",
+      runId: "run",
+      toolCallId: id,
+      toolName: "deploy",
+      argumentsHash: toolEffectArgumentsHash({ size }),
+    };
+    return { ...base, key: deriveToolEffectKey(base) };
+  }
+
+  it("large_durable_result_is_returned_and_completed", async () => {
+    const store = createMemoryToolEffectStore();
+    let runs = 0;
+    const tool = deployTool(() => runs++);
+    const events: AgentEvent[] = [];
+    const rows: ToolCallRecord[] = [];
+    const ledger = { appendRun() {}, appendEvent() {}, appendUsage() {}, appendToolCall: (row: ToolCallRecord) => void rows.push(row) };
+    const large = await deploy(store, tool, 100_000, "call", { emit: (event: AgentEvent) => void events.push(event), ledger });
+    const small = await deploy(store, tool, 10, "call-small");
+
+    assert.equal(large.error, undefined);
+    assert.equal(large.value, "x".repeat(100_000));
+    assert.equal(small.value, "x".repeat(10));
+    assert.equal(runs, 2);
+    const record = await store.get(deployKey(100_000));
+    assert.equal(record?.status, "completed");
+    assert.equal(record?.result, undefined);
+    const completed = events.find((event) => event.type === "tool.completed");
+    assert.equal(completed?.type === "tool.completed" && completed.status, "finished");
+    assert.deepEqual(
+      rows.map((row) => row.status),
+      ["started", "finished"],
+    );
+  });
+
+  it("large_durable_result_replay_reports_completed_without_result", async () => {
+    const store = createMemoryToolEffectStore();
+    let runs = 0;
+    const tool = deployTool(() => runs++);
+    await deploy(store, tool, 100_000);
+    const replay = await deploy(store, tool, 100_000);
+    assert.equal(replay.error?.code, "ERR_PRISM_TOOL_EFFECT_COMPLETED");
+    assert.equal(replay.error?.message, "tool effect already completed without replayable result");
+    assert.equal(runs, 1);
+  });
+
+  it("store_failure_other_than_limit_stays_unknown", async () => {
+    const base = createMemoryToolEffectStore();
+    const store: ToolEffectStore = {
+      ...base,
+      complete: async () => {
+        throw new Error("connection dropped");
+      },
+    };
+    const result = await deploy(
+      store,
+      deployTool(() => {}),
+      100_000,
+    );
+    assert.equal(result.error?.code, "ERR_PRISM_TOOL_EFFECT_UNKNOWN");
+    assert.equal((await base.get(deployKey(100_000)))?.status, "unknown");
+  });
+
+  it("second_complete_failure_stays_unknown", async () => {
+    const base = createMemoryToolEffectStore();
+    let completes = 0;
+    const store: ToolEffectStore = {
+      ...base,
+      complete: async (input) => {
+        completes += 1;
+        if (input.result === undefined) throw new Error("connection dropped");
+        return base.complete(input);
+      },
+    };
+    const result = await deploy(
+      store,
+      deployTool(() => {}),
+      100_000,
+    );
+    assert.equal(completes, 2);
+    assert.equal(result.error?.code, "ERR_PRISM_TOOL_EFFECT_UNKNOWN");
+    assert.equal((await base.get(deployKey(100_000)))?.status, "unknown");
+  });
+
+  it("durable_result_with_foreign_call_id_is_normalized", async () => {
+    const store = createMemoryToolEffectStore();
+    const tool = mutation(() => ({ toolCallId: "other", name: "elsewhere", value: "done" }));
+    const first = await invoke(store, tool);
+    assert.equal(first.error, undefined);
+    assert.equal(first.toolCallId, "call");
+    assert.equal(first.name, "mutate");
+    assert.equal(first.value, "done");
+    assert.equal((await store.get(effectKey()))?.result?.toolCallId, "call");
+    // The same oversized foreign-id result reaches the size fallback instead of a conflict.
+    const large = mutation(() => ({ toolCallId: "other", name: "mutate", value: "x".repeat(70 * 1024) }));
+    const second = await invoke(createMemoryToolEffectStore(), large);
+    assert.equal(second.error, undefined);
+    assert.equal(second.toolCallId, "call");
   });
 
   it("treats an uncertain dispatched transition as unknown", async () => {

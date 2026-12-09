@@ -1,6 +1,6 @@
 # `@arnilo/prism-ai/opencode-go`
 
-OpenCode Go provider package for [Prism](https://github.com/ashiqrniloy/prism): registers the `opencode-go` provider, resolves its key from an `env:`/`keyring:` ref per request, and ships the dual-route wire (Anthropic Messages and OpenAI Chat) plus the model catalog.
+OpenCode Go provider package for [Prism](https://github.com/ashiqrniloy/prism): registers the `opencode-go` provider, resolves its key from an `env:`/`keyring:` ref per request, and ships the three-route wire (Anthropic Messages, OpenAI Chat and OpenAI Responses) plus the model catalog.
 
 ## Install
 
@@ -37,7 +37,7 @@ Set config through the code instance (`opencodeGo({ apiKey: "env:OPENCODE_GO_API
 
 ## Behaviour
 
-- **Two routes, one provider.** Built on the routed provider builder (`createRoutedProvider`). `compat.route` or `routeForOpenCodeGoModel` picks the wire: `anthropic` (`minimax-*`, `qwen*`) posts to `/messages` with `x-api-key` + `anthropic-version`, and default `openai` posts to `/chat/completions` with bearer token. Replays thinking (`reasoning_content` on chat route; thinking blocks on Anthropic route).
+- **Three routes, one provider.** Built on the routed provider builder (`createRoutedProvider`). `compat.route` or `routeForOpenCodeGoModel` picks the wire: `anthropic` (`minimax-*`, `qwen*`) posts to `/messages` with `x-api-key` + `anthropic-version`; `responses` (`subq-*`, OpenCode's `@ai-sdk/openai` models) posts to `/responses` with `store: false` (the gateway's conversion from the other two wires rejects their tool results); and default `openai` posts to `/chat/completions` with bearer token. Replays thinking (`reasoning_content` on chat route; thinking blocks on Anthropic route).
 - **Session correlation requirement.** Fails closed with `ProviderRequirementError` before any fetch if `options.sessionId` is missing.
 - **Session affinity.** Injects `x-opencode-session` header derived from sanitized `cacheKey ?? sessionId` (max 128 characters) to maintain worker cache affinity across forks.
 - **Structured output.** Native `json_schema` supported on live-verified models (`mimo-v2.5`, `mimo-v2.5-pro`). Unverified models (e.g. `deepseek-v4-pro`) reject before dispatch.
@@ -53,7 +53,7 @@ Set config through the code instance (`opencodeGo({ apiKey: "env:OPENCODE_GO_API
 
 ## Named exports
 
-`createOpenCodeGoProvider`, `OPENCODE_GO_CHAT_ROUTE`, `OPENCODE_GO_MESSAGES_ROUTE`, `opencodeSession`, `OPENCODE_SESSION_ID_MAX_LENGTH`, and the catalog (`openCodeGoModels`, `defineOpenCodeGoModel`, `listOpenCodeGoModels`, `mapOpenCodeGoModel`, `routeForOpenCodeGoModel`, `openCodeGoThinkingLevels`, `openCodeGoThinkingFamily`).
+`createOpenCodeGoProvider`, `OPENCODE_GO_CHAT_ROUTE`, `OPENCODE_GO_MESSAGES_ROUTE`, `OPENCODE_GO_RESPONSES_ROUTE`, `opencodeSession`, `OPENCODE_SESSION_ID_MAX_LENGTH`, and the catalog (`openCodeGoModels`, `defineOpenCodeGoModel`, `listOpenCodeGoModels`, `mapOpenCodeGoModel`, `routeForOpenCodeGoModel`, `openCodeGoThinkingLevels`, `openCodeGoThinkingFamily`).
 
 ## License
 

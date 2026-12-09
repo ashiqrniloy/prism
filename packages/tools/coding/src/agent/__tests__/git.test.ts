@@ -8,7 +8,7 @@ import type { ToolExecutionContext, ToolResult } from "@arnilo/prism";
 import { createTempArtifactWriter } from "../artifacts.js";
 import { createCodingCheckTool } from "../checks.js";
 import { createGitOperations, GitError, resolveGitLimits } from "../git.js";
-import { SAFE_GIT_CONFIG_ARGS, SAFE_GIT_ENV } from "../git-exec.js";
+import { GIT_CONFIG_PREFLIGHT_ARGS, SAFE_GIT_CONFIG_ARGS, SAFE_GIT_ENV } from "../git-exec.js";
 import { parsePorcelainV2 } from "../git-status.js";
 import { createGitCommitTool, createGitPrHandoffTool, createGitStatusTool, createGitTools } from "../git-tools.js";
 
@@ -308,8 +308,10 @@ test("fake runner proves no shell and safe config args", async () => {
     });
     const status = await ops.status();
     assert.equal(status.branch.head, "main");
-    assert.ok(calls[0]?.includes("status"));
-    assert.ok(calls[0]?.includes("--porcelain=v2"));
+    // The repo-config preflight runs first, through the same runner.
+    assert.deepEqual(calls[0], [...GIT_CONFIG_PREFLIGHT_ARGS]);
+    assert.ok(calls[1]?.includes("status"));
+    assert.ok(calls[1]?.includes("--porcelain=v2"));
     assert.ok(SAFE_GIT_CONFIG_ARGS.includes("-c"));
     assert.ok(SAFE_GIT_CONFIG_ARGS.includes("core.hooksPath=/dev/null"));
   } finally {

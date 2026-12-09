@@ -358,7 +358,8 @@ function declaredMediaType(block: MediaContentBlock): string {
   return "application/octet-stream";
 }
 
-function estimateInlineMediaBytes(block: MediaContentBlock): number {
+/** Decoded size of a block's inline `data` (0 for URL or resource sources); not a root export. */
+export function estimateInlineMediaBytes(block: MediaContentBlock): number {
   const data = readDataField(block);
   if (data) return estimateBase64DecodedBytes(data);
   return 0;

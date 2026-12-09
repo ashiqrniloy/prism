@@ -226,9 +226,9 @@ function wilsonLow(successes, n, z = 1.96) {
 /**
  * Judge claims through the panel. A claim whose cited note is missing from the bundle cannot be shown
  * verbatim, so it is `unsupported` without a call. A panel that loses quorum records `failed`, which
- * counts against the claim: an unjudged claim is never rounded up to supported.
+ * counts against the claim: an unjudged claim is never rounded up to supported. `retries` re-judges a lost quorum.
  */
-export async function judgeClaims(claims, { panel, neededLog, concurrency = 4, cache = new Map(), signal } = {}) {
+export async function judgeClaims(claims, { panel, neededLog, concurrency = 4, cache = new Map(), signal, retries = 0 } = {}) {
   return mapOrdered(claims, concurrency, async (claim) => {
     const base = {
       id: claim.id,
@@ -242,22 +242,23 @@ export async function judgeClaims(claims, { panel, neededLog, concurrency = 4, c
     if (cache.has(claim.id)) return cache.get(claim.id);
     neededLog?.set(claim.id, new Map());
     let row;
-    try {
-      const result = await panel.score({
-        item: { id: claim.id, input: { claim: claim.text, notes: claim.notes, text: claim.text } },
-        result: dummyResult,
-        signal,
-      });
-      const perJudge = neededLog?.get(claim.id) ?? new Map();
-      const verdicts = result.metadata.labels.filter(Boolean).length;
-      const votes = new Map();
-      for (const needed of perJudge.values()) for (const index of needed) votes.set(index, (votes.get(index) ?? 0) + 1);
-      const neededCount = [...votes.values()].filter((count) => count * 2 > Math.max(verdicts, 1)).length;
-      row = { ...base, label: result.metadata.label, judged: true, labels: result.metadata.labels, neededCount };
-    } catch (error) {
-      if (error?.name === "AbortError") throw error;
-      row = { ...base, label: "unsupported", judged: false, failed: true };
-    }
+    for (let attempt = 0; !row?.judged && attempt <= retries; attempt++)
+      try {
+        const result = await panel.score({
+          item: { id: claim.id, input: { claim: claim.text, notes: claim.notes, text: claim.text } },
+          result: dummyResult,
+          signal,
+        });
+        const perJudge = neededLog?.get(claim.id) ?? new Map();
+        const verdicts = result.metadata.labels.filter(Boolean).length;
+        const votes = new Map();
+        for (const needed of perJudge.values()) for (const index of needed) votes.set(index, (votes.get(index) ?? 0) + 1);
+        const neededCount = [...votes.values()].filter((count) => count * 2 > Math.max(verdicts, 1)).length;
+        row = { ...base, label: result.metadata.label, judged: true, labels: result.metadata.labels, neededCount };
+      } catch (error) {
+        if (error?.name === "AbortError") throw error;
+        row = { ...base, label: "unsupported", judged: false, failed: true };
+      }
     cache.set(claim.id, row);
     return row;
   });
@@ -555,14 +556,21 @@ async function liveJudges({ refs, bundles, calls, gate }) {
  * The live claim panel without a gate check: the caller verifies its own gate first (plan 208 O-1 above, plan 209
  * W-1 in `work-outcome/live.mjs`). `calls` bounds the wire attempts and tokens; the panel accounts its own usage.
  */
-export async function openClaimJudges({ refs, calls, root = ".cache/memory-bench/audit/208-claims", freeOnly = false }) {
+export async function openClaimJudges({
+  refs,
+  calls,
+  root = ".cache/memory-bench/audit/208-claims",
+  freeOnly = false,
+  quota,
+  beforeAttempt,
+}) {
   const panel = resolveJudgePanel({ judges: refs });
   const { createAgent } = await import("@arnilo/prism");
   const { providerPackage } = await import("@arnilo/prism/provider-kit");
   const { openDiagnostic } = await import("./audit/zero-score.mjs");
   const { askJudge, refOf } = await import("./run.mjs");
   const limits = { wireAttempts: calls * 3, inputTokens: calls * 8_000, outputTokens: calls * 1_500, wallMs: 14_400_000, retries429: 4 };
-  const session = await openDiagnostic({ root, refs: panel.refs, limits, freeOnly });
+  const session = await openDiagnostic({ root, refs: panel.refs, limits, freeOnly, quota, beforeAttempt });
   const agents = new Map();
   for (const ref of panel.refs)
     agents.set(
@@ -597,7 +605,8 @@ export async function openClaimJudges({ refs, calls, root = ".cache/memory-bench
           timeoutMs: 300_000,
         }),
     })),
-    usage: () => session.usage?.() ?? null,
+    usage: session.usage,
+    account: session.account,
     close: async () => {
       for (const agent of agents.values()) await agent.dispose();
       session.close();

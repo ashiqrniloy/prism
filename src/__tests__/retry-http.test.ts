@@ -1,5 +1,7 @@
-import assert from "node:assert/strict";
 import { describe, it } from "bun:test";
+import assert from "node:assert/strict";
+import { providerError } from "../models/events.js";
+import { createDefaultRetryPolicy } from "../models/retry.js";
 import { parseErrorBody, providerHttpError, RETRYABLE_STATUSES } from "../provider-kit/retry-http.js";
 import { parseRetryAfterMs } from "../provider-kit/transport.js";
 
@@ -63,5 +65,42 @@ describe("@arnilo/prism/provider-kit (retry-http)", () => {
     assert.equal((plain as { failureClass?: string }).failureClass, "transient");
     const withBody = providerHttpError("Provider", { status: 503, code: 503 }, "upstream unavailable", []);
     assert.equal(withBody.message, "Provider request failed: 503 upstream unavailable");
+  });
+  it("provider_http_error_carries_retry_after_ms", () => {
+    // Plan 245 Task 2 (providers P1): before, the hint lived only in the message and the policy fell back to backoff.
+    const error = providerHttpError("Kilo", { status: 429, code: 429, retryAfterMs: 30_000 }, "slow down", []);
+    assert.equal((error as { retryAfterMs?: number }).retryAfterMs, 30_000);
+    assert.match(error.message, /retry_after_ms=30000/, "the message keeps the hint for humans");
+    const descriptor = Object.getOwnPropertyDescriptor(error, "retryAfterMs");
+    assert.deepEqual({ enumerable: descriptor?.enumerable, writable: descriptor?.writable }, { enumerable: true, writable: false });
+    const info = providerError(error).error;
+    assert.equal(info.retryAfterMs, 30_000);
+    const decision = createDefaultRetryPolicy({ random: () => 0.5 }).decide({ sessionId: "s", runId: "r", attempt: 1, error: info });
+    assert.deepEqual(decision, { retry: true, delayMs: 30_000 });
+  });
+
+  it("retry_after_over_the_bound_is_not_retried", () => {
+    const error = providerHttpError("Kilo", { status: 429, code: 429, retryAfterMs: 120_000 }, "slow down", []);
+    const info = providerError(error).error;
+    assert.equal(info.retryAfterMs, 120_000);
+    assert.deepEqual(createDefaultRetryPolicy().decide({ sessionId: "s", runId: "r", attempt: 1, error: info }), { retry: false });
+  });
+
+  it("provider_http_error_skips_non_finite_or_negative_hints", () => {
+    for (const retryAfterMs of [Number.NaN, Number.POSITIVE_INFINITY, -1]) {
+      const error = providerHttpError("Provider", { status: 429, code: 429, retryAfterMs }, "", []);
+      assert.equal(Object.hasOwn(error, "retryAfterMs"), false, String(retryAfterMs));
+    }
+    assert.equal(Object.hasOwn(providerHttpError("Provider", { status: 429, code: 429 }, "", []), "retryAfterMs"), false);
+  });
+
+  it("provider_http_error_failure_class_override_wins", () => {
+    const overflowBody = '{"error":{"message":"prompt is too long"}}';
+    assert.equal(
+      (providerHttpError("Provider", { status: 413, code: 413 }, overflowBody, []) as { failureClass?: string }).failureClass,
+      "context_overflow",
+    );
+    const error = providerHttpError("Provider", { status: 413, code: 413, failureClass: "permanent" }, overflowBody, []);
+    assert.equal((error as { failureClass?: string }).failureClass, "permanent");
   });
 });

@@ -25,6 +25,8 @@ export const DEFAULT_CAPACITY: Readonly<Record<"user" | "agent" | "project", Cap
   project: { notes: 500, tokens: 60_000 },
 });
 
+export const DEFAULT_EPISODE_CAPACITY: CapacityLimits = Object.freeze({ notes: 200, tokens: 60_000 });
+
 export const DEFAULT_EXCHANGE_CAPACITY: ExchangeCapacityLimits = Object.freeze({ hotTokens: 200_000 });
 
 export function capacityForLevel(level: MemoryNoteScope, capacity?: Readonly<Record<string, CapacityLimits>>): CapacityLimits {

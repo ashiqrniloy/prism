@@ -5,6 +5,7 @@
  * campaign only; it is not a reusable ceiling and not a new default budget.
  */
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import confirmatory from "./confirmatory.json" with { type: "json" };
@@ -329,6 +330,15 @@ export async function sourceFingerprint(paths, root = ".", { exclude } = {}) {
   return digest.digest("hex");
 }
 
+export const MEMORY_PRODUCT_PATHS = Object.freeze(["packages/memory/system/src", "packages/memory/core/src", "src"]);
+
+export async function memoryProductHash(root = ".", expected = process.env.PRISM_MEMORY_BENCH_PRODUCT_HASH) {
+  const paths = MEMORY_PRODUCT_PATHS.filter((path) => existsSync(join(root, path)));
+  const hash = await sourceFingerprint(paths, root);
+  if (expected && expected !== hash) throw new Error("MemoryBenchProduct: source differs from the campaign's product hash");
+  return hash;
+}
+
 /**
  * Pre-flight for the pre-fix arm: the harness must be byte-identical to the post-fix tree,
  * and the product must differ, otherwise the arm is not the treatment.
@@ -383,7 +393,6 @@ export function writeSideKey({
   extractorModel,
   generation,
   writeGeneration = EXTRACTOR_GENERATION,
-  promptTemplateHash,
   ingestHash,
 }) {
   for (const [name, value] of Object.entries({
@@ -393,28 +402,27 @@ export function writeSideKey({
     extractorModel,
     generation,
     writeGeneration,
-    promptTemplateHash,
     ingestHash,
   }))
     if (typeof value !== "string" || !value) throw new Error(`MemoryBenchWriteSideKey: ${name} is required`);
-  // `config` is in the key because `fabric-x` archives exchanges and `fabric-xc` also extracts facts;
-  // `writeGeneration` (plan 188.10 Task 5) because two extractor budgets never share one snapshot.
+  // `config` is in the key because two arms never share one store; `writeGeneration` (plan 188.10 Task 5) because two
+  // write budgets never share one snapshot. v4 (plan 219 Task 3): the consolidation extractor and its prompt template
+  // (`promptTemplateHash`) were retired, so the key no longer names them.
   return hash({
-    kind: "write-side-v3",
+    kind: "write-side-v4",
     config,
     dataset,
     productHash,
     extractorModel,
     generation,
     writeGeneration,
-    promptTemplateHash,
     ingestHash,
   });
 }
 
 /** Resolve the cache directory from the current trees; null when the product tree is unreadable. */
 export async function writeSideCacheDir({
-  config = "fabric-xc",
+  config = "fabric-x",
   dataset = WRITE_SIDE_DATASET,
   root = ".",
   writeGeneration = EXTRACTOR_GENERATION,
@@ -426,7 +434,6 @@ export async function writeSideCacheDir({
     extractorModel: EXTRACTOR_MODEL,
     generation: EXTRACTOR_GENERATION,
     writeGeneration,
-    promptTemplateHash: await fileFingerprint(["packages/memory/system/src/ltm/consolidation/prompts.ts"], root),
     ingestHash: await fileFingerprint(INGEST_PATHS, root),
   });
 }

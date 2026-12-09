@@ -1,0 +1,81 @@
+{
+  "gate": "M-4",
+  "plan": 220,
+  "partition": "dev",
+  "memoryModelCriteriaHash": "08aa24656d183ea98958e1536ddac8cf63a1df1c246e3f847d70efa025f18a18",
+  "status": "missing",
+  "rows": [
+    {
+      "row": "L1",
+      "gate": "M-4",
+      "status": "missing",
+      "tests": [
+        {
+          "id": "w1",
+          "pass": null
+        }
+      ]
+    },
+    {
+      "row": "L2",
+      "gate": "M-4",
+      "status": "missing",
+      "tests": [
+        {
+          "id": "recurrence",
+          "pass": null
+        },
+        {
+          "id": "false-trigger",
+          "pass": true
+        },
+        {
+          "id": "extinction",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "row": "L3",
+      "gate": "M-4",
+      "status": "missing",
+      "tests": [
+        {
+          "id": "w4",
+          "pass": null
+        },
+        {
+          "id": "prefix",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "row": "L4",
+      "gate": "M-4",
+      "status": "missing",
+      "tests": [
+        {
+          "id": "qa",
+          "pass": null
+        },
+        {
+          "id": "evidence-coverage",
+          "pass": null
+        },
+        {
+          "id": "suite-adopted",
+          "pass": null
+        }
+      ]
+    },
+    {
+      "row": "D8",
+      "gate": "M-4",
+      "status": "dropped",
+      "disposition": "dropped (owner, 2026-12-05: the dense leg's offline screen failed its registered rule, plan 219.3 Task 2)",
+      "decision": "denseLegClosed",
+      "tests": []
+    }
+  ]
+}

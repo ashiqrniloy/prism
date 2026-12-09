@@ -7,11 +7,13 @@
  * imported lazily, inside `longArmPackages`.
  *
  * Plan 218.5 Task 6 freezes these configs into the rule (`live.mjs` `SESSION_BENCH_LONG_RULE`, which pins each arm's
- * config hash); the owner's approval of the rule's hash confirms `WM_TRIGGER_TOKENS` and the arm list.
+ * config hash). The WM arms left with working memory (plan 218.4 Task 5): their configs are in the approved rules'
+ * gate records (rules eb3b5269, f42e1fe0, c64c5b97), and no rule builds them again.
  */
 import {
   configHash,
   keepRecentTokens,
+  SessionBenchArmRetired,
   thirdPartyContextPackage,
   armMemoryConfig as v3ArmMemoryConfig,
 } from "../session-bench/arms/prism.mjs";
@@ -24,47 +26,37 @@ import { dependencyEvidence } from "./agents.mjs";
  */
 export const LONG_DECISION_ARMS = Object.freeze(["memory-off-llm", "mem0", "STM-only", "STM-only-protect"]);
 /**
- * The WM arms, out of the decision since the owner dropped WM (2026-11-27). Their configs stay so the Task 7 pilot rows
- * (rules eb3b5269, f42e1fe0, c64c5b97) can be rerun offline; no live rule runs them. Plan 218.4 removes them with WM.
+ * The WM arms, out of the decision since the owner dropped WM (2026-11-27), retired with working memory (plan 218.4
+ * Task 5): `longArmMemoryConfig` refuses them (`SessionBenchArmRetired`). The rules that ran them (eb3b5269, f42e1fe0,
+ * c64c5b97) name them in their gate records; `retiredArms` in the later rules lists them.
  */
 export const LONG_RETIRED_ARMS = Object.freeze(["STM+WM", "STM+WM-deterministic"]);
 /** The benchmark's own instruments: the floor and the ceiling. They differ from the decision arms by design. */
 export const LONG_CALIBRATION_ARMS = Object.freeze(["amnesic", "oracle-notes"]);
-export const LONG_ARMS = Object.freeze([...LONG_DECISION_ARMS, ...LONG_RETIRED_ARMS, ...LONG_CALIBRATION_ARMS]);
+export const LONG_ARMS = Object.freeze([...LONG_DECISION_ARMS, ...LONG_CALIBRATION_ARMS]);
 /** The arms that run on session memory, and so have a ledger to instrument. */
-export const MEMORY_SYSTEM_ARMS = Object.freeze(["STM-only", "STM-only-protect", "STM+WM", "STM+WM-deterministic"]);
-/** The arms that set a scope through `memory:scope`, so WM runs. */
-export const WM_ARMS = Object.freeze(["STM+WM", "STM+WM-deterministic"]);
+export const MEMORY_SYSTEM_ARMS = Object.freeze(["STM-only", "STM-only-protect"]);
 
 /**
- * `wm.triggerTokens` for both WM arms, frozen in Task 6's rule as recommended (plan 218.5 Task 3 finding 1). At the product default (10,000) WM's first pass comes at about task 89, after the pool has
- * overflowed at about task 53; at 3,000 (one `wm.batchTokens` batch per pass) it comes at about task 27.
+ * The 0.14.0 defaults plus the arm's eviction order. Rehearsal is not configured: it needs `ltm`, and no arm turns
+ * `ltm` on, so no arm runs the Rehearsal drop (plan 218.5 Task 5 finding; plan 218.4 keeps it so).
  */
-export const WM_TRIGGER_TOKENS = 3_000;
-
-/**
- * The 0.14.0 defaults plus the arm's eviction order; a WM arm turns WM on (`wm: {}` is off by default since 0.14.0).
- * Rehearsal is not configured: the memory system turns it on only when `wm` and `ltm` both are, and no arm turns
- * `ltm` on, so no arm runs the Rehearsal drop (plan 218.5 Task 5 finding).
- */
-const memorySystemConfig = ({ eviction, wm }) => ({
+const memorySystemConfig = ({ eviction }) => ({
   enabled: true,
   stm: { model: "$worker" },
-  ...(wm ? { wm: { model: "$worker", ...wm } } : {}),
   context: { eviction },
 });
 
 /**
  * The memory part of a long arm's configuration (data only; `longArmPackages` turns it into packages).
  * - `memory-off-llm`, `mem0`, `amnesic`: v3's.
- * - `STM-only`: the memory system at the 0.14.0 defaults with Task 1's fixes (WM off), `context.eviction: "relevance"`.
+ * - `STM-only`: the memory system at its defaults with Task 1's fixes, `context.eviction: "relevance"`.
  * - `STM-only-protect`: the same with `"protect-user"` (Task 3's candidate order).
- * - `STM+WM`: the same as `STM-only`, with each phase's scope set through `memory:scope`, so WM runs on its model policy.
- * - `STM+WM-deterministic`: the same with `wm.policy: "deterministic"` (no WM model call).
  * - `oracle-notes`: `memory-off-llm` plus a harness block, before each task, of every dependency's current evidence
  *   ({@link oracleNotes}). It replaces v3's `oracle-context`: no window holds a 100-task session.
  */
 export function longArmMemoryConfig(arm) {
+  if (LONG_RETIRED_ARMS.includes(arm)) throw new SessionBenchArmRetired(arm);
   switch (arm) {
     case "memory-off-llm":
     case "mem0":
@@ -74,23 +66,10 @@ export function longArmMemoryConfig(arm) {
       return {
         package: "@arnilo/prism-memory-system",
         config: memorySystemConfig({ eviction: "relevance" }),
-        setScope: false,
         freshSessionPerTask: false,
       };
     case "STM-only-protect":
       return { ...longArmMemoryConfig("STM-only"), config: memorySystemConfig({ eviction: "protect-user" }) };
-    case "STM+WM":
-      return {
-        ...longArmMemoryConfig("STM-only"),
-        config: memorySystemConfig({ eviction: "relevance", wm: { policy: "model", triggerTokens: WM_TRIGGER_TOKENS } }),
-        setScope: true,
-      };
-    case "STM+WM-deterministic":
-      return {
-        ...longArmMemoryConfig("STM-only"),
-        config: memorySystemConfig({ eviction: "relevance", wm: { policy: "deterministic", triggerTokens: WM_TRIGGER_TOKENS } }),
-        setScope: true,
-      };
     case "oracle-notes":
       return { ...v3ArmMemoryConfig("memory-off-llm"), oracleNotes: true };
     default:

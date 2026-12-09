@@ -1,7 +1,8 @@
 // Explicit host composition for Phase 10 Channels. Calling this function (not importing it)
 // verifies the Bot API token, acquires the receiver lease and begins long polling.
-// Private DMs are always admitted; set `options.allowGroups` to also parse group/topic text
-// (the host `authorize` still decides per chat, topic and sender).
+// Private DMs are always parsed; set `options.allowGroups` to also parse group/topic text.
+// `options.authorize` is required (connectTelegram throws ChannelAuthorizeRequiredError without it)
+// and decides per chat, topic and sender. `handle(Request)` answers 401 unless `webhookSecret` is set.
 import type { Agent } from "@arnilo/prism";
 import {
   connectTelegram,

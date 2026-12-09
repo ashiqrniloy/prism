@@ -131,11 +131,13 @@ export {
   createBoundGitRunner,
   createGitOperations,
   GitError,
+  GitUnsafeConfigError,
   parsePorcelainV2,
   resolveGitLimits,
   runGitCli,
   SAFE_GIT_CONFIG_ARGS,
   SAFE_GIT_ENV,
+  UNSAFE_GIT_CONFIG_KEYS,
 } from "./git.js";
 export type { GitAwareRepositoryOptions } from "./git-aware-repository.js";
 export { createGitAwareRepositoryOperations, parseGitLsFilesZ } from "./git-aware-repository.js";
@@ -305,6 +307,7 @@ export type {
   RepositoryListRequest,
   RepositoryListResult,
   RepositoryOperations,
+  RepositoryPathSkip,
   RepositorySearchMatch,
   RepositorySearchRequest,
   RepositorySearchResult,
@@ -495,7 +498,7 @@ import type { MoveToolOptions } from "./move.js";
 import { createMoveTool } from "./move.js";
 import type { ReadToolOptions } from "./read.js";
 import { createReadTool } from "./read.js";
-import type { RepositoryLimitOptions, RepositoryOperations } from "./repository.js";
+import type { RepositoryLimitOptions, RepositoryOperations, RepositoryPathSkip } from "./repository.js";
 import type { ShellToolOptions } from "./shell.js";
 import { createShellTool } from "./shell.js";
 import { createShellOutputTool } from "./shell-output.js";
@@ -525,7 +528,11 @@ export interface ToolsOptions {
    * Shared repository limits/backends for `grep` / `glob`.
    * Per-tool `search` / `glob` options override these when both are set.
    */
-  repository?: RepositoryLimitOptions & { operations?: RepositoryOperations };
+  repository?: RepositoryLimitOptions & {
+    operations?: RepositoryOperations;
+    /** Files a directory walk in `grep`/`glob` skips (the package passes its protected read list). */
+    skipPath?: RepositoryPathSkip;
+  };
   /**
    * Ceilings on values the model passes as tool arguments (plan 239 Task 5): grep matches and context, glob
    * results and depth, shell timeout, delete fan-out. A per-tool `ceilings` wins.
@@ -556,6 +563,7 @@ function withRepositoryDefaults(
     repository: toolOptions?.repository ?? shared,
     operations: toolOptions?.operations ?? shared?.operations,
     exclude: toolOptions?.exclude ?? shared?.exclude,
+    skipPath: toolOptions?.skipPath ?? shared?.skipPath,
   };
 }
 

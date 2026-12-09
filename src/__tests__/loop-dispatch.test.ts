@@ -1,8 +1,8 @@
-import assert from "node:assert/strict";
 import { describe, it } from "bun:test";
-import { dispatchToolCallsInOrder } from "../loop/dispatch.js";
+import assert from "node:assert/strict";
 import type { Message, ToolCallContent, ToolResult } from "../index.js";
 import { toolCallContent } from "../index.js";
+import { dispatchToolCallsInOrder } from "../loop/dispatch.js";
 
 function result(call: ToolCallContent): ToolResult {
   return { toolCallId: call.id, name: call.name, value: call.id };
@@ -230,5 +230,61 @@ describe("dispatchToolCallsInOrder", () => {
       /delegated run suspended/,
     );
     assert.deepEqual(toolCallIds(appended), ["c2"]);
+  });
+
+  describe("a call that ran keeps its outcome when its result append fails", () => {
+    const rows = (appended: readonly Message[]) =>
+      appended.map((message) => {
+        const block = message.content[0];
+        return block?.type === "tool_result" ? [block.toolCallId, block.error?.code ?? "result"] : undefined;
+      });
+    /** Fails the append of the listed call's rows `times` times, then recovers. */
+    function flakyStore(failing: string, times: number, overrides: Partial<Parameters<typeof dispatchToolCallsInOrder>[1]> = {}) {
+      const appended: Message[] = [];
+      let failures = 0;
+      const ctx = stubCtx({
+        appendMessage: async (message: Message) => {
+          const block = message.content[0];
+          if (block?.type === "tool_result" && block.toolCallId === failing && failures < times) {
+            failures += 1;
+            throw new Error("store down");
+          }
+          appended.push(message);
+        },
+        ...overrides,
+      }).ctx;
+      return { ctx, appended };
+    }
+
+    it("ran_call_keeps_its_result_after_a_failed_append (serial)", async () => {
+      const dispatched: string[] = [];
+      const { ctx, appended } = flakyStore("c1", 1, {
+        dispatchToolCall: async (call) => {
+          dispatched.push(call.id);
+          return result(call);
+        },
+      });
+      await assert.rejects(dispatchToolCallsInOrder([toolCallContent("c1", "a", {}), toolCallContent("c2", "b", {})], ctx), /store down/);
+      assert.deepEqual(dispatched, ["c1"]);
+      assert.deepEqual(rows(appended), [
+        ["c1", "result"],
+        ["c2", "tool_call_not_dispatched"],
+      ]);
+    });
+
+    it("ran_call_keeps_its_result_after_a_failed_append (parallel)", async () => {
+      const { ctx, appended } = flakyStore("c1", 1, { toolConcurrency: 2 });
+      await assert.rejects(dispatchToolCallsInOrder([toolCallContent("c1", "a", {}), toolCallContent("c2", "b", {})], ctx), /store down/);
+      assert.deepEqual(rows(appended), [
+        ["c1", "result"],
+        ["c2", "result"],
+      ]);
+    });
+
+    it("ran_call_falls_back_to_outcome_unknown_when_its_result_cannot_be_written", async () => {
+      const { ctx, appended } = flakyStore("c1", 2);
+      await assert.rejects(dispatchToolCallsInOrder([toolCallContent("c1", "a", {})], ctx), /store down/);
+      assert.deepEqual(rows(appended), [["c1", "tool_call_outcome_unknown"]]);
+    });
   });
 });

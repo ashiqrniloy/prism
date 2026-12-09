@@ -7,7 +7,7 @@ import { bindChannelHostUi } from "./host-ui.js";
 import { retryableAdmission } from "./admission.js";
 import { DEFAULT_CHANNEL_LIMITS } from "./limits.js";
 import { createChannelStateStore } from "./state.js";
-import { type ChannelSecretSource, resolveChannelSecretRef, createChannelRedactor } from "./secret-ref.js";
+import { ChannelAuthorizeRequiredError, type ChannelSecretSource, resolveChannelSecretRef, createChannelRedactor } from "./secret-ref.js";
 import { createMemoryCheckpointStore, createMemoryLeaseStore } from "./memory-stores.js";
 import { createChannelRuntime } from "./runtime.js";
 import type {
@@ -1161,7 +1161,8 @@ export interface TelegramConnectOptions {
   readonly pairing?: {
     readonly ttlMs?: number;
   };
-  readonly authorize?: (
+  /** Required: maps a sender to a verified grant, or `false`. Missing → {@link ChannelAuthorizeRequiredError}. */
+  readonly authorize: (
     input: ChannelAuthorizeInput,
   ) => ChannelAuthorization | false | undefined | Promise<ChannelAuthorization | false | undefined>;
   readonly allowGroups?: boolean;
@@ -1172,11 +1173,15 @@ export interface TelegramConnectOptions {
   readonly extractDocumentText?: (bytes: Uint8Array, mimeType: string | undefined, signal?: AbortSignal) => Promise<string>;
   readonly apiOrigin?: string;
   readonly fetch?: typeof globalThis.fetch;
-  /** Webhook secret reference (env: or keyring:). Literal string throws ChannelTokenLiteralError. */
+  /**
+   * Webhook secret reference (env: or keyring:). Literal string throws ChannelTokenLiteralError.
+   * Required for `handle(Request)`: without it every webhook request is answered `401` unread.
+   */
   readonly webhookSecret?: string;
 }
 
 export async function connectTelegram(agent: Agent, options: TelegramConnectOptions): Promise<ChannelConnectionHandle> {
+  if (typeof options?.authorize !== "function") throw new ChannelAuthorizeRequiredError("connectTelegram");
   const resolvedToken = await resolveChannelSecretRef(agent, options.token);
   const resolvedWebhookSecret =
     options.webhookSecret === undefined ? undefined : await resolveChannelSecretRef(agent, options.webhookSecret);
@@ -1254,13 +1259,9 @@ export async function connectTelegram(agent: Agent, options: TelegramConnectOpti
   const handle: ChannelConnectionHandle = {
     async handle(update: unknown): Promise<unknown> {
       if (typeof Response !== "undefined" && typeof Request !== "undefined" && update instanceof Request) {
-        if (webhookHandler) return await webhookHandler(update);
-        const json = (await update.json()) as Record<string, unknown>;
-        const event = await media.prepareInboundEvent(json, update.signal);
-        if (!event) return new Response(null, { status: 204 });
-        const admission = await runtime.admit(event);
-        if (retryableAdmission(admission)) return new Response("Unavailable", { status: 503 });
-        return new Response(null, { status: 204 });
+        // Unsigned webhooks could forge any sender id; refuse them without reading the body.
+        if (!webhookHandler) return new Response(null, { status: 401 });
+        return await webhookHandler(update);
       }
       if (typeof update === "object" && update !== null) {
         if ("connectionId" in update && "externalActorId" in update && "eventId" in update) {

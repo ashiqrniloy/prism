@@ -10,14 +10,14 @@ import {
   providerToolCall,
   toolCallContent,
 } from "@arnilo/prism/testing";
-import { createMemoryVectorStore, type Memory, type VectorStore } from "@arnilo/prism-memory-system/core";
 import memorySystem, {
-  createMemory,
   createLongTermMemory,
+  createMemory,
   encodeMemoryNoteMetadata,
   resolveLifecycleConfig,
   SCOPE_CLOCK_COUNTER,
 } from "@arnilo/prism-memory-system";
+import { createMemoryVectorStore, type Memory, type VectorStore } from "@arnilo/prism-memory-system/core";
 
 // Memory lifecycle demo: one note's whole life, from a candidate to verified, shadowed, archived and revived.
 //
@@ -115,7 +115,19 @@ await projectA.remember(
         id: EPISODE,
         text: "debugging the flaky deploy on friday",
         createdAt: "2026-01-02T00:00:00.000Z",
-        metadata: { fabric: encodeMemoryNoteMetadata({ kind: "episode", created: 0 }), status: "candidate" },
+        metadata: {
+          fabric: encodeMemoryNoteMetadata({
+            kind: "episode",
+            created: 0,
+            episode: {
+              title: "Flaky deploy",
+              startedAt: "2026-01-02T00:00:00.000Z",
+              endedAt: "2026-01-02T01:00:00.000Z",
+              outcome: "abandoned",
+            },
+          }),
+          status: "candidate",
+        },
       },
     ],
   },
@@ -245,7 +257,7 @@ const deliveryAgent = await createAgent({
         tools: { root: deliveryRoot },
         scopes: { project: { root: deliveryProject } },
         team: { dir: ".prism/memory" },
-        rules: { scopes: ["user"] },
+        delivery: { priming: { rules: { scopes: ["user"] } } },
       },
     }),
   ],

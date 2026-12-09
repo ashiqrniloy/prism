@@ -52,6 +52,29 @@ export function settleOutstandingToolCalls(controller: RunController): Promise<v
   return settlers.get(controller)?.() ?? Promise.resolve();
 }
 
+/** The session id an external call is reported under; `providerId` is the vendor's id when they differ. */
+export interface ExternalCallId {
+  readonly id: string;
+  readonly providerId?: string;
+}
+
+const externalInvokers = new WeakMap<RunController, (call: ToolCallContent, origin?: EventOrigin) => Promise<ToolResult | undefined>>();
+
+/**
+ * Kernel-internal (the driver-kit bridge): run one vendor call through `executeTools` under its session
+ * id and return the result with the vendor's id. A controller the kernel did not build passes it as given.
+ */
+export async function invokeExternalTool(
+  controller: RunController,
+  call: ToolCallContent,
+  origin?: EventOrigin,
+): Promise<ToolResult | undefined> {
+  const invoke = externalInvokers.get(controller);
+  if (invoke) return invoke(call, origin);
+  const [result] = await controller.executeTools([call], origin === undefined ? {} : { origin });
+  return result;
+}
+
 /** A `tool.call` decision that carries replacement arguments. */
 function isRewrite(decision: ToolCallDecision | undefined): decision is { readonly rewrite: JsonObject } {
   return typeof decision === "object" && decision !== null && "rewrite" in decision;
@@ -113,8 +136,17 @@ export interface RunControllerInternals {
   /**
    * Resolve the `{ ask }` calls of one tool round: inline `host.ui` confirms, or a `suspend`
    * resolution for each call that no UI answered. The kernel owns this so a loop cannot skip it.
+   * `consume`: an allow spends a resumed run's pending entry (the driver path, which has no kernel dispatch).
    */
-  ask?(requests: readonly AskRequest[], options?: { readonly suspend?: boolean }): Promise<ReadonlyMap<string, AskResolution>>;
+  ask?(
+    requests: readonly AskRequest[],
+    options?: { readonly suspend?: boolean; readonly consume?: boolean },
+  ): Promise<ReadonlyMap<string, AskResolution>>;
+  /**
+   * Plan 243 Task 3: the session id for an external agent's call id, by the provider rule over the
+   * run's id set; a re-ask of a resumed suspension's ready call gets its stored id. Absent: ids pass as given.
+   */
+  externalCallId?(vendorId: string): ExternalCallId;
   /** Whether the loop can resume a suspended run (`snapshot` and `restore`, or the default loop). */
   readonly resumable?: boolean;
   /** Fold externally reported usage into the run's usage and limits. */
@@ -577,7 +609,57 @@ export function createRunController(internals: RunControllerInternals): RunContr
   // `subagent` activity opens a nested scope that later activity inherits until it completes.
   const scopes: EventOrigin[] = [];
   const currentOrigin = (): EventOrigin => scopes.at(-1) ?? baseOrigin;
+  /** Keyed by session id. */
   const startedTools = new Map<string, { readonly name: string; readonly at: number }>();
+  // Plan 243 Task 3: vendor id → session id. `live` holds a call from its first report until it
+  // completes, so a vendor that reuses the id later gets a new session id; `settled` keeps the last
+  // completed mapping so a `message` that reports the call or its result afterwards still matches it.
+  const liveIds = new Map<string, ExternalCallId>();
+  const settledIds = new Map<string, { readonly assigned: ExternalCallId; callSeen: boolean }>();
+  const assignExternal = (vendorId: string): ExternalCallId => {
+    let assigned = liveIds.get(vendorId);
+    if (!assigned) {
+      assigned = internals.externalCallId?.(vendorId) ?? { id: vendorId };
+      liveIds.set(vendorId, assigned);
+    }
+    return assigned;
+  };
+  const settleExternal = (vendorId: string): ExternalCallId | undefined => {
+    const assigned = liveIds.get(vendorId);
+    if (!assigned) return settledIds.get(vendorId)?.assigned;
+    liveIds.delete(vendorId);
+    settledIds.set(vendorId, { assigned, callSeen: false });
+    return assigned;
+  };
+  const externalMessage = (message: Message): Message => {
+    let changed = false;
+    const content = message.content.map((block) => {
+      if (block.type === "tool_call") {
+        let assigned = liveIds.get(block.id);
+        const settled = assigned ? undefined : settledIds.get(block.id);
+        if (settled && !settled.callSeen) {
+          settled.callSeen = true;
+          assigned = settled.assigned;
+        }
+        assigned ??= assignExternal(block.id);
+        if (assigned.id === block.id) return block;
+        changed = true;
+        return { ...block, id: assigned.id, ...(assigned.providerId === undefined ? {} : { providerId: assigned.providerId }) };
+      }
+      if (block.type === "tool_result") {
+        const assigned = liveIds.get(block.toolCallId) ?? settledIds.get(block.toolCallId)?.assigned;
+        if (!assigned || assigned.id === block.toolCallId) return block;
+        changed = true;
+        return { ...block, toolCallId: assigned.id };
+      }
+      return block;
+    });
+    return changed ? { ...message, content } : message;
+  };
+  const withExternalId = (call: ToolCallContent, assigned: ExternalCallId): ToolCallContent =>
+    assigned.id === call.id
+      ? call
+      : { ...call, id: assigned.id, ...(assigned.providerId === undefined ? {} : { providerId: assigned.providerId }) };
 
   const stamped = (event: AgentEvent): AgentEvent => ({ ...event, origin: currentOrigin() });
 
@@ -589,17 +671,20 @@ export function createRunController(internals: RunControllerInternals): RunContr
         internals.emit(stamped({ type: "message.delta", sessionId, runId, content: activity.content }));
         return;
       case "message": {
-        const message: Message = { ...activity.message, metadata: { ...activity.message.metadata, origin: currentOrigin() } };
+        const reported = externalMessage(activity.message);
+        const message: Message = { ...reported, metadata: { ...reported.metadata, origin: currentOrigin() } };
         const transformed = await append(message);
         internals.emit(stamped({ type: "message.completed", sessionId, runId, message: transformed }));
         return;
       }
       case "tool.started": {
         internals.limits.charge("maxToolCalls");
-        startedTools.set(activity.call.id, { name: activity.call.name, at: Date.now() });
+        const assigned = assignExternal(activity.call.id);
+        startedTools.set(assigned.id, { name: activity.call.name, at: Date.now() });
         const call: ToolCallContent = {
           type: "tool_call",
-          id: activity.call.id,
+          id: assigned.id,
+          ...(assigned.providerId === undefined ? {} : { providerId: assigned.providerId }),
           name: activity.call.name,
           arguments: (activity.call.args !== null && typeof activity.call.args === "object" && !Array.isArray(activity.call.args)
             ? activity.call.args
@@ -609,19 +694,19 @@ export function createRunController(internals: RunControllerInternals): RunContr
         return;
       }
       case "tool.progress": {
-        const name = startedTools.get(activity.toolCallId)?.name ?? "";
-        internals.emit(
-          stamped({ type: "tool.progress", sessionId, runId, toolCallId: activity.toolCallId, name, progress: activity.progress }),
-        );
+        const toolCallId = liveIds.get(activity.toolCallId)?.id ?? activity.toolCallId;
+        const name = startedTools.get(toolCallId)?.name ?? "";
+        internals.emit(stamped({ type: "tool.progress", sessionId, runId, toolCallId, name, progress: activity.progress }));
         return;
       }
       case "tool.completed": {
-        const started = startedTools.get(activity.toolCallId);
-        startedTools.delete(activity.toolCallId);
+        const toolCallId = (liveIds.has(activity.toolCallId) ? settleExternal(activity.toolCallId)?.id : undefined) ?? activity.toolCallId;
+        const started = startedTools.get(toolCallId);
+        startedTools.delete(toolCallId);
         const name = started?.name ?? "";
         const failed = activity.status !== "finished";
         const result: ToolResult = {
-          toolCallId: activity.toolCallId,
+          toolCallId,
           name,
           ...(activity.result !== undefined ? { value: activity.result } : {}),
           ...(failed ? { error: { message: activity.error ?? activity.status } } : {}),
@@ -631,7 +716,7 @@ export function createRunController(internals: RunControllerInternals): RunContr
             type: "tool.completed",
             sessionId,
             runId,
-            toolCallId: activity.toolCallId,
+            toolCallId,
             name,
             result,
             metadata: { durationMs: started ? Date.now() - started.at : 0, status: activity.status },
@@ -678,7 +763,10 @@ export function createRunController(internals: RunControllerInternals): RunContr
       request.args !== null && typeof request.args === "object" && !Array.isArray(request.args)
         ? (request.args as ToolCallContent["arguments"])
         : ({} as ToolCallContent["arguments"]);
-    const call: ToolCallContent = { type: "tool_call", id: request.toolCallId, name: request.name, arguments: args };
+    const call = withExternalId(
+      { type: "tool_call", id: request.toolCallId, name: request.name, arguments: args },
+      assignExternal(request.toolCallId),
+    );
     // The driver-kit gate shares the two-round rule, so an external loop cannot bypass the fix.
     let gated: { readonly decision: ToolCallDecision | undefined; readonly call: ToolCallContent };
     try {
@@ -703,7 +791,7 @@ export function createRunController(internals: RunControllerInternals): RunContr
     if (!internals.ask) return denied("non_interactive");
     let resolution: AskResolution | undefined;
     try {
-      resolution = (await internals.ask([{ call: gated.call, reason }], { suspend: resumable })).get(call.id);
+      resolution = (await internals.ask([{ call: gated.call, reason }], { suspend: resumable, consume: true })).get(call.id);
     } catch {
       return denied("tool_call_gate_failed");
     }
@@ -775,6 +863,17 @@ export function createRunController(internals: RunControllerInternals): RunContr
     restored: internals.restoredLoopState,
   };
   settlers.set(controller, settleOutstanding);
+  externalInvokers.set(controller, async (call, origin) => {
+    const vendorId = call.id;
+    try {
+      const [result] = await executeTools([withExternalId(call, assignExternal(vendorId))], origin === undefined ? {} : { origin });
+      // The vendor sees its own id; `tool.*` events, hooks and the ledger saw the session id.
+      return result === undefined ? undefined : { ...result, toolCallId: vendorId };
+    } finally {
+      // `executeTools` emitted `tool.completed` itself; no `observe` follows on this path.
+      settleExternal(vendorId);
+    }
+  });
   toolConcurrencies.set(controller, internals.toolConcurrency ?? DEFAULT_CONTROLLER_TOOL_CONCURRENCY);
   return controller;
 }

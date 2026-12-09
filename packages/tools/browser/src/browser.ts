@@ -1,3 +1,4 @@
+export type { BrowserOwner } from "./actions/types.js";
 export {
   type CdpExceptionDetails,
   type CdpMode,
@@ -45,7 +46,7 @@ export {
   DEFAULT_ACTION_TIMEOUT_MS,
   DEFAULT_BROWSER_LIMITS,
   DEFAULT_CLOSE_GRACE_MS,
-  DEFAULT_IDLE_RUN_TTL_MS,
+  DEFAULT_IDLE_SESSION_TTL_MS,
   DEFAULT_MAX_ACTION_INPUT_BYTES,
   DEFAULT_MAX_ACTIONS,
   DEFAULT_MAX_BLOCKED_URL_PATTERNS,
@@ -88,7 +89,6 @@ export {
   type BrowserNetworkPolicy,
   type BrowserUrlDecision,
   classifyBrowserUrl,
-  classifyHost,
   createNetworkBudget,
   installNetworkRouting,
   type NetworkBudget,
@@ -128,6 +128,7 @@ export type {
   BrowserActRequest,
   BrowserActResult,
   BrowserCdpOptions,
+  BrowserDialogInfo,
   BrowserDownloadInfo,
   BrowserEvaluateRequest,
   BrowserEvaluateResult,
@@ -147,6 +148,8 @@ export type {
   PlaywrightPage,
   PlaywrightRequest,
   PlaywrightRoute,
+  PlaywrightWebSocket,
+  PlaywrightWebSocketRoute,
   SnapshotRefInfo,
 } from "./types.js";
 export {

@@ -60,7 +60,11 @@ export async function dispatchToolCallsInOrder(
       }
       return serial;
     } catch (error) {
-      await settleUnanswered(calls, answered, running === answered ? error : undefined, ctx, serial);
+      // The call at `answered` ran when its result is already in `serial`: only its append failed.
+      const ran = serial.length > answered ? serial[answered] : undefined;
+      if (ran) await settleRanCall(ran, ctx);
+      const from = ran ? answered + 1 : answered;
+      await settleUnanswered(calls, from, running === answered ? error : undefined, ctx, serial);
       throw error;
     }
   }
@@ -97,11 +101,18 @@ export async function dispatchToolCallsInOrder(
   // Persist before rethrowing: a stopped batch must not leave the branch with `tool_call`
   // ids that never got a `tool_result` (providers reject that history on the next turn).
   const claimed = Math.min(nextIndex, calls.length);
+  let appendFailure: unknown;
   for (let index = 0; index < calls.length; index += 1) {
     const result = results[index];
     if (result) {
       returned.push(result);
-      await appendToolResultMessage(result, ctx);
+      try {
+        await appendToolResultMessage(result, ctx);
+      } catch (error) {
+        // The call ran: keep its outcome, answer the rest, then rethrow the store's error.
+        appendFailure ??= error;
+        await settleRanCall(result, ctx);
+      }
       continue;
     }
     // Suspension/loop-state errors are not tool outcomes: their machinery appends the real
@@ -115,7 +126,40 @@ export async function dispatchToolCallsInOrder(
     ctx.settled?.(synthetic);
   }
   if (stopped) throw firstFailure;
+  if (appendFailure !== undefined) throw appendFailure;
   return returned;
+}
+
+/**
+ * A call that ran but whose result row failed to append: retry the real result once, else write an
+ * outcome-unknown row. Never `tool_call_not_dispatched`, which would tell the model a call that ran never
+ * did. Best-effort and never throws; no extra `tool.completed`, because the real one was already emitted.
+ */
+async function settleRanCall(result: ToolResult, ctx: ToolDispatchContext): Promise<void> {
+  try {
+    await appendToolResultMessage(result, ctx);
+    return;
+  } catch {
+    // Fall through to the outcome-unknown row.
+  }
+  try {
+    await appendToolResultMessage(outcomeUnknownSynthetic(result), ctx);
+  } catch {
+    // A failing store cannot be repaired here; the read-time repair covers the branch.
+  }
+}
+
+/** The row for a call that ran but whose result could not be recorded (`tool_call_outcome_unknown`). */
+function outcomeUnknownSynthetic(result: ToolResult): ToolResult {
+  return {
+    toolCallId: result.toolCallId,
+    name: result.name,
+    error: {
+      code: "tool_call_outcome_unknown",
+      message:
+        "The outcome of this tool call is unknown: it ran, but its result could not be recorded. Verify its effect before repeating it.",
+    },
+  };
 }
 
 /**

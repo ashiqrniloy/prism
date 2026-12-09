@@ -230,12 +230,63 @@
   },
   "golden": {
     "file": "packages/memory/system/src/ltm/__tests__/fixtures/removal-byte-identical.json",
-    "sha256": "0a02d4e44221c0866ae6d44bd738129dd4c7de88396cc3178c1055a60955981c",
+    "sha256": "75d93b3008149ba4f45b18d65a5f5a083ea8ece30349ba90d44dd665982742f4",
     "baseFile": "packages/memory/fabric/src/__tests__/fixtures/removal-byte-identical.json",
     "baseSha256": "6ee12dbd48ebe5c14b5c7a5d420d53109aa965e4e91cfac869177f39c316456b",
     "repinned": [
       "plan 216 Task 3 (2026-11-08)",
-      "plan 216 Task 7 (2026-11-09)"
+      "plan 216 Task 7 (2026-11-09)",
+      "plan 219 Task 1 (2026-11-29)",
+      "plan 219 Task 4 (2026-11-30)",
+      "plan 219.1 Task 3 (2026-12-03)",
+      "plan 219.1 Task 4 (2026-12-03)",
+      "plan 219.1 Task 6 (2026-12-03)",
+      "plan 219.1 Task 7 (2026-12-03)",
+      "plan 219.1 Task 8 (2026-12-03)",
+      "plan 219.1 Task 9 (2026-12-05)",
+      "plan 220 Task 2 (2026-12-06)"
+    ],
+    "repinnedAfter216": [
+      {
+        "by": "plan 219 Task 1 (2026-11-29)",
+        "previousSha256": "0a02d4e44221c0866ae6d44bd738129dd4c7de88396cc3178c1055a60955981c",
+        "reason": "stored episodes (plan 219 Task 1): memory.recall gains episode-only `from` and `to` parameters and shows episode lines; all 12 tool-schema hashes per preset (and so every request hash) changed; context and messages hashes unchanged"
+      },
+      {
+        "by": "plan 219.1 Task 3 (2026-12-03)",
+        "previousSha256": "061097c996add41344a4845b80f1e5b8e42f3ac1d39ba75d5928d39744fc68ee",
+        "reason": "one analyzer and one BM25F scorer across stores (plan 219.1 Task 3): lexical recall ranks by BM25F relevance and reports IDF-weighted confidence, so the notes memory.recall and the tail injection show, and their order, changed in 7 of 12 requests per preset (messages and request hashes); tool schemas, the tool catalogue and the context blocks are unchanged (digest 5aec1a4e…)"
+      },
+      {
+        "by": "plan 219.1 Task 4 (2026-12-03)",
+        "previousSha256": "de74a7b62a0be2658e841bfde6fbeeb8ebb3acf0db192bd59a43ab70f1d7e78b",
+        "reason": "one bounded activation score (plan 219.1 Task 4): memory.recall ranks by relevance plus a prior bounded to retrieval.priorBand (scope level, storage, retrieval and decay terms) in one scope as in several, and the hit's score is that activation, so the model-visible hit scores, and the order of hits that tie on relevance, changed in 4 of 12 requests per preset (messages and request hashes); tool schemas, the tool catalogue and the context blocks are unchanged (digest 5aec1a4e…)"
+      },
+      {
+        "by": "plan 219.1 Task 6 (2026-12-03)",
+        "previousSha256": "39b2a245ed7dc6dddfaeb6098ae03533e3f62e67978e8602319f238275337e10",
+        "reason": "the association index (plan 219.1 Task 6): spreading activation from the best hits over the store's association index feeds the `association` activation term, and the one-hop link expansion is gone; in the replay, exchanges and facts that share cited session entries reach each other, so the model-visible hit scores and the order of two near-tied facts changed in 2 of 12 requests per preset (messages, context and request hashes; the context block's file list renumbers its note ids by first appearance); the hits themselves, tool schemas and the tool catalogue are unchanged"
+      },
+      {
+        "by": "plan 219.1 Task 7 (2026-12-03)",
+        "previousSha256": "d94f01655a81c01288757c7cfecb40ce9ff7f282d111e7f255d9e53a938a5a99",
+        "reason": "recall modes (plan 219.1 Task 7): memory.recall gains `mode` (lookup, gather, chronology, history) and one description sentence, so all 12 tool-schema hashes per preset changed, with the tool catalogue in every request; recall output starts with `mode=<mode> (inferred)`, and read-time state grouping is retired, so the messages of every request changed. Context hashes are unchanged. With `retrieval.modes` off, the tool-schema hashes matched the previous golden byte for byte, and only the requests after a recall (4, 5, 11 and 12 per preset) differed: a lookup no longer groups same-key hits or marks them superseded."
+      },
+      {
+        "by": "plan 219.1 Task 8 (2026-12-03)",
+        "previousSha256": "1e57b2905c895d634d5d3b179cec6bd4456485d65f284d1aa3e2d46b18814dd6",
+        "reason": "metamemory (plan 219.1 Task 8): memory.recall's output gains a second line, `confidence=answer|partial|none` with matched, missing and suggested terms, the `Unmatched terms in returned notes` line is removed and the abstention line names the archive state, so the messages of the requests after a recall, and the request hashes, changed. The tool schema is unchanged (no parameter or description edit), and the context hashes are unchanged (passive delivery keeps its floors and never searches the archive)."
+      },
+      {
+        "by": "plan 219.1 Task 9 (2026-12-05)",
+        "previousSha256": "97eeca493b20076fe4e9e1e440e3ddd8864736c92a600abb8858cdd687ab9c52",
+        "reason": "delivery floors on the unweighted term share (plan 219.1 Task 9, gate M-T): recall's minSimilarity, the inject floors and probation read the hit's termShare, not the IDF-weighted confidence, so the exchanges the tail injection shows (and which are shown whole rather than as cards) changed; request and message hashes changed in 9 of 12 replays per preset; tool-schema hashes unchanged"
+      },
+      {
+        "by": "plan 220 Task 2 (2026-12-06)",
+        "previousSha256": "0070f283b964214c0574f551b6ab26ad63251bdcfebc23bc17cdd4e113333194",
+        "reason": "procedural memory (plan 220 Task 2): memory.insert's schema gains the procedure fields `when`, `steps` and `preconditions` and its description names them, so every tool-schema, message (the `Available tools` system line carries the description) and request hash in both presets changed; the context blocks are unchanged (digest `5aec1a4e…`; `ltm.delivery.procedures` is off in both presets)"
+      }
     ]
   },
   "cleanupCampaignDryRun": {
@@ -256,5 +307,5 @@
     "errorRows": []
   },
   "verdict": "preserved: every difference is attributed",
-  "sha256": "054d89c968bd5b654f0b729283c29aa70942ade4fb84ed361ab1962c4f2f54fc"
+  "sha256": "c7ad5e982d689d11798decb61dde6dce75e74324db685ad7cf6f6500145f4a22"
 }

@@ -1,8 +1,9 @@
 /**
  * Plan 218.5 Task 5: the long run's instrumentation. After each task the runner hands the session store's entries here,
  * and gets counts back: the block's size, STM's active pool, what the bound left out (by relevance), the Rehearsal
- * drops, and for the WM arms the WM items, tombstones and passes. For each dependent it records whether its sources'
- * records were in the block when the task started (record ids only).
+ * drops. For each dependent it records whether its sources' records were in the block when the task started (record
+ * ids only). Working memory's items, tombstones and passes left with WM (plan 218.4 Task 5): the product's fold ignores
+ * old `wm.recorded` and `observations.tombstoned` records, and so does this mirror.
  *
  * It reads the stored session as data and imports nothing from the memory system: the ledger's record types and the
  * product's `isDurableOrUserStatement` are mirrored, and `run.test.mjs` holds the mirror to the product. Every value it
@@ -14,8 +15,6 @@ import { blockTokens } from "./pressure.mjs";
 const LEDGER_KEY = "memory.session.ledger";
 const RECORDED = "memory.session.observations.recorded";
 const DROPPED = "memory.session.observations.dropped";
-const TOMBSTONED = "memory.session.observations.tombstoned";
-const WM_RECORDED = "memory.session.wm.recorded";
 export const RELEVANCES = Object.freeze(["low", "medium", "high", "critical"]);
 
 /** The product's `isDurableOrUserStatement` (`attribution.ts`), mirrored: durable, or a user statement or verbatim message. */
@@ -33,7 +32,7 @@ const sum = (values) => values.reduce((total, value) => total + value, 0);
 /**
  * The ledger and blocks of one stored session, folded in entry order. `taskOf` maps an entry to its task (0 before the
  * first prompt; a phase scope belongs to the task before it). Returns the records (with the task they cite), the
- * compactions (each with the records active at that point and the ones it kept) and the WM state.
+ * compactions (each with the records active at that point and the ones it kept).
  */
 export function foldStoredSession(entries) {
   const taskOf = new Map();
@@ -48,10 +47,6 @@ export function foldStoredSession(entries) {
   const records = new Map();
   const gone = new Set();
   const rehearsalDrops = [];
-  const tombstoned = new Set();
-  const wmItems = new Map();
-  const supersededItems = new Set();
-  const wmPasses = [];
   const compactions = [];
   for (const entry of entries) {
     const at = taskOf.get(entry.id) ?? 0;
@@ -64,7 +59,6 @@ export function foldStoredSession(entries) {
         active,
         descriptionTokens: sum(entry.data.memory.observations.map((record) => record.tokenCount ?? 0)),
         blockTokens: typeof entry.summary === "string" ? blockTokens(entry.summary) : 0,
-        wmItems: Array.isArray(entry.data.memory.wmItems) ? entry.data.memory.wmItems.length : 0,
         fullFold: entry.data.memory.fullFold === true,
       });
       continue;
@@ -88,21 +82,9 @@ export function foldStoredSession(entries) {
         if (!gone.has(id) && data.reason !== "superseded") rehearsalDrops.push({ task: at, id });
         gone.add(id);
       }
-    } else if (data.type === TOMBSTONED) {
-      for (const id of data.observationIds ?? []) {
-        tombstoned.add(id);
-        gone.add(id);
-      }
-    } else if (data.type === WM_RECORDED) {
-      for (const id of data.supersededItemIds ?? []) supersededItems.add(id);
-      for (const item of data.items ?? []) {
-        if (!wmItems.has(item.id)) wmItems.set(item.id, item);
-        supersededItems.delete(item.id);
-      }
-      if (data.processedIds?.length) wmPasses.push(at);
     }
   }
-  return { taskOf, records, gone, rehearsalDrops, tombstoned, wmItems, supersededItems, wmPasses, compactions };
+  return { taskOf, records, gone, rehearsalDrops, compactions };
 }
 
 /** The task of a session's first `after` dependent: G11 asks the pool to overflow before it. */
@@ -140,7 +122,6 @@ export function taskPressure(folded, n) {
           descriptionTokens: block.descriptionTokens,
           renderedTokens: block.blockTokens,
           records: block.kept.size,
-          wmItems: block.wmItems,
           fullFold: block.fullFold,
         }
       : null,
@@ -151,11 +132,6 @@ export function taskPressure(folded, n) {
     leftOutProtected: (block?.leftOut ?? []).filter((record) => record.protected).length,
     rehearsalDrops: drops.length,
     rehearsalDropsProtected: dropped.filter((record) => record.protected).length,
-    wm: {
-      items: [...folded.wmItems.keys()].filter((id) => !folded.supersededItems.has(id)).length,
-      tombstones: folded.tombstoned.size,
-      passes: folded.wmPasses.filter((task) => task <= n).length,
-    },
   };
 }
 
@@ -180,13 +156,11 @@ export function dependentBlocks(folded, session, n) {
     });
 }
 
-/** The session-level reading: the first task whose block left a record out, and the WM arms' first pass. */
-export function sessionPressureSummary(rows, folded) {
+/** The session-level reading: the first task whose block left a record out. */
+export function sessionPressureSummary(rows) {
   const overflow = rows.find((row) => sum(Object.values(row.leftOut)) > 0 || row.block?.fullFold);
   return {
     firstOverflowTask: overflow?.task ?? null,
-    firstWmPassTask: folded?.wmPasses[0] ?? null,
-    wmPasses: folded?.wmPasses.length ?? 0,
     leftOutProtected: Math.max(0, ...rows.map((row) => row.leftOutProtected)),
     rehearsalDrops: sum(rows.map((row) => row.rehearsalDrops)),
     rehearsalDropsProtected: sum(rows.map((row) => row.rehearsalDropsProtected)),

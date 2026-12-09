@@ -48,6 +48,7 @@ export interface E2BCommandHandle {
   wait(opts?: { signal?: AbortSignal }): Promise<E2BCommandResult>;
   kill?(): Promise<boolean | undefined>;
   sendStdin?(data: string | Uint8Array): Promise<void>;
+  closeStdin?(): Promise<void>;
 }
 
 export interface E2BCommandStartOpts {
@@ -241,6 +242,9 @@ function isBusyPause(error: unknown): boolean {
   return name === "ServiceBusyError" || name === "ServiceBusyException";
 }
 
+/** Stdin is sent in pieces so no single envd request carries a whole large write. */
+const E2B_STDIN_CHUNK_BYTES = 64 * 1024;
+
 function isHandle(value: unknown): value is E2BCommandHandle {
   return !!value && typeof value === "object" && typeof (value as E2BCommandHandle).wait === "function";
 }
@@ -412,6 +416,7 @@ class E2BProcessHandle implements SandboxProcessHandle {
 class E2BSandboxSession implements DisposableSandbox {
   readonly id: string;
   readonly capabilities: SandboxCapabilities;
+  readonly supportsStdin = true;
   readonly labels?: Readonly<Record<string, string>>;
   readonly timeoutMs: number;
   private state: SandboxStatusState = "running";
@@ -522,6 +527,34 @@ class E2BSandboxSession implements DisposableSandbox {
         }
         request.onData?.(buf);
       };
+      if (request.stdin !== undefined) {
+        const started = await instance.commands.run(argvCommand(request.file, request.args), {
+          background: true,
+          stdin: true,
+          cwd,
+          envs: extraEnv,
+          timeoutMs,
+          signal: request.signal,
+          onStdout: onChunk,
+          onStderr: onChunk,
+        });
+        if (!isHandle(started) || typeof started.sendStdin !== "function" || typeof started.closeStdin !== "function") {
+          throw new E2BSandboxError("sandbox command handle does not support stdin");
+        }
+        try {
+          for (let offset = 0; offset < request.stdin.byteLength; offset += E2B_STDIN_CHUNK_BYTES) {
+            if (request.signal?.aborted) throw new E2BSandboxError("Operation aborted");
+            await started.sendStdin(request.stdin.subarray(offset, offset + E2B_STDIN_CHUNK_BYTES));
+          }
+          await started.closeStdin();
+        } catch (error) {
+          await started.kill?.().catch(() => undefined);
+          throw error;
+        }
+        const waited = await started.wait({ signal: request.signal });
+        this.touch();
+        return { exitCode: waited.exitCode };
+      }
       const result = await instance.commands.run(argvCommand(request.file, request.args), {
         cwd,
         envs: extraEnv,

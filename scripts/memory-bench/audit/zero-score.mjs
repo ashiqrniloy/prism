@@ -7,6 +7,7 @@ import { providerPackage } from "@arnilo/prism/provider-kit";
 import { loadDataset, normalizeDataset, selectQuestions } from "../datasets.mjs";
 import { stableHash } from "../journal.mjs";
 import { combineVerdicts, createAnswerCache, JUDGE_TEMPLATE_VERSION, resolveJudgePanel, scoreAnswer } from "../judge.mjs";
+import { quotaStopFetch } from "../quota.mjs";
 import { replay } from "../replay.mjs";
 import { askJudge, liveProviders, loadEnv, refOf } from "../run.mjs";
 import { boundedWireUsage as diagnosticAccounting } from "../usage.mjs";
@@ -177,7 +178,7 @@ export function summarizeClaimClassification(classifications, questions) {
  */
 export { boundedWireUsage as diagnosticAccounting } from "../usage.mjs";
 
-export async function openDiagnostic({ root, refs, limits = ZERO_SCORE_LIMITS, freeOnly = false }) {
+export async function openDiagnostic({ root, refs, limits = ZERO_SCORE_LIMITS, freeOnly = false, quota, beforeAttempt }) {
   const started = Date.now();
   let live;
   const requests = [];
@@ -208,10 +209,12 @@ export async function openDiagnostic({ root, refs, limits = ZERO_SCORE_LIMITS, f
   await mkdir(root, { recursive: true, mode: 0o700 });
   const runRoot = join(root, `wire-${Date.now()}`);
   await mkdir(runRoot, { mode: 0o700 });
+  const wireFetch = quota ? quotaStopFetch(fetch, quota) : fetch;
   live = await liveProviders(refs.map(refOf), runRoot, {
     freeOnly,
     fetch: async (input, init) => {
       for (let retry = 0; ; retry++) {
+        await beforeAttempt?.();
         await account();
         const provider = live.proxies.find((p) => new URL(p.proxy.url).origin === new URL(input).origin)?.provider;
         const body = JSON.parse(init?.body ?? "{}");
@@ -236,7 +239,7 @@ export async function openDiagnostic({ root, refs, limits = ZERO_SCORE_LIMITS, f
           usageMissingExchanges: usage.usageMissingExchanges + 1,
           wireAttempts: requests.length,
         };
-        const response = await fetch(input, init);
+        const response = await wireFetch(input, init);
         if (response.status !== 429) return response;
         const bodyText = (await response.text()).slice(0, 4096);
         await writeFile(join(root, "gateway-error.txt"), bodyText, { mode: 0o600 });
@@ -365,7 +368,7 @@ export async function runZeroScoreAudit() {
         const result = await checkpoint(identity, async () => {
           const state = {
             phase: "ingest",
-            calls: { observer: 0, reflector: 0, dropper: 0, embedding: 0, decider: 0 },
+            calls: { stm: 0, rehearsal: 0, embedding: 0 },
             turns: 0,
             injections: [],
             injectionText: new Map(),

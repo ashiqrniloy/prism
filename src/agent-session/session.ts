@@ -137,8 +137,10 @@ import {
 import { repairUnansweredToolCalls } from "./history-repair.js";
 import { agentSkillSource } from "./runtime-registry.js";
 import { executeRun } from "./session/assemble.js";
+import { runCheckpointEntry, runCheckpointValue } from "./session/persist.js";
 import { withCatalogCost } from "./session/provider-round.js";
 import { asSessionHost } from "./session/types.js";
+import type { RunToolCallIds } from "./tool-call-ids.js";
 
 /** Agents already told their model has no cap for the default compaction trigger: one note per agent. */
 const agentsNotedWithoutCap = new WeakSet<Agent>();
@@ -180,6 +182,8 @@ export class RuntimeAgentSession implements Session {
   activeInputMeter?: { readonly tokens: number; readonly source: "reported" | "estimated" };
   /** Bounded last-N tool-call summaries of the active run (plan 087 T2): ids, names, arg hashes. */
   activeRecentToolCalls?: ToolCallSummary[];
+  /** Plan 243 Task 2: the run's tool-call id set; provider calls are given ids unique against it. */
+  activeToolCallIds?: RunToolCallIds;
   activeLimitOutputBuffer = false;
   activeDurable?: ActiveDurableRun;
   activeLoop?: LoopStrategy;
@@ -279,10 +283,10 @@ export class RuntimeAgentSession implements Session {
   private tipConflict?: { readonly error: unknown; readonly leafId?: string; readonly run?: AbortController };
   /** Slot registry (roadmap §2.5); direct assignments come from `AgentConfig.slots`. `reload()` swaps it. */
   private slotRegistry: SlotRegistry;
-  /** Re-entry guard for observe dispatch: an observer that throws on `hook.error` must not loop. */
-  private observingHookError = false;
   /** Pending suspended run entry found on session resume (plan 149 Task 2 / Task 4). */
   pendingSuspendedRun?: SuspendedRunEntryData;
+  /** Plan 241 Task 9: a resume on this handle is claiming its suspension. */
+  private resumeClaiming = false;
   readonly resolvedSessionLimits: Readonly<ResolvedSessionLimits>;
   readonly sessionLimitsTracker: SessionLimitTracker;
   private sessionLimitsError?: SessionLimitsUnreadableError;
@@ -450,7 +454,7 @@ export class RuntimeAgentSession implements Session {
         seed.kind === "message" ? { kind: "message" as const, message: seed.message } : { kind: "summary" as const, summary: seed.summary };
       await this.appendEntry(this.redactBetweenRuns(createSessionEntry({ sessionId: this.id, parentId: this.currentLeafId, ...fields })));
     }
-    this.observeOnly({ type: "session.opened", sessionId: this.id, runId: "", restored: false });
+    this.emitOpened(false);
   }
 
   /**
@@ -474,7 +478,7 @@ export class RuntimeAgentSession implements Session {
     // The branch's links, not the open's options: `parent` and `actor` are ignored for a session that exists.
     this.links = sessionLinksOf(snapshot.entries);
     this.pendingSuspendedRun = pendingSuspensionOf(snapshot.entries, runStateBounds(ceilingsOf(this.agent)));
-    this.observeOnly({ type: "session.opened", sessionId: this.id, runId: "", restored: true });
+    this.emitOpened(true);
   }
 
   /** Package state from a snapshot: a tail snapshot's checkpoint, then the entries after its compaction. */
@@ -494,7 +498,7 @@ export class RuntimeAgentSession implements Session {
     this.hydrateState(snapshot);
     this.hydrateSessionLimits(snapshot.entries);
     this.pendingSuspendedRun = pendingSuspensionOf(snapshot.entries, runStateBounds(ceilingsOf(this.agent)));
-    this.observeOnly({ type: "session.opened", sessionId: this.id, runId: "", restored: snapshot.entries.length > 0 });
+    this.emitOpened(snapshot.entries.length > 0);
   }
 
   private hydrateSessionLimits(entries: readonly SessionEntry[]): void {
@@ -825,6 +829,26 @@ export class RuntimeAgentSession implements Session {
     readonly decisions: ReadonlyMap<string, Decision>;
     readonly pending: readonly PendingDecision[];
   }> {
+    // Plan 241 Task 9: a second resume on this handle is refused before its first await; across handles the
+    // durable claim below decides.
+    if (this.resumeClaiming) throw new AgentDecisionError("ERR_PRISM_DECISION_STALE", "suspension already claimed by another resume");
+    this.resumeClaiming = true;
+    try {
+      return await this.claimSuspension(decisions, runOptions);
+    } finally {
+      this.resumeClaiming = false;
+    }
+  }
+
+  private async claimSuspension(
+    decisions: readonly Decision[],
+    runOptions: ResolvedRunOptions,
+  ): Promise<{
+    readonly state: StoredAgentRunState;
+    readonly runState: DurableRunStateOptions;
+    readonly decisions: ReadonlyMap<string, Decision>;
+    readonly pending: readonly PendingDecision[];
+  }> {
     await this.ready();
     this.checkSessionLimitsForStart();
     const branch = await this.entries();
@@ -835,7 +859,6 @@ export class RuntimeAgentSession implements Session {
     if (!suspension) throw new AgentDecisionError("ERR_PRISM_DECISION_STALE", "Session has no suspended run to resume");
     if (this.activeRun) throw new Error("Agent session already has an active run");
     const stored = suspension.state;
-    restoreRunSessionState(this, stored, { persistSessionState: true, includeSkillBodies: true });
     const resolved = await resolveRunDecisions({
       agent: this.agent,
       state: stored,
@@ -852,6 +875,19 @@ export class RuntimeAgentSession implements Session {
     if (stored.fingerprint !== agentFingerprint(this.agent, stored.definitionRevision)) {
       throw new AgentRunStateError("Agent definition revision or fingerprint mismatch on resume");
     }
+    // The durable claim (plan 241 Task 9): a running checkpoint for the suspended run's id, appended at the tip
+    // the suspension was read from. After it, `pendingSuspensionOf` finds nothing, so the suspension resumes once.
+    const bounds = runStateBounds(ceilingsOf(this.agent));
+    const checkpoint = await saveAgentRunState({
+      cell: createMemoryRunStateCell(),
+      state: runCheckpointValue(stored),
+      bounds,
+    });
+    // Stamped with the run's scope, as the resumed run's own appends are, so its scope check still holds.
+    const claim = runCheckpointEntry(this.id, this.currentLeafId, checkpoint.state);
+    const stamp = ownershipStamp(scope);
+    await this.appendClaim(stamp ? { ...claim, metadata: { ...claim.metadata, ...stamp } } : claim);
+    restoreRunSessionState(this, stored, { persistSessionState: true, includeSkillBodies: true });
     const runState: DurableRunStateOptions = {
       cell: createMemoryRunStateCell(),
       definitionRevision: stored.definitionRevision,
@@ -943,10 +979,12 @@ export class RuntimeAgentSession implements Session {
       await this.ready().catch(() => undefined);
       await this.background.settle(resolveBackgroundSettleMs(this.agent.config.limits));
     } finally {
-      this.observeOnly({ type: "session.closed", sessionId: this.id, runId: "" });
+      // Plan 177 Task 5: the agent's open-session registry drops this session as soon as it closes. Plan 247 Task 2:
+      // remove first, then emit only for the id's last handle, so two handles closing together emit exactly once.
+      const registry = tryAgentRuntime(this.agent)?.openSessions;
+      const remaining = registry ? registry.delete(this) : 0;
+      if (remaining === 0) this.observeOnly({ type: "session.closed", sessionId: this.id, runId: "" });
       this.closeSubscribers();
-      // Plan 177 Task 5: the agent's open-session registry drops this session as soon as it closes.
-      tryAgentRuntime(this.agent)?.openSessions.delete(this);
       this.openParent?.children.delete(this);
     }
   }
@@ -1228,6 +1266,14 @@ export class RuntimeAgentSession implements Session {
    * Session lifecycle events reach hooks and agent subscribers. A session stream stays what it was: its first event is still
    * the run's own, and nothing sees `session.opened` before `run.started`.
    */
+  /** Plan 247 Task 2: `session.opened` for the first handle of an id only; a second handle hydrates silently. */
+  private emitOpened(restored: boolean): void {
+    const registry = tryAgentRuntime(this.agent)?.openSessions;
+    // A handle the registry does not count (none today) emits as before and leaves the flag alone.
+    if (registry && registry.countOf(this.id) > 0 && !registry.claimOpened(this.id)) return;
+    this.observeOnly({ type: "session.opened", sessionId: this.id, runId: "", restored });
+  }
+
   private observeOnly(event: AgentEvent): void {
     const redacted = redactAgentEvent(event, this.activeRedactor ?? this.runRedactor());
     this.observe(redacted);
@@ -1245,19 +1291,11 @@ export class RuntimeAgentSession implements Session {
   }
 
   /**
-   * Observe hooks: every agent event is an observe hook (roadmap §2.4). A `hook.error` raised by a
-   * throwing observer routes back here, so drop a `hook.error` that is itself produced while
-   * dispatching a `hook.error`.
+   * Observe hooks: every agent event is an observe hook (roadmap §2.4). The bus drops a failure of a
+   * `hook.error` observer itself, so a failing error sink never re-enters here.
    */
   private observe(redacted: AgentEvent): void {
-    if (redacted.type === "hook.error" && this.observingHookError) return;
-    const dispatchingError = redacted.type === "hook.error";
-    if (dispatchingError) this.observingHookError = true;
-    try {
-      this.hooks().observe(redacted.type, redacted);
-    } finally {
-      if (dispatchingError) this.observingHookError = false;
-    }
+    this.hooks().observe(redacted.type, redacted);
   }
 
   private recordToLedger(event: AgentEvent, redacted: AgentEvent): void {
@@ -1354,6 +1392,8 @@ export class RuntimeAgentSession implements Session {
   }
 
   async appendMessage(message: Message, runId: string): Promise<void> {
+    // Host input and steering may carry tool calls the run did not ingest: their ids join the run's set.
+    this.activeToolCallIds?.addMessages([message]);
     await this.appendEntry(createSessionEntry({ sessionId: this.id, parentId: this.currentLeafId, runId, kind: "message", message }));
   }
 
@@ -1601,7 +1641,22 @@ export class RuntimeAgentSession implements Session {
     this.invalidateSnapshot();
   }
 
-  private async appendNow(entry: SessionEntry): Promise<void> {
+  /**
+   * Plan 241 Task 9: the claim a resume makes on a suspension. Always a tip append, even after `checkout()`,
+   * so a store with `tipCheck` admits one claim per suspension; a conflict means another resume claimed it.
+   */
+  private async appendClaim(entry: SessionEntry): Promise<void> {
+    try {
+      await this.serialAppend(() => this.appendNow({ ...entry, parentId: this.currentLeafId }, true));
+    } catch (error) {
+      if (isSessionAppendConflict(error)) {
+        throw new AgentDecisionError("ERR_PRISM_DECISION_STALE", "suspension already claimed by another resume", { cause: error });
+      }
+      throw error;
+    }
+  }
+
+  private async appendNow(entry: SessionEntry, forceTip = false): Promise<void> {
     // Entries carry the owning scope so a resume by id can fail closed across scopes.
     const scope = this.activeOwnership ?? this.scope;
     const stamp: Record<string, unknown> = {};
@@ -1613,7 +1668,7 @@ export class RuntimeAgentSession implements Session {
     const previousLeafId = this.currentLeafId;
     const cached = this.snapshotCache;
     // Plan 230 Task 2: an append at this session's own tip is linear; the first one after `checkout(leafId)` is a branch.
-    const tip = previousLeafId !== undefined && !this.branchPending;
+    const tip = previousLeafId !== undefined && (forceTip || !this.branchPending);
     try {
       await this.store.append(redacted, {
         expectedParentId: previousLeafId,
@@ -1657,7 +1712,10 @@ export class RuntimeAgentSession implements Session {
 
   /** Rebuild the live history from the branch; resolves the ids of calls the provider view repaired. */
   async rebuildHistory(): Promise<readonly string[]> {
-    return this.replaceHistory((await this.snapshot()).messages);
+    const snapshot = await this.snapshot();
+    // Ids before a compaction are invisible to the walk, while package state may still hold them (plan 243 Task 2).
+    if (this.activeToolCallIds && snapshot.entries.some((entry) => entry.kind === "compaction")) this.activeToolCallIds.assignAllCalls();
+    return this.replaceHistory(snapshot.messages);
   }
 
   /**
@@ -1669,7 +1727,8 @@ export class RuntimeAgentSession implements Session {
   private replaceHistory(messages: readonly Message[]): readonly string[] {
     // The provider view answers calls the branch never answered (a 0.13.0 branch, a process that died);
     // the stored branch and `messages()` are untouched.
-    const repair = repairUnansweredToolCalls(messages, this.callsOwnedBySuspension());
+    // The walk also feeds the run's tool-call id set, which only grows (plan 243 Task 2).
+    const repair = repairUnansweredToolCalls(messages, this.callsOwnedBySuspension(), this.activeToolCallIds);
     this.history.length = 0;
     this.history.push(...repair.messages);
     if (this.activeLoopHistory && this.activeLoopHistory !== this.history) {
@@ -1904,4 +1963,14 @@ const viewSessions = new WeakMap<SessionContext, RuntimeAgentSession>();
 function findOpenSession(open: Iterable<unknown> | undefined, id: string): RuntimeAgentSession | undefined {
   for (const session of open ?? []) if (session instanceof RuntimeAgentSession && session.id === id) return session;
   return undefined;
+}
+
+/** The owner keys a scope stamps on an entry (`appendNow` does the same for a run's appends). */
+function ownershipStamp(scope: OwnershipScope | undefined): Record<string, string> | undefined {
+  const stamp: Record<string, string> = {};
+  for (const key of ["tenantId", "accountId", "userId"] as const) {
+    const value = scope?.[key];
+    if (typeof value === "string") stamp[key] = value;
+  }
+  return Object.keys(stamp).length > 0 ? stamp : undefined;
 }

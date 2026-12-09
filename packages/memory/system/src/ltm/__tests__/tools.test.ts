@@ -4,8 +4,13 @@ import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { JsonObject, ToolDefinition, ToolExecutionContext, ToolResult } from "@arnilo/prism";
-import { createHashEmbedder, createMemoryVectorStore, MemoryValidationError } from "@arnilo/prism-memory-system/core";
-import { type CreateMemoryFabricOptions, createMemory, createLongTermMemory, type MemoryFabricToolsOptions } from "../../index.js";
+import {
+  createHashEmbedder,
+  createMemoryVectorStore,
+  MemoryLexicalIndexRebuildingError,
+  MemoryValidationError,
+} from "@arnilo/prism-memory-system/core";
+import { type CreateMemoryFabricOptions, createLongTermMemory, createMemory, type MemoryFabricToolsOptions } from "../../index.js";
 import { createLongTermMemoryTools } from "../tools.js";
 
 const scope = { tenantId: "t1", resourceId: "u1", threadId: "th1" };
@@ -51,8 +56,8 @@ function find(tools: readonly ToolDefinition[], name: string) {
     name: tool.name,
     description: tool.description,
     parameters: tool.parameters,
-    async execute(args: Record<string, unknown>, _context?: ToolExecutionContext): Promise<ToolResult> {
-      return await tool.execute(args as JsonObject, context());
+    async execute(args: Record<string, unknown>, toolContext = context()): Promise<ToolResult> {
+      return await tool.execute(args as JsonObject, toolContext);
     },
   };
 }
@@ -68,6 +73,62 @@ function attached(
 }
 
 describe("memory fabric tools", () => {
+  it("repeated_recall_short_circuits", async () => {
+    const store = createMemoryVectorStore();
+    const { fabric, tools } = attached(createMemory({ ...scope, vectorStore: store }));
+    await fabric.remember({ kind: "fact", content: "Canary deploy" });
+    const recall = find(tools, "memory.recall");
+    const search = spyOn(store, "lexicalMatch");
+    try {
+      const [first, repeat] = await Promise.all([
+        recall.execute({ query: "canary deploys", kinds: ["fact"] }, { ...context(), toolCallId: "first" }),
+        recall.execute({ query: "The deploy canary!", kinds: ["fact"] }, { ...context(), toolCallId: "repeat" }),
+      ]);
+      assert.match(text(first), /Canary deploy/);
+      assert.match(text(repeat), /Already searched; nothing new.*1 match/i);
+      assert.equal(repeat.toolCallId, "repeat");
+      assert.equal(search.mock.calls.length, 1);
+
+      const changed: [Record<string, unknown>, ToolExecutionContext][] = [
+        [{ query: "canary deploy" }, context()],
+        [{ query: "canary deploy", kinds: ["fact"], page: 1 }, context()],
+        [
+          { query: "canary deploy", kinds: ["fact"] },
+          { ...context(), runId: "r2" },
+        ],
+        [{ query: "canary deploy", kinds: ["fact"] }, context("s2")],
+      ];
+      for (const [args, toolContext] of changed) {
+        assert.doesNotMatch(text(await recall.execute(args, toolContext)), /already searched/i);
+      }
+      assert.equal(search.mock.calls.length, 5);
+    } finally {
+      search.mockRestore();
+    }
+  });
+
+  it("three_empty_recalls_suggest_answering", async () => {
+    const store = createMemoryVectorStore();
+    const { fabric, tools } = attached(createMemory({ ...scope, vectorStore: store }));
+    await fabric.remember({ kind: "fact", content: "Canary deploy" });
+    const recall = find(tools, "memory.recall");
+    const search = spyOn(store, "lexicalMatch");
+    const lookup = async (query: string, toolContext = context()) => text(await recall.execute({ query, kinds: ["fact"] }, toolContext));
+    try {
+      assert.match(await lookup("orchid"), /^mode=lookup \(inferred\)\nconfidence=none\nno matching memory/);
+      const afterFirst = search.mock.calls.length;
+      assert.match(await lookup("ORCHID!"), /Already searched; nothing new.*no matches/i);
+      assert.equal(search.mock.calls.length, afterFirst);
+      assert.doesNotMatch(await lookup("guitar"), /answer from what you have/i);
+      assert.match(await lookup("falcon"), /answer from what you have/i);
+      assert.equal(search.mock.calls.length, 6);
+      assert.match(await lookup("canary deploy"), /Canary deploy/);
+      assert.doesNotMatch(await lookup("falcon", { ...context(), runId: "r2" }), /answer from what you have/i);
+    } finally {
+      search.mockRestore();
+    }
+  });
+
   it("recall tool abstains below the floor and prompts citation without touching hits", async () => {
     const memory = makeMemory();
     const { fabric, tools } = attached(memory);
@@ -84,9 +145,11 @@ describe("memory fabric tools", () => {
 
   it("recall_tool_has_no_time_window_or_order_parameters", () => {
     // Plan 210 Task 7 removed the timeline (resolved event dates, `from`/`to` windows and `order: "time"`) from the tool.
+    // Plan 219 Task 1 adds `from`/`to` back for stored episodes only: they read the episode's own start and end.
     const recall = find(attached(makeMemory()).tools, "memory.recall");
-    const properties = (recall.parameters as { properties: Record<string, unknown> }).properties;
-    for (const name of ["from", "to", "order"]) assert.equal(properties[name], undefined, name);
+    const properties = (recall.parameters as { properties: Record<string, { description?: string }> }).properties;
+    assert.equal(properties.order, undefined, "order");
+    for (const name of ["from", "to"]) assert.match(properties[name]?.description ?? "", /^Episodes only/, name);
   });
 
   it("memory_recall_prints_note_path", async () => {
@@ -344,7 +407,7 @@ describe("memory fabric tools", () => {
     assert.equal(text(procedures).includes("[procedure]"), true);
 
     // `kinds: ["all"]` is the tool's shorthand for every kind; the schema advertises it.
-    const every = await recall.execute({ query: "canary rollout", kinds: ["all"] }, context());
+    const every = await recall.execute({ query: "canary rollout", kinds: ["all"] }, { ...context(), runId: "r2" });
     assert.deepEqual(idsOf(every).sort(), [fact.id, procedure.id].sort());
     const kindsSchema = (recall.parameters as { properties: { kinds: { items: { enum: string[] } } } }).properties.kinds;
     assert.equal(kindsSchema.items.enum.includes("all"), true);
@@ -468,7 +531,17 @@ it("recall_snippet_is_densest_window", async () => {
 
 it("recall_default_kinds_include_stored_history", async () => {
   const memory = createMemory({ ...scope });
-  const episode = { id: "eeeeeeeeeeee", text: "cobalt private episode body", metadata: { fabric: { v: 1, kind: "episode" } } };
+  const episode = {
+    id: "eeeeeeeeeeee",
+    text: "cobalt private episode body",
+    metadata: {
+      fabric: {
+        v: 1,
+        kind: "episode",
+        episode: { title: "Canary drain", startedAt: "2026-01-01T00:00:00.000Z", endedAt: "2026-01-01T01:00:00.000Z", outcome: "done" },
+      },
+    },
+  };
   await memory.remember({ entries: [episode] }, { wait: true });
   const { tools } = attached(memory);
   const recall = find(tools, "memory.recall");
@@ -480,7 +553,17 @@ it("recall_default_kinds_include_stored_history", async () => {
 it("explicit_kinds_search_only_those_kinds_in_one_query", async () => {
   const memory = createMemory({ ...scope });
   const { fabric } = attached(memory);
-  const episode = { id: "eeeeeeeeeeee", text: "cobalt private episode body", metadata: { fabric: { v: 1, kind: "episode" } } };
+  const episode = {
+    id: "eeeeeeeeeeee",
+    text: "cobalt private episode body",
+    metadata: {
+      fabric: {
+        v: 1,
+        kind: "episode",
+        episode: { title: "Canary drain", startedAt: "2026-01-01T00:00:00.000Z", endedAt: "2026-01-01T01:00:00.000Z", outcome: "done" },
+      },
+    },
+  };
   await memory.remember({ entries: [episode] }, { wait: true });
   const spy = spyOn(fabric, "recall");
   // Use the spy as the tool dependency to observe the exact query count.
@@ -490,7 +573,7 @@ it("explicit_kinds_search_only_those_kinds_in_one_query", async () => {
   );
   try {
     const empty = await recall.execute({ query: "cobalt", kinds: ["fact"] });
-    assert.match(text(empty), /^no matching memory/);
+    assert.match(text(empty), /^mode=lookup \(inferred\)\nconfidence=none\nno matching memory/);
     assert.deepEqual((empty.value as { unmatchedTerms: string[] }).unmatchedTerms, ["cobalt"]);
     assert.equal(spy.mock.calls.length, 1, "no kind-discovery query follows a zero-hit call");
     spy.mockClear();
@@ -506,18 +589,63 @@ it("fallback_counts_respect_scope_and_acl", async () => {
   const memory = createMemory({ ...scope, vectorStore: store });
   const foreign = createMemory({ ...scope, resourceId: "foreign", vectorStore: store });
   await foreign.remember(
-    { entries: [{ id: "ffffffffffff", text: "cobalt foreign secret", metadata: { fabric: { v: 1, kind: "episode" } } }] },
+    {
+      entries: [
+        {
+          id: "ffffffffffff",
+          text: "cobalt foreign secret",
+          metadata: {
+            fabric: {
+              v: 1,
+              kind: "episode",
+              episode: {
+                title: "Canary drain",
+                startedAt: "2026-01-01T00:00:00.000Z",
+                endedAt: "2026-01-01T01:00:00.000Z",
+                outcome: "done",
+              },
+            },
+          },
+        },
+      ],
+    },
     { wait: true },
   );
   await memory.remember(
     {
       entries: [
-        { id: "dddddddddddd", text: "cobalt revoked secret", consent: { visible: false }, metadata: { fabric: { v: 1, kind: "episode" } } },
+        {
+          id: "dddddddddddd",
+          text: "cobalt revoked secret",
+          consent: { visible: false },
+          metadata: {
+            fabric: {
+              v: 1,
+              kind: "episode",
+              episode: {
+                title: "Canary drain",
+                startedAt: "2026-01-01T00:00:00.000Z",
+                endedAt: "2026-01-01T01:00:00.000Z",
+                outcome: "done",
+              },
+            },
+          },
+        },
       ],
     },
     { wait: true },
   );
-  const held = { id: "cccccccccccc", text: "cobalt held secret", metadata: { fabric: { v: 1, kind: "episode" } } };
+  const held = {
+    id: "cccccccccccc",
+    text: "cobalt held secret",
+    metadata: {
+      fabric: {
+        v: 1,
+        kind: "episode",
+        episode: { title: "Canary drain", startedAt: "2026-01-01T00:00:00.000Z", endedAt: "2026-01-01T01:00:00.000Z", outcome: "done" },
+      },
+    },
+  };
   await memory.remember({ entries: [held] }, { wait: true });
   await memory.forget({ ids: [held.id], hold: true });
   const { tools } = attached(memory);
@@ -529,4 +657,29 @@ it("empty_store_recall_says_no_match_in_any_kind", async () => {
   const output = text(await find(tools, "memory.recall").execute({ query: "cobalt" }));
   assert.match(output, /no matching memory/);
   assert.ok(!output.includes("try synonyms"));
+});
+
+// Plan 219.1 Task 3: a Postgres store still backfilling its analyzed index fails lexical reads named, and
+// memory.recall reports that failure by name instead of answering "no matching memory".
+it("memory_recall_reports_a_rebuilding_lexical_index_as_a_named_failure", async () => {
+  const store = createMemoryVectorStore();
+  const rebuilding = Object.assign(Object.create(store), {
+    lexicalQuery: async () => {
+      throw new MemoryLexicalIndexRebuildingError();
+    },
+    lexicalStats: async () => {
+      throw new MemoryLexicalIndexRebuildingError();
+    },
+  });
+  const memory = createMemory({ tenantId: "t", resourceId: "r", threadId: "th", vectorStore: rebuilding });
+  const fabric = createLongTermMemory({ memory, consolidate: false });
+  const recall = fabric.tools().find((definition) => definition.name === "memory.recall")!;
+  const error = await Promise.resolve()
+    .then(() => recall.execute({ query: "canary rollout" }, context()))
+    .then(
+      () => undefined,
+      (thrown: unknown) => thrown,
+    );
+  assert.ok(error instanceof MemoryLexicalIndexRebuildingError, String(error));
+  assert.equal(error.code, "lexical_index_rebuilding");
 });

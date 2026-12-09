@@ -1,5 +1,5 @@
-import assert from "node:assert/strict";
 import { describe, it } from "bun:test";
+import assert from "node:assert/strict";
 import type {
   ContentBlock,
   JsonObject,
@@ -41,8 +41,9 @@ export const LIVE_WEATHER_TOOL: ToolDefinition = {
     },
     required: [],
   },
-  execute: (args) => ({
-    toolCallId: "live",
+  // The result must carry the call's id: Anthropic rejects a tool_result whose id matches no tool_use.
+  execute: (args, ctx) => ({
+    toolCallId: ctx.toolCallId,
     name: "get_weather",
     value: { location: args.location ?? args.city ?? "Tokyo", temp: "18C", conditions: "cloudy" },
   }),
@@ -220,7 +221,7 @@ async function resolveModelConfig(
   const config: LiveRouteConfig =
     typeof input === "string"
       ? { model: input }
-      : "model" in input && typeof input.model === "string" && !("provider" in input)
+      : "model" in input && !("provider" in input)
         ? (input as LiveRouteConfig)
         : { model: input as ModelConfig };
 
@@ -658,6 +659,12 @@ export async function liveScenarioCacheProbe(options: {
   readonly cachePrefix?: string;
   readonly isHermetic?: boolean;
 }): Promise<{ readonly turn1Usage?: Usage; readonly turn2Usage?: Usage }> {
+  // A model that declares no prompt caching is not expected to report cache tokens; probing it would fail on a gap in
+  // the catalog rather than in the provider. Platform-implicit caching that reports nothing (Bedrock, for one) lands here.
+  if (!options.model.cache) {
+    console.info(`[${options.provider.id} live] ${options.route} cache probe skipped: model declares no prompt caching`);
+    return {};
+  }
   const prefix = options.cachePrefix ?? DEFAULT_LIVE_CACHE_PREFIX;
   const isAnthropic = options.route === "anthropic" || options.model.compat?.route === "anthropic";
 
@@ -687,7 +694,8 @@ export async function liveScenarioCacheProbe(options: {
       ],
       options: {
         sessionId,
-        cache: { breakpoints: [{ location: "last_message" }] },
+        // The breakpoint closes the stable prefix: one on the changing last message would never match turn 2.
+        cache: { breakpoints: [{ location: "stable_context" }] },
       },
     });
     const turn1Events = await assertProviderStreamConforms({ provider: options.provider, request: makeAnthropicTurn("one") });

@@ -1,4 +1,5 @@
 // Explicit, externally supervised signal-cli composition.
+// `options.authorize` is required: connectSignal throws ChannelAuthorizeRequiredError without it.
 import type { Agent } from "@arnilo/prism";
 import { connectSignal, type ChannelConnectionHandle, type SignalConnectOptions } from "@arnilo/prism-hosts/channels/signal";
 

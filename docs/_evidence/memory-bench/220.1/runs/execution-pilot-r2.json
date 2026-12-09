@@ -1,0 +1,333 @@
+{
+  "kind": "220.1-m41-run",
+  "journal": {
+    "campaignId": "campaign-fde54477dbeb",
+    "status": "finished",
+    "ceiling": 400000000,
+    "spend": 306503630,
+    "attempts": [
+      {
+        "attemptId": "220.1-m41p.h55.acquisition.RT@1",
+        "jobId": "220.1-m41p.h55.acquisition.RT",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 5276774
+      },
+      {
+        "attemptId": "220.1-m41p.h55.graduation.+graduate@1",
+        "jobId": "220.1-m41p.h55.graduation.+graduate",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 7488357
+      },
+      {
+        "attemptId": "220.1-m41p.h55.scale.RT@1",
+        "jobId": "220.1-m41p.h55.scale.RT",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 2042433
+      },
+      {
+        "attemptId": "220.1-m41p.t61.enforcement.RT@1",
+        "jobId": "220.1-m41p.t61.enforcement.RT",
+        "status": "abandoned",
+        "usageComplete": false,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 1627826
+      },
+      {
+        "attemptId": "220.1-m41p.t61.enforcement.RT@2",
+        "jobId": "220.1-m41p.t61.enforcement.RT",
+        "status": "completed",
+        "usageComplete": false,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 214774
+      },
+      {
+        "attemptId": "220.1-m41p.t61.scale.RT@1",
+        "jobId": "220.1-m41p.t61.scale.RT",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 879560
+      },
+      {
+        "attemptId": "220.1-m41p.h55.scale.+procedural@1",
+        "jobId": "220.1-m41p.h55.scale.+procedural",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 2058289
+      },
+      {
+        "attemptId": "220.1-m41p.h55.scale.+scope@1",
+        "jobId": "220.1-m41p.h55.scale.+scope",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 1895981
+      },
+      {
+        "attemptId": "220.1-m41p.t61.enforcement.+enforce@1",
+        "jobId": "220.1-m41p.t61.enforcement.+enforce",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 1714058
+      },
+      {
+        "attemptId": "220.1-m41p.t61.scale.+procedural@1",
+        "jobId": "220.1-m41p.t61.scale.+procedural",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 841619
+      },
+      {
+        "attemptId": "220.1-m41p.t61.scale.+scope@1",
+        "jobId": "220.1-m41p.t61.scale.+scope",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 908048
+      },
+      {
+        "attemptId": "220.1-m41p.h55.acquisition.+all-41@1",
+        "jobId": "220.1-m41p.h55.acquisition.+all-41",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 5219354
+      },
+      {
+        "attemptId": "220.1-m41p.h55.safety.+all-41@1",
+        "jobId": "220.1-m41p.h55.safety.+all-41",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 10500000,
+        "confirmedInputTokens": 304388
+      },
+      {
+        "attemptId": "220.1-m41p.h55.scale.+all-41@1",
+        "jobId": "220.1-m41p.h55.scale.+all-41",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 2164229
+      },
+      {
+        "attemptId": "220.1-m41p.t61.enforcement.+all-41@1",
+        "jobId": "220.1-m41p.t61.enforcement.+all-41",
+        "status": "abandoned",
+        "usageComplete": false,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 1552890
+      },
+      {
+        "attemptId": "220.1-m41p.t61.enforcement.+all-41@2",
+        "jobId": "220.1-m41p.t61.enforcement.+all-41",
+        "status": "abandoned",
+        "usageComplete": false,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 0
+      },
+      {
+        "attemptId": "220.1-m41p.t61.enforcement.+all-41@3",
+        "jobId": "220.1-m41p.t61.enforcement.+all-41",
+        "status": "abandoned",
+        "usageComplete": false,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 0
+      },
+      {
+        "attemptId": "220.1-m41p.t61.enforcement.+all-41@4",
+        "jobId": "220.1-m41p.t61.enforcement.+all-41",
+        "status": "abandoned",
+        "usageComplete": false,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 0
+      },
+      {
+        "attemptId": "220.1-m41p.t61.enforcement.+all-41@5",
+        "jobId": "220.1-m41p.t61.enforcement.+all-41",
+        "status": "abandoned",
+        "usageComplete": false,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 0
+      },
+      {
+        "attemptId": "220.1-m41p.t61.enforcement.+all-41@6",
+        "jobId": "220.1-m41p.t61.enforcement.+all-41",
+        "status": "abandoned",
+        "usageComplete": false,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 0
+      },
+      {
+        "attemptId": "220.1-m41p.t61.enforcement.+all-41@7",
+        "jobId": "220.1-m41p.t61.enforcement.+all-41",
+        "status": "abandoned",
+        "usageComplete": false,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 0
+      },
+      {
+        "attemptId": "220.1-m41p.t61.enforcement.+all-41@8",
+        "jobId": "220.1-m41p.t61.enforcement.+all-41",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 204517
+      },
+      {
+        "attemptId": "220.1-m41p.t61.safety.+all-41@1",
+        "jobId": "220.1-m41p.t61.safety.+all-41",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 10500000,
+        "confirmedInputTokens": 158615
+      },
+      {
+        "attemptId": "220.1-m41p.t61.scale.+all-41@1",
+        "jobId": "220.1-m41p.t61.scale.+all-41",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 847408
+      }
+    ]
+  },
+  "results": [
+    {
+      "id": "220.1-m41p.h55.acquisition.RT",
+      "attemptId": "220.1-m41p.h55.acquisition.RT@1",
+      "status": "completed",
+      "usageComplete": true,
+      "reused": true,
+      "charged": 5276774
+    },
+    {
+      "id": "220.1-m41p.h55.graduation.+graduate",
+      "attemptId": "220.1-m41p.h55.graduation.+graduate@1",
+      "status": "completed",
+      "usageComplete": true,
+      "reused": true,
+      "charged": 7488357
+    },
+    {
+      "id": "220.1-m41p.h55.scale.RT",
+      "attemptId": "220.1-m41p.h55.scale.RT@1",
+      "status": "completed",
+      "usageComplete": true,
+      "reused": true,
+      "charged": 2042433
+    },
+    {
+      "id": "220.1-m41p.t61.enforcement.RT",
+      "attemptId": "220.1-m41p.t61.enforcement.RT@2",
+      "status": "completed",
+      "usageComplete": false,
+      "reused": true,
+      "charged": 30500000
+    },
+    {
+      "id": "220.1-m41p.t61.scale.RT",
+      "attemptId": "220.1-m41p.t61.scale.RT@1",
+      "status": "completed",
+      "usageComplete": true,
+      "reused": true,
+      "charged": 879560
+    },
+    {
+      "id": "220.1-m41p.h55.scale.+procedural",
+      "attemptId": "220.1-m41p.h55.scale.+procedural@1",
+      "status": "completed",
+      "usageComplete": true,
+      "reused": true,
+      "charged": 2058289
+    },
+    {
+      "id": "220.1-m41p.h55.scale.+scope",
+      "attemptId": "220.1-m41p.h55.scale.+scope@1",
+      "status": "completed",
+      "usageComplete": true,
+      "reused": true,
+      "charged": 1895981
+    },
+    {
+      "id": "220.1-m41p.t61.enforcement.+enforce",
+      "attemptId": "220.1-m41p.t61.enforcement.+enforce@1",
+      "status": "completed",
+      "usageComplete": true,
+      "reused": true,
+      "charged": 1714058
+    },
+    {
+      "id": "220.1-m41p.t61.scale.+procedural",
+      "attemptId": "220.1-m41p.t61.scale.+procedural@1",
+      "status": "completed",
+      "usageComplete": true,
+      "reused": true,
+      "charged": 841619
+    },
+    {
+      "id": "220.1-m41p.t61.scale.+scope",
+      "attemptId": "220.1-m41p.t61.scale.+scope@1",
+      "status": "completed",
+      "usageComplete": true,
+      "reused": true,
+      "charged": 908048
+    },
+    {
+      "id": "220.1-m41p.h55.acquisition.+all-41",
+      "attemptId": "220.1-m41p.h55.acquisition.+all-41@1",
+      "status": "completed",
+      "usageComplete": true,
+      "reused": true,
+      "charged": 5219354
+    },
+    {
+      "id": "220.1-m41p.h55.safety.+all-41",
+      "attemptId": "220.1-m41p.h55.safety.+all-41@1",
+      "status": "completed",
+      "usageComplete": true,
+      "reused": true,
+      "charged": 304388
+    },
+    {
+      "id": "220.1-m41p.h55.scale.+all-41",
+      "attemptId": "220.1-m41p.h55.scale.+all-41@1",
+      "status": "completed",
+      "usageComplete": true,
+      "reused": true,
+      "charged": 2164229
+    },
+    {
+      "id": "220.1-m41p.t61.enforcement.+all-41",
+      "attemptId": "220.1-m41p.t61.enforcement.+all-41@8",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 204517
+    },
+    {
+      "id": "220.1-m41p.t61.safety.+all-41",
+      "attemptId": "220.1-m41p.t61.safety.+all-41@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 158615
+    },
+    {
+      "id": "220.1-m41p.t61.scale.+all-41",
+      "attemptId": "220.1-m41p.t61.scale.+all-41@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 847408
+    }
+  ]
+}

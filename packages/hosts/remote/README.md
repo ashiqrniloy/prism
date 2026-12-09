@@ -39,7 +39,7 @@ Serve an agent in another process, connect a workflow to a remote worker, or rou
 | `hostUi` | `HostUi` from `remoteHostUi()` | absent | Same object used as the agent's `host.ui`. |
 | `resumeAuthority` | `RemoteResumeAuthority` | absent | Host-owned resume coordinator shared with other entry points, such as a headless router. |
 | `authenticate` | `(Request) => { principal } \| undefined`, optionally async | bearer auth | Network authentication override; throwing denies access. |
-| `ownershipFor` | `(principal: Principal) => OwnershipScope` | absent | Derives the kernel `OwnershipScope` for an authenticated principal across `sessions.open`, `sessions.list`, `run`, `sessions.resume`, and pending-decision resume. |
+| `ownershipFor` | `(principal: Principal) => OwnershipScope` | `{ userId: principalKeyOf(principal) }` (no `userId` when the agent's own `ownership` sets one) | Derives the kernel `OwnershipScope` for an authenticated principal across `sessions.open`, `sessions.list`, `run`, `sessions.resume`, and pending-decision resume. `() => ({})` turns principal isolation of stored sessions off: every principal shares them. |
 | `operator` | `(principal: Principal) => boolean` | absent | Marks a principal as an operator allowed to receive agent-scoped `hostUi` requests and `agent.event` notifications. |
 | `allowModifiedArguments` | `boolean` | `false` | Allows clients to send `Decision.modifiedArguments` in `sessions.resume` (re-gated by the kernel before execution). |
 | `endpointId` | string | random id | Endpoint attribution sent to clients. |
@@ -82,17 +82,20 @@ Network endpoint `token` is the resolved bearer value (for example `served.token
 | `maxConcurrentRequests` | 16 | 256 | Concurrent inbound handlers. |
 | `maxPendingRequests` | 64 | 1024 | Outstanding outbound requests. |
 | `maxQueuedEvents` | 1000 | 100,000 | Queued transport events. |
+| `idleSessionMs` | 900,000 | none | A held session handle not running for this long is closed. |
+| `maxSessionsPerPrincipal` | 32 | none | Session handles one principal holds; at the cap the least recently used idle one is closed, else `sessions.open` fails `overloaded`. |
 
 All limits are positive safe integers, and the host's value is the cap. Slow consumers disconnect rather than grow an unbounded queue.
 
 ## Protocol
 
-JSON-RPC 2.0 frames negotiate `prism.remote/1` in `initialize`. Unsupported versions fail with `protocol_unsupported` before sessions open. Capabilities are the intersection of both peers' known `hostUi`, `hostUi.secret`, and `agentEvents` flags; unknown flags are ignored.
+JSON-RPC 2.0 frames negotiate `prism.remote/1` in `initialize`. Unsupported versions fail with `protocol_unsupported` before sessions open. Capabilities are the intersection of both peers' known `hostUi`, `hostUi.secret`, `agentEvents`, and `settled.compact` flags; unknown flags are ignored.
 
 | Method | Direction | Behavior |
 | --- | --- | --- |
-| `initialize` | client → server | Protocol, capabilities, endpoint and agent descriptors. |
-| `sessions.open` | client → server | Create or reopen a session, optionally with parent links. |
+| `initialize` | client → server | Protocol, capabilities, the client's inbound `maxFrameBytes` (optional, at least 1024), endpoint and agent descriptors. |
+| `sessions.open` | client → server | Create or reopen a session, optionally with parent links. An id the principal already holds returns that handle without reopening it. |
+| `sessions.close` | client → server | Close and forget the principal's handle (`session_not_found` for another principal's id). The proxy's `Session.close()` sends it and ignores `method_not_found` from an older server. |
 | `sessions.list` | client → server | List sessions with a query. |
 | `sessions.resume` | client → server | Resume pending decisions. |
 | `sessions.continue` | client → server | `Session.continue()`: a run with no new input on a branch that owes a model turn. Rejects with `nothing_to_continue` when nothing is owed; the proxy turns that into `SessionContinueError`. |
@@ -106,8 +109,22 @@ JSON-RPC 2.0 frames negotiate `prism.remote/1` in `initialize`. Unsupported vers
 | `models.list` | client → server | List models. |
 | `hostUi.request` | server → client | Request a negotiated UI answer. |
 | `run.event` | server → client notification | Unchanged catalog event with session/run ids. |
-| `run.settled` | server → client notification | Final run result. |
+| `run.event.omitted` | server → client notification | `{ sessionId, runId, type, bytes }` in place of a `run.event` whose frame would exceed the frame bound. Read the full message with `sessions.messages`. |
+| `run.settled` | server → client notification | Final run result. Always sent, see [Frame bound](#frame-bound). |
 | `agent.event` | server → client notification | Negotiated agent-scoped event. |
+
+### Frame bound
+
+The server measures every frame it sends before handing it to the transport, so stdio, WebSocket, and SSE behave the same. The bound is the server's `limits.maxFrameBytes`, lowered to the `maxFrameBytes` the client announced in `initialize`; a client's value never raises it. A response over the bound becomes a `frame_too_large` error for that request. An event over the bound becomes a `run.event.omitted` notice and forwarding continues.
+
+`run.settled` always arrives, in the largest form that fits:
+
+1. The full result (`text`, `content`, `message`, `messages`, …), unless the client negotiated `settled.compact`.
+2. The compact result: no `text`, `content`, or `messages`. The client rebuilds `text` and `content` from `message`, and `messages` from the `message.completed` events it received. `connectAgent` offers `settled.compact` and does this.
+3. The compact result without `message`, with `truncated: true`.
+4. Only `sessionId`, `runId`, `status`, `leafId`, and `truncated: true`.
+
+A WebSocket send that meets backpressure waits for Bun's `drain` before the next frame instead of closing the connection.
 
 ### Wire parameter allow-lists (`wire.ts`)
 
@@ -122,6 +139,16 @@ Every inbound wire payload is validated before reaching the kernel; unknown or o
 | `sessions.open.parent` | `sessionId`, `agentId`, `workflowRunId`, `delegationId` (non-empty strings ≤ `MAX_SESSION_LINK_ID_LENGTH`) | Any other key, empty string, or string > 256 chars (`invalid_params`). |
 
 Stdio uses newline-delimited JSON; WebSocket uses one frame per message; HTTP uses JSON POST bodies and SSE `data` frames. A run's notifications can precede its request response: route by session id.
+
+## Session handles
+
+The server holds one session handle per session id, owned by the principal that opened it. `run`, `sessions.resume`, `sessions.continue`, and the other session methods use that handle.
+
+- A repeat `sessions.open` of a held id returns the held handle. Two concurrent first opens both open, and the one that loses closes its handle.
+- `sessions.close { sessionId }` (the proxy's `Session.close()`) closes the handle. A disconnect does not: a client may reconnect.
+- A handle with no run in progress for `limits.idleSessionMs` is closed; the next `sessions.open` reopens it from the store. One timer serves the whole server.
+- `limits.maxSessionsPerPrincipal` bounds the handles one principal holds. A new open at the cap closes that principal's least recently used idle handle, or fails with `overloaded` when every one is running.
+- `served.close()` closes every handle (a running one is aborted first).
 
 ## Attribution and mirroring
 
@@ -167,8 +194,8 @@ Host matching includes the port and is exact, case insensitive. Default allowed 
 
 Every connection opened on a served agent is partitioned by its authenticated `Principal` (`kind` and `id`). Single-principal transports (`stdio`, memory, or loopback bearer authentication where `authenticate` is omitted) share the default single-principal partition, which also acts as operator.
 
-- **Session isolation floor:** `ServerState.sessions` is keyed by principal and session id, backed by an $O(1)$ `sessionOwners` map. Independently of `ownershipFor`, any wire call (`sessions.open(id)`, `sessions.messages`, `run`, `steer`, `abort`, `sessions.resume`, `sessions.continue`, or `commands.run` with `sessionId`) for a session owned by another principal rejects with `session_not_found`.
-- **Kernel ownership scope (`ownershipFor`):** When `ownershipFor: (principal) => OwnershipScope` is configured on `serveAgent`, the derived scope is passed into `sessions.open` (`SessionOptions.ownership`), `sessions.list` (stripping any client-supplied ownership keys), `run`, `sessions.resume`, `sessions.continue`, and reconnect pending-decision resume (`RunOptions.ownership`).
+- **Session isolation floor:** `ServerState.sessions` is keyed by principal and session id, backed by an $O(1)$ `sessionOwners` map. For sessions open in this process, independently of `ownershipFor`, any wire call (`sessions.open(id)`, `sessions.messages`, `run`, `steer`, `abort`, `sessions.resume`, `sessions.continue`, or `commands.run` with `sessionId`) for a session owned by another principal rejects with `session_not_found`.
+- **Kernel ownership scope (`ownershipFor`):** Sessions in the store, including ones evicted, written before a restart, or written by another replica, are isolated by the kernel ownership scope. With `authenticate` set and no `ownershipFor`, the scope is `{ userId: principalKeyOf(principal) }`, minus a `userId` the agent's own `ownership` already sets; `ownershipFor: () => ({})` shares sessions between principals. The scope is passed into `sessions.open` (`SessionOptions.ownership`), `sessions.list` (stripping any client-supplied ownership keys), `run`, `sessions.resume`, `sessions.continue`, and reconnect pending-decision resume (`RunOptions.ownership`).
 - **Owner-routed `remoteHostUi` and pending delivery:** Requests carrying `request.sessionId` route in $O(1)$ to a bound connection of that session's owning principal, or return `unavailable` (suspending the run durably) if that principal has no bound connection. On connect, `deliverPending` delivers only the connecting principal's suspended sessions.
 - **Operator-only agent-scoped requests and events (`operator`):** `hostUi` requests without a `sessionId` and `agent.event` notifications without a `sessionId` (or from host-local sessions not owned by a remote principal) route only to connections where `operator(principal) === true` (or single-principal connections). Session-scoped `agent.event` notifications (`session.opened`, `background.*`) reach only that session's owning principal.
 

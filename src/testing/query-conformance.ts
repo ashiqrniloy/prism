@@ -17,7 +17,16 @@ export async function assertPersistenceSearchQueryParity(store: SessionStore & P
       updatedAt: at,
     };
     await appendSession.call(store, session);
-    await store.append({ id: `${id}-entry`, sessionId: id, kind: "label" as const, label: "matching label", timestamp: at });
+    // Stamped with the session's owner, as the kernel stamps every entry: the owner columns index the stamps.
+    const { tenantId, accountId, userId } = session;
+    await store.append({
+      id: `${id}-entry`,
+      sessionId: id,
+      kind: "label" as const,
+      label: "matching label",
+      timestamp: at,
+      metadata: { tenantId, accountId, userId },
+    });
     await appendSession.call(store, session); // Explicit metadata write pins equal activity times after append's wall-clock update.
   }
   const search = (query: Parameters<typeof searchSessions>[0]) => searchSessions.call(store, query);

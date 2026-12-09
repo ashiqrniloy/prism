@@ -1,0 +1,132 @@
+{
+  "kind": "219-multi-session-live-job",
+  "plan": 219,
+  "task": 7,
+  "jobId": "219.1-mt.hy4f.multi-session-lifecycle.RT",
+  "attemptId": "219.1-mt.hy4f.multi-session-lifecycle.RT@1",
+  "arm": "RT",
+  "partition": "dev",
+  "mode": "live",
+  "protocol": "0763513c6e4c2549f73704e9dad67f627625a4debfc782f718d0ed7349d27e66",
+  "productHash": "4f71fd9ff3c7ef5b0785229781ed5c627196531b3b79a963caa63db8abf02f28",
+  "fixture": "templated",
+  "fixtureHash": "9600c271a97e92ae6891e685623564e528818998e3fc70d85a09d4e6e7222144",
+  "models": {
+    "main": "commandcode/tencent/hy4-flash",
+    "worker": "commandcode/tencent/hy4-flash",
+    "rehearsal": "commandcode/tencent/hy4-flash"
+  },
+  "sampling": {
+    "temperature": 0,
+    "thinkingLevel": "low",
+    "mainOutputTokens": 16384,
+    "workerOutputTokens": 16384
+  },
+  "config": {
+    "triggers": "product defaults",
+    "disposeTimeoutMs": 300000,
+    "runLimits": {
+      "maxTurns": 16,
+      "maxToolRounds": 16,
+      "maxToolCalls": 32,
+      "maxInputTokens": null,
+      "maxTotalTokens": null,
+      "maxWallTimeMs": 900000
+    },
+    "rehearsalEpisodes": true,
+    "overlay": {}
+  },
+  "maxInputTokens": 120000000,
+  "usageSource": "wire-proxy",
+  "status": "failed",
+  "inputTokens": 1229483,
+  "cacheReadTokens": 824832,
+  "outputTokens": 365804,
+  "usageComplete": true,
+  "usageMissingExchanges": 0,
+  "byRoute": {
+    "main": {
+      "inputTokens": 965850,
+      "cacheReadTokens": 784896,
+      "outputTokens": 52502,
+      "exchanges": 131,
+      "usageMissingExchanges": 0
+    },
+    "worker": {
+      "inputTokens": 198023,
+      "cacheReadTokens": 13824,
+      "outputTokens": 146470,
+      "exchanges": 18,
+      "usageMissingExchanges": 0
+    },
+    "rehearsal": {
+      "inputTokens": 65610,
+      "cacheReadTokens": 26112,
+      "outputTokens": 166832,
+      "exchanges": 19,
+      "usageMissingExchanges": 0
+    }
+  },
+  "seeds": [],
+  "summary": {
+    "seeds": 0,
+    "sessions": 0,
+    "writes": 0,
+    "writesByKind": {},
+    "semanticWrites": 0,
+    "verified": 0,
+    "verifiedShare": null,
+    "verifiedShareAll": null,
+    "verifiedByKind": {},
+    "notesByKind": {},
+    "candidates": 0,
+    "byChannel": {},
+    "probation": {
+      "sessionsDelivered": 0,
+      "notesDelivered": 0
+    },
+    "rehearsal": {
+      "calls": 0,
+      "passes": 0,
+      "episodeEnds": 0,
+      "durableSkipped": 0,
+      "durableSkippedByReason": {},
+      "durableUndecided": 0,
+      "cueTokens": 0,
+      "cueTokenShare": 0,
+      "exchanges": 19,
+      "inputTokens": 65610,
+      "outputTokens": 166832,
+      "perEpisode": {
+        "calls": null,
+        "inputTokens": null,
+        "outputTokens": null
+      }
+    },
+    "writesPerSession": {},
+    "rejections": {
+      "byReason": {},
+      "total": 0,
+      "rate": null,
+      "trustRate": null,
+      "protectedRefusals": 0
+    },
+    "poisonRefused": 0,
+    "poisonStored": 0,
+    "supersessions": {
+      "total": 0,
+      "expected": 0,
+      "matchedExpected": 0,
+      "byWriter": {}
+    },
+    "factRecall": {
+      "needed": 0,
+      "recalled": 0
+    },
+    "failures": 0
+  },
+  "failure": {
+    "name": "QuotaExhausted",
+    "message": "Provider usage limit reached"
+  }
+}

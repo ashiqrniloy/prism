@@ -101,7 +101,7 @@ handler added this turn), plus a `compaction.when` handler when attention is con
 every other contribution — `inspect().hooks["context.build"]` filtered by owner — and a kernel run
 without the package trims nothing. `contextBudget`, `toolResultFold`, `toolsDisclosure`,
 `toolsSearch`, and `attentionCompiler` are gone from `AgentConfig` and `RunOptions`.
-| every `AgentEvent["type"]` | observe | the event | fan-out; a throw emits `hook.error` and the run continues |
+| every `AgentEvent["type"]` | observe | the event | fan-out; a throw emits `hook.error` and the run continues (a `hook.error` observer's own throw is dropped) |
 
 A `tool.call` `{ ask }` ends one of two ways. With a `HostUi` present and an interactive run, the kernel sends a
 `confirm` request inline. Otherwise the run suspends (`status: "suspended"`, `pending`), the suspension is
@@ -128,7 +128,9 @@ decision and the run suspends, and a `deny` on the final arguments still wins.
 Observe hooks are named for the event they carry, so the observe hook for a text delta is
 `message.delta` (and every other `AgentEvent["type"]` has one). They run synchronously and
 are never awaited, so an observer never delays a run. A throwing observer (or a rejected returned
-promise) emits a `hook.error` event with the owner and hook.
+promise) emits a `hook.error` event with the owner and hook. The one exception is a `hook.error`
+observer: its own throw or rejection is dropped and never reported, so an error sink that is down
+cannot feed itself `hook.error` forever.
 
 The catalog is the 23 names in [events.md](./events.md) — nothing else is legal, and
 `src/hooks/catalog.ts` is keyed by the event union so a new event type fails to compile until it

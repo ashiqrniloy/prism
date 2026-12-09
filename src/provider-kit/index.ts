@@ -19,6 +19,7 @@ export * from "./systemone-decisions.js";
 export * from "./systemone-provider.js";
 export * from "./systemone-schema.js";
 export * from "./thinking.js";
+export { toWireToolCallIds } from "./tool-call-ids.js";
 export * from "./tool-names.js";
 export * from "./transport.js";
 export * from "./usage.js";

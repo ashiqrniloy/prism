@@ -11,6 +11,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { POST_210_CANDIDATES } from "./feature-ledger-features.mjs";
 import { DEFERRED, DEFERRED_VERDICTS, DEV_SUITES, REVIEW, ROWS, STRUCTURAL, VERDICTS, WHY } from "./gap-analysis-rows.mjs";
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -47,7 +48,8 @@ export function predictionProblems(entry, where) {
 /** Validate rows against the ledger; throws with every problem listed. */
 export function validate({ rows = ROWS, deferred = DEFERRED, structural = STRUCTURAL, review = REVIEW, ledger = readLedger() } = {}) {
   const problems = [];
-  const candidates = new Set(ledger.features.filter((f) => f.candidate).map((f) => f.id));
+  // Rows added after plan 210 froze its predictions are the memory-model criteria's (plan 219.2 Task 23.1).
+  const candidates = new Set(ledger.features.filter((f) => f.candidate && !Object.hasOwn(POST_210_CANDIDATES, f.id)).map((f) => f.id));
   const seen = new Set();
   for (const row of rows) {
     if (seen.has(row.id)) problems.push(`${row.id}: duplicate row`);

@@ -33,13 +33,24 @@ export interface ServeMcpOptions {
   readonly stdio?: true;
   /** Serve a caller-owned transport (in-process tests, embedded hosts). */
   readonly transport?: Transport;
-  /** Serve a web-standard Streamable HTTP handler built by {@linkcode createPrismMcpWebHandler}. */
+  /**
+   * Serve a web-standard Streamable HTTP handler built by {@linkcode createPrismMcpWebHandler}.
+   * Requires `authorize`. Without `allowedHosts` the Host header must name `localhost`,
+   * `127.0.0.1` or `[::1]` (any port); an explicit `allowedHosts` replaces that default.
+   */
   readonly http?: CreatePrismMcpWebHandlerOptions;
   /**
-   * Allow/deny every tool and prompt before a session is opened. Absent allows
-   * the peer (a local stdio process); a throwing callback denies.
+   * Allow/deny every tool and prompt before a session is opened. Required with `http`
+   * (`ERR_PRISM_MCP_AUTHORIZE_REQUIRED` at construction). Absent on stdio or a host transport
+   * allows the peer, which the host owns; a throwing callback denies.
    */
   readonly authorize?: PrismMcpAuthorizer;
+  /**
+   * Agent commands to serve as MCP prompts. Default none: a command is host functionality the
+   * client sees only when listed. A name that is not an agent command fails construction
+   * (`ERR_PRISM_MCP_UNKNOWN_PROMPT`).
+   */
+  readonly prompts?: readonly string[];
   /** Tool name. Default `prompt`. */
   readonly toolName?: string;
   readonly serverName?: string;
@@ -79,6 +90,12 @@ export interface CreatePrismMcpWebHandlerOptions {
   /** Legacy-only: configures sessionful 2025-era serving beside the modern handler. */
   readonly sessionIdGenerator?: () => string;
   readonly maxSessions?: number;
+  /**
+   * Called after a stateful MCP session ends (a successful `DELETE`), so the host can release what it
+   * holds for that session id. `serveMcp` closes the session's Prism handle here. The `DELETE`
+   * response waits for it; a throw is ignored.
+   */
+  readonly onSessionEnd?: (sessionId: string) => void | Promise<void>;
   /** Exact Host header allowlist; checked before body parsing and auth on every request. */
   readonly allowedHosts?: readonly string[];
   /** Exact Origin allowlist; checked before body parsing and auth on every request. */

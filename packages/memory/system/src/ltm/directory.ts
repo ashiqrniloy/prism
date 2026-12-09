@@ -2,7 +2,7 @@ import { opendir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { resolveRedactor, type SecretRedactor } from "@arnilo/prism";
 import type { Memory, MemoryTagCount } from "@arnilo/prism-memory-system/core";
-import { lexicalTerms, MemoryScopeError, MemoryValidationError, redactJson } from "@arnilo/prism-memory-system/core";
+import { analyzeLexical, MemoryScopeError, MemoryValidationError, redactJson } from "@arnilo/prism-memory-system/core";
 import type { FabricFileJail } from "./files.js";
 import type { MemoryNoteKind } from "./types.js";
 
@@ -199,7 +199,7 @@ export function createFabricDirectory(options: CreateFabricDirectoryOptions): Fa
             level,
             counts: Object.fromEntries(DIRECTORY_NOTE_KINDS.flatMap((kind) => (counts[kind] ? [[kind, counts[kind]]] : []))),
             topics: topics
-              .filter((topic) => options.stopWords !== true || lexicalTerms(topic.tag).size > 0)
+              .filter((topic) => options.stopWords !== true || analyzeLexical(topic.tag).size > 0)
               .map((topic) => ({ tag: redact(topic.tag), count: topic.count })),
           } satisfies FabricDirectoryScopeSnapshot;
         }),

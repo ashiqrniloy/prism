@@ -12,6 +12,7 @@ import type {
   ToolDefinition,
   ToolEffectDeclaration,
   ToolEffectKey,
+  ToolEffectRecord,
   ToolEffectStore,
   ToolExecutionContext,
   ToolExecutionMetadata,
@@ -488,16 +489,27 @@ async function dispatchToolCallInScope(options: DispatchToolCallOptions, scope: 
     const raw = await executeInterruptibly(tool!, mediatedCall, context, scope, effectiveToolTimeoutMs(tool!, options));
     const mediatedResult = raw;
     if (effect && mediatedResult.error) return finishUnknownEffect(effect, mediatedCall, context, options, startedAt);
-    const result = options.redactor?.redact(mediatedResult) ?? mediatedResult;
+    const redacted = options.redactor?.redact(mediatedResult) ?? mediatedResult;
+    // A durable result carries the call's own id and name: the effect store keys it by them.
+    const result = effect ? { ...redacted, toolCallId: mediatedCall.id, name: mediatedCall.name } : redacted;
     if (effect) {
+      let record: ToolEffectRecord;
       try {
-        const record = await effect.store.complete({ ...transition(effect), result });
-        effect.expectedVersion = record.version;
-        effect.completed = true;
-        completedResult = record.result ?? result;
-      } catch {
-        return finishUnknownEffect(effect, mediatedCall, context, options, startedAt);
+        record = await effect.store.complete({ ...transition(effect), result });
+      } catch (error) {
+        // A store that refuses the result for size (or serializability) wrote nothing and kept the claim:
+        // the tool succeeded, so complete without a replayable result and return the real one.
+        if (!(error instanceof ToolEffectError && error.code === "ERR_PRISM_TOOL_EFFECT_LIMIT"))
+          return finishUnknownEffect(effect, mediatedCall, context, options, startedAt);
+        try {
+          record = await effect.store.complete(transition(effect));
+        } catch {
+          return finishUnknownEffect(effect, mediatedCall, context, options, startedAt);
+        }
       }
+      effect.expectedVersion = record.version;
+      effect.completed = true;
+      completedResult = record.result ?? result;
     }
     completedResult ??= result;
     const finishedAt = new Date().toISOString();

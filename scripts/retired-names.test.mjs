@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { DEFAULT_FROM, generate, liveExportNames, ROOT, readList, removalSections, sweep } from "./retired-names.mjs";
+import { DEFAULT_FROM_TAGS, generate, liveExportNames, ROOT, readList, removalSections, sweep } from "./retired-names.mjs";
 
 const list = readList();
 
@@ -26,8 +26,8 @@ describe("retired-name sweep", () => {
   });
 
   // A shallow CI checkout has no tags; the release workflow fetches full history (`fetch-depth: 0`).
-  test.skipIf(!tagResolves(DEFAULT_FROM))("retired_names_cover_baseline_removals", () => {
-    const generated = generate({ from: DEFAULT_FROM });
+  test.skipIf(!DEFAULT_FROM_TAGS.every(tagResolves))("retired_names_cover_baseline_removals", () => {
+    const generated = generate({ from: DEFAULT_FROM_TAGS });
     for (const key of ["packages", "subpaths", "errorCodes", "cliFlags"]) {
       const have = new Set(list[key]);
       const missing = generated[key].filter((name) => !have.has(name));
@@ -36,6 +36,24 @@ describe("retired-name sweep", () => {
     const have = new Set(list.exports.map((entry) => entry.name));
     const missing = generated.exports.map((entry) => entry.name).filter((name) => !have.has(name));
     expect(missing, "exports missing from scripts/retired-names.json; run bun scripts/retired-names.mjs --generate").toEqual([]);
+  });
+
+  // Plan 218.4 Task 2: several `--from` tags give the union of each tag's diff, so a name retired on the
+  // 0.14 line (`MemoryNotePromotion` from `@arnilo/prism-memory-system`) joins the 0.13.0 train's retirements
+  // instead of replacing them.
+  test.skipIf(!DEFAULT_FROM_TAGS.every(tagResolves))("generate_unions_several_tags", () => {
+    const [first, second] = DEFAULT_FROM_TAGS.map((tag) => generate({ from: tag }));
+    const union = generate({ from: DEFAULT_FROM_TAGS });
+    expect(union.generatedFrom).toEqual(DEFAULT_FROM_TAGS);
+    for (const key of ["packages", "subpaths", "errorCodes", "cliFlags"]) {
+      expect(union[key]).toEqual([...new Set([...first[key], ...second[key]])].sort());
+    }
+    const names = (part) => part.exports.map((entry) => entry.name);
+    expect(names(union)).toEqual([...new Set([...names(first), ...names(second)])].sort((a, b) => a.localeCompare(b)));
+    const fromOf = (part) => part.exports.find((entry) => entry.name === "MemoryNotePromotion")?.from ?? [];
+    expect(fromOf(first)).not.toContain("@arnilo/prism-memory-system");
+    expect(fromOf(union)).toContain("@arnilo/prism-memory-system");
+    expect(generate({ from: DEFAULT_FROM_TAGS[0] }).generatedFrom).toBe(DEFAULT_FROM_TAGS[0]);
   });
 
   test("retired_names_are_not_live", () => {

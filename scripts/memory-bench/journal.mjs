@@ -79,12 +79,18 @@ export function manifestFingerprint(manifest) {
   });
 }
 
-/** Charge of one attempt: verified usage reconciles, anything else keeps its reservation. */
+/**
+ * Charge of one attempt: verified usage reconciles. Incomplete usage the report bounds (`accountedInputTokens`: measured
+ * exchanges plus each usage-less exchange at its request's bound, plan 219.2 Task 22) charges that bound, capped at the
+ * reservation; anything else keeps its reservation.
+ */
 export function attemptCharge(attempt) {
   count(attempt.reservedInputTokens, "reservedInputTokens");
   if (attempt.usageComplete === true && attempt.confirmedInputTokens !== undefined) {
     return count(attempt.confirmedInputTokens, "confirmedInputTokens");
   }
+  if (attempt.accountedInputTokens !== undefined)
+    return Math.min(count(attempt.accountedInputTokens, "accountedInputTokens"), attempt.reservedInputTokens);
   return attempt.reservedInputTokens;
 }
 
@@ -158,13 +164,15 @@ export function findAttempt(journal, attemptId) {
 export function reconcileAttempt(
   journal,
   attemptId,
-  { status, inputTokens, usageComplete, cacheReadTokens, outputTokens, cause, now = new Date().toISOString() },
+  { status, inputTokens, usageComplete, accountedInputTokens, cacheReadTokens, outputTokens, cause, now = new Date().toISOString() },
 ) {
   if (!TERMINAL_ATTEMPT_STATUSES.includes(status)) throw new JournalInvalid(`invalid terminal status: ${status}`);
   const attempt = findAttempt(journal, attemptId);
   attempt.status = status;
   if (inputTokens !== undefined) attempt.confirmedInputTokens = count(inputTokens, "inputTokens");
   attempt.usageComplete = usageComplete === true ? true : usageComplete === false ? false : undefined;
+  if (accountedInputTokens !== undefined) attempt.accountedInputTokens = count(accountedInputTokens, "accountedInputTokens");
+  else delete attempt.accountedInputTokens;
   if (cacheReadTokens !== undefined) attempt.cacheReadTokens = count(cacheReadTokens, "cacheReadTokens");
   if (outputTokens !== undefined) attempt.outputTokens = count(outputTokens, "outputTokens");
   if (cause !== undefined) attempt.cause = cause;

@@ -548,12 +548,15 @@ export function startModelEndpoint({ chat, embed, meter }) {
  * SQLite files in a private temporary directory removed on `close`. Returns `add(messages)` and `retrieve(query)`
  * (the context block text, or null when nothing is found).
  */
-export async function createMem0Session({ sessionId, baseURL, dims, workerModel, dir = mem0CacheDir() }) {
+export async function createMem0Session({ sessionId, baseURL, dims, workerModel, dir = mem0CacheDir(), home: given }) {
   const status = mem0Status(dir);
   if (!status.installed) throw new Error(`SessionBenchThirdParty: Mem0 ${status.reason}`);
   // Telemetry and notices read these at module load and at call time; set before the import, never unset (one process).
   process.env.MEM0_TELEMETRY = "false";
-  const home = mkdtempSync(join(tmpdir(), "session-bench-mem0-"));
+  // A caller-owned `home` (plan 219.2 Task 16: the external baselines keep Mem0's files with the unit's other state, so a
+  // snapshot restores them) persists; the default is a private temporary directory removed on `close`.
+  const home = given ?? mkdtempSync(join(tmpdir(), "session-bench-mem0-"));
+  if (given) mkdirSync(home, { recursive: true });
   process.env.MEM0_DIR ??= join(tmpdir(), "session-bench-mem0-dir");
   const { Memory } = await import(pathToFileURL(join(dir, "node_modules/mem0ai/dist/oss/index.mjs")).href);
   const memory = new Memory({
@@ -575,7 +578,7 @@ export async function createMem0Session({ sessionId, baseURL, dims, workerModel,
       return lines.length ? `User Memories:\n${lines.join("\n")}` : null;
     },
     close() {
-      rmSync(home, { recursive: true, force: true });
+      if (!given) rmSync(home, { recursive: true, force: true });
     },
   };
 }

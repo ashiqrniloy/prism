@@ -1,7 +1,15 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createAgent, type JsonObject, type ModelConfig, type ProviderEvent, type ProviderRequest } from "@arnilo/prism";
+import {
+  createAgent,
+  createDefaultRetryPolicy,
+  errorToErrorInfo,
+  type JsonObject,
+  type ModelConfig,
+  type ProviderEvent,
+  type ProviderRequest,
+} from "@arnilo/prism";
 import {
   assertNoSecretLeak,
   assertRecordedStreamConforms,
@@ -16,6 +24,7 @@ import {
   mapOllamaCloudModel,
   ollamaCloudBalance,
   ollamaCloudModels,
+  ollamaCloudNativeBody,
   stripJsonFence,
 } from "../index.js";
 
@@ -308,6 +317,22 @@ describe("@arnilo/prism-ai/ollama-cloud routes and options", () => {
     assert.equal(unset.body.think, undefined, "no request leaves the model default alone");
   });
 
+  it("ollama_429_retry_after_is_honored", async () => {
+    // Plan 245 Task 2 (providers P1): the hint reaches the policy as a property, not only as message text.
+    const provider = createOllamaCloudProvider({
+      apiKey: async () => secret,
+      fetch: (async () =>
+        new Response('{"error":{"message":"rate limit exceeded"}}', {
+          status: 429,
+          headers: { "content-type": "application/json", "retry-after": "30" },
+        })) as typeof fetch,
+    });
+    const info = errorToErrorInfo(terminalError(await collectProviderEvents(provider, request())));
+    assert.equal(info.retryAfterMs, 30_000);
+    const decision = createDefaultRetryPolicy({ random: () => 0.5 }).decide({ sessionId: "s", runId: "r", attempt: 1, error: info });
+    assert.deepEqual(decision, { retry: true, delayMs: 30_000 });
+  });
+
   it("ollama_error_mapping", async () => {
     const cases: readonly [number, string, string][] = [
       [401, '{"error":"Unauthorized"}', "auth"],
@@ -565,3 +590,22 @@ function weatherTool() {
     execute: () => ({ toolCallId: "call_1", name: "get_weather", content: [] }),
   };
 }
+
+describe("@arnilo/prism-ai/ollama-cloud native media budget (plan 245 Task 4)", () => {
+  it("ollama_native_body_applies_the_budget", async () => {
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    const messages: ProviderRequest["messages"] = Array.from({ length: 33 }, (_, i) => ({
+      role: "user" as const,
+      content: [
+        { type: "text" as const, text: `shot ${i}` },
+        { type: "image" as const, data: png, mimeType: "image/png" },
+      ],
+    }));
+    const { body } = await ollamaCloudNativeBody({ model: gemma, messages });
+    const wire = body.messages as { content: string; images?: string[] }[];
+    assert.equal(wire.filter((message) => message.images?.length).length, 25);
+    assert.ok(wire[0]!.content.includes("[image omitted: older than this request's media budget]"));
+    assert.equal(wire[0]!.images, undefined);
+    assert.equal(messages.filter((message) => message.content.some((block) => block.type === "image")).length, 33);
+  });
+});

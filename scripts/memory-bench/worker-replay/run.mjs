@@ -1,9 +1,9 @@
 /**
  * Plan 218.2 Task 1: the worker replay screen.
  *
- * Each frozen STM and WM request (`build.mjs`) goes through the product's own worker entry points, `runStm` and `runWm`,
- * with the package defaults (`resolveMemorySystemConfig({})`), protections and salience computed by the product, and
- * the flush's output-cap retry for WM. There is no main agent and no judge: `score.mjs` matches the outputs against the
+ * Each frozen STM request (`build.mjs`) goes through the product's own worker entry point, `runStm`, with the package
+ * defaults (`resolveMemorySystemConfig({})`). The WM requests and their replay left with working memory (plan 218.4
+ * Task 5). There is no main agent and no judge: `score.mjs` matches the outputs against the
  * annotations. Live, the workers are the gate record's models behind the bench wire proxy; offline, a scripted worker
  * answers every request and the report must equal `OFFLINE_EXPECTED` exactly.
  *
@@ -20,28 +20,15 @@ import { setTimeout as delay } from "node:timers/promises";
 import { providerDone, providerToolCall, toolCallContent } from "@arnilo/prism";
 import { resolveMemoryWorkerLimits } from "@arnilo/prism-memory-system/core";
 import { resolveMemorySystemConfig } from "../../../packages/memory/system/src/session/config.ts";
-import { protectedRecords } from "../../../packages/memory/system/src/session/protections.ts";
-import { salienceSignals } from "../../../packages/memory/system/src/session/salience.ts";
 import { serializeSourceEntries } from "../../../packages/memory/system/src/session/serialize.ts";
 import { estimateTextTokens } from "../../../packages/memory/system/src/session/tokens.ts";
 import { runStm } from "../../../packages/memory/system/src/session/workers/stm.ts";
-import { runWm } from "../../../packages/memory/system/src/session/workers/wm.ts";
 import { stableHash } from "../journal.mjs";
 import { digest } from "../mechanism-probes/harness.mjs";
+import { productFingerprint } from "../product-fingerprint.mjs";
 import { assertMemoryModelFixture, frozenMemoryModelHash, MEMORY_MODEL_CRITERIA } from "../robustness.mjs";
-import { m2ProductFingerprint } from "../wm-gate.mjs";
 import { loadWorkerReplayFixture, WORKER_REPLAY_DIR } from "./build.mjs";
-import {
-  aggregateStm,
-  decideTask2,
-  decideTask4,
-  pairReplays,
-  REPLAY_RULES,
-  scoreStmRequest,
-  scoreWmRequest,
-  stmGroups,
-  wmGroups,
-} from "./score.mjs";
+import { aggregateStm, decideTask2, decideTask4, pairReplays, REPLAY_RULES, scoreStmRequest, stmGroups } from "./score.mjs";
 
 export const REPLAY_GATE = "docs/_evidence/memory-bench/218.2/gates/owner-gate-replay.json";
 export const REPLAY_BASELINE = "docs/_evidence/memory-bench/218.2/replay-baseline.json";
@@ -154,52 +141,6 @@ export async function replayStm({ request, annotation, makeClient, sessionId }) 
   });
 }
 
-export async function replayWm({ request, annotation, makeClient, sessionId }) {
-  const ledger = {
-    observations: request.records,
-    wmItems: request.wmItems,
-    droppedObservationIds: [],
-    ...(request.taskState ? { taskState: request.taskState } : {}),
-  };
-  const batchTokens = request.records.reduce((sum, record) => sum + record.tokenCount, 0);
-  if (batchTokens > CONFIG.wm.batchTokens) throw new Error(`WorkerReplay: ${request.id} is larger than the flush's WM batch`);
-  const turns = { turns: 0, usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 }, refused: {}, capStops: 0 };
-  let batch = request.records;
-  let output;
-  let failed;
-  try {
-    // The flush (plan 218 Task 6): a call that stopped on its output limit before any verdict retries once on the older half.
-    for (let attempt = 0; ; attempt += 1) {
-      const { client, stats } = instrumentClient(makeClient(request, "wm"));
-      const salience = salienceSignals(batch, request.entries);
-      output = await runWm({
-        client,
-        records: batch,
-        ledger,
-        salience,
-        protections: protectedRecords(ledger, batch, { salience }),
-        targetRatio: CONFIG.wm.targetRatio,
-        ...(request.scope ? { scope: request.scope } : {}),
-        ...(request.taskState ? { taskState: request.taskState } : {}),
-        ...LIMITS,
-        thinkingLevel: CONFIG.wm.thinkingLevel,
-        sessionId,
-      });
-      turns.turns += stats.turns;
-      for (const key of Object.keys(turns.usage)) turns.usage[key] += stats.usage[key];
-      for (const [reason, n] of Object.entries(refusedReasons(stats.messages))) turns.refused[reason] = (turns.refused[reason] ?? 0) + n;
-      if (output.endedAtOutputCap) turns.capStops += 1;
-      if (attempt > 0 || !output.endedAtOutputCap || output.verdicts.size > 0 || batch.length < 2) break;
-      batch = batch.slice(0, Math.ceil(batch.length / 2));
-    }
-  } catch (error) {
-    failed = failure(error);
-    output = undefined;
-  }
-  const row = scoreWmRequest({ request, annotation, output, run: { ...turns, failed } });
-  return { ...row, capStop: turns.capStops };
-}
-
 // ---------------------------------------------------------------------------------------------------------------------
 // The scripted worker (offline). Mechanical rules over the request, with planned faults so refused counts are exercised.
 
@@ -269,44 +210,6 @@ export function scriptedStmCalls(request, faultIndex, tools = []) {
 }
 
 /**
- * The scripted WM (plan 218.2 Task 5: one `judge` call over ordinals): protected and non-low records kept, low results
- * and actions discarded, medium results summarised. Records the package settled first are not offered.
- */
-export function scriptedJudgeCalls(request, prompt) {
-  const offeredSection = prompt.split("## New STM records")[1]?.split("\n## ")[0] ?? "";
-  const offered = [...offeredSection.matchAll(/^- \[r(\d+)\]([^\n]*)/gm)].map((match) => ({
-    r: Number(match[1]),
-    record: request.records[Number(match[1]) - 1],
-    protected: / protected: \w+/.test(match[2]),
-  }));
-  const keep = [];
-  const discard = { finished: [] };
-  const summarise = [];
-  // A planned fault: discard the first protected record before keeping it (refused `protected`).
-  const firstProtected = offered.find((entry) => entry.protected);
-  if (firstProtected) discard.finished.push(firstProtected.r);
-  for (const { r, record, protected: isProtected } of offered) {
-    if (isProtected || (record.relevance !== "low" && !["result", "action"].includes(record.kind)))
-      keep.push({ r, reason: "later work reads it", ...(record.kind === "outcome" ? { neededLater: "step 3" } : {}) });
-    else if (record.relevance === "low") discard.finished.push(r);
-    else summarise.push({ r, record });
-  }
-  const summaries = summarise.length
-    ? [
-        {
-          of: summarise.map((entry) => entry.r),
-          text: summarise
-            .map((entry) => entry.record.description)
-            .join(" ")
-            .slice(0, 600),
-          relevance: "medium",
-        },
-      ]
-    : [];
-  return [{ name: "judge", args: { keep, discard, summaries } }];
-}
-
-/**
  * A scripted provider: the first turn plans every call and sends them all; each later turn re-sends the calls the
  * per-turn limit refused (the loop runs the first `maxToolCallsPerTurn` of a turn), as the refusal text asks. A turn
  * with none left answers with no call. Usage is a 4-chars estimate.
@@ -337,11 +240,9 @@ const SCRIPTED_MODEL = { provider: "scripted", model: "worker", limits: { contex
 
 export function scriptedClients() {
   let stmIndex = 0;
-  return (request, tier) => {
-    const index = tier === "stm" ? stmIndex++ : 0;
-    const provider = scriptedProvider((prompt, tools) =>
-      tier === "stm" ? scriptedStmCalls(request, index, tools) : scriptedJudgeCalls(request, prompt),
-    );
+  return (request) => {
+    const index = stmIndex++;
+    const provider = scriptedProvider((_prompt, tools) => scriptedStmCalls(request, index, tools));
     return { model: SCRIPTED_MODEL, generate: (call) => provider.generate({ ...call, model: SCRIPTED_MODEL }) };
   };
 }
@@ -371,25 +272,20 @@ export async function runReplay({
   checkpoint,
   recover,
   maxAttempts = 3,
-  set,
   log = () => {},
   now = () => Date.now(),
 }) {
-  const stmRequests = only === "wm" ? [] : fixture.stm.requests.slice(0, limit || undefined);
-  // `set` (plan 218.2 Task 6) replays one WM set alone, e.g. `long-scope`.
-  const wmRequests =
-    only === "stm" ? [] : fixture.wm.requests.filter((request) => !set || request.set === set).slice(0, limit || undefined);
+  // The STM tier is the only one (plan 218.4 Task 5: the WM tier left with working memory).
+  if (only && only !== "stm") throw new Error(`WorkerReplay: --only ${only}: the replay has one tier, stm (WM was removed, plan 218.4)`);
+  const stmRequests = fixture.stm.requests.slice(0, limit || undefined);
   const results = {};
   await Promise.all(
     models.map(async ({ ref, makeClient, inputTokensNow }) => {
-      const rows = { stm: [], wm: [] };
+      const rows = { stm: [] };
       const latency = [];
       let ceilingHit = false;
       const slug = ref.replace(/[^A-Za-z0-9_.-]/g, "_");
-      for (const [tier, requests, replay] of [
-        ["stm", stmRequests, replayStm],
-        ["wm", wmRequests, replayWm],
-      ]) {
+      for (const [tier, requests, replay] of [["stm", stmRequests, replayStm]]) {
         for (const request of requests) {
           const saved = await checkpoint?.load(slug, request.id);
           if (saved) {
@@ -434,14 +330,13 @@ export async function runReplay({
 }
 
 /** The evidence report: per model, the aggregates, usage, latency and the per-request rows (ids and counts only). */
-export function replayReport({ results, fixture, label, productHash, gate, startedAt, finishedAt, wire, only, set }) {
+export function replayReport({ results, fixture, label, productHash, gate, startedAt, finishedAt, wire, only }) {
   const models = {};
   for (const [ref, { rows, latency, ceilingHit }] of Object.entries(results)) {
-    const all = [...rows.stm, ...rows.wm];
+    const all = [...rows.stm];
     const input = wire?.[ref]?.inputTokens ?? all.reduce((sum, row) => sum + (row.inputTokens ?? 0), 0);
     models[ref] = {
       stm: stmGroups(rows.stm),
-      wm: wmGroups(rows.wm),
       usage: {
         basis: wire ? "wire proxy usage log (every attempt)" : "provider stream usage",
         inputTokens: input,
@@ -463,7 +358,6 @@ export function replayReport({ results, fixture, label, productHash, gate, start
     label,
     // A one-tier run (plan 218.2 Task 2 reads the STM tier alone); absent on a full run.
     ...(only ? { only } : {}),
-    ...(set ? { set } : {}),
     startedAt,
     finishedAt,
     fixture: { id: REPLAY_FIXTURE_ID, indexSha256: fixture.indexSha256, counts: fixture.index.counts },
@@ -481,7 +375,6 @@ export function replayReport({ results, fixture, label, productHash, gate, start
 export function offlineSummary(report) {
   const m = report.models[OFFLINE_MODEL];
   const s = m.stm.all;
-  const w = m.wm.all;
   return {
     stm: {
       events: s.events,
@@ -503,20 +396,6 @@ export function offlineSummary(report) {
               ["correction", "failure", "durable", "resolves"].map((key) => [key, [s[key].field.found, s[key].field.tp, s[key].field.fp]]),
             ),
     },
-    wm: {
-      records: w.records,
-      verdicts: w.verdicts,
-      keep: w.keep,
-      summarize: w.summarize,
-      discard: w.discard,
-      refused: w.refused,
-      turns: w.turns,
-      capStops: w.capStops,
-      laterStep: [w.laterStep.annotated, w.laterStep.kept, w.laterStep.discarded],
-      changedValues: [w.changedValues.annotated, w.changedValues.kept],
-      durable: [w.durableAnnotated, w.durableDiscarded],
-      finished: [w.finished.annotated, w.finished.discarded],
-    },
   };
 }
 
@@ -535,22 +414,6 @@ export const OFFLINE_EXPECTED = Object.freeze({
     chunks: 0,
     fieldsRead: true,
     fields: { correction: [0, 0, 0], failure: [30, 30, 18], durable: [0, 0, 0], resolves: [6, 6, 12] },
-  },
-  wm: {
-    records: 3504,
-    verdicts: 3504,
-    keep: 1224,
-    summarize: 168,
-    discard: 2112,
-    // Plan 218.2 Task 5: one `judge` call per request; the protected records are settled by code, so the planned
-    // protected discard finds no offered protected record (the refusal is covered by the unit tests).
-    refused: {},
-    turns: 48,
-    capStops: 0,
-    laterStep: [96, 96, 0],
-    changedValues: [48, 48],
-    durable: [48, 0],
-    finished: [2112, 2112],
   },
 });
 
@@ -666,15 +529,14 @@ if (import.meta.main) {
   const args = process.argv.slice(2);
   const flag = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
   const fixture = loadWorkerReplayFixture(WORKER_REPLAY_DIR);
-  fixture.annotations = { stm: fixture.annotations.stm, wm: fixture.annotations.wm };
+  fixture.annotations = { stm: fixture.annotations.stm };
   const startedAt = new Date().toISOString();
-  const productHash = await m2ProductFingerprint(".");
+  const productHash = await productFingerprint(".");
   const out = flag("--out");
   const only = flag("--only");
   const limit = Number(flag("--limit") ?? 0);
-  const set = flag("--set");
   if (args.includes("--offline")) {
-    const results = await runReplay({ fixture, models: [{ ref: OFFLINE_MODEL, makeClient: scriptedClients() }], only, limit, set });
+    const results = await runReplay({ fixture, models: [{ ref: OFFLINE_MODEL, makeClient: scriptedClients() }], only, limit });
     const report = replayReport({
       results,
       fixture,
@@ -683,12 +545,11 @@ if (import.meta.main) {
       startedAt,
       finishedAt: new Date().toISOString(),
       only,
-      set,
     });
     const summary = offlineSummary(report);
     if (out) await writeFile(out, `${JSON.stringify(report, null, 2)}\n`);
     process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
-    if (!only && !limit && !set && OFFLINE_EXPECTED && digest(summary) !== digest(OFFLINE_EXPECTED)) {
+    if (!only && !limit && OFFLINE_EXPECTED && digest(summary) !== digest(OFFLINE_EXPECTED)) {
       console.error("WorkerReplay: the offline counts differ from OFFLINE_EXPECTED");
       process.exit(1);
     }
@@ -714,7 +575,6 @@ if (import.meta.main) {
       fixture: fixture.indexSha256,
       rules: gate.rulesHash,
       models: gate.models,
-      ...(set ? { set } : {}),
     }).slice(0, 16);
     // `--state-key` resumes a named run's checkpoints and wire log, whatever the product fingerprint is now (plan 218.2
     // Task 6: kernel edits elsewhere in the tree moved the fingerprint mid-run). The report records the key it read.
@@ -738,7 +598,6 @@ if (import.meta.main) {
         limit,
         maxInputTokensPerModel: gate.caps.maxInputTokensPerModel,
         checkpoint,
-        set,
         recover: () => waitForNetwork({ probe, log: (line) => process.stderr.write(`${line}\n`) }),
         log: (line) => process.stderr.write(`${line}\n`),
       });
@@ -756,7 +615,6 @@ if (import.meta.main) {
         finishedAt: new Date().toISOString(),
         wire,
         only,
-        set,
       });
       if (stateKey) report.stateKey = { resumed: stateKey, current: key };
       if (label === "after" && baseline) report.paired = pairReplays(report, baseline);
@@ -772,7 +630,6 @@ if (import.meta.main) {
             latencyMs: m.latencyMs,
             ceilingHit: m.ceilingHit,
             stm: aggregateStm(m.requests.stm).events,
-            wmVerdictShare: m.wm.all.verdictShare,
           },
         ]),
       );

@@ -8,14 +8,13 @@
  */
 import type { JsonObject } from "@arnilo/prism";
 import { type Memory, MemoryValidationError, type MemoryVectorRecord } from "@arnilo/prism-memory-system/core";
-import type { FabricNoteCensus } from "../promote.js";
+import { isProcedureFailing, PROCEDURE_FAILING_FLAG } from "../procedures.js";
 import { encodeMemoryNoteMetadata, MEMORY_NOTE_METADATA_KEY, type MemoryNoteMetadata, parseMemoryNoteMetadata } from "../types.js";
 import { appendCoReadEvent, appendUseEvent, MAX_CO_READ_WITH, type MemoryNoteUseEvent } from "./events.js";
 import { type MemoryNoteStatus, normalizeNoteStatus } from "./status.js";
 
 export type { ArchiveConfig, ArchiveDecisionOptions } from "./archive.js";
 export {
-  ARCHIVE_SEARCH_COVERAGE,
   DEFAULT_ARCHIVE_CONFIG,
   MAX_ARCHIVE_BELOW,
   MAX_ARCHIVED_HITS,
@@ -59,18 +58,13 @@ export { isActiveNote, isMemoryNoteStatus, normalizeNoteStatus } from "./status.
 export {
   DEFAULT_DECAY,
   DEFAULT_STORAGE_WEIGHTS,
-  DEFAULT_STRENGTH_WEIGHTS,
   logistic,
   MAX_STORAGE_WEIGHT,
-  MAX_STRENGTH_WEIGHT,
   type MemoryNoteDecay,
   noteImportance,
   retrievalStrength,
   type StorageWeights,
-  type StrengthPriorOptions,
-  type StrengthWeights,
   storageStrength,
-  strengthPrior,
 } from "./strength.js";
 
 /** Distinct sessions a candidate must be used in before it is verified. */
@@ -79,6 +73,14 @@ export const DEFAULT_VERIFY_AFTER_SESSIONS = 2;
 const MAX_EXPORT_PAGES = 10_000;
 
 /** What one use-recording call needs; the scope clock arrives with plan 188.4 Task 2. */
+/** Fabric notes by lifecycle status, for `memory:status`. */
+export interface FabricNoteCensus {
+  readonly candidate: number;
+  readonly verified: number;
+  readonly archived: number;
+  readonly reconsolidate?: number;
+}
+
 export interface ArchiveNoteOptions {
   readonly now?: number;
   /** The survivor's id when a capacity merge archived this note. */
@@ -94,6 +96,11 @@ export interface RecordUsesOptions {
   readonly verifyAfterSessions?: number;
   readonly now?: number;
   readonly signal?: AbortSignal;
+  /**
+   * Leave candidates alone (plan 219 Task 5): Rehearsal judges this session's cited candidates, and its `strengthen`
+   * (or the citation, when no decision covers it) records their use at its pass.
+   */
+  readonly skipCandidates?: boolean;
 }
 
 /** One answering turn's cited set: the ids and the session's turn index. */
@@ -130,6 +137,38 @@ export interface FabricLifecycle {
   recordCoReads(events: readonly CoReadSet[], options?: RecordCoReadOptions): Promise<number>;
   /** Add the diagnostic retrieval counts; never touches status or either strength. */
   recordRetrievals(counts: Readonly<Record<string, number>>, options?: { readonly signal?: AbortSignal }): Promise<void>;
+  /**
+   * One procedure outcome (plan 220 Task 2): a pass increments `procedure.successes`, a failure `procedure.failures`,
+   * and either sets `lastUsedAt`. A procedure with more failures than successes after
+   * `PROCEDURE_REVIEW_MIN_USES` (3) uses gains the `procedure-failing` flag and leaves delivery. False when the note
+   * is missing or not a procedure.
+   */
+  recordProcedureOutcome(
+    id: string,
+    passed: boolean,
+    options?: { readonly now?: number; readonly signal?: AbortSignal },
+  ): Promise<{ readonly recorded: boolean; readonly flagged: boolean }>;
+  /**
+   * Record a skill proposal on a procedure (plan 220 Task 3): `graduated` once the host wrote the skill (the procedure
+   * leaves cue delivery), `proposed` with the reason when nothing was written. False when the note is missing or not a
+   * procedure.
+   */
+  recordSkillProposal(
+    id: string,
+    proposal: { readonly state: "proposed" | "graduated"; readonly name: string; readonly reason?: string; readonly now?: number },
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<boolean>;
+  /**
+   * One trigger outcome (plan 220 Task 4): a pairing increments `trigger.pairings`, resets the miss streak, and revives
+   * an extinguished trigger to the status it was archived from; a miss increments `misses` and the streak. A streak of
+   * `extinctAfter` misses extinguishes the trigger: archived (never deleted) with `extinctAt`. A miss on an
+   * extinguished trigger counts nothing. False when the note is missing or not a trigger.
+   */
+  recordTriggerOutcome(
+    id: string,
+    paired: boolean,
+    options: { readonly extinctAfter: number; readonly now?: number; readonly signal?: AbortSignal },
+  ): Promise<{ readonly recorded: boolean; readonly extinguished: boolean; readonly revived: boolean }>;
   /** Count helpful evidence, and harmful evidence that reopens a verified note for reconsolidation. */
   recordEvidence(
     evidence: LifecycleEvidence,
@@ -144,21 +183,18 @@ export interface FabricLifecycle {
    * Supersede one note: `validTo` set, status `retired`, logged. Narrowing does this when enough
    * projects contradict a wider note; archive never sets `validTo`.
    */
-  supersede(id: string, options?: { readonly now?: number; readonly signal?: AbortSignal }): Promise<boolean>;
+  supersede(id: string, options?: { readonly now?: number; readonly signal?: AbortSignal; readonly auditVerb?: string }): Promise<boolean>;
   /** Replace the note's lifecycle metadata with `next` (the survivor of a capacity merge). */
   mergeMetadata(id: string, next: MemoryNoteMetadata, options?: { readonly signal?: AbortSignal }): Promise<boolean>;
   /** Pin or unpin a note: a pinned note is never archived or evicted. */
   pin(id: string, pinned?: boolean, options?: { readonly signal?: AbortSignal }): Promise<boolean>;
   census(signal?: AbortSignal): Promise<FabricNoteCensus>;
   retireNote(id: string, validTo: string, options?: { readonly signal?: AbortSignal }): Promise<boolean>;
-  handleSupersededReflections(
-    supersededReflectionIds: ReadonlySet<string>,
-    options?: { readonly signal?: AbortSignal },
-  ): Promise<{ readonly supersededNotes: Map<string, MemoryVectorRecord>; readonly reconsolidated: string[] }>;
   reconsolidating(options?: { readonly signal?: AbortSignal }): Promise<readonly MemoryVectorRecord[]>;
 }
 
-async function* exportedRecords(memory: Memory, signal?: AbortSignal): AsyncGenerator<MemoryVectorRecord> {
+/** Every record of `memory`'s scope, page by page (at most `MAX_EXPORT_PAGES`). */
+export async function* exportedRecords(memory: Memory, signal?: AbortSignal): AsyncGenerator<MemoryVectorRecord> {
   const threadId = memory.scope.threadId;
   if (!threadId) throw new MemoryValidationError("threadId");
   const identity = { tenantId: memory.scope.tenantId, resourceId: memory.scope.resourceId, threadId };
@@ -240,6 +276,7 @@ export function createFabricLifecycle(memory: Memory): FabricLifecycle {
     for (const record of await memory.get([...new Set(ids)], options)) {
       const status = statusOf(record);
       if (status !== "candidate" && status !== "verified" && status !== "archived") continue;
+      if (status === "candidate" && options.skipCandidates === true) continue;
       // Citing an archived note is what revives it: the citation is evidence it was needed after all.
       const revived = status === "archived" ? (parseMemoryNoteMetadata(record.metadata)?.archivedFrom ?? "verified") : undefined;
       let promotes = false;
@@ -310,6 +347,115 @@ export function createFabricLifecycle(memory: Memory): FabricLifecycle {
     }
   }
 
+  async function recordProcedureOutcome(
+    id: string,
+    passed: boolean,
+    options: { readonly now?: number; readonly signal?: AbortSignal } = {},
+  ): Promise<{ readonly recorded: boolean; readonly flagged: boolean }> {
+    const [record] = await memory.get([id], options);
+    if (!record) return { recorded: false, flagged: false };
+    let flagged = false;
+    const recorded = await patch(
+      record,
+      (note) => {
+        if (note.kind !== "procedure") return undefined;
+        const current = note.procedure ?? {};
+        const procedure = {
+          ...current,
+          successes: (current.successes ?? 0) + (passed ? 1 : 0),
+          failures: (current.failures ?? 0) + (passed ? 0 : 1),
+          lastUsedAt: new Date(options.now ?? Date.now()).toISOString(),
+        };
+        const failing = isProcedureFailing(procedure) && !(note.flags ?? []).includes(PROCEDURE_FAILING_FLAG);
+        flagged = failing;
+        return {
+          fabric: evolve(note, { procedure, ...(failing ? { flags: [...(note.flags ?? []), PROCEDURE_FAILING_FLAG] } : {}) }),
+          ...(failing ? { auditVerb: "flagged-failing" } : {}),
+        };
+      },
+      options,
+    );
+    return { recorded, flagged: recorded && flagged };
+  }
+
+  async function recordTriggerOutcome(
+    id: string,
+    paired: boolean,
+    options: { readonly extinctAfter: number; readonly now?: number; readonly signal?: AbortSignal },
+  ): Promise<{ readonly recorded: boolean; readonly extinguished: boolean; readonly revived: boolean }> {
+    const [record] = await memory.get([id], options);
+    if (!record) return { recorded: false, extinguished: false, revived: false };
+    const status = statusOf(record);
+    let extinguished = false;
+    let revived = false;
+    const recorded = await patch(
+      record,
+      (note) => {
+        const current = note.trigger;
+        if (note.kind !== "trigger" || current === undefined) return undefined;
+        const extinct = status === "archived" && current.extinctAt !== undefined;
+        // An extinguished trigger is watched only for the pairing that revives it.
+        if (extinct && !paired) return undefined;
+        if (status !== "candidate" && status !== "verified" && !extinct) return undefined;
+        const at = new Date(options.now ?? Date.now()).toISOString();
+        const streak = paired ? 0 : (current.streak ?? 0) + 1;
+        const { extinctAt: _extinctAt, ...rest } = current;
+        const trigger = {
+          ...rest,
+          pairings: (current.pairings ?? 0) + (paired ? 1 : 0),
+          misses: (current.misses ?? 0) + (paired ? 0 : 1),
+          streak,
+          lastFiredAt: at,
+        };
+        if (extinct) {
+          revived = true;
+          return {
+            fabric: evolve(note, { trigger, archivedAt: undefined, archivedFrom: undefined }),
+            status: note.archivedFrom ?? "verified",
+            auditVerb: "trigger-revived",
+          };
+        }
+        if (streak >= options.extinctAfter) {
+          extinguished = true;
+          return {
+            fabric: evolve(note, { trigger: { ...trigger, extinctAt: at }, archivedAt: at, archivedFrom: status }),
+            status: "archived",
+            auditVerb: "trigger-extinguished",
+          };
+        }
+        return { fabric: evolve(note, { trigger }) };
+      },
+      options,
+    );
+    return { recorded, extinguished: recorded && extinguished, revived: recorded && revived };
+  }
+
+  async function recordSkillProposal(
+    id: string,
+    proposal: { readonly state: "proposed" | "graduated"; readonly name: string; readonly reason?: string; readonly now?: number },
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<boolean> {
+    const [record] = await memory.get([id], options);
+    if (!record) return false;
+    return patch(
+      record,
+      (note) => {
+        if (note.kind !== "procedure") return undefined;
+        const skill = {
+          state: proposal.state,
+          name: proposal.name,
+          at: new Date(proposal.now ?? Date.now()).toISOString(),
+          ...(proposal.reason === undefined ? {} : { reason: proposal.reason.slice(0, 64) }),
+        };
+        return {
+          fabric: evolve(note, { procedure: { ...(note.procedure ?? {}), skill } }),
+          auditVerb: proposal.state === "graduated" ? "skill-graduated" : "skill-proposed",
+        };
+      },
+      options,
+    );
+  }
+
   async function recordEvidence(
     evidence: LifecycleEvidence,
     options: { readonly signal?: AbortSignal } = {},
@@ -364,7 +510,10 @@ export function createFabricLifecycle(memory: Memory): FabricLifecycle {
     );
   }
 
-  async function supersede(id: string, options: { readonly now?: number; readonly signal?: AbortSignal } = {}): Promise<boolean> {
+  async function supersede(
+    id: string,
+    options: { readonly now?: number; readonly signal?: AbortSignal; readonly auditVerb?: string } = {},
+  ): Promise<boolean> {
     const [record] = await memory.get([id], options);
     if (!record) return false;
     const status = statusOf(record);
@@ -372,7 +521,11 @@ export function createFabricLifecycle(memory: Memory): FabricLifecycle {
     const validTo = new Date(options.now ?? Date.now()).toISOString();
     return patch(
       record,
-      (note) => ({ fabric: evolve(note, { validTo }), status: "retired", auditVerb: "superseded-by-contradiction" }),
+      (note) => ({
+        fabric: evolve(note, { validTo, reconsolidate: undefined }),
+        status: "retired",
+        auditVerb: options.auditVerb ?? "superseded-by-contradiction",
+      }),
       options,
     );
   }
@@ -421,31 +574,7 @@ export function createFabricLifecycle(memory: Memory): FabricLifecycle {
     );
   }
 
-  async function handleSupersededReflections(
-    supersededReflectionIds: ReadonlySet<string>,
-    options: { readonly signal?: AbortSignal } = {},
-  ): Promise<{ readonly supersededNotes: Map<string, MemoryVectorRecord>; readonly reconsolidated: string[] }> {
-    const supersededNotes = new Map<string, MemoryVectorRecord>();
-    const reconsolidated: string[] = [];
-    if (supersededReflectionIds.size === 0) return { supersededNotes, reconsolidated };
-    const invalidations = memory.listInvalidated ? await memory.listInvalidated({ signal: options.signal }) : [];
-    const correctedIds = new Set(invalidations.filter((entry) => entry.reason === "corrected").map((entry) => entry.id));
-    for await (const record of exportedRecords(memory, options.signal)) {
-      const note = parseMemoryNoteMetadata(record.metadata);
-      if (!note?.promotedFrom?.reflectionId) continue;
-      if (!supersededReflectionIds.has(note.promotedFrom.reflectionId)) continue;
-      const isVerified = statusOf(record) === "verified";
-      if (isVerified && correctedIds.has(record.id)) {
-        await patch(record, (current) => ({ fabric: evolve(current, { reconsolidate: true }) }), options);
-        reconsolidated.push(record.id);
-      } else {
-        supersededNotes.set(note.promotedFrom.reflectionId, record);
-      }
-    }
-    return { supersededNotes, reconsolidated };
-  }
-
-  /** Notes a superseded reflection reopened and that still wait for their re-extraction. */
+  /** Notes marked for reconsolidation (harmful evidence) that still wait for their re-extraction. */
   async function reconsolidating(options: { readonly signal?: AbortSignal } = {}): Promise<readonly MemoryVectorRecord[]> {
     const found: MemoryVectorRecord[] = [];
     for await (const record of exportedRecords(memory, options.signal)) {
@@ -462,6 +591,9 @@ export function createFabricLifecycle(memory: Memory): FabricLifecycle {
     recordUses,
     recordCoReads,
     recordRetrievals,
+    recordProcedureOutcome,
+    recordSkillProposal,
+    recordTriggerOutcome,
     recordEvidence,
     archive,
     supersede,
@@ -469,7 +601,6 @@ export function createFabricLifecycle(memory: Memory): FabricLifecycle {
     pin,
     census,
     retireNote,
-    handleSupersededReflections,
     reconsolidating,
   };
 }

@@ -6,8 +6,8 @@ import { join } from "node:path";
 import { createAgent, createMemorySessionStore, type ProviderRequest, validateJsonSchema } from "@arnilo/prism";
 import { mockProvider, providerDone, providerTextDelta } from "@arnilo/prism/testing";
 import { MemoryValidationError } from "@arnilo/prism-memory-system/core";
-import { CONVERSATIONAL_PRESET_REVISION, memoryFabricConfigSchema, resolveMemoryFabricConfig } from "../config.js";
 import memorySystem from "../../index.js";
+import { CONVERSATIONAL_PRESET_REVISION, memoryFabricConfigSchema, resolveMemoryFabricConfig } from "../config.js";
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -21,7 +21,7 @@ async function tempRoot(): Promise<string> {
 }
 
 /** The 188.10 Task 9 `fabric-x-tools` arm, spelled out field by field (`scripts/memory-bench/ablations.mjs` before 188.11). */
-const ACCEPTED_ARM = { exchanges: {}, inject: { query: "task", kinds: ["exchange"] }, semantic: true, promote: false } as const;
+const ACCEPTED_ARM = { exchanges: {}, delivery: { priming: { inject: { query: "task", kinds: ["exchange"] } } }, semantic: true } as const;
 
 /** Resolved config without the preset's own report, which a spelled-out config cannot carry. */
 function withoutPreset(config: ReturnType<typeof resolveMemoryFabricConfig>): Record<string, unknown> {
@@ -34,21 +34,20 @@ describe("the conversational preset (plan 188.11 Task 3)", () => {
     const preset = resolveMemoryFabricConfig({ preset: "conversational" });
     assert.deepEqual(withoutPreset(preset), withoutPreset(resolveMemoryFabricConfig({ ...ACCEPTED_ARM })));
     assert.equal(preset.exchanges.enabled, true);
-    assert.deepEqual(preset.inject, { query: "task", kinds: ["exchange"] });
-    assert.equal(preset.promote.enabled, false);
+    assert.deepEqual(preset.delivery.priming.inject, { query: "task", kinds: ["exchange"] });
     assert.equal(preset.semantic, true);
     assert.deepEqual(preset.preset, { name: "conversational", revision: CONVERSATIONAL_PRESET_REVISION, overridden: [] });
   });
 
   it("preset_explicit_top_level_field_wins", () => {
-    const preset = resolveMemoryFabricConfig({ preset: "conversational", inject: { budgetTokens: 2000 } });
+    const preset = resolveMemoryFabricConfig({ preset: "conversational", delivery: { priming: { inject: { budgetTokens: 2000 } } } });
     assert.deepEqual(
-      preset.inject,
+      preset.delivery.priming.inject,
       { budgetTokens: 2000 },
       "the explicit inject replaces the preset's whole inject; nothing is deep-merged",
     );
     assert.equal(preset.exchanges.enabled, true, "fields the host did not give keep the preset value");
-    assert.deepEqual(preset.preset?.overridden, ["inject"]);
+    assert.deepEqual(preset.preset?.overridden, ["delivery.priming.inject"]);
   });
 
   it("preset_unknown_value_fails_closed", async () => {
@@ -102,15 +101,13 @@ describe("the conversational preset (plan 188.11 Task 3)", () => {
     const session = await agent.session({ id: "preset-contract", create: true });
     for (const text of ["The launch is on Monday.", "The owner is Priya.", "The budget is small."]) await session.run(text);
     await agent.commands.run("memory:archive", {}, { session });
-    await agent.commands.run("memory:consolidate", {}, { session });
-    assert.equal(requests.length, 3, "the agent's three turns are the only model calls: no extractor, decider or summariser ran");
+    assert.equal(requests.length, 3, "the agent's three turns are the only model calls: no decider or summariser ran");
     await session.close();
     await agent.dispose();
   });
 
   it("preset_contract_needs_no_embeddings_service", () => {
     const config = resolveMemoryFabricConfig({ preset: "conversational" });
-    assert.equal(config.promote.enabled, false);
     assert.equal(config.consolidate, undefined);
   });
 
@@ -132,7 +129,7 @@ describe("the conversational preset (plan 188.11 Task 3)", () => {
     };
     assert.equal(status.preset, "conversational");
     assert.equal(status.presetRevision, CONVERSATIONAL_PRESET_REVISION);
-    assert.match(status.text, /Preset conversational \(revision 1\)/);
+    assert.match(status.text, new RegExp(`Preset conversational \\(revision ${CONVERSATIONAL_PRESET_REVISION}\\)`));
     const inspection = agent.inspect();
     assert.equal(
       (
@@ -142,7 +139,9 @@ describe("the conversational preset (plan 188.11 Task 3)", () => {
       )?.ltm?.preset,
       "conversational",
     );
-    assert.ok(inspection.statusNotes.some((note) => /preset conversational revision 1/.test(note.message)));
+    assert.ok(
+      inspection.statusNotes.some((note) => note.message.includes(`preset conversational revision ${CONVERSATIONAL_PRESET_REVISION}`)),
+    );
     await session.close();
     await agent.dispose();
   });

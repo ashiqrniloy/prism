@@ -4,7 +4,6 @@ import { existsSync, readFileSync } from "node:fs";
 import {
   DEFAULT_COMPACT_AT_RATIO,
   DEFAULT_KEEP_RECENT_RATIO,
-  DEFAULT_REHEARSAL_TARGET_TOKENS,
   OBSERVATIONS_POOL_CAP_RATIO,
   OBSERVATIONS_POOL_MAX_TOKENS,
   resolveModelInputCap,
@@ -93,7 +92,9 @@ test("product_rules_mirror_the_product", () => {
     poolCapRatio: OBSERVATIONS_POOL_CAP_RATIO,
     compactAtRatio: DEFAULT_COMPACT_AT_RATIO,
     keepRecentRatio: DEFAULT_KEEP_RECENT_RATIO,
-    rehearsalTargetTokens: DEFAULT_REHEARSAL_TARGET_TOKENS,
+    // The dropper's retired target (plan 219 Task 2 replaced it with Rehearsal's 80,000-token backstop). The 218.5
+    // design review was measured with it, and no Session-Bench Long arm runs Rehearsal (it needs ltm).
+    rehearsalTargetTokens: 20_000,
   });
   for (const window of [32_000, 64_000, 200_000]) {
     const model = { limits: { contextWindow: window, maxOutputTokens: MAX_OUTPUT_TOKENS } };
@@ -135,13 +136,22 @@ test("fixed_request_tokens_match_the_runner", async () => {
   const system = first.messages.filter((message) => message.role === "system");
   const rest = first.messages.filter((message) => message.role !== "system");
   assert.equal(first.tools.length, 14);
-  assert.equal(requestTokens(first) - windowTokens(first.messages), FIXED_REQUEST_PARTS.toolDeclarations);
+  // The design review's parts are frozen in the gate record (plan 218.5 Task 2). Plan 218.4 Task 3 cut the recall tool's
+  // WM wording: 20 tokens off the declarations and 12 off the tool list message. The runner's fixed part is now that
+  // much under the design's (a smaller fixed part only lowers the worst request the design bounds).
+  // Plan 219 Task 4 merged the recall tool into `memory.recall` (ids, query, tier, cursor, entry): 90 tokens more
+  // declarations and 19 more in the tool list message, so both net cuts are negative: the runner's fixed part is now
+  // 109 tokens over the design's frozen parts (the long bench ran before this change, on the parts it froze).
+  // Plan 220.1 Task 8: `write_file` declares `kind: "edit"` (sensitization reads it), 4 more tokens in the request's tool
+  // declarations as this test counts them.
+  const cut = { toolDeclarations: 20 - 90 - 4, toolList: 12 - 19 };
+  assert.equal(requestTokens(first) - windowTokens(first.messages), FIXED_REQUEST_PARTS.toolDeclarations - cut.toolDeclarations);
   // The mock declares no tool support, so the kernel adds the tool list message; the live model gets the declarations only.
   assert.deepEqual(
     system.map((message) => windowTokens([message])),
-    [FIXED_REQUEST_PARTS.instruction, FIXED_REQUEST_PARTS.toolList],
+    [FIXED_REQUEST_PARTS.instruction, FIXED_REQUEST_PARTS.toolList - cut.toolList],
   );
-  assert.equal(requestTokens(first) - windowTokens(rest), FIXED_REQUEST_TOKENS);
+  assert.equal(requestTokens(first) - windowTokens(rest), FIXED_REQUEST_TOKENS - cut.toolDeclarations - cut.toolList);
   assert.equal(LIVE_FIXED_REQUEST_TOKENS, FIXED_REQUEST_TOKENS - FIXED_REQUEST_PARTS.toolList);
 }, 60_000);
 

@@ -103,6 +103,8 @@ export interface AgUiHandler {
   (request: Request): Promise<Response>;
   /** Schema-validated snapshot; unsupported transports are never advertised. */
   readonly capabilities: AgentCapabilities;
+  /** Closes every thread session handle the handler holds (a running one is aborted); later requests answer 503. */
+  close(): Promise<void>;
 }
 
 export interface CreateAgUiHandlerOptions<Authorization extends AgUiAuthorization = AgUiAuthorization> {
@@ -134,8 +136,10 @@ export function createAgUiHandler<Authorization extends AgUiAuthorization = AgUi
   const capabilities = resolveAgUiCapabilities(options);
   /** interruptId → the pending decision it stands for, scoped to its thread and owning scope. */
   const pending = new Map<string, PendingInterrupt>();
+  const threads = createThreadRegistry(agent, limits);
   const handler = async (request: Request): Promise<Response> => {
     const owned = requestSignal(request, limits.requestTimeoutMs);
+    let lease: ThreadLease | undefined;
     try {
       if (request.method !== "POST") return complete(owned, failure(405, "ERR_PRISM_AG_UI_METHOD", "Method not allowed"));
       if (!request.headers.get("content-type")?.toLowerCase().startsWith("application/json")) {
@@ -152,9 +156,10 @@ export function createAgUiHandler<Authorization extends AgUiAuthorization = AgUi
       if (parsed.resume.length > 0) {
         // Resolve the resume batch before the stream opens, so a foreign or malformed interrupt is a 400, not an SSE error.
         const decisions = readResumeDecisions(parsed, authorization.ownership, pending);
+        lease = await threads.acquire(parsed.threadId, authorization.ownership, false);
         return sse(
           withCoWork(
-            await resumeSource(agent, parsed, decisions, authorization, options, limits, owned.signal, pending),
+            resumeSource(lease.session, parsed, decisions, authorization, options, limits, owned.signal, pending),
             parsed,
             authorization,
             options,
@@ -163,11 +168,14 @@ export function createAgUiHandler<Authorization extends AgUiAuthorization = AgUi
           ),
           owned,
           limits,
+          lease,
         );
       }
+      const prompt = defaultAgUiInput(parsed, limits);
+      lease = await threads.acquire(parsed.threadId, authorization.ownership, true);
       return sse(
         withCoWork(
-          await runSource(agent, parsed, authorization, options, limits, owned.signal, pending),
+          runSource(lease.session, prompt, parsed, authorization, options, limits, owned.signal, pending),
           parsed,
           authorization,
           options,
@@ -176,13 +184,134 @@ export function createAgUiHandler<Authorization extends AgUiAuthorization = AgUi
         ),
         owned,
         limits,
+        lease,
       );
     } catch (error) {
+      lease?.release();
       owned.dispose();
       return errorResponse(error);
     }
   };
-  return Object.assign(handler, { capabilities });
+  return Object.assign(handler, { capabilities, close: threads.close });
+}
+
+interface ThreadLease {
+  readonly session: Session;
+  /** Returns the handle to the registry; idempotent. */
+  readonly release: () => void;
+}
+
+interface HeldThread {
+  session?: Session;
+  busy: boolean;
+  lastUsed: number;
+}
+
+/**
+ * One session handle per thread and owning scope (plan 247 Task 4, HP-01), so a thread's per-session package state
+ * survives across requests. A request leases the handle for its stream; an idle handle is closed after
+ * `idleSessionMs`, and at `maxOpenSessions` the least recently used idle one makes room. One timer per handler.
+ */
+function createThreadRegistry(agent: Agent, limits: ResolvedAgUiLimits) {
+  /** Key → handle, least recently used first. */
+  const held = new Map<string, HeldThread>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let closed = false;
+  const keyOf = (threadId: string, ownership: OwnershipScope | undefined) =>
+    JSON.stringify([threadId, ownership?.tenantId ?? null, ownership?.accountId ?? null, ownership?.userId ?? null]);
+  const closeHandle = (entry: HeldThread) => {
+    if (entry.busy) entry.session?.abort("thread session closed");
+    void entry.session?.close().catch(() => undefined);
+  };
+  const arm = () => {
+    if (timer !== undefined || closed) return;
+    for (const entry of held.values()) {
+      if (entry.busy) continue;
+      timer = setTimeout(sweep, Math.max(0, entry.lastUsed + limits.idleSessionMs - Date.now()));
+      (timer as { unref?: () => void }).unref?.();
+      return;
+    }
+  };
+  const sweep = () => {
+    timer = undefined;
+    const now = Date.now();
+    for (const [key, entry] of [...held]) {
+      if (!entry.busy && now - entry.lastUsed >= limits.idleSessionMs) {
+        held.delete(key);
+        closeHandle(entry);
+      }
+    }
+    arm();
+  };
+  const evictIdle = (): boolean => {
+    for (const [key, entry] of held) {
+      if (entry.busy) continue;
+      held.delete(key);
+      closeHandle(entry);
+      return true;
+    }
+    return false;
+  };
+  const leaseOf = (key: string, entry: HeldThread, session: Session): ThreadLease => {
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      entry.busy = false;
+      entry.lastUsed = Date.now();
+      if (held.get(key) !== entry) {
+        // Evicted or closed while leased: this request was its last user.
+        void session.close().catch(() => undefined);
+        return;
+      }
+      held.delete(key);
+      held.set(key, entry);
+      arm();
+    };
+    return { session, release };
+  };
+  return {
+    async acquire(threadId: string, ownership: OwnershipScope | undefined, create: boolean): Promise<ThreadLease> {
+      if (closed) throw new AgUiError("ERR_PRISM_AG_UI_CLOSED", "AG-UI handler is closed");
+      const key = keyOf(threadId, ownership);
+      const found = held.get(key);
+      if (found) {
+        if (found.busy || !found.session) throw new AgUiError("ERR_PRISM_AG_UI_BUSY", "Thread has a request in progress");
+        found.busy = true;
+        return leaseOf(key, found, found.session);
+      }
+      if (held.size >= limits.maxOpenSessions && !evictIdle()) {
+        throw new AgUiError("ERR_PRISM_AG_UI_OVERLOADED", "Too many open thread sessions");
+      }
+      const entry: HeldThread = { busy: true, lastUsed: Date.now() };
+      held.set(key, entry);
+      try {
+        entry.session = await agent.session({ id: threadId, ...(create ? { create: true } : {}), ownership });
+      } catch (error) {
+        if (held.get(key) === entry) held.delete(key);
+        throw error;
+      }
+      const lease = leaseOf(key, entry, entry.session);
+      if (held.get(key) !== entry) {
+        lease.release();
+        throw new AgUiError("ERR_PRISM_AG_UI_CLOSED", "AG-UI handler is closed");
+      }
+      return lease;
+    },
+    async close(): Promise<void> {
+      closed = true;
+      if (timer !== undefined) clearTimeout(timer);
+      timer = undefined;
+      const entries = [...held.values()];
+      held.clear();
+      await Promise.all(
+        entries.map(async (entry) => {
+          if (entry.busy) entry.session?.abort("AG-UI handler closed");
+          await entry.session?.close().catch(() => undefined);
+        }),
+      );
+    },
+  };
 }
 
 /** Creates the validated declaration attached to every handler. */
@@ -237,21 +366,16 @@ export function resolveAgUiCapabilities<Authorization extends AgUiAuthorization 
   });
 }
 
-async function runSource<Authorization extends AgUiAuthorization>(
-  agent: Agent,
+function runSource<Authorization extends AgUiAuthorization>(
+  session: Session,
+  prompt: ReturnType<typeof defaultAgUiInput>,
   input: ParsedAgUiInput,
   authorization: Authorization,
   options: CreateAgUiHandlerOptions<Authorization>,
   limits: ResolvedAgUiLimits,
   signal: AbortSignal,
   pending: Map<string, PendingInterrupt>,
-): Promise<AsyncGenerator<AGUIEvent>> {
-  const prompt = defaultAgUiInput(input, limits);
-  const session = await agent.session({
-    id: input.threadId,
-    create: true,
-    ownership: authorization.ownership,
-  });
+): AsyncGenerator<AGUIEvent> {
   return mapped(
     session.stream(prompt, {
       ownership: authorization.ownership,
@@ -271,8 +395,8 @@ async function runSource<Authorization extends AgUiAuthorization>(
   );
 }
 
-async function resumeSource<Authorization extends AgUiAuthorization>(
-  agent: Agent,
+function resumeSource<Authorization extends AgUiAuthorization>(
+  session: Session,
   input: ParsedAgUiInput,
   decisions: readonly Decision[],
   authorization: Authorization,
@@ -280,11 +404,7 @@ async function resumeSource<Authorization extends AgUiAuthorization>(
   limits: ResolvedAgUiLimits,
   signal: AbortSignal,
   pending: Map<string, PendingInterrupt>,
-): Promise<AsyncGenerator<AGUIEvent>> {
-  const session = await agent.session({
-    id: input.threadId,
-    ownership: authorization.ownership,
-  });
+): AsyncGenerator<AGUIEvent> {
   return mapped(
     session.resume(decisions, {
       ownership: authorization.ownership,
@@ -493,21 +613,52 @@ function event(value: unknown): AGUIEvent {
   return parsed.data;
 }
 
-function sse(source: AsyncIterable<AGUIEvent>, owned: ReturnType<typeof requestSignal>, limits: ResolvedAgUiLimits): Response {
+function sse(
+  source: AsyncIterable<AGUIEvent>,
+  owned: ReturnType<typeof requestSignal>,
+  limits: ResolvedAgUiLimits,
+  lease: ThreadLease,
+): Response {
   const iterator = source[Symbol.asyncIterator]();
   const encoder = new TextEncoder();
   let count = 0;
   let bytes = 0;
   let finished = false;
+  let pulling = false;
+  let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
+  // A response nobody reads (client gone, request timed out) never pulls again, so an abort ends the stream and returns
+  // the thread's handle. A pull in progress ends it when it settles, so a reading client still gets that event.
+  const endAborted = async () => {
+    if (finished) return;
+    await finish();
+    try {
+      stream?.close();
+    } catch {
+      // Already closed or errored.
+    }
+  };
+  const onAbort = () => {
+    if (!pulling) void endAborted();
+  };
+  owned.signal.addEventListener("abort", onAbort, { once: true });
   const finish = async () => {
     if (finished) return;
     finished = true;
+    owned.signal.removeEventListener("abort", onAbort);
     owned.dispose();
-    await iterator.return?.();
+    try {
+      await iterator.return?.();
+    } finally {
+      lease.release();
+    }
   };
   return new Response(
     new ReadableStream<Uint8Array>({
+      start(controller) {
+        stream = controller;
+      },
       async pull(controller) {
+        pulling = true;
         try {
           const next = await iterator.next();
           if (next.done) {
@@ -537,6 +688,9 @@ function sse(source: AsyncIterable<AGUIEvent>, owned: ReturnType<typeof requestS
           );
           await finish();
           controller.close();
+        } finally {
+          pulling = false;
+          if (owned.signal.aborted) await endAborted();
         }
       },
       cancel: finish,
@@ -605,9 +759,15 @@ function errorResponse(error: unknown): Response {
         ? 404
         : known && error.code === "ERR_PRISM_AG_UI_LIMIT"
           ? 413
-          : known
-            ? 400
-            : 500;
+          : known && error.code === "ERR_PRISM_AG_UI_BUSY"
+            ? 409
+            : known && error.code === "ERR_PRISM_AG_UI_OVERLOADED"
+              ? 429
+              : known && error.code === "ERR_PRISM_AG_UI_CLOSED"
+                ? 503
+                : known
+                  ? 400
+                  : 500;
   const code = known ? error.code : "ERR_PRISM_AG_UI_INTERNAL";
   const message = known ? error.message : "Internal server error";
   return new Response(JSON.stringify({ error: { code, message } }), {

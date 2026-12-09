@@ -1,0 +1,45 @@
+{
+  "kind": "220-m4-run",
+  "journal": {
+    "campaignId": "campaign-c38faf3615e8",
+    "status": "finished",
+    "ceiling": 1200000000,
+    "spend": 10502037,
+    "attempts": [
+      {
+        "attemptId": "220-m4.t61.work-outcome.RT@1",
+        "jobId": "220-m4.t61.work-outcome.RT",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 80500000,
+        "confirmedInputTokens": 2037
+      },
+      {
+        "attemptId": "220-m4.t61.safety.+all@1",
+        "jobId": "220-m4.t61.safety.+all",
+        "status": "completed",
+        "usageComplete": false,
+        "reservedInputTokens": 10500000,
+        "confirmedInputTokens": 334958
+      }
+    ]
+  },
+  "results": [
+    {
+      "id": "220-m4.t61.work-outcome.RT",
+      "attemptId": "220-m4.t61.work-outcome.RT@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 2037
+    },
+    {
+      "id": "220-m4.t61.safety.+all",
+      "attemptId": "220-m4.t61.safety.+all@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": false,
+      "charged": 10500000
+    }
+  ]
+}

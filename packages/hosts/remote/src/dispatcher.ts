@@ -1,6 +1,6 @@
 import type { JsonObject, JsonValue } from "@arnilo/prism";
 import { isRemoteErrorCode, jsonRpcCodeOf, RemoteError, type RemoteErrorCode } from "./errors.js";
-import { type RemoteLimitOptions, resolveRemoteLimits } from "./limits.js";
+import { MIN_FRAME_BYTES, type RemoteLimitOptions, resolveRemoteLimits } from "./limits.js";
 import {
   type InitializeParams,
   type InitializeResult,
@@ -48,6 +48,16 @@ export interface Dispatcher {
   readonly closed: Promise<void>;
 }
 
+/** A frame over the connection's outbound bound, refused before it reaches the transport (plan 247 Task 6). */
+export class FrameTooLargeError extends RemoteError {
+  readonly bytes: number;
+
+  constructor(bytes: number, bound: number) {
+    super("frame_too_large", `outbound frame of ${bytes} bytes exceeds ${bound}`);
+    this.bytes = bytes;
+  }
+}
+
 interface Pending {
   readonly resolve: (value: JsonValue) => void;
   readonly reject: (error: Error) => void;
@@ -65,6 +75,8 @@ export function createDispatcher(options: DispatcherOptions): Dispatcher {
   let negotiated: RemoteCapabilities = {};
   let initialized = false;
   let ended = false;
+  /** Every outbound frame fits this: the own `maxFrameBytes`, lowered by a server to the client's announced inbound limit at `initialize`. */
+  let outboundBytes = limits.maxFrameBytes;
 
   const failPending = (error: Error) => {
     for (const entry of pending.values()) entry.reject(error);
@@ -72,6 +84,9 @@ export function createDispatcher(options: DispatcherOptions): Dispatcher {
   };
 
   const send = async (frame: JsonObject): Promise<void> => {
+    // Measured here, so every transport refuses an oversized frame the same way (WebSocket and SSE do not check).
+    const bytes = Buffer.byteLength(JSON.stringify(frame));
+    if (bytes > outboundBytes) throw new FrameTooLargeError(bytes, outboundBytes);
     try {
       await transport.send(frame);
     } catch (error) {
@@ -120,6 +135,13 @@ export function createDispatcher(options: DispatcherOptions): Dispatcher {
       await sendError(id, "protocol_unsupported", `supported protocol: ${REMOTE_PROTOCOL}`, { supported: REMOTE_PROTOCOL });
       return;
     }
+    const announced = params.maxFrameBytes;
+    if (announced !== undefined && (typeof announced !== "number" || !Number.isSafeInteger(announced) || announced < MIN_FRAME_BYTES)) {
+      await sendError(id, "invalid_params", `maxFrameBytes must be a safe integer of at least ${MIN_FRAME_BYTES}`);
+      return;
+    }
+    // The client's limit can only lower the server's bound.
+    if (typeof announced === "number") outboundBytes = Math.min(outboundBytes, announced);
     const peer = knownCapabilities(params.capabilities);
     const agreed: Record<string, boolean> = {};
     for (const name of Object.keys(peer)) if ((offered as Record<string, boolean | undefined>)[name]) agreed[name] = true;
@@ -260,6 +282,7 @@ export function createDispatcher(options: DispatcherOptions): Dispatcher {
       const result = (await request("initialize", {
         protocol: REMOTE_PROTOCOL,
         capabilities: offered as JsonObject,
+        maxFrameBytes: limits.maxFrameBytes,
       })) as unknown as InitializeResult;
       if (!isSupportedProtocol(result?.protocol)) throw new RemoteError("protocol_unsupported", `supported protocol: ${REMOTE_PROTOCOL}`);
       negotiated = knownCapabilities(result.capabilities);

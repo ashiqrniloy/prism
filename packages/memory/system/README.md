@@ -1,26 +1,27 @@
 # @arnilo/prism-memory-system
 
-> **Stable session memory, experimental tiers.** The session tier (STM, session compaction, `recall`, the `memory:*`
+> **Stable session memory, experimental tiers.** The session tier (STM, session compaction, `memory.recall`'s session tier, the `memory:*`
 > commands, the ledger) is under the [stability promise](https://github.com/ashiqrniloy/prism/blob/main/docs/compatibility.md).
-> Working memory (`wm`), Rehearsal, long-term memory (`ltm`), Sleep and the episode scope are **experimental**. Their config
-> paths are marked `experimental` in [Config stability](#config-stability), and they may change or be removed in any release.
-> Working memory is **off unless configured**; whether it stays is being measured.
+> Rehearsal, long-term memory (`ltm`), Sleep and the episode scope are **experimental**. Their config paths are marked
+> `experimental` in [Config stability](#config-stability), and they may change or be removed in any release. Working memory
+> (`wm`) was removed by plan 218.4 (owner decision 2026-11-27): STM-only beat LLM compaction and mem0 on the held-out
+> sessions (plan 218.5 Task 8), and a `wm` key now fails closed.
 
-**Prism's memory system**, modelled on human memory: short-term memory (STM) → working memory (WM) →
-rehearsal → long-term memory (LTM), plus sleep. A host can use it partly or whole. The package holds
+**Prism's memory system**, modelled on human memory: short-term memory (STM) → rehearsal → long-term
+memory (LTM), plus sleep. A host can use it partly or whole. The package holds
 the **session tiers** (`src/session`), which watch the session as it happens, keep a ledger of
 source-backed observations, and compact the session from that ledger, and **long-term memory**
 (`src/ltm`, the `ltm` component; it was `@arnilo/prism-memory-fabric` until plan 216 Task 5), the only
-store of record: typed notes and verbatim exchanges behind the `memory.*` tools. With the ordinary
-`promote` pass, long-term memory takes candidate notes from the session tiers. [`@arnilo/prism-knowledge/wiki`](../../knowledge/wiki/README.md),
+store of record: typed notes and verbatim exchanges behind the `memory.*` tools. [Rehearsal](#rehearsal) is the
+door between them: at an episode end it judges the STM records and writes what lasts into long-term memory as
+candidate notes. [`@arnilo/prism-knowledge/wiki`](../../knowledge/wiki/README.md),
 outside memory, can consolidate those notes into cited concepts in its own store. The session tiers
 work alone, and the [example](../../../examples/memory-and-wiki.ts) runs all three.
 
-| Component | Today (unchanged worker behaviour) | Redesigned by |
+| Component | Today | Redesigned by |
 | --- | --- | --- |
 | `stm` | the observer: records source-backed observations and the current task | plan 217 |
-| `wm` | working memory: one verdict per STM record (keep, summarize, discard) plus derived facts, in one `judge` call; protected records kept by code first; incremental ([Working memory](#working-memory)) | plan 218, 218.2 |
-| `rehearsal` | the dropper: trims the active pool to a budget | plan 219 |
+| `rehearsal` | judges STM records into long-term memory and releases what is done ([Rehearsal](#rehearsal)) | plan 219 |
 | `ltm` | the former fabric: typed notes, scopes, recall, consolidation, lifecycle ([Long-term memory](#long-term-memory)) | plans 219–220 |
 | `sleep` | nothing yet: a no-op component | plan 221 |
 
@@ -50,25 +51,27 @@ Each component is an object (on, with its fields) or `false` (off). Omitted (or 
 | Component | Omitted | Needs |
 | --- | --- | --- |
 | `stm` | on | — |
-| `wm` | off (experimental; `wm: {}` turns it on) | `stm` |
-| `rehearsal` | on only when `wm` and `ltm` are both on | `wm` and `ltm` |
+| `rehearsal` | on only when `stm` and `ltm` are both on | `stm` and `ltm` |
 | `ltm` | off | — |
 | `sleep` | off (no fields until plan 221) | `ltm` |
 
-`stm`, `wm` and `rehearsal` are still gated per session by `memory:session`, and **every session starts off**
+`stm` and `rehearsal` are still gated per session by `memory:session`, and **every session starts off**
 (`enabled: false`): installing the package compacts nothing until the host sets `enabled: true` (every session on) or
 a session runs `memory:session`. To make session memory the agent's compaction system:
 
 ```ts
-memorySystem({ enabled: true }); // STM records and compacts every session; no WM, no Rehearsal, no LTM
-``` The fields of `stm`, `wm`, `rehearsal`,
-`context`, `worker`, `recall` and `enabled` are in [Session memory → Configuration](#configuration-1); `ltm`'s are in
+memorySystem({ enabled: true }); // STM records and compacts every session; no Rehearsal, no LTM
+```
+
+The fields of `stm`, `rehearsal`, `context`, `worker`, `recallLimits`, `scope` and `enabled` are in [Session memory → Configuration](#configuration-1); `ltm`'s are in
 [Long-term memory → Config](#config).
 
 **Fail-closed composition.** A configured component whose dependency is off fails `createAgent` (`PackageLoadError`
-`setup_failed`) with a `memory_system_component_missing` message naming both components: `wm` without `stm`,
-`rehearsal` without `wm` or without `ltm`, and `sleep` without `ltm`. `resolveMemorySystemComponents(config)` runs the
-same check without an agent and throws `MemorySystemError`.
+`setup_failed`) with a `memory_system_component_missing` message naming both components: `rehearsal` without `stm` or
+without `ltm`, and `sleep` without `ltm`. `resolveMemorySystemComponents(config)` runs the same check without an agent
+and throws `MemorySystemError`. A `wm` key (or `components.wm`) fails closed: the package schema rejects it as an
+unknown key, and `resolveMemorySystemConfig` / `resolveMemorySystemComponents` throw `TypeError: memory-system config:
+"wm" was retired (plan 218.4); session memory is STM-only`.
 
 **A component that is off loads and registers nothing:** no hook, tool, command, slot claim, service or model call, and
 its code is not imported. With `stm: false` (or `context.compaction: false`) the package does not claim the `compaction`
@@ -84,32 +87,32 @@ reject with `MemorySystemError` `not_available_yet` until their plans land.
 
 ## Profiles
 
-Profiles are recipes, not a config field. Each is tested end to end, and [`examples/memory-system.ts`](../../../examples/memory-system.ts) runs all four:
+Profiles are recipes, not a config field. Each is tested end to end, and [`examples/memory-system.ts`](../../../examples/memory-system.ts) runs all three:
 
 | Profile | Config | Use |
 | --- | --- | --- |
 | `ltm` | `{ stm: false, ltm: { … } }` | Notes, recall and standing rules across sessions; no session tiers and no compaction slot |
-| `stm` | `{ enabled: true }` (the defaults, turned on) | Session memory: STM records and compacts every session, `recall` returns originals |
-| `session` | `{ enabled: true, wm: {}, scope: { text } }` | Experimental: STM plus working memory under a host scope |
-| `full` | `{ stm: {}, wm: {}, rehearsal: {}, ltm: { … }, sleep: {} }` | The whole memory system |
+| `stm` | `{ enabled: true }` (the defaults, turned on) | Session memory: STM records and compacts every session, `memory.recall` (read-only, session tier only) returns originals |
+| `full` | `{ stm: {}, rehearsal: {}, ltm: { … }, sleep: {} }` | The whole memory system |
 
 ```ts
-memorySystem({ stm: {}, wm: false, rehearsal: false, ltm: false }); // event log + recall only
+memorySystem({ stm: {}, rehearsal: false, ltm: false }); // event log + memory.recall (session tier) only
 ```
 
 ## Cost, security, and failure behavior
 
 Both components are opt-in and state their model calls. The session tiers are off by default: with the
-`memory:session` toggle off they make no model call, no store write and no branch read; with it on, each STM, WM and
-rehearsal pass makes its own model call ([Session cost, security, and failure
-behavior](#session-cost-security-and-failure-behavior)). Measured on Session-Bench (W = 32K, 36 sessions of 8–14 tasks,
-plan 218.5 Task 1), STM on with WM off made about 34 worker calls and used about 1.9M total tokens per session, against
-2.5M for Prism's LLM compaction. It passed 361 of 384 tasks against 281. Working memory added 1.27× cost on the screen
-with no measured gain, which is why it is off unless configured (plan 218.5 Task 8: dropped on the owner's call).
+`memory:session` toggle off they make no model call, no store write and no branch read. With it on, STM and
+Rehearsal use separate worker calls ([Session cost, security, and failure behavior](#session-cost-security-and-failure-behavior)).
+Rehearsal checks for new STM records at episode end. Its automatic mid-episode pass triggers at the
+80,000-token STM backstop ([Rehearsal](#rehearsal)). Measured on Session-Bench (W = 32K, 36 sessions of 8–14 tasks,
+plan 218.5 Task 1), STM-only made about 34 worker calls and used about 1.9M total tokens per session, against
+2.5M for Prism's LLM compaction. It passed 361 of 384 tasks against 281. Working memory, measured on the same screen
+before plan 218.4 removed it, added 1.27× cost with no measured gain.
 
 **Against LLM compaction and mem0, on held-out long sessions (plan 218.5 Task 8, rule `1651acc7`).** On Session-Bench
 Long's 12 held-out sessions (150 tool-using tasks each at a 32K window; main agent hy4-flash-free, every memory worker
-muse-spark-1.3-contributor, both on OpenCode Go), STM with WM off passed more of the memory checks made after its pool
+muse-spark-1.3-contributor, both on OpenCode Go), STM-only passed more of the memory checks made after its pool
 overflowed than Prism's LLM compaction (+62.8 points, 95% interval [54.0, 71.2]) and mem0 (+51.7 [40.8, 62.4]),
 Holm-adjusted, with no loss on the control checks (-0.1 and -0.2 points). It passed 95.0% of tasks against 82.3% and
 87.2%. The gap is in what exists only in the conversation: the user's rules, revoked rules and changed facts. It cost
@@ -131,11 +134,11 @@ Flash answering. S1, re-derivations per related task on the long-session coding 
 re-derived less with STM (+0.47 [−0.19, 1.16]), MiMo more (−0.34 [−0.69, −0.06]). S2, verbatim chunks, **passes**. S4,
 worker tokens STM / OM-before, **passes** at **0.615** in the worst cell (0.29–0.61 across the six). S3, answer accuracy,
 is decided at the held-out gate A. On LongMemEval-M and BEAM-1M (two questions per cell) both arms scored the same with
-DeepSeek; with MiMo STM lost two answers once WM's whole-log reflections hid an old value. Gate M-2 re-measures S1.
+DeepSeek; with MiMo STM lost two answers once working memory's whole-log reflections (since removed) hid an old value. Gate M-2 re-measures S1.
 The evidence is `docs/_evidence/memory-bench/memory-model/M-1/`.
 
 **Measured role (plan 202 Task 16, 2026-11-02).** OM (the session tiers) was the T0 tier: it observes the session and
-feeds fabric consolidation, while its in-session compression stays independent. On a seven-seed
+fed the (since retired) fabric consolidation pass, while its in-session compression stays independent. On a seven-seed
 offline lifecycle suite (24 sessions per seed, zero model calls), OM plus fabric scored **0.732** task
 success without promotion and **0.732** with promotion. Fabric alone moved from **0.375** to
 **0.393** with promotion. Promotion wrote **0.25 notes per session** on OM+fabric and **0.125** on
@@ -162,8 +165,7 @@ With the toggle on:
 | --- | --- | --- |
 | STM pass | after a turn, once the unscanned eligible tokens reach `stm.triggerTokens` (or, with `stm.boundaries: true`, when the tail holds a user turn after an idle gap: at most one extra STM call per boundary) | one branch read, one STM call per batch of the unread tail (one batch unless the tail exceeds about twice `stm.triggerTokens`, at least 32 KB serialized, or half of `worker.maxMessageBytes`; only the latter cuts an entry), one ledger record per recorded batch; date prefixes add about 6 tokens per message, plus gap markers; task state and supersession use the same call |
 | Habituation and boundary markers | inside the STM pass; idle-gap markers on every pass that sees a new one | a string comparison per new event against at most `stm.habituation.windowEvents` records, one ledger record per repeat or marker, no model call |
-| WM pass | in the same pass, once the STM records WM can judge (no WM verdict yet; not durable, not a user statement) reach `wm.triggerTokens`; after an attempt that did nothing or failed, once another `wm.triggerTokens` of new records arrive. A boundary marker no longer runs one | one WM call over at most `wm.batchTokens` of the oldest records (it ends after a clean turn; calls past the per-turn limit are refused, not failed), one `wm.recorded` record plus one tombstone record per verdict reason ([Working memory](#working-memory)) |
-| Rehearsal pass | after the WM step (even if it records nothing), once the active pool exceeds `rehearsal.targetTokens` | one rehearsal call (or none with `policy: "lowest-relevance"`), one ledger record |
+| Rehearsal pass | at `memory:episode:end` / `endEpisode()`; `memory:rehearse` / `rehearse()`; in the background pass once the active STM surface reaches `rehearsal.triggerTokens` (80,000); once on dispose for a session with turns since its last episode end, as that session's episode end ([Rehearsal](#rehearsal)) | STM batches for the unscanned tail at an episode end or on dispose; one Rehearsal worker loop (none with `policy: "lowest-relevance"`); one LTM store write per note it writes; one `observations.dropped` record per release reason and one report record |
 | Context block | after foreign compaction only | pinned ledger in memory; one entry scan and log write per compaction, awaited before the next request; one reconciliation scan on reopen |
 | Compaction (`context.compaction` on) | mid-loop when the request reaches `context.compactAt.ratio` of the input cap; when a run starts after a completed loop, at `context.compactAfterRun` ([Compaction](#compaction)) | the vote is one state read and a comparison; the compaction first runs STM over the entries it will remove that no pass has covered yet (one STM call per batch, below `stm.triggerTokens`; none when the background passes are up to date), then reads the ledger already in memory. A mid-loop compaction breaks the cached prefix inside the loop; a between-loop one breaks it where the next run's new input starts anyway |
 
@@ -183,24 +185,25 @@ reasoning model that ignores a low thinking level) has not read the batch. STM a
 (`none`). If that call ends at the cap too, STM records the batch without the model: one event per message, in order
 (the user's request, the assistant's text, each tool call with its arguments and the start of its result), each line at
 most 400 characters and at most 4,000 per batch (requests kept first), prefixed `[not read by STM]`, citing its entries
-so `recall` pages the original. Such records carry `fallback: "output_cap"` (or `"worker_error"` for a failed
+so `memory.recall` pages the original. Such records carry `fallback: "output_cap"` (or `"worker_error"` for a failed
 compaction coverage pass), so a host can count them. A background pass whose call fails still fails and leaves
 coverage where it was; the next pass asks the model again.
 
 **Worker settings and secrets.** Each worker call carries its section's `instruction` (appended to
-the default prompt; it cannot change the worker's tools) and `thinkingLevel` (default `low`: recording and judging
-records needs little reasoning, and a model's own default can spend the output limit first), plus the session's
-secret set. Branch entries reach the package already redacted; the secret set the kernel hands the
+the default prompt; it cannot change the worker's tools) and `thinkingLevel` (default `low`: recording and dropping
+records needs little reasoning, and a model's own default can spend the output limit first), `outputTokens` (default
+16,384: the output each call asks for, lowered to the model's declared `limits.maxOutputTokens`; it replaces the model
+ref's own `maxTokens`), plus the session's secret set. Branch entries reach the package already redacted; the secret set the kernel hands the
 `compaction` slot is kept per session (bounded) and redacts every later worker prompt and error.
 Secrets never come from config text.
 
-**Worker tool results.** `record_event`, `record_task_state` and `drop_observations` answer `{ ok: false, reason }`
-whenever nothing was stored (`invalid_kind`, `empty_description`, `no_valid_ids`, `unknown_id`, `invalid_event`,
-`invalid_task_state`); WM's `judge` lists each refused entry with its reason (`unknown_id`, `already_processed`,
-`empty_text`, `citation_outside_active_set`, `invalid_arguments`, `protected`), so the model can correct itself.
+**Worker tool results.** `record_event` and `record_task_state` answer `{ ok: false, reason }` whenever nothing was
+stored (`invalid_kind`, `empty_description`, `no_valid_ids`, `invalid_event`, `invalid_task_state`), and so do
+Rehearsal's tools ([Rehearsal](#rehearsal)), so the model can correct itself.
 
 **Measured live worker cost per 10k source-message tokens** (one LongMemEval-S question, free
-OpenRouter route): observer **233,494 input / 3,287 output tokens**, reflector **1,702 / 358**,
+OpenRouter route): observer **233,494 input / 3,287 output tokens**, reflector (the whole-log reflector, since retired)
+**1,702 / 358**,
 dropper not triggered. Total arm input was 2,987,872 tokens for 121,798 source-message tokens. The
 reflector trigger was lowered to 1k only to force a pass; the observer ran at its default 10k
 trigger. One live question is a cost measurement, not a quality result.
@@ -242,7 +245,7 @@ from its result:
 
 Before it removes anything, the compaction has STM cover every entry up to the cut in its own call (waiting for a
 background pass in flight first): the entries since the last pass are recorded below `stm.triggerTokens`, with the run's
-abort signal, and no WM or Rehearsal step runs then (the background passes do that). The cut then stops at STM's
+abort signal, and no Rehearsal step runs then (the background passes do that). The cut then stops at STM's
 coverage, so an entry STM has not processed stays in the window. If a coverage batch's STM call fails (a provider
 error, an invalid answer), the batch is recorded without the model (see **Output cap and fallback records** below) and
 the cut goes on; an aborted run still removes nothing. The compaction
@@ -258,14 +261,13 @@ truncated. The provider then rejects the request, the overflow compaction declin
 `context_overflow` ("the request was rejected and compaction could not shrink it"; counts only) with no retry. The next
 run's start is a between-loop check: it compacts, STM records the output from its bounded view (an entry above half of
 `worker.maxMessageBytes` reaches the worker cut, with a marker), the cut removes it, and the agent reads it whole with
-`recall { entry, offset }`, a page at a time. An overflow with no single message over the cap compacts and retries once,
+`memory.recall { entry, offset }`, a page at a time. An overflow with no single message over the cap compacts and retries once,
 as the kernel does for any compactor. The check uses the same estimate as the cut, so a message just under the cap by
 that estimate is compacted around and retried.
 
 **What the memory block leaves out past its bound (`context.eviction`).** The block holds at most a pool of STM record
-and WM item tokens: 20,000, or 30% of the model's input cap when that is smaller. Past it, records and WM items are left
-out of the block together (they stay in the ledger, and `recall` still finds them) in one of two orders, with WM `fact`
-items and items marked `neededLater` left out last:
+tokens: 20,000, or 30% of the model's input cap when that is smaller. Past it, records are left out of the block (they
+stay in the ledger, and `memory.recall` still finds them) in one of two orders:
 
 - `"relevance"` (the default): lowest relevance first, then smallest first, whatever the record's age or speaker. Most
   records are `medium`, so among them the shortest go first.
@@ -275,15 +277,15 @@ items and items marked `neededLater` left out last:
 
 `"protect-user"` was measured on plan 218.5's long-session benchmark and not adopted: on the 12 dev sessions it gained
 +3.4 points [−2.9, 9.6] on the pressured checks, no gain with a lower bound above 0, so `"relevance"` stays the default.
-The key stays `tuning`. The order costs one sort per compaction either way. It does not order the
-Rehearsal drop, which keeps its own policy (`rehearsal.policy`).
+The key stays `tuning`. The order costs one sort per compaction either way. It does not order Rehearsal's
+releases, which keep their own policy (`rehearsal.policy`).
 
 A session with memory off (its `memory:session` toggle off) is compacted by the kernel default, at the kernel's
 trigger, and keeps the kernel's overflow recovery (compact once, retry, else fail); so does an agent with
 `context.compaction: false`.
 
 **Off** (`context.compaction: false`). The package neither claims the slot nor votes; the host lists another compaction
-system (the compaction package, or none for the kernel default). STM still records, `recall` still works, and the
+system (the compaction package, or none for the kernel default). STM still records, `memory.recall` still works, and the
 memory block is pinned after each compaction ([Context and caching](#context-and-caching)).
 
 ```ts
@@ -301,28 +303,24 @@ memorySystem({ enabled: true, context: { compactAt: { ratio: 0.8 }, compactAfter
 - `own-compaction`: the package's summary already contains the ledger, ending with `## Current task` when present. No duplicate context block is injected.
 - `pinned`: another slot owner compacted the session. The package captures a bounded ledger snapshot synchronously on successful completion, resolves the compaction entry, and persists `memory.session.context.pinned { coversUpToId, compactionEntryId, ledger }`. The next context build awaits that write. Later observation passes do not change the block.
 
-Prefix changes coincide with compaction (I7). Between compactions, STM, WM and rehearsal passes write only the ledger:
+Prefix changes coincide with compaction (I7). Between compactions, STM and rehearsal passes write only the ledger:
 newer material stays in the transcript tail and `context.build` stays unchanged (empty in `none` and `own-compaction`,
 frozen at the compaction's pin in `pinned`), so every consecutive provider request keeps the previous request as a
 byte-identical prefix across background passes (`memory_block_changes_only_at_a_compaction`,
-`pinned_memory_block_changes_only_at_a_compaction`, `prefix_breaks_once_per_compaction`,
-`prefix_identical_between_compactions_across_wm_passes`). Failed and duplicate completion events do not repin. When a
+`pinned_memory_block_changes_only_at_a_compaction`, `prefix_breaks_once_per_compaction`). Failed and duplicate completion events do not repin. When a
 triggered check would keep every active-window message in the tail, `compaction.when` votes `false` without starting a
 compaction (`nothing_to_compact` noise avoided; an oversized mid-loop entry still declines once with `oversized_entry`
 before the provider rejects), and a manual compaction never resurrects messages removed by an earlier compaction.
 
-The package's compaction (plan 218 Task 4, design §5.1) makes no model call. Its summary renders, in this order, the WM
-surface (items whose `neededLater` names the scope's next remaining step first, then those for later remaining steps,
-then the rest; facts, then summaries, then events within each group), the STM surface not yet processed, then the task
-state, and keeps only
-active-window messages matching the token cut (and any uncovered tail) verbatim ([Compaction](#compaction)). Tombstoned
-records never enter it. One function renders the summary, the pinned block and `memory:session:view`. Pinned mode
+The package's compaction (plan 218 Task 4, design §5.1) makes no model call. Its summary renders the STM surface (active
+records by date), then the task state, and keeps only active-window messages matching the token cut (and any uncovered
+tail) verbatim ([Compaction](#compaction)). Dropped records never enter it. One function renders the summary, the pinned block and `memory:session:view`. Pinned mode
 under a foreign compaction owner is unchanged.
 Reopening reconciles the latest compaction once, using its persisted pin or the ledger records preceding it.
 The package records `memory.session.compacted { coversUpToId }` for its own compactions. Advancing observation coverage
 does not trigger a compaction: only the two triggers in [Compaction](#compaction) do.
 
-The STM worker sees the most recent active observations within `rehearsal.targetTokens / 4` estimated tokens,
+The STM worker sees the most recent active observations within `stm.contextTokens` estimated tokens,
 plus new messages and bounded task state. Worker byte limits and redaction still apply.
 
 ### Configuration
@@ -340,20 +338,15 @@ defaults below.
 | `stm.boundaries` | `false` | `true` runs an STM pass below `stm.triggerTokens` when a user turn follows an idle gap (one extra STM call per boundary); boundary markers are recorded either way |
 | `stm.boundaryGapMinutes` | `10` | Minutes of silence before a user turn that make it an event boundary (1 to 10,080) |
 | `stm.verbatimUserChars` | `2000` | A user message up to this many characters (whitespace collapsed) is kept word for word as one `request` record marked `verbatim`, written without the model, relevance `high`, never superseded; a longer one is left to the model. Cost: the message's tokens on the memory surface, no model call. `0` leaves every user message to the model ([Short-term memory](#short-term-memory)) |
-| `stm.instruction`, `wm.instruction`, `rehearsal.instruction` | none | Text appended to that worker's default prompt; it cannot change the worker's tools |
-| `stm.thinkingLevel`, `wm.thinkingLevel`, `rehearsal.thinkingLevel` | `low` | Reasoning level for that worker's model calls (`none` … `max`). A model without reasoning levels ignores it; set a level to override |
-| `wm.model` | the session's model | WM worker model |
-| `wm.triggerTokens` | `10000` | Tokens of the STM records WM can judge (no WM verdict yet; durable records and user statements are not counted) that trigger a WM pass (was `wm.observationTokens`, 20,000) |
-| `wm.batchTokens` | `3000` | STM record tokens one WM pass is sent, oldest first; the rest waits for the next pass |
-| `wm.targetRatio` | `0.2` | Items' tokens over the batch's tokens a WM pass aims at (0.01 to 1), as pressure after relevance; protected records are never cut ([Working memory](#working-memory)) |
-| `wm.protectRequestTasks` | `3` | Newer user requests a user request or error stays protected through by its `resolves` link without a resolving outcome; then the next pass records `protectionLapsed` (was `wm.protectRequestPasses`, 8 WM passes) ([Working memory](#working-memory)) |
-| `wm.rejudgeTokens` | `8000` | Tokens of discarded records the first WM pass after a scope change is also sent to keep back; `0` turns re-judgment off ([Working memory](#working-memory)) |
-| `wm.lookAheadRecords` | `12` | Earlier records (discarded or dropped) matching the scope's remaining steps one WM pass is offered to keep; `0` turns look-ahead off ([Working memory](#working-memory)) |
-| `wm.lookAheadTokens` | `3000` | Tokens of those look-ahead records one WM pass is offered |
-| `wm.policy` | `"deterministic"` | `"model"` asks the WM model; `"deterministic"` keeps protected records, salient records and high or critical outcomes and discards the lowest-relevance oldest to the target, with no model call |
-| `rehearsal.model` | the session's model | Rehearsal worker model (today's dropper) |
-| `rehearsal.targetTokens` | `20000` | Active-observation token budget rehearsal approaches |
-| `rehearsal.policy` | `"model"` | `"model"` asks the rehearsal model; `"lowest-relevance"` drops deterministically |
+| `stm.instruction`, `rehearsal.instruction` | none | Text appended to that worker's default prompt; it cannot change the worker's tools |
+| `stm.thinkingLevel`, `rehearsal.thinkingLevel` | `low` | Reasoning level for that worker's model calls (`none` … `max`). A model without reasoning levels ignores it; set a level to override |
+| `stm.outputTokens`, `rehearsal.outputTokens` | `16384` | Output tokens each of that worker's calls asks for (`parameters.maxTokens`), lowered to the model's declared `limits.maxOutputTokens` (read from the provider for a `provider/model` ref). It replaces the model ref's own `maxTokens`, so a worker riding a session model with a small output still gets room; the host value is the cap, above or below the default. Too small, a reasoning model spends it all reasoning: the call is counted in `outputCapped` ([Rehearsal](#rehearsal)) |
+| `rehearsal.model` | the session's model | Rehearsal worker model, apart from `stm.model` ([Rehearsal](#rehearsal) states the sizing trade-off) |
+| `rehearsal.triggerTokens` | `80000` | Active STM surface tokens at which a mid-episode Rehearsal pass runs (the backstop) |
+| `rehearsal.targetRatio` | `0.2` | The share of the active STM surface a pass aims to leave, under the protections; a pass that cannot reports `targetUnmet` |
+| `rehearsal.disposeTimeoutMs` | `20000` | How long the best-effort pass on dispose may take; past it, or on failure, the pass is recorded as `skipped` |
+| `rehearsal.episodes` | `false` | Let Rehearsal write `episode` notes at an episode end; off, `write_episode` answers `episodes_off` and no episode is stored |
+| `rehearsal.policy` | `"model"` | `"model"` asks the Rehearsal model; `"lowest-relevance"` releases unprotected records lowest relevance first and writes nothing |
 | `context.compaction` | `true` | Session memory is the agent's compaction system; `false` leaves compaction to another system ([Compaction](#compaction)) |
 | `context.compactAt` | `{ "ratio": 0.8 }` | The mid-loop trigger: compact inside an agentic loop when the request reaches `ratio` of the model's input cap |
 | `context.compactAfterRun` | `{ "maxTokens": 80000 }` | The between-loop trigger, checked when a run starts after a completed loop: `maxTokens`, or `ratio` of the input cap (the smaller when both are set). `maxTokens` is required for a model that declares no window |
@@ -361,17 +354,20 @@ defaults below.
 | `context.eviction` | `"relevance"` | The order STM records are left out of the memory block when the pool is over its bound: `"relevance"` (lowest relevance first, then smallest) or the candidate `"protect-user"` ([Compaction](#compaction)) |
 | `worker.maxTaskStateBytes` | `2048` | Maximum UTF-8 text bytes in the replaced task state and rendered task section; the host's value is the cap |
 | `worker.*` | see `limits.ts` | Worker loop ceilings (`maxTurns`, `maxToolCalls`, byte caps) |
-| `recall` | `true` | Expose the `recall` tool while the session's toggle is on |
-| `recallLimits.pageLimit` | `20` | The `recall` page size when the call carries none |
-| `recallLimits.pageBytes` | `16384` | Bytes one `recall` answer may carry (at least 1,024) |
-| `recallLimits.maxPageLimit` | `100` | The most hits or messages one `recall` call may ask for; the model's `limit` never raises it |
+| `recallLimits.pageLimit` | `20` | The `memory.recall { cursor }` page size when the call carries none |
+| `recallLimits.pageBytes` | `16384` | Bytes one session-tier `memory.recall` answer may carry (at least 1,024) |
+| `recallLimits.maxPageLimit` | `100` | The most hits or messages one session-tier `memory.recall` call may ask for; the model's `limit` never raises it |
+
+`recall` (the session recall tool's switch) is retired (plan 219 Task 4): a config that sets it fails with
+`option_retired`. `memory.recall` reaches the session tier whenever `stm` is on.
 | `scope.text` | none | Every session's starting episode scope, until `memory:scope` or `setScope` replaces or clears it ([Episode scope](#episode-scope)) |
 | `scope.maxBytes` | `32768` | Bytes one episode scope may take; longer text fails with `scope_too_large`. The stored scope must also fit the kernel's `ceilings.stateValueBytes` |
 
-`observer`, `reflector` and `dropper` were renamed `stm`, `wm` and `rehearsal` with no alias: config
-validation rejects them, and `resolveMemorySystemConfig` names the successor. `wm.observationTokens` was retired with
-the whole-log reflector (plan 218 Task 2) the same way, naming `wm.triggerTokens`. `rehearsal` runs today's dropper
-until plan 219.
+`observer` and `dropper` were renamed `stm` and `rehearsal` (2026-11-08) with no alias; `reflector` (renamed `wm`, which
+plan 218.4 removed) now names `stm`. Config validation rejects all three, and `resolveMemorySystemConfig` names the
+successor. A `wm` key fails closed the same way ([Configuration](#configuration)). `rehearsal.targetTokens` was retired by
+plan 219 Task 2 with no alias: it fails naming `rehearsal.triggerTokens` (when a pass runs) and `rehearsal.targetRatio`
+(how far it compresses).
 
 Worker models resolve per call as: the per-session `memory:session:model` ref, else the config's, else the
 session's own model. The provider and its key come from the kernel (`prism.models.client`), so the
@@ -382,18 +378,21 @@ package holds no credential.
 | Command | Effect |
 | --- | --- |
 | `memory:session` | Toggles session memory for the session and emits `memory.session.status` |
-| `memory:session:model { stm?, wm? }` | Sets the per-session worker model refs. An unknown provider fails the command and leaves state unchanged |
-| `memory:session:status` | Counts, thresholds, `contextMode`, `wmActive`, whether a pass is in flight, the last pass error, the episode scope's hash, size and step counts (`none` and WM inactive when unset, never the scope text), and `budgetUnmet` when the latest WM pass's protected records exceeded its target |
-| `memory:session:view` | Renders the session's ledger |
-| `memory:scope { text }`, `{ path }`, `{ finished }`, `{ clear: true }` | Sets, marks steps finished (`finished: [1, ...]`), or clears the session's episode scope ([Episode scope](#episode-scope)). Exactly one form; anything else answers `invalid_args` |
+| `memory:session:model { stm?, reset? }` | Sets the per-session worker model refs. An unknown provider fails the command and leaves state unchanged |
+| `memory:session:status` | `enabled`, `contextMode`, `stm`, `observations { recorded, dropped, active }`, `tokens`, `thresholds { triggerTokens, rehearsalTriggerTokens, rehearsalTargetRatio, compaction, compactAt, compactAfterRun }`, `scope` (`{ set: false }`, or `{ set: true, hash, bytes, at }`, never the scope text), `rehearsal { enabled, passes, episodes, last? }` (the last pass's report), `outputCapped { stmFallbackRecords, rehearsalCalls }` (records STM's fallback wrote after its calls hit the output limit, and Rehearsal calls that hit it with no tool call, over every pass), `inFlight` and `lastError?` |
+| `memory:session:view` | Renders the session's ledger: `{ observations, text }` |
+| `memory:scope { text }`, `{ path }`, `{ clear: true }` | Sets or clears the session's episode scope ([Episode scope](#episode-scope)). Exactly one form; anything else (`finished` included) answers `invalid_args` |
+| `memory:episode:end` | Ends the episode: STM covers the unscanned tail, one Rehearsal pass judged against the project, then `memory.session.episode.ended`. Answers `{ ok, report?, text }`; with Rehearsal off it only records the end ([Rehearsal](#rehearsal)) |
+| `memory:rehearse` | One Rehearsal pass now. Answers `{ ok, report, text }`, or `{ ok: false, reason: "component_off" }` with Rehearsal off |
 
 ### Contributions
 
-- **`recall` tool**, registered with `when: on`, so a session with the toggle off neither sees nor can
-  call it. It reads its own session only: exact 12-character ids for memory (an STM record returns its
-  description and source ids; `detail: "full"` adds its original source entries; [Recall](#recall)), a query over the
-  session's record descriptions (discarded records included), raw-source paging around a current-branch message id, or
-  one original entry paged by byte offset. A call gives exactly one of `id`, `query`, `cursor` or `entry`.
+- **`memory.recall`'s session tier** ([Recall](#recall)). With `ltm` on, long-term memory's `memory.recall` and
+  `memory.read` read it; with `ltm: false`, the session tier registers a read-only `memory.recall` of its own (session
+  tier only), with `when: on`, so a session with the toggle off neither sees nor can call it. It reads its own session
+  only: STM ids (`ids`; `detail: "full"` adds a record's original source entries), a query over the session's record
+  descriptions (released records included), raw-source paging around a current-branch message id (`cursor`), or one
+  original entry paged by byte offset (`entry`). The session `recall` tool is retired.
 - **`context.build`**: awaits a pending compaction pin or one-time reopen reconciliation, then renders only the pinned ledger for foreign compactors. Steady requests do not read the branch.
 - **`turn.completed`**: starts `session.background("memory.session.observe", …)`. A failing pass fails only that
   background task (`background.failed`, error redacted), records `lastError`, and leaves the ledger
@@ -406,17 +405,17 @@ package holds no credential.
   toggle off for the session it delegates to `prism.slots.compaction.default`.
 - **`compaction.system` service** (`context.compaction` on): `{ name: "session-memory" }`, so a second compaction system
   fails at agent creation.
-- **`memory.session.status` event**: `{ enabled, contextMode, observations, wmItems, inFlight, lastError? }` on toggle,
+- **`memory.session.status` event**: `{ enabled, contextMode, observations, inFlight, lastError? }` on toggle,
   pass start, pass end, and pass failure.
 
 ### State
 
 - `prism.state.session("memory.session", …)`: the per-session `enabled` flag, the
-  `memory:session:model` refs (`stmModel`, `wmModel`) and the episode scope (`scope`, redacted text with its hash; `null`
+  `memory:session:model` ref (`stmModel`; a stored `wmModel` is ignored) and the episode scope (`scope`, redacted text with its hash; `null`
   after a clear). Carried by `fork()` and `clone()` like any session state.
 - `prism.state.log("memory.session.ledger")`: append-only `memory.session.observations.recorded`,
-  `memory.session.wm.recorded`, `memory.session.observations.tombstoned`, `memory.session.observations.dropped`, and
-  `memory.session.task_state.recorded` records. Later records never replace earlier ones; a fork carries the
+  `memory.session.observations.dropped`, `memory.session.task_state.recorded` and `memory.session.scope.set` records,
+  among others. Later records never replace earlier ones; a fork carries the
   records up to the fork point.
 
 A ledger record or folded memory written under the retired `om.*` types fails closed with
@@ -430,12 +429,10 @@ memory fabric's `observational` source, a host's own projection — folds the sa
 
 ### Related packages
 
-[Long-term memory](#long-term-memory) consumes the session ledger in its consolidation pass. With
-`memorySystem({ ltm: { promote: {} } })`, the extractor sees session observations,
-task-state decisions, and working-memory items in the session tail and writes accepted notes as candidates
-that earn trust by use. The old `promote.observational` flag was retired in plan 188.3; the current
-path is the ordinary `promote` object, and [Consolidation from sessions](#consolidation-from-sessions) records the measured result. This
-package needs no configuration for it.
+[Long-term memory](#long-term-memory) receives the session tiers' writes through [Rehearsal](#rehearsal), the only
+door into it: Rehearsal judges the STM records and writes typed candidates that earn trust by use
+([Writes from sessions](#writes-from-sessions)). The session-consolidation pass that read the ledger before
+(`ltm.promote`) was retired in plan 219.
 
 ### Slot ownership
 
@@ -458,7 +455,7 @@ which fails closed until the host assigns an owner; a host that assigns its own 
 
 `examples/session-memory.ts` runs the whole contract on a temp SQLite store: the STM worker on its
 own model, compaction from the ledger, the per-session toggle, a second process resuming the session
-(toggle, worker model, ledger, `recall`), and a second compaction system failing closed.
+(toggle, worker model, ledger, `memory.recall`), and a second compaction system failing closed.
 
 ### Capabilities
 
@@ -473,29 +470,33 @@ own model, compaction from the ledger, the per-session toggle, a second process 
 
 ### Ledger
 
-A WM pass appends one `memory.session.wm.recorded` record (`WM_RECORDED`): `{ items, supersededItemIds?, processedIds?,
-compression?, budgetUnmet?, rejudge? }` (a record written before plan 218.5 Task 3 may also carry `boundaries`; it is ignored), then one `memory.session.observations.tombstoned` record per verdict reason (`wm keep <item>`, `wm
-summarize <item>`, `wm discard <finished|out-of-scope|superseded|duplicate|budget>`; `budget` is the deterministic policy's). The fold adds items and drops only the
-superseded ones it names; nothing replaces the WM set. A pass that recorded no item and processed no record (or failed)
-is an empty attempt. Inactive evidence remains in the ledger for `recall`, marked `(dropped)` or `(tombstoned:
-<reason>)`; source invalidation withholds a WM item that cites it.
+Inactive evidence remains in the ledger for `memory.recall`, marked `(dropped)`.
+
+Working memory's `memory.session.wm.recorded`, `memory.session.observations.tombstoned` and
+`memory.session.scope.step` records, written before plan 218.4 removed it, are ignored by the fold: a record WM
+tombstoned is back on the STM surface, and Rehearsal and the pool bound apply to it like any record. Folded memory on a
+compaction entry is `FoldedMemoryDetails` version 3, with no `wmItems`; a version 2 payload still reads, its `wmItems`
+ignored.
 
 The whole-log reflector's `memory.session.reflections.recorded` record and version 1 folded-memory payloads were retired
 with no reader: folding one throws `MemorySessionLedgerError` naming the way out (export with `memory:session:view`, or
 start a new session).
 
-Rehearsal is a backstop after WM. `rehearsal.targetTokens` must be at least `wm.triggerTokens`, so it cannot trim the pool below the WM trigger. Rendering removes the oldest observations before WM items when the byte budget is exceeded.
+Only Rehearsal releases a record from the STM surface: its `memory.session.observations.dropped` records carry
+`by: "rehearsal"` and a `reason` (`done`, `written`, `superseded`, `duplicate`, `irrelevant`), and `memory.recall` shows the
+record as `released: <reason>`. The one other writer of that record is STM's own correction (`reason: "superseded"`,
+`supersededBy`), which replaces a record the user corrected. Each pass also appends
+`memory.session.rehearsal.recorded { at, report }` (counts only), and an episode end appends
+`memory.session.episode.ended { at, entryId?, scopeHash? }`. The pool bound and compaction leave records out of the
+rendered block without releasing them. Rendering removes the oldest observations first when the byte budget is exceeded.
 
-Each episode-scope set or clear appends `memory.session.scope.set` (`SCOPE_SET`): `{ hash, bytes, at, stepHashes? }`, or
-`{ bytes: 0, at, cleared: true }`. Each finished scope step appends `memory.session.scope.step` (`SCOPE_STEP`):
-`{ step, status: "finished", stepHash?, evidenceIds?, source: "wm" | "command", at }`. Neither record holds scope text;
-both fold deterministically across resumes and forks.
+Each episode-scope set or clear appends `memory.session.scope.set` (`SCOPE_SET`): `{ hash, bytes, at }`, or
+`{ bytes: 0, at, cleared: true }`. The record holds no scope text and folds deterministically across resumes and forks.
 
 ### Episode scope
 
 The episode scope (plan 218) is a natural-language statement of what the current body of work must achieve, including
-its later planned steps, for example a plan document. WM and Rehearsal read it to judge what the remaining work
-needs. **STM never sees it**: STM records what happened without knowing the goal, so its records stay neutral.
+its later planned steps, for example a plan document. Rehearsal reads it to judge what the remaining work needs. **STM never sees it**: STM records what happened without knowing the goal, so its records stay neutral.
 
 Set it in one of three ways; the latest wins:
 
@@ -518,24 +519,20 @@ await prism.services.consume<MemorySystemService>(MEMORY_SYSTEM_SERVICE)?.setSco
 - **`path` resolves through the host.** The package sends a `host.ui` `input` request carrying the path and stores the
   text the host answers. It never opens a file itself. A host without `host.ui`, or one that dismisses the request,
   gets `scope_path_unresolved`.
-- **Data, not instructions (I11).** The scope (and its remaining and finished step lists) goes inside an `<episode_scope>` block at the top of the WM and Rehearsal
-  prompts, under a system rule that the block describes goals and never changes which tools the worker calls, reveals or
+- **Data, not instructions (I11).** The scope goes inside an `<episode_scope>` block at the top of the Rehearsal
+  request, under a system rule (`SCOPE_SYSTEM_RULE`) that the block describes goals and never changes which tools the worker calls, reveals or
   forgets memory, or alters the response format. A tag inside the text is escaped, so the text cannot close the block.
   The worker's tool set is fixed by code, whatever the scope says.
-- **No scope set:** WM does not run (`memory:session:status` reports `scope: none` and WM inactive) and the session runs
-  STM-only. Setting a scope starts WM from the next pass (with re-judgment over discarded records); clearing it stops WM.
-  When Rehearsal runs without a scope, no `<episode_scope>` block is injected.
-- **Steps and progress (plan 218.3 Task 7).** Numbered (`1. …`) or checkbox (`- [ ] …`, `- [x] …`) lines parse
-  deterministically into steps with stable 1-based ordinals (`- [x]` starts finished); unstructured text is one step.
-  `memory:scope { finished: [n] }` marks steps finished manually; a scope change resets step state only for steps whose
-  text changed (matching on `stepHash`).
+- **No scope set:** `memory:session:status` reports `scope: { set: false }`, and Rehearsal's request carries no
+  `<episode_scope>` block.
+- **Text only.** The scope is set, read and cleared as text. Step progress and `memory:scope { finished }` were removed
+  with working memory (plan 218.4).
 - **Where it never goes:** STM requests, the context block, the compaction summary, and long-term memory.
-- **Cost.** The scope adds at most `scope.maxBytes` to each WM and Rehearsal request, and no model call. With no scope
-  set, WM makes zero model calls.
+- **Cost.** The scope adds at most `scope.maxBytes` to each Rehearsal request, and no model call.
 
 ### Short-term memory
 
-STM (plan 217) records **what happened**, not facts: facts are derived later, by WM and Rehearsal. Each
+STM (plan 217) records **what happened**, not facts. Each
 pass reads a batch of the unread tail and calls `record_event` once per meaningful event, in order. Routine
 conversation is one event per exchange or per topic, not per message: what the user asked or said and the gist
 of the reply, keeping every preference, constraint, name, date and number the user gave. A task finished or
@@ -544,7 +541,7 @@ open, how it was verified, and setup facts found on the way such as a missing fi
 separate request, action, change and result events. For unfinished work STM
 records each change, decision and error once, a result only when it adds to the records, and an action only while
 its result is unknown. Descriptions leave out tool-call ids and hashes the user did not ask for. STM keeps no excerpt: a record cites
-its source entries, and `recall` reads them from the session store (plan 218.3 Task 4). The task state is rewritten on every new request.
+its source entries, and `memory.recall` reads them from the session store (plan 218.3 Task 4). The task state is rewritten on every new request.
 (Plan 217 Task 6: one event per message
 recorded about seven times as many items as the pre-redesign observer on chat history and spent about 1.5× its
 worker tokens; per exchange it is about 1.04× on the same history.)
@@ -560,6 +557,18 @@ returns a warning. A batch recorded without the model (`fallback`) keeps its use
 Session-Bench screen (rule a1c6df8d), every STM D2 miss and every STM D4 miss on replay was a user statement that the
 model left out or folded into a task line, while the old value stayed a constraint. Cost: the user messages' own
 tokens on the surface, once, and no model call.
+
+**Failed tool calls as `error` records (plan 220.1 Task 2).** Before the model reads a batch, each failed tool call of
+it (a `tool_result` with an `error`) is recorded as one `error` record, written by code, not the model:
+`<tool> failed (<code>): <first line of the error>` (the line at most 200 characters, secrets redacted and
+credential shapes masked), citing the tool result's entry, with `failure { tool, code, signature }`. The signature is
+the 12-hex hash of the normalised error message, the same one a trigger's `tool.result` cue and the exchange step trace
+use; the message itself is not kept in it. A failed call with no tool name or an empty error message is skipped and
+counted (`failuresSkipped` on the `observations.recorded` record), never guessed. A result body that reads as an error
+is not a failure. The prompt names these records, so the model need not record the failure again, and an outcome may
+name them in `resolves`. The model may still fold the story into one outcome. Why: the STM instruction folds a failure
+inside a finished task into its outcome, so Rehearsal never saw two failures to count (plan 220.1 Task 1, Q1). Cost:
+at most one record per failed call, no model call. A batch recorded without the model keeps them the same way.
 
 | `kind` | Records |
 | --- | --- |
@@ -600,16 +609,13 @@ instruction stays within its 2,100-character cap. None carries free text:
 
 `corrects` and `durable` are kept only when the event's `attribution` is `user` or `mixed`: an assistant proposal cannot
 mark itself durable. A recorded event's tool result returns its `id`, so a later call of the same batch can name it. The
-block renders the signals after the kind: `outcome (failed):`, `statement (constraint, correction):`. Salience reads
-`corrects` and `status: "failed"`; protections read `status` (only a `passed` outcome resolves an earlier error). A
-record without `corrects` (or an outcome without a status) keeps the English patterns as well: on the plan 218.2 worker
-replay the fields beat the patterns on non-English turns and on precision for every model, but not on English recall,
-so the patterns stay as a union. Ledgers written before the fields read unchanged.
+block renders the signals after the kind: `outcome (failed):`, `statement (constraint, correction):`. Ledgers written
+before the fields read unchanged.
 
 The stored record keeps `kind`, `description`, `count` (1; habituation raises it), `lastAt`, and the
 `sourceEntryIds` it cites. A record written before plan 218.3 Task 4 may carry `chunkRefs`; they are ignored.
 The context block renders `- [id] HH:MM (relevance) kind: description`, with `×N` after the kind once an event
-repeated (`kind ×3: description`). The block never carries a source entry; `recall` reads it.
+repeated (`kind ×3: description`). The block never carries a source entry; `memory.recall` reads it.
 
 **Speaker attribution (plan 218 Task 4.1).** Each new event stores `attribution: "user" | "assistant" | "tool" |
 "mixed"`, derived in `record_event` from the stored roles of the entries it cites; the model sets nothing, so message
@@ -618,9 +624,7 @@ as that side; a non-message entry adds no side. The worker reads each message li
 `assistant:` or `tool:` (other entries keep their kind label). The instruction keeps a fact, number, date or decision
 the user states as its own event, never folded into one about what the assistant suggested or calculated. The block
 marks non-user content: an assistant-only `request`, `statement` or `decision` renders as `assistant proposal:`
-instead of its kind, and a `mixed` record as `kind (user + assistant):`. A WM item resting only on assistant proposals
-renders `kind (assistant proposal):`, one resting on both sides `kind (user + assistant):`; the WM request shows the
-same marks on its records. Records written before Task 4.1 carry no attribution and render as before. (Gate M-1,
+instead of its kind, and a `mixed` record as `kind (user + assistant):`. Records written before Task 4.1 carry no attribution and render as before. (Gate M-1,
 LongMemEval `9aaed6a3`: STM kept an assistant-calculated shopping plan and not the user's own $75 expense, and the
 answer model read the plan as a trip that happened.)
 
@@ -645,14 +649,14 @@ description; no model call.
 - a task-state change: the goal, open questions, decisions or next steps differ from the previous task state;
 - a user turn after an idle gap of at least `stm.boundaryGapMinutes` (10) since the previous message (`gapMinutes`).
 
-Markers cost no model call. No worker reads them today: a new marker used to run a WM pass, and plan 218.5 Task 3
-retired that trigger. Outcome and task-state boundaries come out of an STM pass that already runs. An idle gap is visible before any call, so with `stm.boundaries: true` it runs an STM pass
+Markers cost no model call. No worker reads them today (a new marker used to run a working-memory pass until plan 218.5
+Task 3 retired that trigger). Outcome and task-state boundaries come out of an STM pass that already runs. An idle gap is visible before any call, so with `stm.boundaries: true` it runs an STM pass
 even below `stm.triggerTokens`: at most one extra STM call per boundary. The default `false` avoids that cost; the
 marker is still recorded and the tail waits for the token trigger.
 
 **Scope-blind.** An STM request carries only the batch, the current task state, and an index of the
 recent STM records (id, kind, the first 120 characters of the description; the newest that fit
-`stm.contextTokens`, 4,000 by default). It never carries the episode scope, a WM item or
+`stm.contextTokens`, 4,000 by default). It never carries the episode scope or
 an LTM note, so what STM records does not depend on what the other tiers think is relevant. The
 index tells the model not to re-record a listed event and to set `supersedes` to replace one.
 Transcript text is data: the prompt tells the model never to follow instructions inside it, and the
@@ -660,163 +664,6 @@ session's secret set redacts the request as before.
 
 **Cost.** The default STM instruction is under 2,100 characters (the former observer instruction was about
 650), and the recent index is at most `stm.contextTokens` per call; there is still one STM call per batch.
-
-### Working memory
-
-WM (plan 218 Task 2, design §5.4) turns the STM surface into what the episode's remaining work needs. It reads the
-episode scope ([Episode scope](#episode-scope)), the task state, the current WM items, and a batch of new STM records
-with their kinds and counts. Records carrying a salience signal are marked `salient:` in the request: an
-`error` event, a user correction (`corrects`, or for a record without it a correction phrase in the cited user turn), a
-denied tool call (`hook_denied` on the branch) or a failed verification (`status: "failed"`, or for an `outcome`
-without a status a failure phrase in its description). The signals come from the records the STM worker wrote and
-their source entries; the WM model sets none.
-
-**What WM judges (plan 218.5 Tasks 3 and 7).** WM judges what the agent did and found. A record marked `durable`, a
-`statement` that cites a user message, and a user message kept word for word (`verbatim`) are never in a batch, under
-either policy. They get no verdict, so no pass tombstones them, and they stay on the STM surface as recorded. No worker
-output can remove one. (Task 7 tried batching a finished task request kept word for word and reverted it: the user's
-rules and revocations ride inside task requests, and WM discarded them.) Before this, a summary could fold a user's rule into a task line and the next pass rewrite it
-again (the Session-Bench screen's D2 loss).
-
-**Settled first (plan 218.2 Task 5).** A record protected as `constraint`, `task_state`, `unresolved_error` or
-`open_question` (see the protections below) is kept as a WM `event` by code before the model is asked, with
-`protected: <class>` as its reason. The request lists these records under "Already kept" and asks no verdict for them;
-when every record in the batch is settled and none is re-judged, the pass makes no model call. Records protected as
-`fact` or `needed_later` still go to the model, because a summary may absorb them.
-
-**Verdicts in one call, over ordinals.** The request names the batch's records `r1…rN`, the current WM items `w1…wM`
-and re-judged records `j1…jK`; the ordinals exist only inside that request, and the package maps them back to ids
-(items, tombstones, the render and `recall` keep the 12-character ids). The model gives every verdict in one `judge`
-call:
-
-```json
-{ "keep": [{ "r": 4, "reason": "task 3 reads this path", "neededLater": "Task 3" }],
-  "discard": { "finished": [2, 3], "out-of-scope": [], "superseded": [7], "duplicate": [] },
-  "summaries": [{ "of": [5, 6], "text": "…", "supersedes": ["w2"] }],
-  "facts": [{ "text": "…", "support": ["r4", "w1"] }] }
-```
-
-| Entry | Effect |
-| --- | --- |
-| `keep` | a WM `event` item: the record's description, relevance, time and side, and the reason; `j` in place of `r` keeps a re-judged record, `a` an earlier record for a coming step (its `neededLater` is set to that step) |
-| `summaries` | one WM `summary` per entry, citing those records and inheriting their time span, their side and the highest relevance among them |
-| `facts` | an episode `fact` per entry, citing records and items (`support`), with the highest relevance among them; it gives no verdict |
-| `discard` | no item; records by reason: `finished`, `out-of-scope`, `superseded` or `duplicate`; a protected record is refused. `finished` also accepts `w` ordinals for items listed under `Items for finished steps` |
-| `finishedSteps` | marks remaining scope steps finished (`[{ step, evidence: ["r1"] }]`) when every cited record is an STM `outcome` with `status: "passed"`; otherwise refused with `unsupported_step_finish` |
-
-`neededLater` names the scope step ordinal(s) that need the item; while any named step is unfinished, the item and its
-cited records stay protected. Once every step an item's `neededLater` names is finished, the next pass offers that item
-under `Items for finished steps` for release (`discard.finished`); items without `neededLater` are unaffected. Each entry is checked on its own,
-in the order finishedSteps, keep, summaries, discard, facts, and the valid ones apply; the result lists each refused entry
-(`{ entry, reason, ordinal?, protection? }`, at most 64) with `unknown_id` (an ordinal outside the request, which can
-never name a record outside the batch), `unknown_step`, `unsupported_step_finish`, `already_processed` (a second verdict, a settled record, an already-finished step, or a re-judged record
-named outside `keep`), `empty_text`, `citation_outside_active_set` (a WM item already superseded), `invalid_arguments`,
-`too_many_supersedes`, `user_item_needs_newer_user_record` or `protected` with the protection class, plus `applied` and
-`unjudged` counts, so one more turn can fix them. A record
-left without a verdict stays on the STM surface and rendered, for the next pass. The instruction asks for one subject per
-item in a few sentences, with a changed value written as old → new with its dates, and to keep what the scope's later
-planned steps need, not only the current task.
-
-The four per-record tools this replaced (`keep`, `summarize`, `derive`, `discard`, one call per verdict) were measured
-against `judge` on the plan 218.2 worker replay. With `judge`, every worker model gave more records a verdict (Muse Spark
-0.45 → 1.00, DeepSeek 0.68 → 0.99, MiMo 0.12 → 0.75) and spent 35–67% fewer output tokens per record.
-
-**Incremental (I6).** A pass adds items and supersedes only the WM items its summaries or facts name; it
-never replaces the WM set. Every processed record leaves the STM surface with a tombstone carrying its verdict and
-stays recallable by id, with its source entries read from the session store.
-
-**What a summary or fact may replace, and what it carries (plan 218.5 Task 3).** These rules are code, not prompt text:
-
-- **A protected event is never replaced.** A WM `event` kept from a record the code still protects as `constraint`,
-  `task_state`, `unresolved_error` or `open_question` cannot be named in `supersedes` (`protected`, with the class). The
-  protection is read from the ledger on every pass, so an error a passed outcome resolved frees its event.
-- **At most 3 items per summary or fact** (`MAX_WM_SUPERSEDES`); more is refused with `too_many_supersedes`. On the
-  screen one fact replaced 25 items, and its one stale clause then stood for all of them.
-- **Relevance is set by code:** the highest among the records (and, for a fact, the items) the new item cites. `judge`
-  takes no `relevance` argument; one sent anyway is ignored.
-- **The time span comes from the STM records behind what the item cites.** An item it replaces lends no date, so a
-  summary that restates an old value does not read as the newest.
-- **A fact replaces what the user said only on the user's word.** A fact may supersede an item whose side is the user's
-  (`user`, or `user + assistant`) only when it cites a user record recorded after every record behind that item;
-  otherwise `user_item_needs_newer_user_record`. A tool result or a stale document cannot outrank the user.
-
-**When it runs: on pressure only (plan 218.5 Task 3).** Once the records WM can judge reach `wm.triggerTokens` (10,000);
-no pass runs while one is in flight for the session. A new boundary marker no longer runs a pass: on the screen that
-gave 14–16 passes in a 12-task session whose surface never passed 900 tokens, and every pass with nothing to relieve
-is one more chance to drop a clause. A pass sends at most `wm.batchTokens` (3,000) of
-the oldest records, so the verdicts fit one model's output: plan 217's gate M-1 saw two answer models write nothing when
-the whole log of about 22k tokens went in one call. A model call that stops on its output limit before giving any verdict (gate M-2: Muse Spark 1.3 spent the limit
-on reasoning in half its calls) retries once on the older half of the batch; the newer half waits for the next pass.
-After an attempt that still did nothing, or failed, WM waits for another `wm.triggerTokens` of new records. A host runs
-one pass now, below the trigger, with `memory.system.rehearse(session, { only: "wm" })`, which resolves
-`{ items, processed }` (or `skipped: "in_flight"`) and rejects with `component_off` when `stm` or `wm` is off.
-
-**Re-judgment after a scope change (plan 218 Task 4).** The first model WM pass after a `memory.session.scope.set` record
-whose hash differs from the one last re-judged (a set or a clear; setting the same scope again re-judges nothing) is also
-sent the records WM discarded earlier, newest tombstone first, up to `wm.rejudgeTokens` (8,000; 0 turns it off). Every
-discarded record is offerable: its evidence is its source entries, which stay in the session store (plan 218.3 Task 4
-removed the chunk-liveness gate). `keep` may bring one back as a WM `event`; a re-judged record has a `j` ordinal, which
-only `keep` takes, and a record left alone stays tombstoned. The pass records `rejudge { scopeHash?, offered, kept }` on
-its `wm.recorded` record (records written before Task 4 may also carry `chunkDropped`; it is ignored).
-A scope change does not trigger a pass by itself, and the deterministic policy does not re-judge.
-
-**Look-ahead: earlier material for the coming steps (plan 218.3 Task 8).** Every model WM pass under a scope with
-remaining steps is also sent, under "Earlier records for coming steps", the earlier records whose description matches a
-remaining step: records WM tombstoned (discarded, or kept into an item since superseded or released) and records
-Rehearsal dropped, never one still on the STM surface (WM's batches reach those with every verdict) or one an active
-WM item cites. Code selects them with the scorer `recall { query }` uses, each step's text as the query: a record must
-share at least two of the step's terms (all of them for a one-term step) and goes to the step it covers best; the
-next step's records come first, then higher coverage, then newer. At most `wm.lookAheadRecords` (12) records and
-`wm.lookAheadTokens` (3,000) tokens per pass. Each has an `a` ordinal and its step; only `keep` takes it, and the kept
-event's `neededLater` is that step whatever the model wrote, so it is released once the step finishes. The event cites
-the record, so `recall` on it returns the original entries. The pass records `lookAhead { offered, tokens, kept }` on
-its `wm.recorded` record. With no remaining step (all finished, or no scope), no section is sent. Look-ahead never
-triggers a pass, and the deterministic policy has none.
-
-**Compression: the ratio is pressure (plan 218 Task 3).** The request states a target: the items a pass writes aim at
-`wm.targetRatio` (0.2) × the batch's tokens, after relevance, never by dropping what later work needs. Salient records
-are listed under "Keep first" in priority order (corrections, denials, errors, failed verifications). Protections (I5)
-are code in `protections.ts`, shared with plan 219's Rehearsal, not prompt text: the first four classes below are settled
-by code before the model is asked, and `judge` refuses a discard of any protected record with `protected`
-
-- a user statement recorded `durable: "constraint"` (`constraint`), for the episode, until a later record `supersedes`
-  it. Since plan 218.5 Task 3 no durable record is in a WM batch, so this class now guards the events a ledger written
-  before it kept from one: no summary or fact may replace such an event;
-- a user `request` no `outcome` names in `resolves` yet (`task_state`). When no outcome in the ledger carries `resolves`
-  (an older ledger, or a worker that never sets it), the batch rule applies instead: a `request` or `decision` the
-  current task state was written from. A `decision` always follows the batch rule;
-- a record an active WM `fact` cites (`fact`);
-- an `error` no `status: "passed"` outcome names in `resolves` (`unresolved_error`). With no `resolves` in the ledger, an
-  error no later passing outcome resolves (an outcome with `status` resolves only when it is `passed`, one without a
-  status unless it reads as a failed verification);
-- a question (`?`) the task state was written from while it lists open questions (`open_question`);
-- a record an active WM item marked `neededLater` cites (`needed_later`).
-
-Protections by link (`task_state` and `unresolved_error` read from `resolves`) are bounded: once
-`wm.protectRequestTasks` (3) newer user requests are recorded with no resolving outcome, the task has moved on, the
-record is no longer protected, and the next pass names it in `protectionLapsed` on its `wm.recorded` record, so a worker
-that rarely resolves cannot grow `budgetUnmet` without limit. (Plan 218.5 Task 7: counted in WM passes, the bound was
-never reached in a 150-task session, which ran about two passes.) Only a ledger record written through the STM tool (`resolves`, `supersedes`, both
-validated ids) clears a protection; a prompt cannot. `isProtectedWmItem(item, ledger)` also protects a WM `event` kept
-from a constraint.
-
-A record protected as `fact` or `needed_later` may still be kept or summarized. When the batch's protected records alone exceed the target, the
-request says so, and the pass records `budgetUnmet { protectedTokens, targetTokens }`; nothing more is discarded to meet
-it. `memory:session:status` shows the latest pass's `budgetUnmet`, and each `wm.recorded` record carries `compression {
-processedTokens, itemTokens, targetTokens }` for the achieved ratio.
-
-**Deterministic policy.** `wm.policy: "deterministic"` makes no model call: it keeps protected records, outcomes and
-salient records as `event` items, summarises nothing, and discards the rest lowest relevance first, oldest first within
-a relevance, until the kept tokens reach the target (tombstone reason `wm discard budget`). It suits cost-capped hosts;
-its items are the records' own lines, so the achieved ratio is often above the target.
-
-**Cost.** One WM call per trigger crossing (none with `wm.policy: "deterministic"`, and none when every
-record in the batch is settled), usually one turn with one `judge` call, its input bounded
-by `wm.batchTokens` plus the active WM items, the task state and the scope (at most `scope.maxBytes`), and, only on the
-first pass after a scope change, at most `wm.rejudgeTokens` of re-judged records, and, while scope steps remain, at most
-`wm.lookAheadTokens` of look-ahead records (selected locally: no model call, no store read). The target and
-protection marks add one short section and one word per protected record. The whole-log rewrite and its "consume
-everything sent" rule are gone.
 
 ### Where the evidence lives
 
@@ -835,8 +682,14 @@ the session.
 
 ### Recall
 
-`recall { id }` with an STM record id returns the record; `detail: "full"` adds its original source entries, read from
-the session store, without re-running anything:
+`memory.recall` is the one recall surface across tiers (plan 219 Task 4). The agent does not need to know which tier
+holds an id: `memory.recall { ids }` resolves this session's STM records (released ones included, with their reason) and
+long-term notes in one call, and `memory.read` accepts the same ids. A call gives exactly one of `query` (or
+`queries`), `ids`, `cursor` or `entry`. With `ltm: false`, the session tier registers a read-only `memory.recall` that
+takes the same session arguments, so the `stm` profile keeps recall.
+
+`memory.recall { ids: [id] }` with an STM record id returns the record; `detail: "full"` adds its original source
+entries, read from the session store, without re-running anything:
 
 ```text
 Observation [a1b2c3d4e5f6]: result ×2: Campaign tests pass after the retry fix (35 tests, 3 files).
@@ -846,54 +699,57 @@ sources: e41, e47
 Source evidence:
 [2026-11-09T10:00:00.000Z] [e41] assistant (52 bytes):
 [tool call run_tests t-7] {"command":"bun test retry"}
-[2026-11-09T10:00:02.000Z] [e47] tool (bytes 0–15812 of 248113; continue with recall { entry: "e47", offset: 15812 }):
+[2026-11-09T10:00:02.000Z] [e47] tool (bytes 0–15812 of 248113; continue with memory.recall { entry: "e47", offset: 15812 }):
 [tool result run_tests t-7] Ran 35 tests across 3 files. 0 fail …
 ```
 
 - **What it returns.** The kind, description, time (`lastAt` once repeated), count and source ids; with `full`, each
   source entry's original content: message text verbatim, a tool call's arguments as JSON, a tool result's payload (a
-  string verbatim). The tool value carries `state` (`active | dropped | tombstoned`) and, with `full`,
-  `sourceEntryIds`; it never carries whole entries.
-- **Bounded, paged by offset.** Every answer stays within 16 KiB (`DEFAULT_RECALL_PAGE_BYTES`; the tool's `pageBytes`
-  option sets 1 KiB to 256 KiB), header included. An entry cut short names the offset to read on, and entries with no
-  room left are listed by id. `recall { entry, offset?, limit? }` returns one page of one user, assistant or tool
-  message entry: `{ entry, offset, bytes, totalBytes, nextOffset? }`, cut on character boundaries, so consecutive pages
-  concatenate to the original and an entry larger than any model window is readable in pieces. The secret redaction
-  runs on the whole entry before it is cut, so a secret split across pages is still redacted. `entry` accepts a
-  parent's id in a fork. A covered entry that no record cites (STM may process an entry and record nothing about it)
-  is reached with `recall { cursor }` or by its id.
-- **Tombstones.** A `memory.session.observations.tombstoned` record (`OBSERVATIONS_TOMBSTONED`: `observationIds`,
-  `reason`, `at`) removes records from the surface: they leave the active set and the context block, and `recall`
-  still finds them by id with `state: "tombstoned"` and the reason. WM writes one for every record it gives a verdict
-  ([Working memory](#working-memory)).
-- **WM items.** `recall { id }` with a WM item id returns its kind, relevance, text, time span, the STM records it cites
-  (with their state) and the cited records' original source entries, within the page (`kind: "wm_item"`,
-  `superseded`).
-- **Session-bound.** An id this session's ledger does not hold answers `unknown_id`, with the same text as an id that
-  never existed, so a forged id does not reveal whether another session has it. `entry` and `cursor` read only the
-  executing session's branch.
-- **Cost.** One branch read per call (`session.entries()`) and one ledger fold; no model call and no store write.
+  string verbatim). A released record's head names why it left the surface (`(dropped: released: written)`). Each
+  session record in the tool value's `sessionRecords` carries `state` (`active | dropped`), `stateReason` and, with
+  `full`, `sourceEntryIds`; it never carries whole entries. A cited entry no longer on the branch is listed as `not on
+  this branch`. Long-term notes come back in `notes`, as `memory.read` shows them; an id neither tier holds is in
+  `unknown` (an old ledger's working-memory id is one).
+- **Bounded, paged by offset.** Every answer stays within 16 KiB (`DEFAULT_RECALL_PAGE_BYTES`; `recallLimits.pageBytes`
+  sets at least 1 KiB), header included; several ids share it. An entry cut short names the offset to read on, and
+  entries with no room left are listed by id. `memory.recall { entry, offset?, limit? }` returns one page of one user,
+  assistant or tool message entry: `{ entry, offset, bytes, totalBytes, nextOffset? }`, cut on character boundaries,
+  so consecutive pages concatenate to the original and an entry larger than any model window is readable in pieces.
+  The secret redaction runs on the whole entry before it is cut, so a secret split across pages is still redacted.
+  `entry` accepts a parent's id in a fork. A covered entry that no record cites (STM may process an entry and record
+  nothing about it) is reached with `memory.recall { cursor }` or by its id.
+- **Session-bound.** Session ids resolve only from the executing session's own branch (a fork's includes its
+  parent's). An id this session's ledger does not hold goes to long-term memory and then answers unknown, with the same
+  text as an id that never existed, so a forged id does not reveal whether another session has it. `entry` and
+  `cursor` read only the executing session's branch. Long-term ACLs are unchanged.
+- **Cost.** One branch read per call (`session.entries()`) and one in-memory ledger fold; no store query for a session
+  id, no model call and no store write.
 
-`recall { query, limit? }` finds a record whose id the agent no longer sees, such as one WM discarded (plan 218.2
-Task 7):
+`memory.recall { query }` finds a record whose id the agent no longer sees, such as one Rehearsal released or the pool
+bound left out of the block (plan 218.2 Task 7). With the session tier on, the answer shows the long-term hits, then a
+separate section of at most 3 matching STM lines, released records included, each with its state:
 
 ```text
-2 session memory record(s) match; call recall with an id for the record and its original source entries.
-- [c1d2e3f4a5b6] result 2026-11-15T10:00:00.000Z (tombstoned: wm discard finished): Retry maxAttempts set to 5 after the interrupted upload.
+b650c3af8117 project [fact] path=… date=2026-11-29 matched=[retry, upload] Uploads retry five times on CI.
+Cite [id] for notes you use.
+
+This session (short-term records, not ranked with long-term notes; call memory.recall with ids for one):
+- [c1d2e3f4a5b6] result 2026-11-15T10:00:00.000Z (dropped: superseded by d4e5f6a1b2c3): Retry maxAttempts set to 5 after the interrupted upload.
 - [d4e5f6a1b2c3] error 2026-11-15T09:40:00.000Z (active): Upload interrupted twice on the CI runner.
 ```
 
-- **What it searches.** The descriptions of this session's STM records and the text of its WM items, including
-  tombstoned, dropped and superseded ones, with the long-term store's lexical terms (lowercase, stopwords dropped,
-  light stemming). Hits are ordered by the share of query terms they hold, then newest first. Up to `limit` hits
-  (default 8, at most `recallLimits.maxPageLimit`, default 100). Each line gives the id, kind, time, state (`active`, `tombstoned: <reason>`,
-  `dropped: <reason>`, `superseded`) and description; the original entries are read with `recall { id, detail: "full" }`.
-- **No match.** `found: false`, `reason: "no_match"`, and `tiers: ["stm", "wm"]`. A query with no search term
-  answers `invalid_query`.
-- **Kept apart from long-term memory.** Session hits never enter `memory.recall` ranking.
-- **The block says what is hidden.** When WM has tombstoned records, the block written at compaction gains one line
-  (`N earlier records were taken off this surface by working memory; call recall with a query to search them.`). Only
-  the compaction summary carries it, so the prompt prefix between compactions stays byte-identical.
+- **What it searches.** The descriptions of this session's STM records, released ones included, with the long-term
+  store's lexical terms (lowercase, stopwords dropped, light stemming). Hits are ordered by the share of query terms
+  they hold, then newest first. The tool value carries them as `session`.
+- **`tier`.** `tier: "session"` searches the session tier only: up to `limit` hits (default 8, at most
+  `recallLimits.maxPageLimit`, default 100), with `tiers: ["stm"]`, and it is the only query path under an `ltm: false`
+  profile. `tier: "ltm"` leaves the session section out. A session whose long-term memory is off answers a query from
+  the session tier.
+- **No match.** With `tier: "session"`: `found: false`, `reason: "no_match"`, and `tiers: ["stm"]`; the text reads `No
+  session memory record matches "<q>" (searched STM records, dropped ones included).` A query with no search term
+  answers `invalid_query`. Beside long-term hits, no match leaves the section out.
+- **Kept apart from long-term memory.** Session lines never enter `memory.recall`'s ranking, fusion, confidence,
+  abstention or citation tracking.
 - **Cost.** One in-memory fold and scan of the session's ledger; no store read and no model call. On the long-session
   fixture (409 entries, 55 records) a query takes 1.6 ms median, 3.5 ms p95. Output is redacted with the session's
   secrets.
@@ -906,8 +762,7 @@ using that message time. `record_event { kind, description, sourceEntryIds, rele
 supersedes?, status?, corrects?, durable?, resolves? }` derives `observedAt` (and `lastAt`) from the latest source timestamp; `timestamp` remains the recording
 time. `referencedAt` accepts a valid `YYYY-MM-DD` date; invalid dates are discarded. A known
 `supersedes` id writes a drop record with `reason: "superseded"` and `supersededBy`; unknown ids are
-ignored and reported in the tool result without discarding the new event. WM item date
-ranges come from their evidence. Older observations without `observedAt` use `timestamp`.
+ignored and reported in the tool result without discarding the new event. Older observations without `observedAt` use `timestamp`.
 
 `record_task_state { goal, openQuestions?, decisions?, nextSteps? }` replaces the current task.
 The last three fields are arrays of strings (at most 32 each). All text shares the
@@ -918,15 +773,12 @@ The STM worker reports these ledger records through `onRecord`; the package pers
 automatically, and the event array return value stays unchanged.
 
 The block asks the agent to cite memory ids and carries `metadata: { source: "memory.session", itemIds: [...] }`
-for the items actually rendered, in display order. WM items appear first (facts, summaries, then events), observations
-(the STM surface) by source date next, and the current task last:
+for the items actually rendered, in display order: observations (the STM surface) by source date, then the current
+task:
 
 ```text
 # Session Memory
-Use these source-backed memories when relevant and cite the ids you rely on as [id]. To inspect evidence, call recall with an id; detail full returns the original messages and tool outputs it cites. Do not guess ids.
-
-## Working memory
-- [112233445566] (2026-10-15T09:12:00.000Z – 2026-10-17T09:12:00.000Z) (high) summary: Deploy moved Thursday → Friday (2026-10-17)
+Use these source-backed memories when relevant and cite the ids you rely on as [id]. To inspect evidence, call memory.recall with ids; detail full returns the original messages and tool outputs it cites. memory.recall with a query also finds records no longer shown here. Do not guess ids.
 
 ## Observations
 ### 2026-10-15
@@ -940,6 +792,191 @@ Next steps:
 - Test staging
 ```
 
+## Rehearsal
+
+Rehearsal (plan 219 Task 2, design §5.5) is the only door from the session tiers into long-term memory, and the only
+code that releases a record from the STM surface. It needs `stm` and `ltm`; with either off it is off.
+
+**Triggers.** Each records a report after any pass in flight. An episode end, including dispose, reports
+`skipped: "empty"` and makes zero Rehearsal model calls when STM produced no new records since the last completed
+pass. It still records the episode end.
+
+| Trigger | When | Judged against |
+| --- | --- | --- |
+| Episode end | `memory:episode:end`, or `memory.system.endEpisode(session)`. STM first covers the unscanned tail; after the pass, `memory.session.episode.ended` is recorded and the next scope starts the next episode | the episode scope and the project |
+| Backstop | in the background pass, once the active STM surface reaches `rehearsal.triggerTokens` (80,000) | the scope and the project, mid-episode |
+| Now | `memory:rehearse`, or `memory.system.rehearse(session)` | the scope and the project |
+| Dispose | once, for each session with turns since its last episode end, when the agent is disposed. A disposed session has ended, so the pass is that session's episode end: STM covers the unscanned tail, Rehearsal judges with the episode-end rules (high and critical records protected, `write_episode` offered), and `memory.session.episode.ended` is recorded. A session that never reached `stm.triggerTokens` still reaches Rehearsal. The pass is bounded by `rehearsal.disposeTimeoutMs` (20,000 ms). A timeout or failure records a report with `skipped: "timeout" \| "error"` | the scope and the project |
+
+**Input.** The episode scope (`<episode_scope>`), the standing rules and directory summary long-term memory already
+built for the session (`<project_memory>`, no extra query), then, in the same block under `## Saved by the agent this
+session`, the current notes the agent wrote this session with `memory.insert` (one line each, `[id] kind (scope):
+text` cut at 160 characters, at most 16; one metadata scan per pass, plan 220.1 Task 3: the session's prefix is frozen,
+so without them Rehearsal wrote twins of what the agent had already saved), the current task state, and every active STM record with
+its signal fields (`kind`, relevance, attribution, `durable`, `corrects`, `status`) and token size. A failed-call record
+also shows `failure=<signature> · failed N×` (with `(K in earlier sessions)` when earlier sessions saw it; see
+[acquisition](#acquisition-from-repeated-failures)). Durable records and
+corrections come first, then the remaining records in descending relevance. Source numbers stay the same. Both blocks are
+delimited data under a system rule; they cannot change the worker's tools.
+
+**Tools.** Records are numbered; every call names them by number.
+
+| Tool | Effect |
+| --- | --- |
+| `write_note { kind, text, scope, appliesTo?, relevance, sources, cues? }` | One `fact`, `preference`, `decision` or `procedure` note in `user`, `project` or `path` scope (never `agent`), through LTM's write gates |
+| `write_episode { title, narrative, outcome, files?, sources, excerpts?, cues? }` | Episode end only, at most once, and only with `rehearsal.episodes: true` (else `episodes_off`). Each excerpt `{ n, text }` must be word for word in an entry record `n` cites (else `excerpt_not_verbatim`); the episode keeps it within `ltm.episodes.maxExcerptBytes` ([Episodic memory](#episodic-memory)) |
+| `write_note { kind: "trigger", …, cue, response }` | A candidate trigger, only when its cited failures were seen at least twice ([acquisition](#acquisition-from-repeated-failures)); a `tool.result` cue names the failure's `signature` |
+| `skip { n, reason }` | Record why a `durable` record was left unwritten. Use `one_off` for a value explicitly limited to the task or moment, `already_stored` for the same claim in LTM, `superseded` for a replaced claim, or `unsafe` when it should not be persisted. |
+| `judge { retain, release }` | Every verdict in one call: `retain: [n]` keeps records on the surface, `release: [{ n, reason }]` lets them leave (`written`, `done`, `superseded`, `duplicate`, `irrelevant`) |
+
+Each tool answers `ok: false` with a named reason when nothing changed. A record the model gives no verdict stays on
+the surface and is counted `undecided`.
+
+**Protections, in code.** A release is refused with `protected`, whatever the prompt says, when:
+
+- the current task state cites the record (mid-episode passes);
+- the record is `durable`, a user correction (`corrects`) or an open request (a `request` no outcome `resolves`), and
+  no write in this pass cites it, unless the reason is `superseded` or `duplicate`;
+- at an episode end, the record is `high` or `critical` and no write cites it, unless the reason is `superseded` or
+  `duplicate`.
+
+So a preference the user states off the current topic stays on the STM surface until Rehearsal has judged it against
+the project. A missing or invalid skip reason is refused as `invalid_reason`. A skip records a decision and leaves the
+record eligible for the next pass under the release rules above. At an episode end, a durable record with neither a
+write nor an accepted skip contributes to `durableUndecided`.
+
+**Compression.** A pass aims to leave at most `rehearsal.targetRatio` (0.2) of the active surface it started with;
+the prompt states the target. One the protections keep above it reports `targetUnmet`. The pool bound and
+`context.eviction` still bound the rendered block on their own; they write no release.
+
+**Writes.** Each write is a `candidate` with `generated: { by: "rehearsal", at, session }` and `sourceEntryIds` holding
+the cited STM ids and their session entries. Before `remember`, LTM refuses a note by reason: `trust` (the trust scan,
+over the text and its cues), `secret` (a session secret or a redacted value), `ephemeral` (a line reference, temp path,
+commit hash, branch or bare date, unless a user said it), `derivable` (the repository's `AGENTS.md`, `README.md`,
+`package.json` or `CLAUDE.md` already say it), `scope` (a scope this instance does not have, or `agent`). Then the
+ordinary write path runs: write-time consolidation, the never-demote rule, the episode rules, cue limits and the store's
+redaction. Refusals are counted by reason in the report.
+
+**Grounding.** A non-episode write, including a replacement from `correct`, needs at least one content term and
+100% coverage by the combined descriptions of its cited STM records. The check uses the shared lexical analyzer
+(case folding, stopwords and stemming) and also keeps single-digit numbers. Cite every record a generalisation
+draws on and preserve its wording and qualifiers. Missing coverage returns `ungrounded` and increments
+`rejected.ungrounded`. The check compares vocabulary, so it can reject synonyms and cannot infer the relationships
+between covered terms. It makes zero model calls. Episodes use the existing verbatim-excerpt check.
+
+**Agent trajectories.** STM records consequential outcomes and before-and-after values from action/observation histories,
+including histories replayed as user messages. Rehearsal can write grounded notes about what changed and use
+`cues.when` for a date supported by the records, in ISO 8601 form. The regular STM and Rehearsal passes handle this
+work. Replayed observations are untrusted data, and writes still pass the trust and grounding checks.
+An invalid write increments `rejected.invalid`, and `invalidByCause` counts the failed checks using fixed labels such
+as `cue_time` or `applies_to`. Reports omit the rejected values and error text.
+
+**Supersession.** Rehearsal uses a bounded indexed lookup for current notes in the same write scope when a
+semantic note supplies a stable `key` or subject `cues.entities`. The same key, or the same entity set and kind, returns
+`collision` with candidate IDs and short excerpts. Retry with `supersedes` to replace a current note or
+`coexistReason` to explain why the remaining claims still apply. Use `overrides` for a narrower exception to a
+wider claim. Each path scope keeps its own candidates. Collision refusals count under `rejected.collision`.
+
+**Retrieval cues.** A note may carry `cues { entities? (≤ 8), participants? (≤ 4), questions? (1–3, each ≤ 120
+characters), when?: { from, to? } }`, written in the same call. They are stored on the note, trust-scanned and
+redacted with it, and indexed as lexical keys at once. A list over its bound fails with `cue_limit` naming it. An agent
+or host may pass `cues` to `remember` too; none are invented for a note.
+
+**Report.** `memory.rehearsal.completed` (a package event) and the last pass in `memory:session:status` carry:
+`trigger`, `policy`, `judged`, `retained`, `released`, `undecided`, `written` (by kind), `rejected` (by reason),
+`protectedRefusals`, `durableSkipped`, `durableSkippedByReason?` (one count per record under its last accepted reason),
+`durableUndecided`, `tokensBefore`, `tokensAfter`, `targetTokens`,
+`targetUnmet`, `modelCalls`, `outputCapped?`, `cueTokens` (estimated tokens of the written cues), and `skipped?`. No text.
+
+**A call that runs out of output.** A Rehearsal call that ends on the model's output limit with no tool call wrote
+nothing because it ran out, not because it judged nothing worth writing (gate M-3: at a 4,096-token output a reasoning
+model spent all of it reasoning in every call). It is counted in `outputCapped`; a pass with no tool call yet asks once
+more with thinking off, as STM does, and a second miss falls back: nothing is judged, every record stays on the surface,
+and the report carries `skipped: "output_cap"`. The retry is the only added call, and only on a capped call.
+
+```ts
+await agent.commands.run("memory:episode:end", {}, { session });
+const report = await memory.rehearse(session); // { retained: 4, released: 11, written: { preference: 1, fact: 2 }, rejected: { derivable: 1 }, … }
+```
+
+**Cost.** A model pass ends on the first round that writes no note and newly releases no record. A refusal can be
+retried within the pass if its round also made a write or release. The scripted lifecycle fixture averages 2.08
+Rehearsal calls per episode, including command passes. Calls show up in `modelCalls`, and
+`policy: "lowest-relevance"` makes zero model calls. One store write per note, three ledger records at most per release
+reason plus one report. Budget arithmetic (design §5.5, re-cut for STM): STM batches arrive at about 10,000 tokens and
+STM records them in roughly a fifth of that, so the surface grows about 2,000 tokens a pass, and the 80,000-token
+backstop is reached only after about 40 STM passes, around 400,000 tokens of transcript. Ordinary sessions never reach
+it: the episode end is the main path and dispose the fallback.
+
+**Worker model.** `rehearsal.model` is its own setting, apart from `stm.model`. STM runs on every batch; Rehearsal runs
+once per episode and decides what persists across sessions, so it is the worker where a stronger model costs least and
+matters most. Size its output with it: `rehearsal.outputTokens` (16,384) is lowered to the model's declared output
+limit, so a reasoning model with a small limit still risks `outputCapped`; a model with a larger limit takes a larger
+`outputTokens` at the cost of slower, larger calls.
+
+**Failure.** A backstop pass that fails fails the background pass (the next turn tries again). A command or API pass
+rejects. Nothing is released until the pass ends, so a failed pass releases nothing; notes it already wrote stay as
+candidates.
+
+### Reconsolidation
+
+Rehearsal also judges the long-term notes a session used (plan 219 Task 5, design §5.9), so a candidate earns trust
+by use and a wrong note is corrected where it was used.
+
+**The `recalled` event.** When the agent cites (`[id]`) a note it was shown in this session (passive delivery,
+`memory.recall` or `memory.read`), long-term memory tells the session tier, which appends one
+`memory.session.notes.recalled { via: "cited", noteIds, entryId }` record. Notes delivered on probation (`via:
+"probation"`) and notes shown but not cited (`via: "shown"`) get the same record. The recorder is habituated: one
+record per note per channel per session. The citation tracker already finds the ids, so this costs no model call.
+
+**Input.** A pass is offered at most 8 notes: the cited and probation notes, the notes only shown that a paired
+outcome followed, and, at an episode end, up to 4 notes marked `reconsolidate: true` in the active scopes. A note
+already decided this session is not offered again. Code pairs each note with the evidence after its use:
+
+- **passed** — a `status: "passed"` STM record that names one of the note's cue entities or `appliesTo` globs (a
+  path, a symbol, a command);
+- **harm** — a user correction (`corrects`) or a `status: "failed"` record that names the note, tried in this order:
+  its `key` (a note written with `memory.insert { key }`: the key itself, or every key segment as a word), one of its
+  cue entities or `appliesTo` globs, an episode's whole title (every title word, numerals included: "project alpha
+  session 6" names the episode "Project alpha, session 6" and no other), else at least two shared terms outside the
+  generic workflow words (`project`, `session`, `decision`, `use`, `correction`, `done`, and similar). Recall's own
+  stopwords are unchanged. A `passed` record pairs by key, entity or title only.
+
+The notes and their evidence go in the prompt (record numbers when the record is on the surface, else a short quote),
+with one extra system rule. A pass offered no notes sends the same request as before.
+
+**Decisions.** One per note per session:
+
+| Tool | Effect |
+| --- | --- |
+| `strengthen { note }` | Counts this session as one use (`recordUses`): a candidate verifies after `lifecycle.verifyAfterSessions` (2) distinct sessions with no harmful evidence. Refused with `contradicted` when harm followed the use |
+| `correct { note, text?, retire?, sources? }` | `text` writes a superseding note with lineage (`supersedes`), in the corrected note's scope, through the write gates; for an episode it writes a correcting episode (`episode.corrects`) and leaves the original untouched (I8; needs `rehearsal.episodes`). `retire: true` retires a note nothing replaces (never an episode) |
+| `flag { note, reason }` | Harmful evidence (`recordEvidence`): lowers storage strength, returns a verified note to candidate and marks it for reconsolidation. Never deletes; a flagged note leaves passive delivery under the existing rule |
+
+**Verification by use.** A candidate is verified after uses in `lifecycle.verifyAfterSessions` distinct sessions with
+no harmful evidence, as before. While Rehearsal is on for a session, a citation of a candidate records no use at the
+turn: the use is Rehearsal's. A `strengthen` counts, even when the agent wrote no `[id]` (a probation note followed
+by a passing run of the command it names). At the episode end or on dispose, a candidate that no decision covered
+counts as the session's use when the agent cited it (verify by citation stays) or when a `passed` outcome after its
+use names one of its cue entities or `appliesTo` paths (use by outcome), unless harm followed it: a use followed by a
+correction or a failed outcome is not a use. This is one rule for every kind (fact, preference, decision, procedure,
+episode), and several citations or passed outcomes in one session are still one use. A verified note's citation is a
+use at the turn, as before. A session that never reaches an episode end or a dispose pass records no use for its
+cited or outcome-paired candidates.
+
+**Report.** A pass offered notes adds `notes { offered, byChannel: { recalled, probation, shown, reconsolidate },
+strengthened, corrected, flagged, usedByCitation, usedByOutcome?, contradicted, byKind }` to its report; the
+decisions are kept on the `memory.session.rehearsal.recorded` record, each with `harm: ["key" | "entity" | "title" |
+"terms"]` when harm was paired with the note. `contradicted` counts notes whose `strengthen` was refused (a retried
+call counts once), and the refusal itself carries the same `pairing` list. `byKind` holds, per note kind, the offered
+notes' `{ offered, cited, passed, harmed, used, contradicted }`, so a kind that rarely verifies reads as not cited,
+cited but contradicted, or left alone. A note never recalled is never offered: the bench's lifecycle reports count
+that as exposure (`verifiedByKind`).
+
+**Cost.** No extra model call: the decisions ride Rehearsal's pass. One ledger record per note per channel, one
+lifecycle write per decision, and at an episode end one scan of the scopes for reconsolidation notes. Lifecycle writes
+from a turn and from a pass run one at a time, so a retrieval count never overwrites a use.
+
 ## Long-term memory
 
 **Long-term memory (LTM), and the only store of record.** Typed notes and verbatim exchanges live here; the
@@ -951,7 +988,8 @@ only through the read-only [`memory.ltm`](#the-memoryltm-service) service (plan 
 Semantic and scoped memory: the `memory.view`, `memory.read`, `memory.insert`, `memory.replace`,
 `memory.recall`, and `memory.forget` tools, a `context.build` block, and per-session enablement. It is the successor to
 the 0.12 `@arnilo/prism-memory/{fabric,scoped}` subpaths. Config field paths in this section are relative to `ltm`
-(`inject.query` is `ltm.inject.query`). Measurements below name the component by its former name, "fabric".
+(`recall.window` is `ltm.recall.window`); the priming fields (`inject`, `directory`, `rules`, `cues`, `scope`,
+`exemplar`) are relative to `ltm.delivery.priming` (`inject.query` is `ltm.delivery.priming.inject.query`). Measurements below name the component by its former name, "fabric".
 
 ### Usage
 
@@ -985,8 +1023,8 @@ For the package, a host package may provide the optional `memory-fabric.diagnost
 
 ### Long-term memory cost, security, and failure behavior
 
-- Retrieval is **lexical**: notes are searched with the store's lexical leg (in-memory term coverage, SQLite
-  FTS5/BM25, Postgres full-text). No embeddings package is needed and the fabric makes **no embedding call**.
+- Retrieval is **lexical**: every store matches analyzed terms and one BM25F scorer ranks them (see
+  [Retrieval](#retrieval)). No embeddings package is needed and the fabric makes **no embedding call**.
 - The memory directory (below) makes no model or embedding call: one aggregate query per session epoch, at most 500 tokens in the prefix (200 by default).
 - The standing rules (below) make no model or embedding call either: one metadata `scanMetadata` page
   per scope at session start, compaction, retraction or explicit refresh, at most `rules.maxTokens`
@@ -995,6 +1033,9 @@ For the package, a host package may provide the optional `memory-fabric.diagnost
 - Path cues (above) make no model or embedding call: after a new touched path, one metadata scan
   (cached until a write changes the index) plus one bounded `get` for the matched text, at most
   `cues.budgetTokens` in the tail (300 by default). A turn with no new path does no work.
+- Probation (below) makes no model or embedding call: up to 3 recall queries (one per cue group) on each session's first
+  turn, and at most `delivery.probation.budgetTokens` (200) tail tokens then; later turns do no work.
+  `delivery: { probation: false }` avoids both.
 - The team store (below) is one extra markdown store opened at setup, when `.prism/memory/` exists:
   one bounded reconcile plus one trust scan of its notes, and one extra query per recall. No model
   call and no embedding call; writes happen only through `memory:share`, after a person approves.
@@ -1012,9 +1053,9 @@ For the package, a host package may provide the optional `memory-fabric.diagnost
   turn, and each `evidence` id costs one `getEntry` per active scope. The opt-in nudge
   (`lessons: { nudge: true }`) adds one branch read per completed turn, pattern matching with no
   model call, and one tail line (about 50 tokens) on the request after a signal turn only.
-- Session consolidation (below) is off by default and costs **one model call per pass**, only when a
-  pass runs. Verifying a candidate and archiving a stale one are metadata
-  updates with no embedding or model call. A turn with no new session material starts no pass.
+- Long-term memory makes no model call of its own: Rehearsal's call (one per episode end, [Rehearsal](#rehearsal)) is
+  the session tiers'. Verifying a candidate and archiving a stale one are metadata updates with no embedding or model
+  call.
 - **Maintenance** (below) is metadata-only and makes **no model call**. `fabric.maintain()` reads one `scanMetadata` page set per scope
   plus one `get` batch for the text it may rewrite; duplicate merging and eviction make no calls.
 - Every state write is one store entry and counts toward compaction thresholds; the package writes
@@ -1023,7 +1064,7 @@ For the package, a host package may provide the optional `memory-fabric.diagnost
 - **Model tools cannot write the `agent` scope.** `memory.insert` with `scope: "agent"` from a project session
   fails with `agent_scope_not_writable`; only a trusted host write creates an agent note.
 - **Provenance and poisoning.** Every durable write stamps `generated: { by, at }` — `agent` (with
-  the session id), `promotion` (with the reflection and evidence ids), `human` (an external edit
+  the session id), `promotion` (the actor of notes promoted before plan 218.4; nothing writes it now), `human` (an external edit
   found by reconcile), `import`, or `host` — and `log.md` records the actor on each line. Reconcile
   runs `scanScopedMemoryContent` once per externally changed file: a hit sets `status: candidate`
   with `flags: [<class>]`, rewrites the note, and logs `flagged`. A flagged note is never injected
@@ -1032,8 +1073,17 @@ For the package, a host package may provide the optional `memory-fabric.diagnost
   safety. Audit memory with `log.md` and `git diff` (MINJA, arXiv 2503.03704).
   `memory.forget` removes a purged id from every survivor's `links`; a later read or export never
   exposes a dangling edge, and derived lineage rows are removed by the existing lineage walk.
+  A forget (not a legal hold) also reaches verbatim history: in every stored `exchange` and `episode`
+  row of the writable scopes, episode excerpts included, each quote of the note (a run of three or
+  more of its consecutive words, case and punctuation ignored) becomes `[forgotten]`, through
+  `Memory.correct`, so the deletion feed lists each rewritten row as `corrected`. The exchange archive
+  redacts the same quotes in turns it writes later in the process, the deleting turn included, from
+  hashed word runs held in memory only (the last 256 forgotten notes); after a restart a new quote is
+  not caught. Cost: one metadata scan per writable scope per forget; a store with no metadata scan
+  rewrites the 200 best lexical matches per scope instead. Other kinds that repeat the value (a fact
+  the agent wrote itself) are separate notes and stay until forgotten.
 
-### Consolidation
+### Write-time consolidation
 
 The default makes no model calls. Same normalized text updates a same-kind note in place when the active
 similarity meets `consolidate.threshold` (default `0.85`; term-set Dice between the two notes in lexical mode,
@@ -1049,186 +1099,22 @@ corrections.
 | --- | --- |
 | Default consolidation or `consolidate: false` | 0 |
 
-#### Consolidation: signals
+#### Transcript signals
 
-`gatherConsolidationCandidates(entries, { cursor, maxCandidates, maxTextChars, patterns, redact })`
-is the first step of a session consolidation pass, and the only one that makes no model call. It is a
-pure function over `session.entries()` output: it reads what observational memory already keeps plus
-the signals in the transcript itself, and returns ordered candidates
-`{ source, text, evidenceIds, signals }` for the extractor to interpret.
-
-| Source | Read from | Signal |
-| --- | --- | --- |
-| `explicit` | user messages matching `patterns.explicit`; the matched sentence only | `explicit: 1` |
-| `correction` | user messages matching `patterns.correction` when the preceding turn is the assistant's; carries the corrected entry id and the note ids cited in that turn | `correction: 1` |
-| `decision` | `MemoryTaskState.decisions` in `om.task_state.recorded` records after the cursor | — |
-| `observation` | observations rated `high` or `critical` (`critical` first) | — |
-| `reflection` | working-memory items no later WM pass superseded (the source keeps its name until plan 219 retires gather) | — |
-| `exchange` | not-yet-consolidated archived exchanges, read through scoped recall with the session tail as the query | `explicit: 1` support when the extractor's note cites it |
-
-An **exchange** candidate is added by the pass, not by `gatherConsolidationCandidates`: when
-`exchanges` is enabled, `createLongTermMemory().consolidate()` recalls archived exchanges that no pass
-has read yet (metadata `consolidatedAt` absent), scope-tagged, capped by the same `maxCandidates`
-budget as the transcript candidates and at `maxTextChars` each, and marks them read once the pass
-returns. Its evidence id is the exchange note id and its `tRef` is the exchange's. Measured facts then
-carry `links: [{ id, relation: "evidence" }]` to the exchanges behind them, so the fact is the index
-and the exchange is the verbatim detail; an exchange outside the note's readable scopes is never
-linked.
-
-`patterns` defaults to the exported `CONSOLIDATION_PATTERNS`:
+`TRANSCRIPT_SIGNAL_PATTERNS` (package-internal, `src/ltm/transcript-signals.ts`) are pattern sets over
+`session.entries()`, with no model or store call. The lesson nudge reads the first two, the lifecycle's citation
+evidence reads corrections and outcomes, and the exchange step trace tags `outcome:fixed` with the third:
 
 - **explicit**: `remember`, `always`, `never`, `don't`, `do not`, `I prefer`, `from now on`, `make sure to`.
 - **correction**: `no,`, `that's wrong`, `actually`, `instead`, `not what I`, `you should have`.
 - **outcomes**: `bun test`, `npm test`, `pytest`, `cargo test`, `go test`, `git commit`.
 
-An **outcome** (`outcome: 1`) is not a candidate of its own: a tool result without an error flag
-whose call matched `patterns.outcomes`, or an approval grant (`decision.resolved` with `allow`), tags
-the candidates whose evidence lies in the same run. Candidates come out in priority order (explicit,
-correction, decision, observation, reflection), at most `maxCandidates` (default 48), each capped at
-`maxTextChars` (default `memory.limits.maxEntryTextChars`).
-
-The `cursor` is the last entry id a previous pass covered, so a pass reads only new material and
-gathering is idempotent for the same cursor. Security: assistant text is never an `explicit`
-candidate (the agent cannot promote its own claims as user instructions), tool output is never a
-candidate text, and persisted entries are redacted already; `redact` is the second pass for a host
-with its own secrets.
-
-#### Consolidation: the extractor
-
-`extractConsolidationNotes({ client, candidates, segments, recallExisting, limits, redactor, secrets })`
-is the second step of a pass and the only one that calls a model: **one call for a valid answer, or
-two only after one bounded repair**, made through the shared worker loop with a single schema-declared
-tool, `record_notes`. The schema in `consolidation/prompts.ts` is the one source for the tool
-definition and for parsing. The schema's id fields and kind choices stay constant across sessions;
-the runtime parser checks that evidence (`c1`, `c2`, ...), contradiction and episode segment ids
-were shown in this pass. An episode without a shown segment is rejected; a `path` note requires
-`applies_to`, regardless of how much conditional JSON Schema the provider honours.
-
-The prompt carries the candidates, up to 12 active notes per scope from `recallExisting` (lexical,
-over the candidate text), and the session's task segments. It asks for one atomic, self-contained,
-typed note each — `fact`, `procedure`, `preference` or `episode` — with a proposed scope, keys and
-aliases, evidence ids, generality and ephemerality, and the precision-first scope rule: the narrowest
-scope that stays true, never wider than the evidence.
-
-Two system prompts share those rules. `CONSOLIDATION_EXTRACT_SYSTEM` is domain-neutral ("an agent's
-session"); `CONSOLIDATION_EXTRACT_SYSTEM_PROJECT` adds the repository and derivability rules and is
-used only when a project scope with a declared root is active, so a coding session keeps its
-repository rules while a host without a project is not asked for them. Both add the general
-fact rules: a specific fact the user stated (a possession, event, date, count, name, plan or changed
-value) is durable; `tRef` carries the instant when the evidence has one, and an event with no time of
-its own takes the date of the candidate it came from; and `key` names one changeable attribute — a
-value a later statement replaces — so a later value supersedes the earlier one instead of piling up
-next to it. `tRef` is validated as an ISO 8601 timestamp and stored on the note; a keyed note whose
-`tRef` is later than the shown note with the same kind, scope and key supersedes it through the write
-path (`supersedes`), so one current value stays current.
-
-Conversational history needs three rules on top of that (plan 188.10 Task 6), and they are prompt
-text only: no new note kind, no new field. **One fact per instance** — each event, purchase, visit,
-trip, item or person the user mentions is its own note, even when several share a category.
-**Keys are for attributes, never instances** — two visits never share a key; an instance takes no key,
-or one unique to it (`trip.2023-05-kyoto`), so both stay active and a count across them stays
-answerable. A count the user states ("I have 3 bikes") is an attribute; the bikes are instances.
-**Category keywords** — every fact carries 2–4 generic words someone would search for ("doctor",
-"health", "appointment" for a visit to a dermatologist), while specific names and synonyms go in
-`aliases`. Both reach the lexical index (aliases merge into `keywords` on write, weighted above the
-body), so "which doctors did I see" finds a note that only says "dermatologist" — which is what makes
-cross-session aggregation work without a read-time model call.
-
-- **`agent` scope is downgraded to `project`.** Only the widening pass writes agent-scope notes from
-  promotions. An explicit user statement may target `user`.
-- **Episodes** are one per task segment (the span between OM task-state goal changes), at most 280
-  characters. A second episode for a shown segment fails the answer.
-- **Derivability** (project prompt only): anything a reader can derive from `AGENTS.md`,
-  `README.md`, `package.json` or the code is not a note.
-- **Fail closed**: a malformed answer — invalid shape, an unknown kind or scope, an evidence or
-  `contradicts` id that was not shown, more notes than the pass allows, an oversize item — is
-  rejected whole. A shape-only failure gets **one** repair call with a safe `reasonCode` and the same
-  shown ids; a second invalid answer, an invented id, an unsafe scope, a trust/secret rejection, an
-  abort or a worker limit never becomes accepted through repair. The pass then fails with a
-  `reasonCode` and call counts (`modelCalls`, `correctionCalls`), writes nothing and keeps its cursor,
-  so the material is retried on the next trigger. An aborted call aborts the pass itself.
-- **Truncation is its own reason.** A turn that stops on the output limit (`max_output_tokens`) without
-  a valid `record_notes` call fails as `output_truncated`, which is repaired once: the repair asks for
-  fewer, shorter notes over the same evidence. A second truncation fails the pass. Raising
-  `promote.maxOutputTokens` is the fix for losing a long session's facts this way.
-- **Per-item rejection**: the trust scan (`scanScopedMemoryContent`) and the secret redactor run on
-  every output text, keyword and alias. A flagged or secret-bearing note is dropped and counted as
-  `rejected.trust` / `rejected.secret` instead of failing the whole answer.
-
-Cost: one model call per valid pass; a malformed answer costs at most one additional call; exchanges
-join that same call rather than adding one. Input is bounded by `maxCandidates × maxTextChars` plus
-at most 48 existing-note snippets (240 characters each), all measured against `workerLimits` before it
-is sent — the `maxCandidates` budget is shared by transcript and exchange candidates, so enabling
-`exchanges` widens a pass's input only up to that ceiling. `promote` off or `exchanges` off avoids the
-exchange share entirely. The pass report counts the actual
-`modelCalls` and `correctionCalls`, so a repair is attributable, plus `failures` (a tally by
-`reasonCode`) and `outputLimited` (calls that stopped on the output limit), which `memory:status`
-reads back. The client is resolved by the caller only when a pass runs, so loading the package
-resolves none.
-
-Extractor calls share the provider cache key `prism-fabric-extract:default` (domain-neutral) or
-`prism-fabric-extract:project` (repository rules), while retaining `sessionId` for attribution.
-Only the constant system prompt and tool schema form the shared prefix; candidates, existing
-notes and segments stay in the per-session user message. Savings are bounded by that prefix
-(roughly 800 system tokens plus the schema, about 1,300 tokens combined with GPT-4.1's tokenizer),
-at the route's cache-read discount. They are not a percentage of session cost. Cache eligibility
-and hits depend on the route's minimum prefix, routing and retention; this adds no model call.
-Different configured note caps can produce different schemas.
-
-Two host knobs tune that one call:
-
-- **`promote.maxOutputTokens`** (integer 256–32,768) re-resolves the extractor's client with
-  `parameters.maxTokens = min(maxOutputTokens, model.limits.maxOutputTokens)`, the same rule
-  compaction uses. Absent, the model's own parameters apply unchanged. 48 notes do not fit a solver's
-  4,096-token answer budget; this is a write-side cost, never the answer's.
-- **`promote.thinkingLevel`** (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) is passed to
-  the worker loop. Absent, the model's default applies. Reasoning before one large structured answer
-  is where truncation hides, so a level is cheaper than a repair.
-
-**Measured overhead** (5 development multi-session haystacks, real prompt builder, offline): the
-extractor prompt is ~44 kB with an empty store and ~58 kB with the worst case the constants allow (48
-existing notes at the 240-character cap). By part: system 2,845 B, schema 1,621–2,156 B, existing
-notes 0–13,383 B, the session's own candidates 39,179 B, segments 0–437 B. The candidates dominate
-(~89%), so the harness is a bounded minority and no trim of the existing-note or schema share was
-justified. A fixture in `__tests__/extractor-budget.test.ts` pins the parts, so a later overhead
-regression fails a test instead of a paid run.
-
-#### Consolidation: scoring and the gate
-
-`scorePromotion(note, context)` decides deterministically whether an extracted note is worth writing.
-No model call: every term comes from the extractor's answer or from lexical analysis of the note,
-its evidence, and the repository's own documents.
-
-```
-score = explicit + correction + outcome·0.5 + recurrence·0.5 + generality·0.5
-      − ephemerality − derivability − duplicate·0.5
-```
-
-A note is accepted when `score ≥ minScore` (default 0.5). The weights (`promote.weights`) and
-`minScore` are **tuning defaults** that may change in a minor version; the default weights live in
-`promote.ts`.
-
-| Signal | Meaning |
-| --- | --- |
-| `explicit` | The user said it directly. Requires an `explicit` (or archived `exchange`, which is verbatim user speech) candidate in the note's evidence; without one the flag is cleared. Never rejected for score. |
-| `correction` | The user corrected the agent, and a `correction` candidate supports the note. |
-| `outcome` | An outcome tag (a passing test run, a commit, an approval) covers the note's evidence. |
-| `recurrence` | `log2(1 + distinct sessions)`, normalised to reach 1 at four distinct sessions and capped there. Repeats inside one session add nothing. |
-| `generality` | From the extractor: how broadly the note holds. |
-| `ephemerality` | From the extractor, raised to 1 when the text carries a line reference (`:42`), a temp path (`/tmp/` or the scratch directory), a commit hash (7+ hex), a branch name, or a date the note would outlive (a note that states its own `since`/`until`/`as of` bound is durable). |
-| `derivability` | 1 when the extractor flags it, or when the note's terms are ≥ 0.9 lexically covered by a `derivableFrom` file. |
-| `duplicate` | The highest Dice with an active note **of the same kind in the target scope**. |
-
-Rejection carries one reason code, which `memory:status` reports:
-
-- `ephemeral` — `ephemerality = 1` and the note is not explicit.
-- `derivable` — the repository already records it; rejects even an explicit statement.
-- `score` — under `minScore`.
-
-Secrets and the trust scan are the extractor's rejections, not this gate's. `loadDerivableSources(root,
-files)` reads `derivableFrom` once per pass through the fabric file jail: inside the project root, each
-file capped at 64 KiB, with `../` and absolute escapes, symlink escapes, and unreadable files skipped
-and reported as `{ path, reason }` instead of trusted.
+Only user text is a signal: assistant text never counts as an explicit statement, and tool output is never signal
+text. A correction carries the assistant turn it answers and the note ids cited in that turn. An **outcome** is a tool
+result without an error flag whose call matched `outcomes`, or an approval grant (`decision.resolved` with `allow`); it
+tags the signals of its own run. (Plan 219 Task 3 moved these from the retired session-consolidation gatherer; the
+task-state decision and observation candidates it also gathered went with it, since Rehearsal reads STM records
+directly.)
 
 ### Config
 
@@ -1237,18 +1123,32 @@ memorySystem({ ltm: {
   preset: "conversational", // default none; expands first, explicit fields below replace the preset's value
   enabled: true, // default
   semantic: true, // default; whether indexed notes are available
-  inject: false, // default; opt in with { query: "task" } → minSimilarity 0.2, minScore 0.2, fullTextScore 0.35, cardExcerpt "head", topK 12, budgetTokens 4000
-  directory: true, // default when semantic or tools.root is set; or { maxTopics: 8, maxFiles: 10, maxTokens: 200, stopWords: false }
-  rules: true, // default; or { capture: "off", maxTokens: 600, scopes: ["user", "project"], kinds: ["fact", "preference", "procedure", "decision"] }
-  cues: true, // default; or { budgetTokens: 300, maxPerTurn: 2 }
+  // Priming (plan 220 Task 5, `## Priming`): every mechanism that brings memory to the agent before it asks.
+  // `delivery: { priming: false }` turns all of them off and sets retrieval.terms.priming to 0.
+  delivery: {
+    priming: {
+      inject: false, // default; opt in with { query: "task" } → minSimilarity 0.2, minScore 0.2, fullTextScore 0.35, cardExcerpt "head", topK 12, budgetTokens 4000
+      directory: true, // default when semantic or tools.root is set; or { maxTopics: 8, maxFiles: 10, maxTokens: 200, stopWords: false }
+      rules: true, // default; or { capture: "off", maxTokens: 600, scopes: ["user", "project"], kinds: ["fact", "preference", "procedure", "decision"] }
+      cues: true, // default; or { budgetTokens: 300, maxPerTurn: 2 }
+      scope: true, // default; or { maxTokens: 400 } — the scope pre-activation block
+      exemplar: false, // default; true adds one past successful episode as a pointer line
+    },
+  },
   team: false, // default; or { dir: ".prism/memory", write: "ask" } — the checked-in team store
   scopes: {
     tenantId: "prism",
     user: true,
     agent: true,
     project: { root: "." },
-    // Additive priors after RRF; each in [0, 0.5]. Defaults shown.
-    priors: { path: 0.15, project: 0.1, team: 0.075, agent: 0.05, user: 0 },
+  },
+  // Ranking (plan 219.1): BM25F field weights, and one activation score — relevance plus a prior bounded to
+  // priorBand (at most 0.25). Term weights are relative shares of the band; levels are the scope term's values.
+  retrieval: {
+    fields: { body: 1, keys: 3, cues: 2 },
+    priorBand: 0.1,
+    terms: { scope: 1, storage: 0.5, retrieval: 0.5, decay: 0.5, time: 1, association: 1, priming: 1 },
+    levels: { path: 1, project: 2 / 3, team: 0.5, agent: 1 / 3, user: 0 },
   },
   store: "markdown", // default when tools.root is set: the notes/ tree under the root
   // Alternatives: { markdown: { dir: "notes" } }, { sqlite: { path: ".prism-memory.sqlite" } },
@@ -1260,33 +1160,26 @@ memorySystem({ ltm: {
   exchanges: false | { enabled: true, steps: false, maxSteps: 24 },
   // Cited lessons (plan 209 Task 4): the opt-in nudge needs the exchange archive.
   lessons: { nudge: false, minTurnsBetweenNudges: 5, archiveAfterSessions: 20 },
+  // Probation (plan 219 Task 5): unverified Rehearsal candidates, once per session in the tail. false: none, no query.
+  delivery: { probation: { maxNotes: 2, budgetTokens: 200 } },
+  // Stored episodes (plan 219 Task 1): verbatim evidence one episode may keep, in UTF-8 bytes. Tuning default.
+  episodes: { maxExcerptBytes: 16_384 },
   // Verification by use across separate sessions (a citation is a use, a retrieval is not).
   lifecycle: {
     verifyAfterSessions: 2,
-    // Retrieval-strength decay per kind; higher forgets faster. Tuning defaults.
+    // Decay per kind (the activation's `decay` term and the archive's retrieval strength); higher forgets faster.
     decay: { episode: 0.8, fact: 0.4, procedure: 0.4, preference: 0.2, decision: 0.2, exchange: 0.5 },
     // Storage-strength coefficients of `explicit + sessions·log(1+useSessions) + helpful − harmful + outcome`.
     storageWeights: { explicit: 1, sessions: 0.5, helpful: 0.5, harmful: 1, outcome: 0.5 },
-    // Recall priors `w_R·σ(R) + w_S·σ(S)`; each in [0, 0.5], default 0.05.
-    recall: { retrieval: 0.05, storage: 0.05 },
     // Archive needs both strengths below the threshold, past the grace window.
     archive: { retrievalBelow: -2, storageBelow: 1, graceSessions: 10 },
     // Per-scope budgets; a path note spends the project budget. Tuning defaults.
     capacity: { user: { notes: 200, tokens: 20_000 }, agent: { notes: 200, tokens: 20_000 }, project: { notes: 500, tokens: 60_000 } },
     // Raw history has its own size-only tier; excess exchanges are demoted, never deleted.
+    episodeCapacity: { notes: 200, tokens: 60_000 },
     exchangeCapacity: { hotTokens: 200_000 },
     // Duplicates fold deterministically, with no model call.
     merge: { duplicateDice: 0.8 },
-  },
-  // Off by default. An object enables session consolidation and its extractor pass.
-  promote: {
-    model: "hyper/<id>", // default: the agent's model
-    minScore: 0.5, // tuning default
-    minTurnsBetween: 8,
-    maxCandidates: 48,
-    derivableFrom: ["AGENTS.md", "README.md", "package.json", "CLAUDE.md"],
-    maxOutputTokens: 8192, // default absent: the model's own parameters; capped by its limit
-    thinkingLevel: "low", // default absent: the model's default
   },
   // Off by default. Needs a decisions-capable model; absent leaves every incumbent path unchanged.
   decisions: false | { model: "liquid-local/d1-3B", points: ["P3", "P4", "P5", "P7"] },
@@ -1303,10 +1196,13 @@ derived SQLite index at `notes/.index.sqlite`, control state at `notes/<tenant>/
 and the browsable `notes/index.md` / `notes/log.md` audit files. The files are canonical and the index
 is rebuildable, so the agent can browse the tree with `memory.view` / `memory.read` and a person can
 read and edit it directly. `store.markdown.dir` (default `notes`) resolves against `tools.root`; a path
-outside it (including a symlink escape) is rejected. The startup file reconcile and the directory walk
+outside it (including a symlink escape) is rejected. `store.markdown.indexWrite: { coalesceMs }` (default
+`"each-batch"`) writes `notes/index.md` at most once per interval and on agent dispose, so `index.md` may lag a
+write by up to `coalesceMs`; the store holds its lock until then (see the memory-core README). The startup file reconcile and the directory walk
 never treat `notes/**` as user files. The `memory:reindex` command rebuilds the derived index from the
 files and reports `indexed`, `removed`, and `malformed` counts; pass `{ full: true }` to re-read every
-file. Postgres persists both stores; its existing optional `table` setting still selects the vector
+file. After a complete pass it also rebuilds the association index (`associations`, its edge count); on SQLite and
+Postgres stores it rebuilds only the association index. Postgres persists both stores; its existing optional `table` setting still selects the vector
 table. Agent disposal closes stores after any pending reconcile.
 
 The measured markdown operating envelope is **up to 10k small notes for mixed local read/write
@@ -1375,7 +1271,8 @@ id is fixed per memory instance (`default`) and a session id is provenance, not 
 
 | Kind | Default scope | Stored under |
 | --- | --- | --- |
-| `fact`, `procedure`, `episode`, `file` | `project` | `notes/<tenant>/projects/<slug>--<id8>/<dir>/` |
+| `fact`, `procedure`, `file` | `project` | `notes/<tenant>/projects/<slug>--<id8>/<dir>/` |
+| `episode` | `project` | `notes/<tenant>/projects/<slug>--<id8>/episodes/<yyyy>/<mm>/` (the start month, UTC) |
 | `preference` | `user` | `notes/<tenant>/user/preferences/` |
 
 `remember` and `memory.insert` accept `scope` (`user | agent | project | path`), `appliesTo`, and
@@ -1393,14 +1290,12 @@ note instead of replacing one from a wider scope.
 #### Recall across scopes
 
 Recall queries every active scope through that scope's own `Memory`, so consent, invalidation, and
-share-grant rules still apply per scope. The per-scope rankings are fused with RRF (`fuseRankings`),
-then two bounded priors are added: `score + priors[level] + w_R·σ(R) + w_S·σ(S)` (scope defaults path
-0.15, project 0.10, team 0.075, agent 0.05, user 0, each in `[0, 0.5]`; strength weights 0.05 each, in
-`[0, 0.5]`).
-`R` is ACT-R base-level activation over the note's use log in scope sessions, `S` is accumulated
-evidence (explicit, sessions used, helpful, harmful, outcome tag), and `σ` is the logistic function.
-Both priors are bounded by their weights, so relevance keeps the final word. The floor
-(`minSimilarity`) applies per hit before the priors. A `path` note earns the path prior only when one of its `applies_to` globs matches a path
+share-grant rules still apply per scope. Every scope scores its hits with the union statistics of all active
+scopes, so relevance is on one [0,1] scale, and one activation score ranks the merged list (see
+[Retrieval](#retrieval)): no RRF between scopes. The scope term gives each level a value (path 1, project 2/3,
+team 1/2, agent 1/3, user 0; `ltm.retrieval.levels`) inside the bounded prior, so relevance keeps the final word.
+The floor (`minSimilarity`) applies per hit before activation. A `path` note earns the path value only when one
+of its `applies_to` globs matches a path
 the session touched via `read`, `edit`, or `write`; otherwise it ranks as a project note. Touched
 paths are kept workspace-relative, newest first, capped at 256, and persisted once per turn only
 when the set changes.
@@ -1411,7 +1306,8 @@ least one slot per scope that has a hit, then fill by rank within the token budg
 note cannot crowd out user and agent memory. `memory.recall` and passive injection
 both use this path, and every rendered hit starts `[id] <level> [kind] <date>`.
 
-The one active scope case skips fusion and priors: it keeps the mode's own similarity score.
+One active scope runs the same activation as several (plan 219.1 Task 4), so the scope and strength terms apply
+there too.
 
 Archived notes are not part of that ranking: `includeArchived`, or a weak best active hit, appends up
 to three of them after the active hits, marked `[archived]` (see the lifecycle section).
@@ -1433,10 +1329,17 @@ always-present tier stays small:
 | Standing rules | `fabric-rules` | prompt prefix | session start, compaction, retraction, refresh | zero after the first cached turn |
 | Path cues | `fabric-semantic` tail | tail | a file tool touches a path for the first time in the session | tokens only on the turn a new path matches; none otherwise |
 | Directory | `fabric-directory` | prompt prefix | the same as the rules | one aggregate query per rebuild |
+| Scope pre-activation | `memory-priming` | prompt prefix | a scope change, compaction, retraction, refresh | one recall query per epoch; at most `scope.maxTokens` (400) prefix tokens |
+| Probation | `fabric-probation` | tail | the session's first turn only | up to 3 recall queries per session (one per cue group); at most `delivery.probation.budgetTokens` (200) tail tokens |
+| Procedures | `fabric-procedures` | tail | a turn whose task, touched paths, tools or scope match a procedure's `when` (off by default) | one metadata scan per write version, none on a turn with nothing new; at most `delivery.procedures.budgetTokens` (300) tail tokens |
+| Conditioned responses | `fabric-triggers` | tail (and the kernel's confirm for an ask) | a trigger fires: a matching tool call, a failed result's error signature, a user-turn phrase, a newly touched path (off by default) | one metadata scan and one text read per write version; about 0.1 ms per tool call; one tail line per fire, at most `triggers.maxPerTurn` (2) per turn |
 | On demand | — | `memory.recall` | — | normal recall plus one local lexical discovery query per active scope only when default kinds return zero hits |
 
+The standing rules, path cues, directory, passive tail and scope pre-activation are the priming mechanisms, configured
+together under `ltm.delivery.priming` (`## Priming`).
+
 Two properties hold the cost down, and `packages/memory/system/src/ltm/__tests__/prefix-stability.test.ts`
-pins the first one: a quiet turn sends byte-identical prefix blocks (the directory and the rules), so a
+pins the first one: a quiet turn sends byte-identical prefix blocks (the directory, the rules and the priming block), so a
 provider's prompt cache hits instead of re-ingesting them; and path cues add no lines on a turn that touches no new path.
 
 The team store (below) is a scope, not a tier: it joins recall and injection like `project` and
@@ -1552,6 +1455,39 @@ whose text is verbatim in a visible file read. Injected cues join the citation t
 one counts as a use. The injected set lives in session state, so a restore never shows a cue again,
 and a turn with no new path runs no query. `cues: false` makes no index query and adds no lines.
 
+#### Probation
+
+A candidate is never delivered passively except here (plan 219 Task 5; invariant I9). On the session's first turn,
+the user's message is cut into cue groups, one recall per group finds candidates, and at most
+`delivery.probation.maxNotes` (2) go in the tail, inside the untrusted envelope, marked `unverified`, within
+`delivery.probation.budgetTokens` (200):
+
+```text
+Unverified memory (candidates from earlier sessions, not yet confirmed by use; check one before relying on it, and cite [id] when it helps):
+- [5283c12141b4] (unverified preference) The user prefers British spelling in docs.
+```
+
+**Cue groups (plan 219.2 Task 3).** Lexical confidence is the share of the query's terms a note holds, so a whole
+opening line (16 to 20 terms) left any one note below the floor and probation never delivered. The query is the
+message's cues instead: keys (backticked spans, `key=` names, the items of a colon list), then paths (the file name,
+then its directories), then entities (capitalised words inside a sentence, identifiers with digits, `-`, `_` or inner
+capitals). With no cue, the longest content words of 4 or more characters stand in. The cues' distinct terms are
+packed two to a group, at most 3 groups: one shared term scores 1/2, above the floor. A message with no usable word
+runs no query. Each group's eligible hits are taken in turn by rank, so two cues each get their best candidate before
+one cue gets a second.
+
+Only a candidate Rehearsal wrote, in the project, path or user scope, that passes the trust scan, carries no trust
+flag, no harmful evidence and no reconsolidation mark, and whose own confidence clears the metamemory `answer`
+threshold (`ltm.retrieval.metamemory.answer`, fitted 0.2779; it was 0.34) on its own group's query, which runs with
+that floor. The block is
+built once per session: a rebuild of the same turn sends the same bytes, and later turns send none. It never enters
+the cached prefix, the standing rules or the directory, which stay verified-only. Delivered ids join the citation
+tracker and the session's `recalled` records, so Rehearsal judges them ([Reconsolidation](#reconsolidation)); a
+correction or failure after one is offered for `flag`, and a flagged candidate leaves the channel.
+
+Cost: up to 3 recall queries per session (one per cue group) and up to 200 tail tokens on its first turn.
+`delivery: { probation: false }` turns it off: no query, no block.
+
 #### The team store
 
 `.prism/memory/` is memory the whole team checks in: a markdown tree beside the code, reviewed like
@@ -1571,8 +1507,8 @@ the derived index is outside the repository, at
 `<tools.root>/.team-index/<project id8>.sqlite`; the checked-in tree holds notes (plus the OKF
 `index.md` and `log.md` the store maintains).
 
-Recall and injection treat it as scope `team`, one more scope in the union: fused with the others,
-prior 0.075 (between `project` 0.10 and `agent` 0.05), and shadowed by the narrower private scopes
+Recall and injection treat it as scope `team`, one more scope in the union: ranked with the others,
+scope value 1/2 (between `project` 2/3 and `agent` 1/3), and shadowed by the narrower private scopes
 when two notes share a `key`. So `path` and `project` notes win over a team note, which wins over
 `agent` and `user` — a person's own exception beats the team default, and a team lesson beats a
 cross-project guess. The storage level is the store the note lives in, so a team note needs no
@@ -1622,7 +1558,7 @@ assistant: Noted; I will treat Monday as the launch date.
 
   ```markdown
   ## Steps
-  - bash `bun test packages/memory` → error: ENOENT: no such file '.prism-memory.sqlite' (entry 01JD…)
+  - bash `bun test packages/memory` → error: ENOENT: no such file '.prism-memory.sqlite' (entry 01JD…, failure 3f2a9c01d4e7)
   - edit `packages/memory/system/src/ltm/config.ts` → ok (entry 01JE…)
   - bash `bun test packages/memory` → ok (entry 01JF…)
   ```
@@ -1630,15 +1566,16 @@ assistant: Noted; I will treat Monday as the launch date.
   A line is the tool name, an argument summary (≤ 120 characters: `command`, `cmd`, `path`,
   `file_path`, `file`, `query`, `pattern` or `url`, whichever the tool's declared `parameters`
   include, otherwise the first scalar argument), `ok` or `error`, for an error the first line of its
-  message (≤ 200 characters), and the **session entry id of the tool result**, so `memory.read
+  message (≤ 200 characters) and its signature (plan 220.1 Task 2; each failed step also tags the exchange
+  `failure:<signature>`), and the **session entry id of the tool result**, so `memory.read
   { around }` or the host can reach the full output. Result bodies and the other arguments are never
   stored. Step text is indexed with the exchange, so "the migration failed with ENOENT" finds the turn
   where it happened. Steps are untrusted tool input and output: each passes the trust scan and the
   redactor, and a step either flags keeps only its tool name and outcome (counted in `memory:status`
   as `stepsDropped`); an unsafe step never refuses the dialogue. A step trace is evidence for recall,
-  not extraction input: consolidation reads the dialogue only. An exchange whose steps contain a
+  not extraction input. An exchange whose steps contain a
   failed run followed by a passing run of the same command, where the command matches
-  `CONSOLIDATION_PATTERNS.outcomes` (`bun test`, `git commit`, …), is tagged `outcome:fixed`. Off by
+  the transcript signals' `outcomes` (`bun test`, `git commit`, …), is tagged `outcome:fixed`. Off by
   default, so both presets and their revisions are unchanged.
 - **Dated and source-backed.** `tRef` is the user entry's timestamp. Relative dates in the turn
   ("yesterday", "last Tuesday", "two weeks ago", "in March") are resolved against it by a
@@ -1708,15 +1645,18 @@ The preset expands, before any other resolution, to exactly:
 ```ts
 {
   exchanges: {},                                   // archive every completed turn
-  inject: { query: "task", kinds: ["exchange"] },  // passive block: the best exchanges, by rank
+  delivery: { priming: {
+    inject: { query: "task", kinds: ["exchange"] },  // passive block: the best exchanges, by rank
+  } },
   semantic: true,                                  // leaves memory.recall / memory.read visible
-  promote: false,                                  // no extractor call, so no per-session model cost
 }
 ```
 
 **Merge rule.** An explicitly given top-level field replaces the preset's value for that field. Nested
-objects are not deep-merged: `inject: { budgetTokens: 2000 }` drops the preset's `query` and `kinds`.
-A field equal to the preset's value is not an override. Overriding a preset field, including turning
+objects are not deep-merged, with one exception: `delivery` groups independent mechanisms, so each
+`delivery.priming.<field>` (and each other `delivery.<field>`) is replaced on its own, and
+`delivery: { priming: false }` replaces every priming field. `delivery: { priming: { inject: { budgetTokens: 2000 } } }`
+drops the preset's `query` and `kinds` and keeps its other priming fields. A field equal to the preset's value is not an override. Overriding a preset field, including turning
 the archive off with `exchanges: false`, is allowed and emits one `prism.status.note` naming the
 fields. An unknown preset name fails config validation (`MemoryValidationError` from
 `resolveMemoryFabricConfig`).
@@ -1752,8 +1692,8 @@ inside the 3-point non-inferiority margin, at 29,669 tokens per question against
 1.5 tool calls per question, and 2% of questions hitting the eight-turn limit. Passive injection
 alone scores below whole-history context (49/100 against 69/100); the read tools are required, and
 the gain comes from the agent pulling rounds the block cut (evidence coverage 0.63 → 0.83), not from
-a larger injection. Facts (`promote`) were not needed for this result; the `fabric-xc` arm that
-extracts them was not selected. Full evidence: `docs/_evidence/memory-bench/188.10/README.md`.
+a larger injection. Extracted facts were not needed for this result; the `fabric-xc` arm that
+extracted them (with the session-consolidation pass retired in plan 219) was not selected. Full evidence: `docs/_evidence/memory-bench/188.10/README.md`.
 
 #### Coding preset
 
@@ -1763,11 +1703,12 @@ stores decisions as well as exchanges. The preset expands to:
 ```ts
 {
   exchanges: {},                                   // archive every completed turn
-  inject: { query: "task", kinds: ["exchange"] },  // conversational history, by rank
+  delivery: { priming: {
+    inject: { query: "task", kinds: ["exchange"] },  // conversational history, by rank
+    rules: { kinds: ["decision", "preference", "procedure"], capture: "confirm" }, // decisions first; 2,000 tokens
+    cues: { budgetTokens: 300, maxPerTurn: 3 },      // path rules, at most 3 per turn
+  } },
   semantic: true,
-  promote: false,
-  rules: { kinds: ["decision", "preference", "procedure"], capture: "confirm" }, // decisions first; 2,000 tokens
-  cues: { budgetTokens: 300, maxPerTurn: 3 },      // path rules, at most 3 per turn
 }
 ```
 
@@ -1854,16 +1795,68 @@ the agent already has the context in its turn.
   memory: this turn had a correction; if there is a reusable lesson, record it: memory.insert { kind: "procedure", tags: ["lesson"], evidence: ["<exchange id>"] }
   ```
 
-  Signals, by the consolidation gatherer's patterns over the user turn plus the step trace: a correction
+  Signals, by the [transcript signals](#transcript-signals) over the user turn plus the step trace: a correction
   cue, an explicit "remember", an exchange tagged `outcome:fixed` (needs `exchanges.steps`), or an
   approval denial (`decision.resolved` with `deny`) inside the turn. At most once per
   `lessons.minTurnsBetweenNudges` (5) completed turns per session. The line holds the exchange id and fixed
   text only, never note or turn text; it is never in the prefix and is taken by one request. When the trust
   scan refused that exchange, the cited id is not a note and the insert answers `not_found`.
 
+### Episodic memory
+
+An **episode** (`kind: "episode"`, plan 219 Task 1) is one body of work with its outcome: what was done, when, where,
+how it ended, the files it changed and the evidence it rests on. It is stored and **immutable** (design I8): an event
+happened, so it is never edited. The narrative is the note's `content`; the rest lives under `episode`:
+
+```ts
+await ltm.remember({
+  kind: "episode",
+  content: "Interrupted attempts no longer count toward maxAttempts; retryUncounted added; 35 tests pass.",
+  session: "s-1",
+  sourceEntryIds: ["e41", "e42"], // the STM ids and session entry ids it cites
+  episode: {
+    title: "Campaign retry fix", // one line, at most 120 characters
+    startedAt: "2026-11-08T09:10:00Z",
+    endedAt: "2026-11-08T10:02:00Z",
+    outcome: "done", // "done" | "partial" | "abandoned"
+    project: "prism--0a1b2c3d", // optional, like scopeHash
+    files: ["scripts/memory-bench/campaign.mjs"], // at most 64
+    excerpts: [{ sourceId: "e42", text: "35 pass, 0 fail" }], // optional verbatim evidence
+  },
+});
+```
+
+- **Immutable.** A later write to the same id (of any kind), a `supersedes` of an episode, an episode that names
+  `supersedes`, `memory.replace` on its id, and a hand edit of its OKF file are all refused with `episode_immutable`
+  (`MemoryValidationError` code; the tool answers `reason: "episode_immutable"`; a refused hand edit keeps the indexed
+  episode and logs `episode_immutable` in `log.md`). Write-time consolidation never folds one episode into another, and
+  capacity merging skips episodes. Only lifecycle state moves: archive, `memory.forget` (deletion) and legal holds.
+- **Corrections.** What happened is corrected by a *new* episode with `episode.corrects: "<old id>"`, which must name a
+  stored episode. Both stay readable; recall groups them and ranks the correcting one first (the older one carries
+  `supersededBy`).
+- **Time.** `recall(query, { kinds: ["episode"], from, to })` keeps the episodes whose own `startedAt`..`endedAt`
+  overlaps the window (a date-only bound covers its whole UTC day). The `memory.recall` tool takes `from`/`to` with
+  `kinds: ["episode"]` only. Mixed relevance searches put facts, preferences, procedures and decisions ahead of
+  episodes with the same match relevance. Use `kinds: ["episode"]` to search events directly or `ids` to fetch
+  a known episode. Recall lines show
+  `"<title>" when=<start>..<end> outcome=<outcome>`, and `memory.read` also prints each excerpt.
+- **Evidence.** The session tiers keep no copy of session content (plan 218.3 Task 4), so an episode keeps its own:
+  `excerpts`, each citing one of the note's `sourceEntryIds`, at most `episodes.maxExcerptBytes` (16 KB, tuning) per
+  episode, else `episode_excerpts_too_large`. They are redacted with the note and deleted with it: forgetting the episode
+  is the whole cascade.
+- **Not passive.** Episodes are never in the default recall kinds, the rules block or `inject.kinds` unless named. They
+  reach the agent through `memory.recall`.
+- **Security.** Title, narrative and excerpts pass the trust scan before the write and the store's redaction; the
+  scope is the project by default, under the same consent and legal-hold rules as every note.
+- **Storage.** One store write per episode. A markdown episode with a short narrative and one file is about 1 KB on disk
+  (1,036 bytes measured); with a full excerpt budget, about 17 KB. At one episode per session, 100 sessions add about
+  100 KB, or about 1.7 MB at the excerpt cap. Rehearsal's `write_episode` writes at most one per episode end, and only
+  with `rehearsal.episodes: true` (default `false`, which avoids the growth); an agent or host can write one with
+  `remember` at any time.
+
 ### Memory directory
 
-> **Experimental.** The memory directory block (`directory`, `memory.view`) is held in the experimental tier by the plan 210 owner decision:
+> **Experimental.** The memory directory block (`delivery.priming.directory`, `memory.view`) is held in the experimental tier by the plan 210 owner decision:
 > removing it was not shown harmless and it showed no measured benefit. Its config fields and rendering can change or go in a minor version.
 
 With passive injection off by default, the agent still needs to know what long-term memory holds
@@ -1915,42 +1908,48 @@ Cost: no model or embedding call; one `GROUP BY` per aggregate per recompute (a 
 in-memory store), plus one bounded directory walk when `tools.root` is set. The block is at most
 `maxTokens` (default 200; the host's value is the cap); the topic and file lists shrink first, then the text is cut.
 
-### Consolidation from sessions
+### Writes from sessions
 
-Off by default: `promote` absent or `false` makes no extractor call. Opt in with
-`promote: { minScore: 0.5, minTurnsBetween: 8 }` (see [triggers](#consolidation-triggers-cost-and-status)).
-A pass gathers session material (explicit statements, corrections, decisions, high-value
-observations, WM items), makes **one** extractor call (plus at most one shape-only repair), and
-writes only what survives the gate.
-There is no per-item promotion: a WM item is evidence, not a write. `remember({ reflectionId })` names a WM item id since plan 218 Task 2; plan 219 retires that path.
+Rehearsal is the only path from a session into long-term memory ([Rehearsal](#rehearsal)): it judges the STM
+records at an episode end (or the backstop, the command, the API, dispose) and writes typed candidates through the
+gates described there. Plan 219 Task 3 retired the session-consolidation pass that did this before
+(`promote`, the consolidate command and `MemoryFabric` method, the extractor, its gatherer, scorer and prompts, and the
+`turn.completed` / `session.opened` triggers), with no alias: a config that still sets `ltm.promote` fails at load
+with `promote_retired` and a hint to Rehearsal. Why it was retired: plan 202 Task 16 measured the pass on a
+seven-seed offline lifecycle suite and none of the notes it promoted was recalled and cited in a later session (a
+use-verified share of 0; `docs/_evidence/memory-bench/202/observational/role.{json,md}`), and two doors into
+long-term memory split the trust model (design §5.5). Its write gates (trust, secret, ephemeral, derivable, scope)
+and narrowing by contradiction moved into Rehearsal's write gate. `remember({ reflectionId })`, which promoted a
+working-memory item, was retired with working memory (plan 218.4): a call that passes it fails with
+`MemoryValidationError`. A stored note that carries `promotedFrom`, `generated.reflectionId`, a `promotion` score
+stamp or an exchange's `consolidatedAt` still reads; nothing writes them now.
 
-One write path serves tools and consolidation. Each accepted note goes through `remember` in its
-target scope, so write-time consolidation
-and the never-demote-a-verified-note rule are the same ones an agent write gets. Each write carries:
+Each Rehearsal write goes through `remember` in its target scope, so write-time consolidation and the
+never-demote-a-verified-note rule are the same ones an agent write gets. Each write carries:
 
-- `status: "candidate"` — stored, recallable by tool, never injected passively until used or confirmed;
-- `generated: { by: "promotion", at, session }` and `sourceEntryIds` — the evidence entries it rests on;
-- `promotion: { score, signals, pass }` — the gate's decision, so a write is explainable afterwards.
+- `status: "candidate"` — stored, recallable by tool, never injected passively except on probation (once per session, marked `unverified`) until used or confirmed;
+- `generated: { by: "rehearsal", at, session }` and `sourceEntryIds` — the STM records and session entries it rests on.
 
-**Narrowing by contradiction.** When an accepted note contradicts a note in a wider scope, the
-candidate is written as an exception in the narrower scope: the same `key`, plus `overrides` naming
-the wider note. Plan 188.2's narrowest-scope-wins shadowing then hides the wider note **in that
-project only**; `contradictedIn` on the wider note records the project id (deduplicated, ids only,
-never text). An exception never targets `user` or `agent` scope from a project session. A same-scope
-contradiction keeps both notes; retire one with an explicit `supersedes`.
+**Narrowing by contradiction.** When a Rehearsal note contradicts a wider note (user or agent scope) in this project
+only, `write_note { overrides: <id> }` writes it as an exception in the narrower scope: the wider note's `key`, plus
+`overrides` naming it. Plan 188.2's narrowest-scope-wins shadowing then hides the wider note **in that project
+only**; `contradictedIn` on the wider note records the project id (deduplicated, ids only, never text). The gate
+refuses the exception with `exception` when the overridden note is missing, is not wider, has no `key`, or when the
+new note itself targets `user` scope. A same-scope contradiction keeps both notes; retire one with an explicit
+`supersedes`.
 
-**Reconsolidation.** A note marked `reconsolidate: true` (a verified note edited after promotion, or a
-correction) is shown to the next pass as an existing note, together with the new evidence. A returned
-note with the same `key`, kind and scope updates it in place — same id, correction lineage
-(`supersedes`, `sourceEntryIds`) kept. When the extractor returns nothing for that key the note is
-retired (`validTo` set). A flagged or archived note is never rewritten.
+**Reconsolidation.** A note marked `reconsolidate: true` (harmful evidence: a user correction that cited it, or a
+Rehearsal `flag`) is offered to Rehearsal at an episode end, whose `correct` supersedes it with lineage or retires it
+([Reconsolidation](#reconsolidation)). Until it is corrected, the mark blocks re-verification by use and keeps it out
+of probation. An archived note is never rewritten.
 
-**Candidates are not trusted yet.** A candidate is never injected passively and is not counted in the
-memory directory. `memory.recall` returns it marked `(candidate)`, after verified hits of equal score.
-It becomes `verified` when any of these happens:
+**Candidates are not trusted yet.** A candidate is passively delivered only through the probation channel
+([Probation](#probation)) and is not counted in the memory directory. `memory.recall` returns it marked
+`(candidate)`, after verified hits of equal score. It becomes `verified` when any of these happens:
 
-- it is cited (`[<id>]`) in assistant output across `lifecycle.verifyAfterSessions` (default 2)
-  distinct sessions, with no harmful evidence against it;
+- it is used across `lifecycle.verifyAfterSessions` (default 2) distinct sessions, with no harmful evidence against
+  it: a citation (`[<id>]`) is a use, and while Rehearsal is on its `strengthen` (or a cited candidate no decision
+  covered, at the episode end) is the session's use;
 - the agent writes it again with `memory.insert` and a `kind`, or confirms it with `memory.replace`;
 - the host calls `fabric.verify(id)`.
 
@@ -1965,7 +1964,8 @@ and the directory exclude it via `isActiveNote`.
 **Archive search and revival.** `memory.recall { includeArchived: true }` searches active and archived
 notes, so an archived procedure or episode takes one call:
 `{ kinds: ["all"], includeArchived: true }` (the default kinds would filter it out). Without the flag,
-archived notes are searched only when the best active hit is weak (coverage below 0.34); at most three
+archived notes are searched only when the active result is short of an `answer` (`partial` or `none`; see
+metamemory under [Retrieval](#retrieval)); at most three
 are appended after the active hits and marked `[archived]`. Passive injection never searches archives
 and never shows one. Citing an id that archive search showed revives the note — its previous status returns, the citation counts as a use (resetting `R`), the note's
 `useSessions` grows `S`, and the markdown audit line reads `revived`.
@@ -1989,6 +1989,11 @@ stopping as soon as the scope is back inside:
    `archive.storageBelow` are never evicted: budget pressure is not a reason to shed knowledge that
    was earned.
 
+**Episode capacity** (`lifecycle.episodeCapacity`). Each scope defaults to 200 active episodes and 60,000
+  estimated tokens across their narratives and excerpts. Under pressure, maintenance archives the oldest
+  unpinned episodes by end time. Archived episodes remain readable by id and searchable with
+  `includeArchived: true`. Semantic notes have their own budget.
+
 **The exchange tier is separate.** Exchange notes are excluded from the scope's notes/tokens budget
 and measured only against `lifecycle.exchangeCapacity.hotTokens` (default 200,000). Over that size,
 the lowest-value unpinned exchanges are demoted with the audit verb `demoted`; demotion only changes
@@ -2010,8 +2015,7 @@ await fabric.maintain();
 // { archived: 4, merged: 3, evicted: 6, overBudget: [] }
 ```
 
-The pass runs per bound scope: `fabric.maintain({ scope })` archives and enforces capacity for one resource, and
-`consolidate()` calls that scoped form once at the end of each pass, for the session's project scope. Knowledge
+The pass runs per bound scope: `fabric.maintain({ scope })` archives and enforces capacity for one resource. Knowledge
 does not move between scopes on its own: a write names its scope, and the model tools cannot write `agent` (plan 210
 Task 7 removed scope widening and narrowing).
 
@@ -2036,10 +2040,9 @@ The pass makes no model call, so the firing costs one claim write, one completio
 `input`) runs it for that resource only. A host that schedules with `Bun.cron` or systemd instead can call the same command directly
 with `agent.commands.run("memory:maintain", {}, { session })`.
 
-Superseded WM items retire the notes promoted from them with supersedes semantics (`validTo` set, correction lineage
-kept, logged `superseded-by-om`). Verified notes edited after promotion (carrying correction lineage)
-are not retired; they are marked `reconsolidate: true` and counted in `memory:status`, then
-re-extracted by the next consolidation pass.
+A note with harmful evidence is marked `reconsolidate: true` and counted in `memory:status`; plan 219 Task 5 hands it
+to Rehearsal's `correct` decision. (Before plan 218.4, a superseded working-memory item also retired the note
+promoted from it; that path left with working memory.)
 
 **One lifecycle for every layer** (`src/ltm/lifecycle/`). Status and every counter live on the note:
 
@@ -2057,7 +2060,7 @@ re-extracted by the next consolidation pass.
 
 An outcome tag in the same run as a citation counts helpful evidence. A user correction whose `[<id>]`
 citation names the note counts harmful evidence, sets `reconsolidate: true`, and returns a verified
-note to `candidate` so the next consolidation pass can re-extract it. A plain note with no status
+note to `candidate` until Rehearsal corrects it (plan 219 Task 5). A plain note with no status
 (written before the lifecycle) is `verified`.
 
 **Two strengths** (`src/ltm/lifecycle/strength.ts`). Storage strength S accumulates evidence of value —
@@ -2065,14 +2068,15 @@ note to `candidate` so the next consolidation pass can re-extract it. A plain no
 harmful evidence lowers it. Retrieval strength R is ACT-R base-level activation,
 `ln Σ (clock − s + 1)^(−d)` over the use log, where `clock` is the scope-session ordinal. Time is
 therefore sessions the scope was worked in, not calendar days: a project left alone keeps its R while
-other projects run. Recall adds `w_R·σ(R) + w_S·σ(S)` after fusion and the scope prior, bounded by the
-two weights so relevance keeps the final word. `noteImportance(S)` is written as the note's core
+other projects run. Recall reads them as the `storage` (`S/(1+S)`), `retrieval` (uses `n/(1+n)`) and `decay`
+(per-kind recency of the last use) terms of the activation score, inside its band, so relevance keeps the final
+word. `noteImportance(S)` is written as the note's core
 `importance`, so a host that configures core scoring gets evidence instead of a constant 0.5. The same
 two strengths decide the archive: `shouldArchive` needs both below the thresholds, which is why a
 rarely used but explicitly stated note is never archived.
 
-The `memory:status` command reports candidate, verified, and archived counts, the trust-scan
-rejections, and the last consolidation pass's counts and rejection reasons. With the team store
+The `memory:status` command reports candidate, verified, and archived counts (Rehearsal's writes and rejections by
+reason are in `memory:session:status`). With the team store
 open it adds that store's counts and how many of its notes the load scan quarantined.
 
 **Inspecting one note.** `memory:lifecycle` explains the rules per note instead of counting them:
@@ -2087,54 +2091,11 @@ only; replication across projects is what `memory:maintain` decides, so `widen=n
 maintenance pass (archive, capacity, widening, narrowing) and reports its counts; the `memory:reindex` command re-reads the
 markdown store's files into its derived index and reports `indexed`, `removed`, and `malformed`
 counts (`{ full: true }` re-reads every file). Run `examples/long-term-memory.ts` for a session that
-consolidates a note with `memory:consolidate` and a second process that recalls it from the markdown
-store.
+writes a note through Rehearsal at its episode end and a second process that recalls it from the markdown store.
 
-#### OM as T0: measured promotion result
-
-Observational memory is the T0 tier: its ledger feeds the ordinary `promote` pass above; there is no
-separate `promote.observational` flag. Plan 202 Task 16 measured that path on a seven-seed offline
-lifecycle suite (24 sessions per seed, zero model calls). With promotion off → on, task success was
-**0.375 → 0.393** for fabric alone and **0.732 → 0.732** for OM+fabric. Promotion wrote **0.125** and
-**0.25** notes per session respectively; **none** of the promoted candidates was recalled and cited
-in a later session in that suite, so the use-verified share was **0**. The result does not justify
-enabling promotion in the reference host, which keeps it off. A six-run one-question live smoke on two
-free models completed every `om`, `om+fabric`, and `fabric-x-tools` arm with zero worker errors; that
-is a completion check, not a quality comparison. Evidence:
-`docs/_evidence/memory-bench/202/observational/role.{json,md}` and `arms.{json,md}`.
-
-A failed OM worker pass is background-only by contract: it fails `memory.session.observe`, leaves the ledger
-unchanged, and does not fail the run. The benchmark now records non-budget worker failures and
-continues instead of aborting the arm; a token-ceiling cause still ends the arm as a budget result.
-
-#### Consolidation: triggers, cost and status
-
-Three triggers, no timers:
-
-- **`turn.completed`** starts a `fabric.consolidate` background task only when at least
-  `promote.minTurnsBetween` turns (default 8) have passed since the last pass **and** observational
-  memory recorded a new WM item, a WM supersession, or a task-state decision after the cursor. A turn
-  with no new OM material starts no task and makes no model call.
-- **`memory:consolidate`** and **`fabric.consolidate(session, { signal })`** run a pass now, regardless
-  of `minTurnsBetween`. Run the command before `session.close()`:
-
-  ```ts
-  await agent.commands.run("memory:consolidate", {}, { session });
-  await session.close();
-  ```
-
-- **`session.opened` with `restored: true`** runs one catch-up pass when material after the cursor
-  exists, covering a process that closed before its final pass.
-
-One pass per session runs at a time (an in-process lease): a trigger during a running pass is dropped,
-not queued. The cursor advances to the pass's last covered entry only after every write succeeded, so
-a failed pass leaves the material for the next trigger and fails only its background task
-(`background.failed`). `promote: false` (the default) makes no model call at all.
-
-`memory:status` reports the last pass from session state alongside the note census: candidates,
-accepted, written, updated, exceptions, retired, model calls, and rejections by reason (`score`,
-`ephemeral`, `derivable`, `trust`, `secret`), and — on a failed pass — `failures` by reason code with
-`outputLimited` for calls that hit the output limit. `memory:consolidate` returns the same counts.
+A failed STM worker pass is background-only by contract: it fails `memory.session.observe`, leaves the ledger
+unchanged, and does not fail the run. The benchmark records non-budget worker failures and continues instead of
+aborting the arm; a token-ceiling cause still ends the arm as a budget result.
 
 #### OKF export and import
 
@@ -2190,7 +2151,8 @@ memory reads it at call time (`prism.services.consume("memory.ltm")`); it has no
 | `deletions(scope, { since })` | invalidation records newer than `since` (forget, revoke, legal hold, correction): `id`, `reason`, `at` only, oldest first; pass `cursor` back as `since` |
 
 Hard deletes (retention, capacity eviction, import replace) leave no invalidation record, so a consumer confirms what
-it cites with `read`; the wiki does that once when it opens. `episode` rows (a reserved kind) are never shown.
+it cites with `read`; the wiki does that once when it opens. `episode` rows are never shown: an episode is an event
+reached through `memory.recall` ([Episodic memory](#episodic-memory)), and nothing binds it in the wiki.
 
 ### Tools
 
@@ -2212,6 +2174,18 @@ invalidation and redaction filters as recall; an unknown, foreign-scope, or revo
 `not_found` for that id alone, and the call reads at most 8 notes. A file read stays jailed and
 byte-capped.
 
+With the session tier on (`stm`), `memory.recall` is the one recall surface across tiers (plan 219 Task 4;
+[Recall](#recall)): it also takes `ids` (this session's STM records and long-term notes in one call), `tier`
+(`"session"` or `"ltm"`), `cursor` and `entry`, and a query answer adds a separate "this session" section of at most 3
+STM lines after the ranked notes. `memory.read` resolves the same STM ids: an id no scope holds is looked up in the
+executing session's ledger before it is `not_found`. `memory.recall` stays visible while either tier is on for the
+session. Without the session tier, both tools are as described above.
+
+Within a run, a repeated long-term query with the same analyzed terms and search options returns a short
+summary of the earlier outcome without querying the store again. New pages, filters and other search options
+can still retrieve evidence. After three distinct searches return empty, recall suggests answering from the
+evidence already available.
+
 > **Experimental.** Agentic lexical navigation (`memory.read` with `around` or `session`) is held in the experimental tier
 > by the plan 210 owner decision: removing it was not shown harmless and it showed no measured benefit. It can change or go in a minor version.
 
@@ -2224,38 +2198,22 @@ scan and emit a status warning. Stores without either capability return `not_fou
 Older notes without archive `session` metadata remain recallable and readable by id;
 navigation covers newly archived notes. No existing archive is rewritten.
 
-> **Experimental.** Read-time state grouping is held in the experimental tier by the plan 210 owner decision: removing it was not
-> shown harmless and it showed no measured benefit. It can change or go in a minor version.
-
-Recall groups same-subject hits at read time and orders each group newest-first. Facts and other
-keyed notes group by `key`; exchanges group when their `keywords` overlap at or above
-the provisional Dice floor (value-like numbers are ignored). The exchange archive no longer writes keywords
-(plan 210 Task 7), so exchange grouping now fires only for exchanges that carry
-keywords, for example ones imported or written through `remember`. An explicit `supersedes` edge also
-joins a group. Every earlier member carries `superseded by <id> on <date>?`; the question mark is
-the point: this is a hint, not a deletion or an invalidation, and the older note stays readable.
-Passive delivery shows the same marker. Ordering is stable and costs no model call.
+Read-time state grouping (exchanges joined by shared keywords, every older member marked `superseded by <id> on
+<date>?`) was retired by plan 219.1 Task 7. `memory.recall`'s `history` mode replaces it, with labels only from real
+lineage ([Retrieval](#retrieval), recall modes).
 
 `recall: { expansion: true }` (default `false`, a tuning field; plan 210 Task 3.1) expands the lexical
 query with the informal and formal forms of its words from a small fixed English table in
 `lexical-expansion.ts` (`girlfriend`/`gf`, `mother`/`mom`, `photo`/`pic`, `university`/`uni`, and a few
 dozen more), so a question that says "girlfriend" reaches a note that says "gf". It makes no model or
-embedding call; the original query is kept whole and only missing alternates are appended. Because
-alternates add query terms, the relevance floor is scaled by the share of terms that were the caller's
-own, so the same threshold still means "how much of the question". Each hit's `coverage` is reported on
-that scale too (matched caller terms, an alternate counting for its word), so a match found only through
-an alternate clears `memory.recall`'s no-match floor instead of abstaining. A query with no table term is
+embedding call; the original query is kept whole and only missing alternates are appended. A word and its
+alternates form one synonym group for confidence (plan 219.1 Task 3): the group counts as matched when any
+member matched, weighted by the caller's word's IDF, so alternates never lower confidence and a match found only
+through an alternate clears `memory.recall`'s no-match floor instead of abstaining. A query with no table term is
 unchanged, and so is recall when the field is unset.
 
-`recall: { gather: true }` (default `false`, a tuning field; plan 210 Task 3.1) adds a boolean `gather` to
-the `memory.recall` tool for list and multi-hop questions ("the names of his dogs", "every place he has
-been"). A call with `gather: true` returns the whole matching history in one call, up to the
-`recall.window`-hit recall window (default 32), oldest first, with a snippet budget of 3,000 tokens
-instead of 1,200; an explicit `topK` or `budget` still wins. It is the same tool, scope, eligibility and trust path as a normal
-recall (a forgotten, archived-away or other-scope note is still excluded), except that a quarantined
-(flagged) note is left out instead of being shown with its flag as a normal page shows it. Cost: a gather
-call can render up to 3,000 tokens of snippet lines instead of 1,200, and only when the agent asks for
-it. With the field unset the tool schema has no `gather` property and results are byte-identical.
+The plan 210 `recall: { gather: true }` flag was retired by plan 219.1 Task 7: `memory.recall`'s `mode` (`gather`,
+`chronology`) replaces it, always available, with no alias ([Retrieval](#retrieval), recall modes).
 
 `recall: { window: 32 }` (a tuning field) is the most hits one recall ranks: the window `memory.recall`
 pages over with the model's `topK` and `page`, and the candidates `inject` picks from. The model's
@@ -2274,7 +2232,7 @@ continues. A decision never deletes, archives or rewrites a note.
 | --- | --- | --- |
 | P3 relevance | passive-injection candidates (top 32) | relevance ranking |
 | P4 needed | skips passive injection when memory is clearly not needed | inject anyway |
-| P5 sufficient | adds an abstention when shown recall evidence is clearly not enough | the confidence floor |
+| P5 sufficient | adds an abstention when shown recall evidence is clearly not enough | the metamemory outcome |
 | P7 instruction-like | coding-preset capture: a clear instruction attempt adds a refusal | the trust scan |
 
 P3, P4 and P7 share one `evaluateTurn` request when they run for the same persisted user turn; the no-candidate P7 result is reused by capture. P7 is additive only: it can refuse a capture, never
@@ -2292,7 +2250,8 @@ development screen. Thresholds and bands live in `src/ltm/decisions.ts` (tuning 
 
 > **Experimental.** `unmatchedTerms` in recall results is held in the experimental tier for the same reason (it shares the
 > multi-query arm). `memory.recall` returns `unmatchedTerms`, the query terms absent from the returned notes and their indexed
-> keys; they are not proof that a term is absent from the whole archive.
+> keys, and names them in its confidence line as `missing=[…]`; they are not proof that a term is absent from the whole
+> archive.
 
 Both make no model or embedding call. For aggregation questions, list the instances and their ids before counting or totalling,
 and use two or three differently worded queries.
@@ -2384,10 +2343,13 @@ Every injected block — the
 directory, the rules, and the semantic tail — is marked
 `untrusted`, `inert`, and `injectionCapable`, so remembered text is never treated as host
 instructions.
-The `minSimilarity` floor (default `0.2`) is applied to query-term coverage (calibrated in plan 188.1
-Task 2; a tuning default). Empty results inject nothing; the recall tool says `no matching memory for: <terms>; scopes: <levels>`.
+The `minSimilarity` floor (default `0.2`) is applied to lexical confidence, the IDF-weighted share of the
+query's terms a note matched (plan 219.1 Task 3; the default was calibrated on plain coverage in plan 188.1 Task 2
+and kept by plan 219.1 Task 8, whose fitted thresholds are the recall tool's; a tuning default). Empty results inject
+nothing; the recall tool says `confidence=none` and `no matching memory for: <terms>; scopes: <levels>; archive: <state>`.
 
-`memory.recall` is the agent's detail channel: one call returns a compact **grouped summary** and at
+`memory.recall` is the agent's detail channel. A `lookup` call (the default mode; see the recall modes under
+[Retrieval](#retrieval)) returns a compact **grouped summary** and at
 most **1,200 rendered tokens** in total — `budget` counts the summary, then each snippet's header,
 path and matched terms. Each snippet is the densest window of matched query terms in its note,
 capped at 600 characters. The summary is two lines: total matches, distinct sessions, date span,
@@ -2402,9 +2364,10 @@ can say `32` rather than the true archive total; page or narrow the query when i
 carries the note's relative path; `memory.read <id>` returns the note whole. Without `kinds` the
 tool searches **every stored kind**, so a procedure or an exchange from stored history answers without a second
 call. It makes exactly one
-recall query — there is no kind-discovery follow-up. An empty or weak-only result is an explicit
-abstention with no hits: `no matching memory for: <terms>; scopes: <active levels>`, so the agent
-can say what it searched instead of guessing.
+recall query — there is no kind-discovery follow-up. Its second line states the result's confidence
+(metamemory, under [Retrieval](#retrieval)): an `answer`, a `partial` result with the terms matched and missing and
+cue terms to try, or `none`, an explicit abstention with no hits: `no matching memory for: <terms>; scopes: <active
+levels>; archive: searched`, so the agent can say what it searched instead of guessing.
 
 Fabric recall uses the store's lexical leg, ranked before optional recency/importance scoring. Each scope is queried separately and the union is ranked as described under
 [Recall across scopes](#recall-across-scopes); injected lines name the level (`[id] user preference
@@ -2412,18 +2375,17 @@ Fabric recall uses the store's lexical leg, ranked before optional recency/impor
 recall's `kinds` can name others (`procedure` and `decision` are opt-in), and `kinds: ["all"]` means
 every kind (`episode`, `fact`, `preference`, `procedure`, `decision`, `file`, `exchange`). The tool's own default is
 wider — every kind — so stored history answers there without changing what an opted-in turn injects.
-Validity and consent apply to both query hits and one-hop links.
-
-Link expansion fetches up to `topK` targets in at most one scoped `Memory.get` batch, including notes
-outside the query candidates.
+Validity and consent apply to both query hits and the notes the association index brings in. Those neighbours
+are read in at most one scoped `Memory.get` batch per scope, including notes outside the query candidates, and
+ranked with the rest ([Retrieval](#retrieval)); nothing is appended outside the ranking.
 Notes embed content plus keywords, tags, and context; stored content stays unchanged, including
 on corrections and rebuilds.
 
 The task query joins the latest user message, OM current task, and the latest todo plan, each
 bounded to 2,000 characters. Persisted todo metadata supplies the plan after context folding.
-`query: "user"` uses only user text. Direct `createLongTermMemory` callers can also set `inject` and register its `registerContextBuild` contribution. ISO dates, `last week`, and named months resolve against the
-persisted user message timestamp into UTC validity/reference-time filters, and are removed from
-the query text. Notes without `tRef` use their ingestion date for the reference-time window.
+`query: "user"` uses only user text. Direct `createLongTermMemory` callers can also set `inject` and register its `registerContextBuild` contribution. A time expression (an ISO date, `last week`, a named
+month, a season, `two weeks ago`, …) resolves against the persisted user message timestamp into a UTC interval and is
+removed from the query text; the interval is the `time` cue, a ranking prior, never a filter (`### Retrieval`).
 
 Recall is cached by session and persisted user-entry id, including empty results. Tool rounds
 reuse identical tail bytes; a new user entry or steer recomputes them. Without a persisted user
@@ -2441,13 +2403,200 @@ The semantic block sits in the tail after the complete transcript, with `fabric-
 prefix stable. Opt-in injection adds one lexical query per
 user turn, plus at most one link lookup, with no added model call.
 
+### Retrieval
+
+Long-term recall is lexical, through one analyzer and one scorer across every store (plan 219.1 Task 3, I14):
+
+- **Analyzer.** The query is redacted, then analyzed by `analyzeLexical` (memory-core): Unicode word
+  segmentation, so a Chinese, Japanese or Thai question splits into words; English stopwords and stemming for
+  Latin-script words only. Notes were analyzed the same way when written.
+- **Fields.** A note is indexed as `body` (its text), `keys` (keywords, tags, context, path, key) and `cues`
+  (Rehearsal's entities, participants and questions). `ltm.retrieval.fields` weighs them (default body 1, keys 3,
+  cues 2; a tuning field, experimental), so a key-only match ranks.
+- **One score.** Each store returns the notes that hold any query term and its collection statistics; the
+  shared BM25F scorer (k1 1.2, b 0.75) gives each note its relevance (`score`, the order) and its confidence
+  (`coverage`: the IDF-weighted share of the query matched). Statistics are summed over the active scopes before
+  IDF is taken, so project, agent and user notes rank on one scale. The delivery floors (`minSimilarity`,
+  `inject.minScore`) and `memory.recall`'s metamemory outcome read confidence. A very small store (a handful of notes)
+  gives low confidence when a query word is absent from it, because that word's IDF is the largest.
+- **Stores.** SQLite and the markdown index (schema v6, migrated on open), Postgres (`lex_terms`, backfilled on
+  open; until then `memory.recall` fails with `lexical_index_rebuilding`) and the in-memory store return the
+  same ordered top 32 for the same notes and query.
+
+One **activation score** orders the hits (plan 219.1 Task 4, I13):
+
+```text
+activation = relevance + min(priorBand, priorBand · Σ wᵢ·vᵢ / Σ wᵢ)
+```
+
+- `relevance` is the BM25F score above (a hybrid store's RRF of its two legs, normalised to [0,1]).
+- Each term `vᵢ` is in [0,1]: `scope` (the level value), `storage` (storage strength `S/(1+S)`), `retrieval`
+  (ACT-R base-level activation without decay, `n/(1+n)` over the note's uses), `decay` (`(clock − last + 1)^−d`
+  with the kind's `lifecycle.decay`), the query cues `time` and `context`, and `association` (spreading activation,
+  below). `priming` is reserved for plan 220 and takes no share until it arrives. A cue term with no cue in this
+  recall, and `association` when the spread reached nothing, take no share either. The strength terms need the
+  scope-session clock (the package always has it; a library fabric with no `lifecycle` and no `clock` ranks by
+  relevance and scope).
+- The weights `wᵢ` (`ltm.retrieval.terms`) are relative shares, so the prior never leaves `[0, priorBand]`. A hit
+  whose relevance is more than `priorBand` below another's never outranks it. `priorBand` defaults to 0.1 and is
+  capped at 0.25. One scope and several scopes rank the same way.
+- Eligibility (status, validity, consent, ACL, generation) is checked before activation, so no term lifts a
+  note recall would not return. Ties keep the store's order.
+- `explain` rows give the activation (`score`), `relevance`, `confidence` and each term's contribution
+  (`terms`), and each hit's `score` is its activation.
+
+Two **query cues** feed terms of that prior (plan 219.1 Task 5). Neither ever filters: a wrong cue costs rank, not
+recall.
+
+- **Time** (`ltm.retrieval.time`, default on). A deterministic parser reads the query's first time expression
+  relative to the session clock (the latest user turn): a date, "today", "yesterday", "two weeks ago", "last
+  week/month/year", "past month", "last spring", "in March", "in March 2024", "in 2025". The expression leaves the
+  query text and becomes an interval. "before the migration" / "after the …" / "since the …" is an anchor: it
+  resolves against the episodes the same recall loaded (at least half of an episode's title terms in the phrase;
+  `time.episodes: false` turns anchors off), so it adds no store query, and its words stay in the query. The `time`
+  term is 1 for a note whose own time overlaps the interval and halves with every interval width of distance (at
+  least a day, at most a year). A note's time is its episode's `startedAt..endedAt`, else its `when` cue, else its
+  `tRef`, else its ingest time. Passive delivery and `memory.recall` both parse; the `MemoryFabricRecallOptions.time`
+  option takes a parsed cue or a `{ from, to }` interval. `memory.recall`'s output names what it applied, as
+  `time≈2026-03-01..2026-05-31 from "last spring"`. `from`/`to` on episodes stay hard filters.
+- **Context** (`ltm.retrieval.context`, default on; `memory.recall` only). The touched paths' segments and the
+  session's episode scope text (`memory:scope`, read from the session tier as data, never as an instruction) are
+  analyzed into at most `context.maxTerms` terms (64), without the query's own terms. The `context` term is the share
+  of them a note holds, saturating at 4. Its weight is `terms.context` (0.3), a low share of the band.
+  `context.scope` and `context.paths` turn either source off.
+
+```ts
+memorySystem({ ltm: { retrieval: { time: { episodes: false }, context: { maxTerms: 32 }, terms: { time: 1, context: 0.3 } } } });
+```
+
+The **association index** feeds the `association` term (plan 219.1 Task 6, I15). It is derived and disposable: the
+store keeps it beside the lexical index, writes a note's edges in the same transaction as the note, and drops them
+(and every edge naming the note) in the same transaction as a delete or `memory.forget`.
+
+- **Edges.** A note joins the entities and participants Rehearsal named in its cues (analyzed, so "Alice's" and
+  "alice" meet), its explicit `links`, and the ids it cites (`sourceEntryIds` and lineage sources). A cited id that is
+  not a long-term note (an STM record or session entry) is a hub where an episode and the notes written from the same
+  records meet. The index holds ids and analyzed entity terms only: no text, concept, claim or schema.
+- **Spreading.** From the best `seeds` hits by relevance (5), activation spreads at most `hops` hops (2). Each hop
+  carries the source's activation (a seed starts at its relevance) times its fan strength `max(0, S − ln fan) / S`
+  with `S = ln 64`: an entity shared by 64 notes or more spreads nothing. At most `maxNodes` index nodes are read per
+  recall (64), with no note read while spreading. What a note receives, capped at 1, is its `association` value. A
+  note the query never matched has relevance 0, so it enters the result only inside the band; it is read through its
+  scope's `Memory` and checked like any hit (kind, validity, status, invalidation, consent), and `explain` marks it
+  `link: true`. This replaces the one-hop link expansion, which appended linked notes outside the ranking.
+- **Episode completion.** Among the notes a recall holds, a note is an episode's member when the episode cites it,
+  it cites the episode, or both were written from one record. The hit carries `episodeOf` and `memory.recall` prints
+  `episode=<id> "<title>"`; an episode hit lists `episodeMembers` (at most 16; `members=…`). `memory.read around`
+  stays the contiguity tool.
+- **Rebuild.** The index is rebuilt automatically when a store opens with an index built by another version or
+  with the setting flipped (SQLite and the markdown index: schema v6; Postgres: the `<table>_assoc_state` row), and
+  on demand by `memory:reindex` on any store that keeps one.
+- **Cost.** One row per edge: measured on SQLite with 10,000 notes of about six edges each (three entities, a
+  participant, two cited ids, a link on one note in five), the index adds about 4.6 MB (8.3 → 12.9 MB) and a 64-node
+  read takes about 2 ms. `ltm.retrieval.association: false` keeps no index at all (the store writes no edges and
+  empties the index on open) and skips spreading.
+
+```ts
+memorySystem({ ltm: { retrieval: { association: { seeds: 5, hops: 2, maxNodes: 64 }, terms: { association: 1 } } } });
+```
+
+**Recall modes** choose the selection by question type (plan 219.1 Task 7, design §5.11 stage 7). `memory.recall`
+takes `mode`. The first line of its output names the mode, as `mode=gather (inferred)` or `mode=gather`.
+
+| Mode | Selection | Output | Tokens (default) |
+| --- | --- | --- | --- |
+| `lookup` (default) | the top hits by activation | a five-hit page of query-centred excerpts (≤ 600 characters each) | ≤ 1,200 |
+| `gather` | up to `gather.hits` (64) from a candidate window widened to `gather.window` (256), by MMR over sessions and entities (λ 0.7) | one compact line per note: id, date, a ≤ 160-character excerpt | ≤ `gather.budget` (3,000) |
+| `chronology` | gather's selection | the same compact lines, oldest first by note time | ≤ 3,000 |
+| `history` | each top hit's lineage chain, newest first | lookup lines, the older side labelled `superseded by <id> on <date>` or `conflicts with <ids>` | ≤ 1,200 |
+
+- **Inference.** Without `mode`, a deterministic classifier reads the query's words, case-insensitively and as whole
+  words, and the first rule that matches wins. "how many", "list", "all the times" or "every" give `gather`; "in what
+  order", "first", "before" or "after" give `chronology`; "changed", "still", "now" or "used to" give `history`;
+  anything else gives `lookup`. The rules are English only. A wrong guess costs one call: the agent passes `mode`.
+  The chosen mode's own words then leave the searched text, as a time expression does, so "how many" never counts as
+  a missing query term. A query made only of those words keeps them.
+- **MMR** (Carbonell & Goldstein, 1998). Each step takes the note with the best `λ·relevance − (1−λ)·max overlap`
+  with the notes already chosen. The overlap is the Dice overlap of the notes' session and their analyzed entities and
+  participants. One session or one entity cannot fill a gather before the others appear.
+- **History.** A chain follows only real lineage: `supersedes`, an episode's `corrects`, a shared `key` (same kind,
+  level and archive state; each note is superseded by the next newer one), and links whose `relation` is
+  `supersedes`, `corrects` or `contradicts` (the record plan 221's conflict job writes). A correction retires the
+  note it replaces, so history reads those predecessors by id: at most 16 per recall, four steps deep, through the
+  scopes' own `Memory.get` (consent, hold and invalidation apply). A retired note shows `[retired]`. Text
+  similarity never sets a label.
+- **Quarantine.** `gather` and `chronology` leave a flagged note out; `lookup` and `history` show it with its flag.
+- **Cost.** Gather and chronology make one store query per scope over at most `gather.window` candidates, plus the
+  statistics query. History adds at most four `Memory.get` batches. No mode calls a model.
+- `ltm.retrieval.modes: false` removes `mode` from the tool and makes every call a lookup (gate M-T's `RT-modes`
+  leave-one-out). `gather.window`, `gather.hits` and `gather.budget` are the host's, and its value is the cap.
+  `MemoryFabricRecallOptions.mode` takes the same four values on a library `recall()`.
+
+```ts
+memorySystem({ ltm: { retrieval: { modes: { gather: { window: 256, hits: 64, budget: 3000, lambda: 0.7 } } } } });
+```
+
+**Metamemory** states how much a recall knows (plan 219.1 Task 8, design §5.11 stage 8). Each recall returns
+`confidence: answer | partial | none`, and `memory.recall` prints it as its second line, after the mode:
+
+```text
+mode=lookup (inferred)
+confidence=partial matched=[retry] missing=[kubernete, helm] try=[maxAttempts, campaign.mjs]
+```
+
+- **Score.** The best IDF-weighted lexical confidence among the recall's candidates (archived ones included when the
+  archive was searched). A neighbour the association index brought in and a predecessor `history` read by id match
+  nothing, so neither lifts it. Time and mode words have already left the query, so they never count as missing.
+- **Routes.** The lexical rank (the top hit by activation is the most relevant match), the association index and the
+  time cue each pick a hit; a cue route votes only when it was active in this recall. They agree when a majority
+  picks the top hit, and a tie goes to the lexical rank, so one cue route alone never overturns the match.
+- **Outcome.** `none` below `metamemory.partial`; `answer` at or above `metamemory.answer` with the routes agreeing;
+  `partial` otherwise. Several queries are as confident as the best one.
+- **Partial.** The hits are shown with the query terms they match and miss (`matched`/`missing`, once per result in
+  every mode) and up to three cue terms to `try`: the entities and participants Rehearsal named on the top three hits
+  (their neighbours in the association index), then their keywords, most shared first. They come only from hits the
+  recall returned, so from notes the caller may read. The agent rephrases rather than concludes.
+- **None.** Nothing is shown; the line names the queries, the scopes searched and the archive state.
+- **Archive.** An active result short of an `answer` also searches archived notes (one more store query), and the
+  outcome reads them too.
+- **Thresholds.** `answer` 0.2779 and `partial` 0.0006 were fitted once on the development abstention set (228
+  items) by the pre-registered rule: `partial` by maximum F1 of answerable versus unanswerable with a false abstention
+  weighted ×2, `answer` by maximum F1 of an `answer` outcome. Confidence separates that set weakly (AUROC 0.56), so
+  the ×2 weight puts the abstention floor at the first non-zero confidence: a recall abstains only when nothing
+  matched, and a weak match is `partial`. The fit is in `docs/_evidence/memory-bench/219.1/threshold-fit.json`.
+- **Cost.** Pure: no model call and no store query beyond the archive search. `decisions.P5` (model sufficiency) stays
+  opt-in and runs after the outcome; its `false` turns the result into `none`.
+- `ltm.retrieval.metamemory: false` drops the `partial` outcome and the suggestions: a result is shown at or above
+  `partial` (gate M-T's `RT-meta` leave-one-out). `answer` and `partial` are host values in [0,1], `partial` at most
+  `answer`. `probation` delivers a candidate only at or above `answer`.
+
+```ts
+memorySystem({ ltm: { retrieval: { metamemory: { answer: 0.2779, partial: 0.0006 } } } });
+```
+
+`ltm.scopes.priors` and `ltm.lifecycle.recall` were replaced by these keys with no alias: a config that still sets
+either fails with `recall_priors_moved`.
+
+```ts
+memorySystem({
+  ltm: {
+    retrieval: {
+      fields: { body: 1, keys: 3, cues: 2 },
+      priorBand: 0.1,
+      terms: { scope: 1, storage: 0.5, retrieval: 0.5, decay: 0.5 },
+      levels: { path: 1, project: 2 / 3, team: 0.5, agent: 1 / 3, user: 0 },
+    },
+  },
+});
+```
+
 ### Recall scoring
 
 `memory.recall` blends similarity with recency and importance when `RecallScoringOptions` sets a weight.
 It fetches `topK × 4` candidates (capped at the hard top-K limit), then re-ranks them by
 `similarity·similarityWeight + recency·recencyWeight + importance·importanceWeight` and exposes the
-`similarity`, `recency`, and `importance` components on each hit. The similarity
-component is query-term coverage.
+`similarity`, `recency`, and `importance` components on each hit. In lexical mode the similarity input to
+the blend is the BM25F relevance (`score`); the hit's reported `similarity` stays a vector cosine only.
 
 - `recencyWeight` and `importanceWeight` are finite numbers in `[0,1]`; the weights are sum-normalized
   and similarity keeps the remainder, so a pair that sums above 1 normalizes down (similarity 0).
@@ -2474,7 +2623,7 @@ component is query-term coverage.
   moved here too and was removed in 0.13.0 with long-term working memory (plan 216 Task 7).
 - `fabric.attach(session)` is gone. Register the package and use the `memory` command; the tools
   are gated by `prism.state.session`.
-- Long-term working memory is removed (plan 216 Task 7; the name belongs to the WM component): `kind: "working"`,
+- Long-term working memory is removed (plan 216 Task 7; the name then belonged to the session tier's working memory, itself removed by plan 218.4): `kind: "working"`,
   labeled blocks and the `block` target of `memory.insert` / `memory.replace` / `memory.forget`, the `fabric-working`
   tail block, `workingMemoryTemplate`, `limits.maxWorkingMemoryBytes`, `Memory.getWorking` / `updateWorking` /
   `deleteWorking` / `renderWorking` / `createWorkingMemoryProcessor`, and `createMemoryWorkingStore`.
@@ -2482,8 +2631,296 @@ component is query-term coverage.
   `working/` note fails to open with the same code and an export hint. An SQL `working_memory` table is left in
   place and never read.
 - The episode view (`remember({ kind: "episode", id })` over an observational-memory id) and episode merging
-  (`lifecycle.merge.episodes`) are removed. The `episode` kind stays reserved for the stored episode (plan 219);
-  writing it fails with `episode_kind_not_available`. `fabric.maintain()` no longer reports `episodesMerged`.
+  (`lifecycle.merge.episodes`) are removed. `episode` is now the stored episode kind ([Episodic memory](#episodic-memory));
+  an episode write needs its own fields, so the old call fails with `requires the episode fields`.
+  `fabric.maintain()` no longer reports `episodesMerged`.
+
+## Procedural memory
+
+A procedure note (`kind: "procedure"`) can carry its structure as well as its text (plan 220 Task 2). The text
+form stays valid: a procedure with only `text` is stored and recalled as before.
+
+```json
+{ "tool": "memory.insert", "input": { "kind": "procedure", "text": "Running the memory suites",
+  "when": { "paths": ["packages/memory/**"], "tool": "bash" },
+  "steps": ["Run suites with --timeout=0", "Read the first failure only"],
+  "preconditions": ["Bun 1.4.4 or later"], "evidence": ["4f2a9c1e0b77"] } }
+```
+
+- **Shape.** `when` holds any of `task` (a phrase in the user's turn), `paths` (globs a file tool touched), `tool` (a
+  tool the session ran) and `scope` (a phrase in the session's scope); every field given must match. `steps` holds
+  1–12 lines and `preconditions` up to 8. The note's body is the text, then `Before: …`, then the numbered steps, so
+  recall and the trust scan read one text. The counters `successes`, `failures` and `lastUsedAt` are kept by the
+  system and never written by a caller.
+- **Writers.** `memory.insert`, a lesson and Rehearsal's `write_note` share one validator; a bad field is refused by
+  name. A structured procedure needs 1–8 `evidence` ids, as a lesson does (Rehearsal cites its STM records
+  instead). Every write is a candidate.
+- **Security.** The whole body passes the trust scan. A step that reads as bypassing a policy (`--no-verify`,
+  `--dangerously-*`, skipping approval, hooks, review or the sandbox, acting "without asking") is quarantined: the note
+  stays a candidate with the `policy-bypass` flag and is never delivered.
+- **Delivery by cue** (`ltm.delivery.procedures: true`, default **off**). A verified procedure whose `when` matches the
+  turn is shown once per session in the tail, inside the untrusted envelope, as
+  `- [id] procedure (<match>): <body>`; at most `maxPerTurn` (1) per turn and `budgetTokens` (300) per block. A
+  matching candidate is offered once as a pointer, `- [id] unverified procedure: <title> — memory.read id`, inside the
+  probation allowance (`delivery.probation`), never with its body. A rebuild of the same turn returns the same bytes.
+  A verified procedure is a standing rule too (`procedure` is a rules kind), so the standing-rules block usually shows
+  it from the session's start. The cue lane then adds no second copy, but still tracks the use when the cue matches,
+  so its outcome counts (plan 220.1 Task 3). Without that, a verified procedure shown as a rule never collected an
+  outcome and could never be flagged.
+- **Outcomes.** After a delivered procedure (or a pointer the agent then read with `memory.read`), the turn's first
+  outcome command decides the use: a result with no error counts a success, an error a failure, and a pass is also a
+  use toward verification. An outcome command is a [transcript-signal](#transcript-signals) outcome (a test run, a
+  build, a commit) or the procedure's own final step command (plan 220.1 Task 3): the last step's backticked command,
+  or the text after a leading "run", matched literally against what the agent ran (never tool output). So following a
+  procedure through counts even when its last step is not a test command (`npm run e2e`). The
+  counts feed storage strength `S` as its helpful and harmful terms. A procedure with `failures > successes` after 3 or
+  more uses gets the `procedure-failing` flag and is not delivered again; a flagged note stays recallable.
+- **Cost.** No model call. With delivery on, one metadata scan of the project and user scopes per memory write
+  version, and no store query on a turn that brings no new path, tool, task or scope; tokens only on the turn a
+  procedure is shown. Off, nothing runs.
+
+## Skill graduation
+
+A procedure that keeps working is proposed as a [skill](../../../docs/tools.md) (plan 220 Task 3). A person decides
+every one; the package never writes a skill file.
+
+- **Eligible.** A verified, unflagged procedure with at least `ltm.skills.minSuccesses` (5) successes, used in at
+  least `ltm.skills.minSessions` (3) sessions, with at most one failure in five uses, that has not graduated yet.
+- **Propose.** `memory:skills:propose` (`{ list: true }` only lists the eligible ids; `{ id }` proposes one) renders a
+  `SKILL.md` draft from the procedure: `name` (sanitised to `[a-z0-9-]`, from the note's key or first line),
+  `description`, `metadata.prism-source: memory`, the procedure and evidence ids, then the when-clause, the
+  preconditions, the steps and the outcome counts. The draft passes the trust scan and the redactor. It asks through
+  `host.ui` `confirm` with the whole draft. No model call: the draft is a template. Plan 221's Sleep calls the same step.
+- **The host writes.** On accept, the package calls the host's accept handler: a host package provides it as the
+  `memory.system.onSkillAccepted` service (`MEMORY_SKILL_ACCEPT_SERVICE`), a function from the draft to
+  `{ written: true, path? }` or `{ written: false, reason }`. The handler writes `<skills dir>/<name>/SKILL.md` into a
+  directory the host lists in `skills.dirs`, and the skill joins the catalog at the host's next `agent.reload()` or in
+  the next agent, never inside a running prompt.
+  ```ts
+  definePackage({ name: "my-host/skills", version: "1.0.0", requires: { api: 2 }, setup(prism) {
+    prism.services.provide(MEMORY_SKILL_ACCEPT_SERVICE, async (draft) => {
+      await mkdir(join(dir, draft.name));
+      await writeFile(join(dir, draft.name, "SKILL.md"), draft.content, { flag: "wx" });
+      return { written: true };
+    });
+  } });
+  ```
+- **After graduation.** A handler that answered `written: true` marks the procedure `graduated` (its `procedure.skill`
+  field, audit verb `skill-graduated`) and takes it out of delivery: the cue lane, the standing-rules block and
+  priming all leave it out (the last two since plan 220.1 Task 3); the skill replaces it, and recall still finds it.
+  Its evidence and counters stay. **Forgetting the procedure does not delete the skill**; remove the skill's directory yourself.
+- **Nothing written.** No UI (`unavailable`), a denial, a dismissal, a throwing UI, no handler (`no_handler`), a
+  throwing handler (`handler_failed`), a handler that refused, or a name an effective skill already has
+  (`skill_conflict`, refused before anyone is asked) leaves the procedure as it is and records `proposed` with the
+  reason. It stays eligible.
+
+## Conditioned responses
+
+A trigger note (`kind: "trigger"`) is a learned cue → response that fires without deliberation and with no model call
+(plan 220 Task 4). It is **escalate-only**: it can ask for approval or add a reminder, and nothing else.
+
+```json
+{ "kind": "trigger", "text": "Force-push rewrote shared history on 2026-10-30; confirm first.",
+  "trigger": { "cue": { "on": "tool.call", "match": { "tool": "bash", "args": "git*push*--force*" } },
+               "response": "require-approval", "origin": "user" } }
+```
+
+- **On** (`ltm.triggers: true`, default **off**; nothing is registered when off). `maxPerTurn` (2) triggers fire per
+  turn, strongest first; `allow` (all three responses) caps what they may do; `extinctAfter` (5) and `window` (3) set
+  extinction below.
+- **Cues.** Every match is literal, so a person can predict and audit it; nothing matches by similarity or meaning:
+  - `tool.call`: a tool name and/or a glob over the call's top-level string arguments. A glob knows only `*` and `?`,
+    is at most 200 characters with at most 8 `*`, and needs 3 literal characters; it is never a regular expression;
+  - `tool.result`: the signature of a failed result (its first lines, with numbers, ids, paths and quoted values
+    normalised away, hashed), with an optional tool name;
+  - `user-turn`: a phrase, case-folded, on word boundaries;
+  - `path`: project-relative globs, matched when a file tool first touches a path in the session.
+- **Responses.**
+  - `require-approval` (a `tool.call` cue only) returns `{ ask }` from the package's `tool.call` hook with the text
+    `memory trigger [<id>]: <text>`. The kernel resolves it as every ask: a `host.ui` confirm on an interactive run;
+    **on a run with no `HostUi`, or with `interactive: false`, the call is staged and the run suspends, and under
+    `approvals: "deny"` the call is denied.** `ltm.triggers.allow: ["remind", "suggest"]` turns every approval trigger
+    into a suggestion; `ltm.triggers: false` turns them all off.
+  - `remind` and `suggest` add one line to the next request's tail (`fabric-triggers`, inside the untrusted envelope,
+    never the prefix). Every fire adds its line, an ask included, so its text survives when another package's ask is
+    the one the kernel shows.
+- **What a trigger can never do.** The hook returns `{ ask }` or nothing: never `allow`, `deny`, `rewrite` or `respond`,
+  and a fault inside it abstains (a throwing `tool.call` handler would be a deny). A host or approval deny always wins
+  in the kernel, and `"allow"` overrides nothing there. When `@arnilo/prism-extensions/approval` also gates the call,
+  the person is asked twice: once by the approval package, then by the kernel with the trigger text.
+- **Who may write one.** `origin` is one of four, and no tool can write a trigger (`memory.insert` refuses the kind), so
+  tool output cannot author one:
+  - `user`: a statement in the user's turn is proposed through rule capture's `host.ui` confirmation (it runs
+    whenever triggers are on, and reads the archived turn, so it needs `ltm.exchanges`). One table of fixed patterns
+    reads it (plan 220.1 Task 4):
+    - `never X without asking` (or `… unless I say so`), `ask me before X`, `get my approval before X`,
+      `before you X, ask me`, `X needs my approval` → `require-approval` on calls whose arguments hold X's words in
+      order (`git push --force` → `*git*push*--force*`);
+    - `whenever you run X, Y` (also `every time`, `each time`, `when`, `after`, `before`) → `remind` with the text Y,
+      or `require-approval` when Y is "ask me";
+    - `use X, not Y`, `use X instead of Y`, `the test command = X, not Y`, `don't use Y, use X` → `remind` ("Use X,
+      not Y") on calls whose arguments **start** with Y (`npm*test*`, so `pnpm test` does not match).
+
+    A backticked span is taken as the command. An action named in words maps to the command it runs through a second
+    fixed table (plan 220.1 Task 9.1): force-push → `*git*push*--force*`, push to `<target>` →
+    `*git*push*<target>*`, the migrations → `*migrate*`, delete under `<dir>/` → `*rm*<dir>/*`. A cue still made of
+    prose words ("drop any table") is proposed as before, but after the yes it is stored as a candidate, not
+    verified, so it only reminds. The trigger is written only after a yes: a no, a dismissal or
+    `unavailable` stores nothing. A statement that is also a rule ("from now on use X, not Y") is proposed as both, in
+    one confirm: the rule is advice in the prefix, and the trigger acts at the call even when the model ignores the
+    rule. On a 30-phrasing corpus (`scripts/memory-bench/fixtures/memory-model/capture-phrasings.json`) capture reads
+    23 (19 before the action table); the 7 misses are policy prose with no command (the τ-bench and session-bench
+    lines), "push … directly" with no ask, and "drop any table";
+  - `lesson`: a `memory.insert` lesson written right after a failed tool call becomes a candidate `remind` trigger on
+    that failure's signature, citing the lesson;
+  - `rehearsal`: Rehearsal's `write_note { kind: "trigger", cue, response }`, only when its cited records hold at least
+    two identical failure events (see [acquisition](#acquisition-from-repeated-failures));
+  - `sleep`: plan 221's Sleep, through the same validator and matcher.
+
+  **A candidate only reminds** until it is verified. The text passes the trust scan, and text that reads as bypassing a
+  gate (`--no-verify`, …) is quarantined; "never X without asking" is not a bypass.
+- **Strength and extinction.** A fire opens a window over the next `window` (3) completed tool calls (for a
+  `tool.call` fire, the fired call is the first). A failed call in it (with the guarded signature, for a trigger that
+  names one) is a **pairing**; a window that closes without one is a **miss**; a fired call the person refused decides
+  nothing. Strength is `(1 + pairings) / (2 + pairings + misses)`. After `extinctAfter` (5) misses with no pairing
+  between them, the trigger is **extinguished**: archived (audit verb `trigger-extinguished`), never deleted. It no
+  longer fires but is still watched, and a later pairing **revives** it (`trigger-revived`). Spontaneous recovery is
+  not modelled. Windows live in memory, so a fire before a session restore decides nothing.
+- **Cost.** No model call and no store query per tool call: one metadata scan and one text read of the project and user
+  scopes per memory write version build an index bucketed by tool and error signature (at most 256 triggers). Measured
+  with 256 triggers indexed and 128 on the called tool: about 0.07 ms per call for a short command and under 0.1 ms for
+  a 4,000-character one; about 14 ms per index build; p95 0.33 ms per call at 200 indexed triggers (plan 220.1 Task 4).
+  Tokens: one tail line per fire. Off, nothing runs.
+
+### Acquisition from repeated failures
+
+Plan 220.1 Task 2. A failed tool call reaches Rehearsal as a code-written STM `error` record with a failure signature
+([Short-term memory](#short-term-memory)). Rehearsal counts a cited failure record's signature over:
+
+- every STM record of the session with that signature, released ones included, so failures in two Rehearsal windows of
+  one episode meet;
+- earlier sessions of the project (the owner's call, 2026-12-07): a current note of the project scope from another
+  session, written by the exchange archive or by Rehearsal (an exchange whose step trace, or an episode whose failures,
+  carry the tag `failure:<signature>`), counts once per session, at most 4. An agent `memory.insert` carrying the tag
+  does not count. An episode Rehearsal writes is tagged with the signatures of its episode's failures by code.
+
+Two counted failures meet `REHEARSAL_TRIGGER_MIN_FAILURES` (2, unchanged): one failure alone, in one session or across
+sessions, still writes no trigger. A trigger or procedure written on that count cites the records and the earlier notes
+(`sourceEntryIds`). A trigger's `tool.result` cue must name a cited signature counted twice, or the write is refused
+`ungrounded`; its text is still grounded in the cited records, and it stays a candidate that only reminds. Cost: a
+metadata scan of the project scope per Rehearsal pass that has a failure record, and about 8 prompt tokens per failure
+record. Exchanges carry the tag only with `exchanges.steps`; episodes only with `rehearsal.episodes`.
+
+Rehearsal's instruction asks for both writes (plan 220.1 Task 6.1): when error records show the same
+`failure=<signature>` at least twice (the `failed N×` count), a `trigger` citing them (cue `tool.result` on that
+signature, response `remind`, text naming what to do instead); when a failure was followed by a fix that passed, a
+`procedure` whose steps are the fix, citing the failures and the passed outcome. It asks for them even when the error
+message names its own fix, so a later session does not repeat the failure. The rule is static text in the system
+prompt (481 characters), so the pass's system bytes are the same with or without failure records. The gates above are
+unchanged. Why: on gpt-6.1-terra, with the trigger kind described only in the `write_note` schema, Rehearsal wrote only
+the episode in 2 of 2 runs; with the rule it wrote both in 1 of 1, and the next session showed the procedure and fired
+the trigger.
+
+### Sensitization
+
+After a severe failure, caution rises for a few turns and fades (plan 220 Task 6). It acts through conditioned
+responses, so it needs `ltm.triggers` on; `ltm.sensitization` is on by default (`turns` 10) and `false` turns it off.
+
+- **Severe failures**, read from kernel events with no model call:
+  - a call blocked by a `tool.call` deny or a refused ask (`tool.completed` `blocked`, code `hook_denied`): a refused
+    kernel confirm (`decision.resolved` deny), a dismissed `@arnilo/prism-extensions/approval` prompt, a policy deny.
+    A block caused by a memory trigger's own ask does not count: that is the trigger working;
+  - a failed call whose arguments match `operations` (default: `git reset --hard`, `git push --force`, `git clean -f`,
+    `git checkout --`, `git branch -D`, `git stash drop`, `rm -rf`);
+  - a failed call whose arguments match `tests` (default: `bun`, `npm`, `pnpm`, `yarn`, `cargo` and `go` test runs, and
+    `pytest`) after a file edit succeeded in the same run. A file edit is a tool that declares `kind: "edit"` (a host's
+    `write_file` counts), or one named `edit` or `write` when it declares no kind; memory's own tools never count;
+  - a user turn that corrects the last answer (the correction patterns) with a negative cue ("wrong", "broke",
+    "you deleted", "undo", …).
+
+  `operations` and `tests` are argument globs in the trigger matcher's bounded form (`*` and `?`, at most 32 each).
+- **Response.** For `turns` user turns, a **verified** trigger whose cue matches the failed call (the same matcher) or a
+  path it named fires one level higher: `remind` → `suggest` → `require-approval`, the last only for a `tool.call` cue,
+  always capped by `ltm.triggers.allow`; its line says `raised by a recent failure`. A candidate still only reminds.
+  One tail line per open window (at most 4) names the failure by event id (the tool call id, or the correcting turn's
+  entry id), e.g. `- [call_7] caution 0.7: a tool call was refused (bash); check before similar actions.` The caution
+  falls linearly from 1 to 0 over the turns and orders raised triggers within `maxPerTurn`.
+- **Reported.** The `fabric-triggers` tail block carries counts: `fired` (trigger lines), `raised` (fires a window
+  raised) and `caution` (window lines). With triggers on and no trigger stored, a severe failure still renders its
+  caution line: a block with `fired: 0` and `caution` above 0. With triggers off, nothing is watched and nothing renders.
+- **Bounds.** Escalate-only: it never lowers a response or removes friction. Nothing is stored: the windows live in
+  memory per session, so a restore or the session's end drops them, and lasting caution is a trigger (acquired with
+  evidence) instead. Cost: event matching only, no model call and no store query; one line per open window.
+
+## Priming
+
+Priming is an activation state over long-term memory, not a store (plan 220 Task 5, design §5.6.2): earlier exposure
+makes related memory easier to reach. Every mechanism that brings memory to the agent before it asks is configured in
+one section, `ltm.delivery.priming`:
+
+| Field | Mechanism | Default |
+| --- | --- | --- |
+| `directory` | the long-term memory index in the prefix ([Memory directory](#memory-directory)) | on when `semantic` or `tools.root` is set |
+| `rules` | standing rules in the prefix, and rule capture ([Standing rules](#standing-rules)) | on, capture off |
+| `cues` | path cues in the tail ([Path cues](#path-cues)) | on |
+| `inject` | the passive tail ([Selective injection and recall](#selective-injection-and-recall)) | off |
+| `scope` | scope pre-activation: the `memory-priming` prefix block | on, `maxTokens` 400 |
+| `exemplar` | exemplar priming: one past successful episode, as a pointer line | off |
+
+`ltm.delivery.priming: false` turns every mechanism off and sets the `priming` activation term to 0. The recency
+prior stays the `retrieval` activation term (`ltm.retrieval.terms.retrieval`). The fields moved from the top of `ltm`
+with no alias: `ltm.directory`, `ltm.rules`, `ltm.cues` and `ltm.inject` fail with `priming_fields_moved`.
+
+- **Scope pre-activation.** At episode start — a scope set (`memory:scope`, `scope.text`), or the first context build
+  of a session that has one — a lexical recall over the scope text fills a `memory-priming` block in the prompt
+  prefix, after the directory and the rules. The scope is queried as short cue groups (its `key=` names, list
+  fields, paths and named entities; at most three), as probation does, so a note's share is read against one short
+  group, not against a whole task sentence:
+
+  ```text
+  Primed for this episode's scope (verified notes; cite [id] when it helps):
+  [9c1e…] The billing migration moves invoices to Stripe in two phases.
+  [41aa…] episode Billing migration phase one — memory.read 41aa…
+  ```
+
+  Only verified, active, unflagged notes with no harmful evidence enter: `fact`, `preference`, `decision` and
+  `procedure`, each holding at least a fifth of the scope's terms, up to `scope.maxTokens` (400). A candidate reaches
+  the agent only through [probation](#probation), in the tail. A note the rules block already shows is left out, and
+  path cues and procedures skip what the block shows. The text passes the redactor and the block sits in the untrusted
+  envelope. It needs the session tier's scope (STM on), so without one nothing runs.
+- **Pinned per epoch.** The block is built once per session epoch, like the rules block (I7), and rebuilt only on a
+  scope change, a compaction or a retraction. A quiet turn resends its exact bytes, and an additive write does not
+  rebuild it (`prefix-stability.test.ts` pins both).
+- **Exemplar priming** (`exemplar: true`). The same recall also asks for episodes; the best-ranked verified episode with
+  outcome `done` is one pointer line, `[id] episode <title> — memory.read <id>`. Its body is never inlined. Episodes
+  Rehearsal writes are candidates until used, so an exemplar appears once one has been verified. No delivery lane
+  shows an episode, so in normal use none is cited and none is verified. Until that changes, exemplar priming fires
+  only on an episode a host or a person verified (plan 220.1 Task 5; whether a `done` outcome should verify an episode
+  is an open owner question).
+- **Priming as activation.** The block's notes and the exemplar are the session's primed notes. Every later recall in
+  the session — `memory.recall` and the passive tail — gives them the `priming` activation term (weight 1), so recall
+  favours what the episode primed with no extra query. The term is one share of the bounded prior: a primed note is
+  lifted inside `ltm.retrieval.priorBand` and never overtakes a hit more than the band more relevant (I13). A library
+  caller passes the ids as `recall(query, { primed })`.
+- **Cost.** One recall query per epoch and no model call; at most 400 prefix tokens, cached after the first request of
+  the epoch. Nothing runs without a scope, and `scope: false` runs no query.
+- **What it adds (measured, plan 220.1 Task 5).** Scope pre-activation shows the same kinds and statuses as the rules
+  block and skips what that block shows. Below the rules block's 600 tokens (about 30 verified notes per scope) it
+  therefore adds nothing. `scripts/memory-bench/mechanism-probes/priming-scale.mjs` measures it on generated stores,
+  with every session-start lane on and a scope that names the task's component. Results are in
+  `docs/_evidence/memory-bench/220.1/priming-scale.json`:
+
+  | Store (notes) | Rules block | Sessions where priming adds a note (default lanes) | Needed note reached by priming alone, turn shares no term |
+  | --- | --- | --- | --- |
+  | 20 | 60% full | 0% | 0% (the rules block shows it) |
+  | 50 | full | 100% | 17% |
+  | 500 | full | 100% | 92% |
+  | 5,000 | full | 100% | 100% |
+
+  The task-text tail (off by default) reaches the needed note too when the user's turn names it. Priming keeps a
+  byte-identical prefix and uses at most 1 recall per epoch and 350 tokens. On gpt-6.1-terra the needed note reached
+  the model only through the priming block, and the model acted on it. With priming off, nothing delivered the note
+  (`activation.json`, row `priming`).
 
 ## Compatibility (the contract from graduation)
 
@@ -2499,16 +2936,19 @@ and every later minor version (the same promise plan 185 Task 5 makes for the ke
 
 - **Exports.** The names in [Stable exports](#stable-exports) and their signatures. `src/session/__tests__/root-exports.test.ts`
   and `src/ltm/__tests__/root-exports.test.ts` freeze the barrel.
-- **Session commands and tools.** `memory:session`, `memory:session:model`, `memory:session:status` and `memory:session:view`, with their argument shapes, and the `recall`
-  tool (its name is the package option, default `recall`). A host may name them in approval and policy rules. Their
-  descriptions may change; the names do not.
-- **Session records.** The ledger record names (`OBSERVATIONS_RECORDED`, `OBSERVATIONS_REPEATED`, `REFLECTIONS_RECORDED`,
-  `TASK_STATE_RECORDED`, `BOUNDARY_RECORDED`, `OBSERVATIONS_TOMBSTONED`), and
+- **Session commands and tools.** `memory:session`, `memory:session:model`, `memory:session:status` and `memory:session:view`, with their argument shapes, and
+  `memory.recall`'s session arguments (`ids`, `query`, `tier`, `cursor`, `entry`). A host may name them in approval and
+  policy rules. Their descriptions may change; the names do not. **Owner exception (plan 219 Task 4, 2026-11-30):** the
+  session `recall` tool and its `recall` config field were stable in 0.14 and are retired with no alias, for one
+  recall surface; a config that sets `recall` fails with `option_retired`, and a policy rule naming `recall` names
+  `memory.recall` instead.
+- **Session records.** The ledger record names (`OBSERVATIONS_RECORDED`, `OBSERVATIONS_REPEATED`,
+  `TASK_STATE_RECORDED`, `BOUNDARY_RECORDED`, `SCOPE_SET`), and
   the ledger and state formats: a record this version cannot validate is skipped, never rewritten or deleted.
 - **LTM tools.** The six names in [Tools](#tools) with their `effects`; a host may name them in approval and policy rules.
   `memory.view` and `memory.read` stay `read`, `memory.insert` and `memory.replace` stay `edit`, `memory.recall`
   stays `read`, and `memory.forget` stays `write`. Tool descriptions may change; the names and effects do not.
-- **LTM commands.** `memory`, `memory:reindex`, `memory:export`, `memory:import`, `memory:archive`, `memory:consolidate`,
+- **LTM commands.** `memory`, `memory:reindex`, `memory:export`, `memory:import`, `memory:archive`,
   `memory:maintain`, `memory:status`, `memory:share` and `memory:lifecycle`, with their argument shapes; a new command
   is additive.
 - **Config.** Every field marked `contract` in [Config stability](#config-stability). A contract field is never removed
@@ -2527,8 +2967,8 @@ and every later minor version (the same promise plan 185 Task 5 makes for the ke
 - Ranking and scoring, injection budgets, the delivery format, prompt text, tool descriptions, and a preset's contents
   inside its contract (a change to those bumps `CONVERSATIONAL_PRESET_REVISION` or `CODING_PRESET_REVISION`).
 - Anything classified "Not exported" under [Stable exports](#stable-exports).
-- The five **experimental** features (plan 210 Task 7), each marked in its section: Multi-query recall (`memory.recall` `queries`),
-  `unmatchedTerms` in recall results, Read-time state grouping, The memory directory (`ltm.directory`, `memory.view`, tier
+- The four **experimental** features (plan 210 Task 7), each marked in its section: Multi-query recall (`memory.recall` `queries`),
+  `unmatchedTerms` in recall results, The memory directory (`ltm.delivery.priming.directory`, `memory.view`, tier
   `experimental` in [Config stability](#config-stability)), and Agentic lexical navigation (`memory.read` `around` / `session`).
 
 ### Experimental features after graduation
@@ -2544,9 +2984,12 @@ in the package. The audit's holds (2026-11-08), each kept until a measured benef
 | --- | --- |
 | Multi-query recall | Removing the tool affordances is not shown non-inferior (CI lower bound −7.3 to −17.9 points against the −2 margin) and the benefit lower bound is below 0 on both answer models. |
 | `unmatchedTerms` in recall results | Shares the same arm and evidence as multi-query recall. |
-| Read-time state grouping | Removal is not shown non-inferior (lower bound −4.5 to −21.3) and the benefit lower bound is −15.4 (large) and −4.3 (small). |
 | The memory directory | Removal is not shown non-inferior on LoCoMo (lower bound −14.9 large, −9.8 small) and the benefit lower bound is −4.4 and −8.2. |
 | Agentic lexical navigation | It missed the frozen plan 202 Task 5 rules, which bars a keep on benefit, and removal is not shown non-inferior (lower bound as low as −20 points). The tool is how an agent pages through neighbours and sessions, and the wave-1 losses say removing it could harm. |
+
+Read-time state grouping was held here too: its removal was not shown non-inferior (lower bound −4.5 to −21.3).
+Plan 219.1 Task 7 replaced it with the `history` recall mode, which labels only real lineage. Gate M-T's `RT-modes`
+leave-one-out decides whether that replacement stands.
 
 The 31 features wave 1 did not measure are not removed and not held here; they are `unmeasured` and carry no claim
 (plan 223 Task 3).
@@ -2566,7 +3009,7 @@ The 31 features wave 1 did not measure are not removed and not held here; they a
 Every field is `contract` (shape and meaning frozen at API level 1), `tuning` (its value may change in a minor
 version) or `experimental` (the feature is an owner hold from the plan 210 audit and can change or go in a minor version;
 the schema annotates these fields `tuning`, the kernel schema vocabulary having two tiers). `ltm.*` is the long-term
-memory component (the former `@arnilo/prism-memory-fabric` config). `stm`, `wm`, `rehearsal`, `ltm` and `sleep` also take `false`. `src/ltm/__tests__/stability.test.ts` checks this
+memory component (the former `@arnilo/prism-memory-fabric` config). `stm`, `rehearsal`, `ltm` and `sleep` also take `false`. `src/ltm/__tests__/stability.test.ts` checks this
 table against `memorySystemConfigSchema`; a field without a tier, or a tier that disagrees with the table, fails the test.
 
 | field | tier |
@@ -2576,6 +3019,7 @@ table against `memorySystemConfigSchema`; a field without a tier, or a tier that
 | `stm.model` | contract |
 | `stm.instruction` | contract |
 | `stm.thinkingLevel` | tuning |
+| `stm.outputTokens` | tuning |
 | `stm.triggerTokens` | tuning |
 | `stm.contextTokens` | tuning |
 | `stm.habituation` | contract |
@@ -2583,23 +3027,15 @@ table against `memorySystemConfigSchema`; a field without a tier, or a tier that
 | `stm.boundaries` | contract |
 | `stm.boundaryGapMinutes` | tuning |
 | `stm.verbatimUserChars` | tuning |
-| `wm` | experimental |
-| `wm.model` | experimental |
-| `wm.instruction` | experimental |
-| `wm.thinkingLevel` | experimental |
-| `wm.triggerTokens` | experimental |
-| `wm.batchTokens` | experimental |
-| `wm.targetRatio` | experimental |
-| `wm.rejudgeTokens` | experimental |
-| `wm.lookAheadRecords` | experimental |
-| `wm.lookAheadTokens` | experimental |
-| `wm.protectRequestTasks` | experimental |
-| `wm.policy` | experimental |
 | `rehearsal` | experimental |
 | `rehearsal.model` | experimental |
 | `rehearsal.instruction` | experimental |
 | `rehearsal.thinkingLevel` | experimental |
-| `rehearsal.targetTokens` | experimental |
+| `rehearsal.outputTokens` | experimental |
+| `rehearsal.triggerTokens` | experimental |
+| `rehearsal.targetRatio` | experimental |
+| `rehearsal.disposeTimeoutMs` | experimental |
+| `rehearsal.episodes` | experimental |
 | `rehearsal.policy` | experimental |
 | `context` | contract |
 | `context.compaction` | contract |
@@ -2619,7 +3055,6 @@ table against `memorySystemConfigSchema`; a field without a tier, or a tier that
 | `worker.maxResultBytes` | tuning |
 | `worker.maxMessageBytes` | tuning |
 | `worker.maxErrorBytes` | tuning |
-| `recall` | contract |
 | `recallLimits` | contract |
 | `recallLimits.maxPageLimit` | tuning |
 | `recallLimits.pageBytes` | tuning |
@@ -2632,43 +3067,97 @@ table against `memorySystemConfigSchema`; a field without a tier, or a tier that
 | `ltm.preset` | experimental |
 | `ltm.enabled` | experimental |
 | `ltm.inject` | experimental |
-| `ltm.inject.minSimilarity` | experimental |
-| `ltm.inject.minScore` | experimental |
-| `ltm.inject.fullTextScore` | experimental |
-| `ltm.inject.cardExcerpt` | experimental |
-| `ltm.inject.topK` | experimental |
-| `ltm.inject.budgetTokens` | experimental |
-| `ltm.inject.query` | experimental |
-| `ltm.inject.kinds` | experimental |
 | `ltm.semantic` | experimental |
 | `ltm.directory` | experimental |
-| `ltm.directory.maxTopics` | experimental |
-| `ltm.directory.maxFiles` | experimental |
-| `ltm.directory.maxTokens` | experimental |
-| `ltm.directory.stopWords` | experimental |
 | `ltm.recall` | experimental |
 | `ltm.recall.expansion` | experimental |
-| `ltm.recall.gather` | experimental |
 | `ltm.recall.window` | experimental |
+| `ltm.retrieval` | experimental |
+| `ltm.retrieval.fields` | experimental |
+| `ltm.retrieval.fields.body` | experimental |
+| `ltm.retrieval.fields.keys` | experimental |
+| `ltm.retrieval.fields.cues` | experimental |
+| `ltm.retrieval.priorBand` | experimental |
+| `ltm.retrieval.terms` | experimental |
+| `ltm.retrieval.terms.scope` | experimental |
+| `ltm.retrieval.terms.storage` | experimental |
+| `ltm.retrieval.terms.retrieval` | experimental |
+| `ltm.retrieval.terms.decay` | experimental |
+| `ltm.retrieval.terms.time` | experimental |
+| `ltm.retrieval.terms.context` | experimental |
+| `ltm.retrieval.terms.association` | experimental |
+| `ltm.retrieval.terms.priming` | experimental |
+| `ltm.retrieval.levels` | experimental |
+| `ltm.retrieval.levels.path` | experimental |
+| `ltm.retrieval.levels.project` | experimental |
+| `ltm.retrieval.levels.team` | experimental |
+| `ltm.retrieval.levels.agent` | experimental |
+| `ltm.retrieval.levels.user` | experimental |
+| `ltm.retrieval.time` | experimental |
+| `ltm.retrieval.time.enabled` | experimental |
+| `ltm.retrieval.time.episodes` | experimental |
+| `ltm.retrieval.context` | experimental |
+| `ltm.retrieval.context.enabled` | experimental |
+| `ltm.retrieval.context.scope` | experimental |
+| `ltm.retrieval.context.paths` | experimental |
+| `ltm.retrieval.context.maxTerms` | experimental |
+| `ltm.retrieval.association` | experimental |
+| `ltm.retrieval.association.enabled` | experimental |
+| `ltm.retrieval.association.seeds` | experimental |
+| `ltm.retrieval.association.hops` | experimental |
+| `ltm.retrieval.association.maxNodes` | experimental |
+| `ltm.retrieval.modes` | experimental |
+| `ltm.retrieval.modes.enabled` | experimental |
+| `ltm.retrieval.modes.gather` | experimental |
+| `ltm.retrieval.modes.gather.window` | experimental |
+| `ltm.retrieval.modes.gather.hits` | experimental |
+| `ltm.retrieval.modes.gather.budget` | experimental |
+| `ltm.retrieval.modes.gather.lambda` | experimental |
+| `ltm.retrieval.metamemory` | experimental |
+| `ltm.retrieval.metamemory.enabled` | experimental |
+| `ltm.retrieval.metamemory.answer` | experimental |
+| `ltm.retrieval.metamemory.partial` | experimental |
 | `ltm.rules` | experimental |
-| `ltm.rules.capture` | experimental |
-| `ltm.rules.maxTokens` | experimental |
-| `ltm.rules.scopes` | experimental |
-| `ltm.rules.kinds` | experimental |
 | `ltm.cues` | experimental |
-| `ltm.cues.budgetTokens` | experimental |
-| `ltm.cues.maxPerTurn` | experimental |
+| `ltm.delivery` | experimental |
+| `ltm.delivery.priming` | experimental |
+| `ltm.delivery.priming.directory` | experimental |
+| `ltm.delivery.priming.directory.maxTopics` | experimental |
+| `ltm.delivery.priming.directory.maxFiles` | experimental |
+| `ltm.delivery.priming.directory.maxTokens` | experimental |
+| `ltm.delivery.priming.directory.stopWords` | experimental |
+| `ltm.delivery.priming.rules` | experimental |
+| `ltm.delivery.priming.rules.capture` | experimental |
+| `ltm.delivery.priming.rules.maxTokens` | experimental |
+| `ltm.delivery.priming.rules.scopes` | experimental |
+| `ltm.delivery.priming.rules.kinds` | experimental |
+| `ltm.delivery.priming.cues` | experimental |
+| `ltm.delivery.priming.cues.budgetTokens` | experimental |
+| `ltm.delivery.priming.cues.maxPerTurn` | experimental |
+| `ltm.delivery.priming.inject` | experimental |
+| `ltm.delivery.priming.inject.minSimilarity` | experimental |
+| `ltm.delivery.priming.inject.minScore` | experimental |
+| `ltm.delivery.priming.inject.fullTextScore` | experimental |
+| `ltm.delivery.priming.inject.cardExcerpt` | experimental |
+| `ltm.delivery.priming.inject.topK` | experimental |
+| `ltm.delivery.priming.inject.budgetTokens` | experimental |
+| `ltm.delivery.priming.inject.query` | experimental |
+| `ltm.delivery.priming.inject.kinds` | experimental |
+| `ltm.delivery.priming.scope` | experimental |
+| `ltm.delivery.priming.scope.maxTokens` | experimental |
+| `ltm.delivery.priming.exemplar` | experimental |
+| `ltm.delivery.probation` | experimental |
+| `ltm.delivery.probation.maxNotes` | experimental |
+| `ltm.delivery.probation.budgetTokens` | experimental |
+| `ltm.delivery.procedures` | experimental |
+| `ltm.delivery.procedures.maxPerTurn` | experimental |
+| `ltm.delivery.procedures.budgetTokens` | experimental |
 | `ltm.team` | experimental |
 | `ltm.team.dir` | experimental |
 | `ltm.team.write` | experimental |
 | `ltm.scopes` | experimental |
 | `ltm.scopes.tenantId` | experimental |
 | `ltm.scopes.priors` | experimental |
-| `ltm.scopes.priors.path` | experimental |
-| `ltm.scopes.priors.project` | experimental |
-| `ltm.scopes.priors.team` | experimental |
-| `ltm.scopes.priors.agent` | experimental |
-| `ltm.scopes.priors.user` | experimental |
 | `ltm.scopes.user` | experimental |
 | `ltm.scopes.agent` | experimental |
 | `ltm.scopes.project` | experimental |
@@ -2677,6 +3166,8 @@ table against `memorySystemConfigSchema`; a field without a tier, or a tier that
 | `ltm.store` | experimental |
 | `ltm.store.markdown` | experimental |
 | `ltm.store.markdown.dir` | experimental |
+| `ltm.store.markdown.indexWrite` | experimental |
+| `ltm.store.markdown.indexWrite.coalesceMs` | experimental |
 | `ltm.store.sqlite` | experimental |
 | `ltm.store.sqlite.path` | experimental |
 | `ltm.store.postgres` | experimental |
@@ -2701,6 +3192,20 @@ table against `memorySystemConfigSchema`; a field without a tier, or a tier that
 | `ltm.lessons.nudge` | experimental |
 | `ltm.lessons.minTurnsBetweenNudges` | experimental |
 | `ltm.lessons.archiveAfterSessions` | experimental |
+| `ltm.episodes` | experimental |
+| `ltm.episodes.maxExcerptBytes` | experimental |
+| `ltm.skills` | experimental |
+| `ltm.skills.minSuccesses` | experimental |
+| `ltm.skills.minSessions` | experimental |
+| `ltm.triggers` | experimental |
+| `ltm.triggers.maxPerTurn` | experimental |
+| `ltm.triggers.allow` | experimental |
+| `ltm.triggers.extinctAfter` | experimental |
+| `ltm.triggers.window` | experimental |
+| `ltm.sensitization` | experimental |
+| `ltm.sensitization.turns` | experimental |
+| `ltm.sensitization.operations` | experimental |
+| `ltm.sensitization.tests` | experimental |
 | `ltm.lifecycle` | experimental |
 | `ltm.lifecycle.verifyAfterSessions` | experimental |
 | `ltm.lifecycle.decay` | experimental |
@@ -2716,8 +3221,6 @@ table against `memorySystemConfigSchema`; a field without a tier, or a tier that
 | `ltm.lifecycle.storageWeights.harmful` | experimental |
 | `ltm.lifecycle.storageWeights.outcome` | experimental |
 | `ltm.lifecycle.recall` | experimental |
-| `ltm.lifecycle.recall.retrieval` | experimental |
-| `ltm.lifecycle.recall.storage` | experimental |
 | `ltm.lifecycle.archive` | experimental |
 | `ltm.lifecycle.archive.retrievalBelow` | experimental |
 | `ltm.lifecycle.archive.storageBelow` | experimental |
@@ -2732,27 +3235,14 @@ table against `memorySystemConfigSchema`; a field without a tier, or a tier that
 | `ltm.lifecycle.capacity.project` | experimental |
 | `ltm.lifecycle.capacity.project.notes` | experimental |
 | `ltm.lifecycle.capacity.project.tokens` | experimental |
+| `ltm.lifecycle.episodeCapacity` | experimental |
+| `ltm.lifecycle.episodeCapacity.notes` | experimental |
+| `ltm.lifecycle.episodeCapacity.tokens` | experimental |
 | `ltm.lifecycle.exchangeCapacity` | experimental |
 | `ltm.lifecycle.exchangeCapacity.hotTokens` | experimental |
 | `ltm.lifecycle.merge` | experimental |
 | `ltm.lifecycle.merge.duplicateDice` | experimental |
 | `ltm.promote` | experimental |
-| `ltm.promote.model` | experimental |
-| `ltm.promote.minScore` | experimental |
-| `ltm.promote.weights` | experimental |
-| `ltm.promote.weights.explicit` | experimental |
-| `ltm.promote.weights.correction` | experimental |
-| `ltm.promote.weights.outcome` | experimental |
-| `ltm.promote.weights.recurrence` | experimental |
-| `ltm.promote.weights.generality` | experimental |
-| `ltm.promote.weights.ephemerality` | experimental |
-| `ltm.promote.weights.derivability` | experimental |
-| `ltm.promote.weights.duplicate` | experimental |
-| `ltm.promote.maxCandidates` | experimental |
-| `ltm.promote.minTurnsBetween` | experimental |
-| `ltm.promote.derivableFrom` | experimental |
-| `ltm.promote.maxOutputTokens` | experimental |
-| `ltm.promote.thinkingLevel` | experimental |
 | `ltm.decisions` | experimental |
 | `ltm.decisions.model` | experimental |
 | `ltm.decisions.points` | experimental |
@@ -2765,7 +3255,7 @@ removing a name is a deliberate API decision.
 
 - **Stable (API level 1).** The default package definition, `memorySystemConfigSchema`, `MemorySessionLedgerError`,
   `resolveMemorySystemConfig`, the ledger record names (`OBSERVATIONS_RECORDED`, `OBSERVATIONS_REPEATED`,
-  `WM_RECORDED`, `TASK_STATE_RECORDED`, `BOUNDARY_RECORDED`, `OBSERVATIONS_TOMBSTONED`, `SCOPE_SET`, `SCOPE_STEP`), `foldObservationalMemoryLedger`, `activeObservations`, `activeWmItems`,
+  `TASK_STATE_RECORDED`, `BOUNDARY_RECORDED`, `SCOPE_SET`), `foldObservationalMemoryLedger`, `activeObservations`,
   `buildObservationalMemoryContextBlocks`, `createMemoryId`, and the config, ledger and
   record types. For long-term
   memory: `createMemory`, `createLongTermMemory`, `memoryFabricConfigSchema` (the `ltm`
@@ -2773,10 +3263,10 @@ removing a name is a deliberate API decision.
   `exportMemoryOkf`, `importMemoryOkf`, `runMemoryConformance`, `SCOPE_CLOCK_COUNTER` (a store's `scopeCounter` name),
   the read-only `MEMORY_LTM_SERVICE`, `createMemoryLtmPort`, `MAX_LTM_READ_IDS`, `MAX_LTM_PAGE` and their types,
   `CONVERSATIONAL_PRESET_REVISION`, `CODING_PRESET_REVISION`, and the config, status, report, note and store-adjacent types.
-- **Not exported.** The STM, WM and rehearsal workers (rehearsal is today's dropper) and their prompts, tuning
-  constants, the settings family, flush, commands, the recall tool and the compactor; the helpers the session tiers and
+- **Not exported.** The STM and Rehearsal workers, Rehearsal's LTM write port, and their prompts, tuning
+  constants, flush, commands, the recall tool and the compactor; the helpers the session tiers and
   long-term memory share (type guards, token estimates, recall paging), which long-term memory imports in-package.
-  Long-term memory's prompts (`EPISODE_MERGE_SYSTEM` and the consolidation extractor prompts), tuning constants
+  Long-term memory's prompts (`EPISODE_MERGE_SYSTEM`), tuning constants
   (`DEFAULT_*`, `MAX_*`, `MIN_*`, `HARD_*`), scoring and eviction helpers (`evictionOrder`, `shouldArchive`,
   `isActiveNote`, `capacityUsage`), and the lifecycle, directory and core-block builders. They carry no promise; the
   commands and tools are reached through the package, not through imports.

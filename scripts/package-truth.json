@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-28T18:22:04.266Z",
+  "generatedAt": "2026-12-02T18:27:10.532Z",
   "root": {
     "name": "@arnilo/prism",
     "version": "0.14.3"
@@ -12,6 +12,8 @@
     "@arnilo/prism-memory-system": "0.14.1",
     "@arnilo/prism-ai": "0.14.1",
     "@arnilo/prism-tools": "0.14.0",
+    "@arnilo/prism-ai/anthropic": "0.14.1",
+    "@arnilo/prism-ai/bedrock": "0.14.1",
     "@arnilo/prism-ai/commandcode": "0.14.1",
     "@arnilo/prism-ai/hyper": "0.14.1",
     "@arnilo/prism-ai/kilo": "0.14.1",
@@ -27,13 +29,15 @@
   "counts": {
     "publishable": 7,
     "workspace": 6,
-    "provider": 11,
+    "provider": 13,
     "prismFamily": 0,
     "capability": 6,
     "codeWithPeer": 6,
     "pureManifest": 0
   },
   "providers": [
+    "@arnilo/prism-ai/anthropic",
+    "@arnilo/prism-ai/bedrock",
     "@arnilo/prism-ai/commandcode",
     "@arnilo/prism-ai/hyper",
     "@arnilo/prism-ai/kilo",

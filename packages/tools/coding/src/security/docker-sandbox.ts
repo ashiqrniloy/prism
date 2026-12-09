@@ -553,6 +553,7 @@ class DockerProcessHandle implements SandboxProcessHandle {
 class DockerSandboxSession implements DisposableSandbox {
   readonly id: string;
   readonly capabilities: SandboxCapabilities;
+  readonly supportsStdin = true;
   readonly importIdentity?: SandboxExportMetadata;
   readonly labels?: Readonly<Record<string, string>>;
   private _lastExportIdentity: SandboxExportMetadata | undefined;
@@ -659,7 +660,7 @@ class DockerSandboxSession implements DisposableSandbox {
       if (!cwd.startsWith("/") || cwd.includes("\0")) {
         throw new DockerSandboxError("cwd must be an absolute container path");
       }
-      const args = ["exec", "-u", this.opts.user, "-w", cwd];
+      const args = ["exec", ...(request.stdin !== undefined ? ["-i"] : []), "-u", this.opts.user, "-w", cwd];
       const extraEnv = validateEnv(request.env, this.opts.limits);
       for (const [key, value] of Object.entries(extraEnv)) {
         args.push("-e", `${key}=${value}`);
@@ -670,6 +671,9 @@ class DockerSandboxSession implements DisposableSandbox {
       const result = await this.opts.runner({
         docker: this.opts.docker,
         args,
+        ...(request.stdin !== undefined
+          ? { stdin: Buffer.from(request.stdin.buffer, request.stdin.byteOffset, request.stdin.byteLength) }
+          : {}),
         signal: request.signal,
         timeoutMs,
         maxOutputBytes: this.opts.limits.maxOutputBytes,

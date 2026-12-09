@@ -1,0 +1,44 @@
+{
+  "kind": "219-ama-bench-job",
+  "plan": 219,
+  "task": 7,
+  "jobId": "219.1-mt.hy4f.ama-bench.RT-modes",
+  "attemptId": "219.1-mt.hy4f.ama-bench.RT-modes@1",
+  "arm": "RT-modes",
+  "models": {
+    "answer": "opencode-go/hy4-flash",
+    "worker": "opencode-go/hy4-flash"
+  },
+  "partition": "dev",
+  "maxInputTokens": 60000000,
+  "usageSource": "wire-proxy",
+  "ingest": "shared",
+  "protocol": "2d33ff6d86428d2a3d2af3ed68ca4949517f3c1a3090fcf06a23302a0898040c",
+  "productHash": "4f71fd9ff3c7ef5b0785229781ed5c627196531b3b79a963caa63db8abf02f28",
+  "status": "failed",
+  "inputTokens": 4739234,
+  "cacheReadTokens": 1434310,
+  "outputTokens": 398954,
+  "usageComplete": true,
+  "usageMissingExchanges": 0,
+  "byRoute": {
+    "answer": {
+      "inputTokens": 4691271,
+      "cacheReadTokens": 1434112,
+      "outputTokens": 351337,
+      "exchanges": 237,
+      "usageMissingExchanges": 0
+    },
+    "judges": {
+      "inputTokens": 47963,
+      "cacheReadTokens": 198,
+      "outputTokens": 47617,
+      "exchanges": 114,
+      "usageMissingExchanges": 0
+    }
+  },
+  "failure": {
+    "name": "QuotaExhausted",
+    "message": "Provider usage limit reached"
+  }
+}

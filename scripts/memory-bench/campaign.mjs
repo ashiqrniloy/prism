@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { closeSync, existsSync, openSync } from "node:fs";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import { historicalVariants } from "./ablations.mjs";
 import {
   ACCEPTANCE_1888_EVIDENCE,
@@ -54,6 +54,7 @@ import {
   fullReferenceReuse1889,
   HARNESS_PATHS,
   heldout1888,
+  memoryProductHash,
   PREFIX_PRODUCT_PATHS,
   PREFIX_WORKTREE,
   prefixArmAudit,
@@ -99,6 +100,8 @@ import {
   reserveAttempt,
   saveJournal,
 } from "./journal.mjs";
+import { preflightLocomoF1 } from "./judge.mjs";
+import { isQuotaText, QUOTA_FAILURE } from "./quota.mjs";
 import { robustnessCriteriaHash } from "./robustness.mjs";
 import { assertComparableServedDeployments } from "./served-model.mjs";
 import subsets from "./subsets.json" with { type: "json" };
@@ -112,6 +115,7 @@ import {
   TASK5_SMOKE_SUMMARY,
   TASK5_SUMMARY,
 } from "./task5-execute.mjs";
+import { reportUsage } from "./usage.mjs";
 import { variantProvenance } from "./variants.mjs";
 import { screen209WorkArgv as workOutcomeArgv } from "./work-outcome/argv.mjs";
 
@@ -126,8 +130,7 @@ const ACCEPTANCE_LOGS = ".cache/memory-bench/188.7";
  */
 export function quotaWindowFailure(report) {
   if (!report || report.status === "completed") return false;
-  const text = `${report.failure?.message ?? ""}\n${report.failure?.cause?.message ?? ""}\n${(report.errors ?? []).map((error) => error.message).join("\n")}`;
-  return /GoUsageLimit|usage limit|quota|402|payment required|credit balance|insufficient/i.test(text);
+  return report.failure?.name === QUOTA_FAILURE.name || isQuotaText(failureText(report));
 }
 
 /** Every message a failed report carries, in the order a provider put it. */
@@ -263,16 +266,25 @@ export function retryUncounted(spec, attempt) {
   return Boolean(spec.freeRouteRetries) && (freeRouteRetryCause(attempt) || attempt?.status === "abandoned");
 }
 
-/** A 4xx that names an input problem is deterministic: the same arm on the same question will be
+const ROUTE_UNAVAILABLE_TEXT =
+  /model_not_found|does not exist|unknown model|isn't included|is not included|not included in|no longer available|\bmodel\b[^\n]*(?:withdrawn|removed|unavailable|deprecated)/i;
+
+/** A 4xx that names an input problem or a withdrawn route is deterministic: the same arm will be
  * refused again, so the campaign records it once and stops. `429` and transport errors stay retryable.
  */
 export function permanentFailure(report) {
   if (!report || report.status === "completed" || report.status === "token-ceiling") return null;
+  const allText = failureText(report);
+  if (/context (length|window)|too many tokens|maximum context/i.test(allText)) return "context-exceeds-model";
+  if (ROUTE_UNAVAILABLE_TEXT.test(allText)) return "model-unavailable";
   const message = String(report.failure?.message ?? "");
-  if (/context (length|window)|too many tokens|maximum context/i.test(message)) return "context-exceeds-model";
   if (/unsupported|invalid_request|not supported|does not support/i.test(message)) return "unsupported-by-provider";
-  if (/model_not_found|does not exist|unknown model/i.test(message)) return "model-unavailable";
   return null;
+}
+
+/** True when a provider reports that a model route disappeared or is not included in the subscription. */
+export function routeUnavailableFailure(report) {
+  return permanentFailure(report) === "model-unavailable";
 }
 
 /**
@@ -299,49 +311,190 @@ export async function cacheProbeRows(evidence) {
   );
 }
 
+/** Finished QA reports survive journal rollover. The child still validates the complete protocol. */
+export async function checkpointReports(directory, stem, productHash) {
+  const names = await readdir(directory);
+  const candidates = [];
+  for (const name of names) {
+    const suffix = name.slice(stem.length);
+    if (!name.startsWith(stem) || !/^(?:-\d+)?\.json$/.test(suffix)) continue;
+    const path = resolve(directory, name);
+    const report = JSON.parse(await readFile(path, "utf8"));
+    if (report.status === "completed" && report.productHash === productHash && report.protocolHash && Array.isArray(report.results))
+      candidates.push({ path, modified: (await stat(path)).mtimeMs });
+  }
+  return candidates.sort((a, b) => b.modified - a.modified || b.path.localeCompare(a.path)).map(({ path }) => path);
+}
+
 /** A resumed report includes prior usage already charged to a previous held attempt/campaign. */
-export function incrementalAttemptUsage(report, prior) {
-  const usageComplete = report.usageComplete === true && (!prior || prior.usageComplete === true);
+export function incrementalAttemptUsage(report, previousReport) {
+  const usage = reportUsage(report);
+  const prior = reportUsage(previousReport);
+  const fullyMeasured =
+    prior && report.resumedFrom?.newUsageComplete !== undefined
+      ? report.resumedFrom.newUsageComplete === true
+      : usage.usageComplete === true && (!prior || prior.usageComplete === true);
+  const usageComplete = fullyMeasured && Number.isSafeInteger(usage.inputTokens) && (!prior || Number.isSafeInteger(prior.inputTokens));
   const result = { usageComplete };
   for (const key of ["inputTokens", "outputTokens", "cacheReadTokens"]) {
-    const value = report[key] ?? 0;
+    const value = usage[key] ?? 0;
     const previous = prior?.[key] ?? 0;
     if (usageComplete && (!Number.isSafeInteger(value) || !Number.isSafeInteger(previous) || previous < 0 || value < previous))
       throw new Error("Invalid cumulative usage in resumed report");
     result[key] = usageComplete ? value - previous : value;
   }
+  // Plan 219.2 Task 22: incomplete usage the report bounds is charged at that bound, not the whole reservation.
+  const accounted = report?.accountedInputTokens;
+  const priorAccounted = previousReport ? (previousReport.accountedInputTokens ?? prior?.inputTokens ?? 0) : 0;
+  if (!usageComplete && Number.isSafeInteger(accounted) && Number.isSafeInteger(priorAccounted) && accounted >= priorAccounted)
+    result.accountedInputTokens = accounted - priorAccounted;
   return result;
 }
 
+/** Gate M-2 left with working memory (plan 218.4): selecting it is refused by name. */
+export class GateM2Dropped extends Error {
+  constructor() {
+    super(
+      "gate M-2 was dropped (plan 218.4): working memory was removed; its evidence under docs/_evidence/memory-bench/218 stays as written",
+    );
+    this.name = "GateM2Dropped";
+  }
+}
+const gateM2Dropped = () => new GateM2Dropped();
+
 /** Per-mode evidence, journal, manifest and gate rules. 188.8 reuses 188.7's journal machinery. */
 /** The owner-gated development screens: free routes plus named paid models, re-run from checkpoint on transient faults. */
-const SCREEN_MODES = new Set(["screen208", "screen209", "campaign210", "gateM1", "gateM2"]);
+const SCREEN_MODES = new Set(["screen208", "screen209", "campaign210", "gateM1", "gateM2", "gateM3", "gateMT", "gateM4", "gateM41"]);
 
 function runSpec(mode) {
-  // Plan 218 Task 6: gate M-2 (WM against STM-only and the pinned pre-redesign observer), the OpenCode Go subscription.
-  if (mode === "gateM2") {
+  // Plan 218 Task 6: gate M-2 (WM against STM-only and the pinned pre-redesign observer) was dropped with working memory
+  // (plan 218.4, owner 2026-11-21); its runs and evidence (`218/runs`) stay as written, and no campaign runs it again.
+  if (mode === "gateM2") throw gateM2Dropped();
+  // Plan 219 Task 7: gate M-3 (Rehearsal), OpenCode Go until its usage limit (owner, 2026-11-30), which halts the run.
+  if (mode === "gateM3") {
     let built;
-    const m2 = () => import("./wm-gate.mjs");
+    const m3 = () => import("./rehearsal-gate.mjs");
     return {
-      evidence: "docs/_evidence/memory-bench/218/runs",
-      logs: ".cache/memory-bench/218/logs",
-      outputPrefix: process.env.PRISM_MEMORY_BENCH_218_SMOKE === "1" ? "smoke-218-m2" : "run-218-m2",
-      summaryPath: "docs/_evidence/memory-bench/218/runs/execution-run.json",
-      journalPath: ".cache/memory-bench/218/journal.json",
-      summaryKind: "218-m2-run",
-      timeout: "432000s",
+      // The paid continuation (owner, 2026-12-01): its own journal and prefix; the free phase's stay as written.
+      evidence: "docs/_evidence/memory-bench/219/runs",
+      logs: ".cache/memory-bench/219/logs",
+      outputPrefix: process.env.PRISM_MEMORY_BENCH_219_SMOKE === "1" ? "smoke-219-m3p" : "run-219-m3p",
+      summaryPath: "docs/_evidence/memory-bench/219/runs/execution-run-paid.json",
+      journalPath: ".cache/memory-bench/219/journal-paid.json",
+      summaryKind: "219-m3-run",
+      timeout: "172800s",
       maxAttempts: 3,
       freeRouteRetries: true,
+      haltOnQuotaWindow: true,
+      haltOnRouteUnavailable: true,
       build: async () => {
-        built = await (await m2()).buildExecutableM2Manifest();
+        built = await (await m3()).buildExecutableM3Manifest();
         return built;
       },
-      preflight: async (manifest) => (await m2()).preflightM2(manifest),
+      preflight: async (manifest) => (await m3()).preflightM3(manifest),
       write: async () => {
-        const { M2_EXECUTION_MANIFEST, M2_RUNS } = await m2();
-        await mkdir(M2_RUNS, { recursive: true });
+        const { M3_EXECUTION_MANIFEST, M3_RUNS } = await m3();
+        await mkdir(M3_RUNS, { recursive: true });
         await writeFile(
-          built.executionManifestPath ?? M2_EXECUTION_MANIFEST,
+          built.executionManifestPath ?? M3_EXECUTION_MANIFEST,
+          `${JSON.stringify({ generatedAt: new Date().toISOString(), ...built, results: [] }, null, 2)}\n`,
+        );
+      },
+    };
+  }
+  // Plan 219.1 Task 9: gate M-T (retrieval), OpenCode Go's paid hy4-flash route on the owner's word (2026-12-03).
+  if (mode === "gateMT") {
+    let built;
+    const mt = () => import("./retrieval-gate.mjs");
+    const smoke = process.env.PRISM_MEMORY_BENCH_2191_SMOKE === "1";
+    return {
+      evidence: "docs/_evidence/memory-bench/219.1/runs",
+      logs: ".cache/memory-bench/219.1/logs",
+      outputPrefix: smoke ? "smoke-219.1-mt" : "run-219.1-mt",
+      summaryPath: "docs/_evidence/memory-bench/219.1/runs/execution-run.json",
+      journalPath: ".cache/memory-bench/219.1/journal.json",
+      summaryKind: "219.1-mt-run",
+      timeout: "172800s",
+      maxAttempts: 3,
+      freeRouteRetries: true,
+      haltOnQuotaWindow: true,
+      haltOnRouteUnavailable: true,
+      build: async () => {
+        built = await (await mt()).buildExecutableMTManifest();
+        return built;
+      },
+      preflight: async (manifest) => (await mt()).preflightMT(manifest),
+      write: async () => {
+        const { MT_EXECUTION_MANIFEST, MT_RUNS } = await mt();
+        await mkdir(MT_RUNS, { recursive: true });
+        await writeFile(
+          built.executionManifestPath ?? MT_EXECUTION_MANIFEST,
+          `${JSON.stringify({ generatedAt: new Date().toISOString(), ...built, results: [] }, null, 2)}\n`,
+        );
+      },
+    };
+  }
+  // Plan 220 Task 8: gate M-4 (non-declarative), gpt-6.1-terra on the ChatGPT subscription on the owner's word (2026-12-06).
+  if (mode === "gateM4") {
+    let built;
+    const m4 = () => import("./non-declarative-gate.mjs");
+    const smoke = process.env.PRISM_MEMORY_BENCH_220_SMOKE === "1";
+    return {
+      evidence: "docs/_evidence/memory-bench/220/runs",
+      logs: ".cache/memory-bench/220/logs",
+      outputPrefix: smoke ? "smoke-220-m4" : "run-220-m4",
+      summaryPath: "docs/_evidence/memory-bench/220/runs/execution-run.json",
+      journalPath: ".cache/memory-bench/220/journal.json",
+      summaryKind: "220-m4-run",
+      timeout: "172800s",
+      maxAttempts: 3,
+      freeRouteRetries: true,
+      haltOnQuotaWindow: true,
+      haltOnRouteUnavailable: true,
+      build: async () => {
+        built = await (await m4()).buildExecutableM4Manifest();
+        return built;
+      },
+      preflight: async (manifest) => (await m4()).preflightM4(manifest),
+      write: async () => {
+        const { M4_EXECUTION_MANIFEST, M4_RUNS } = await m4();
+        await mkdir(M4_RUNS, { recursive: true });
+        await writeFile(
+          built.executionManifestPath ?? M4_EXECUTION_MANIFEST,
+          `${JSON.stringify({ generatedAt: new Date().toISOString(), ...built, results: [] }, null, 2)}\n`,
+        );
+      },
+    };
+  }
+  // Plan 220.1 Task 8: gate M-4.1 (non-declarative, measurable harness). The pilot (`--pilot`, Task 9) needs the
+  // activation precheck record; the gate (Task 12) needs activation and headroom. Both fail closed in `build`.
+  if (mode === "gateM41") {
+    let built;
+    const m41 = () => import("./nondeclarative-gate-41.mjs");
+    const pilot = process.env.PRISM_MEMORY_BENCH_2201_PHASE === "pilot";
+    const phase = pilot ? "pilot" : "gate";
+    return {
+      evidence: "docs/_evidence/memory-bench/220.1/runs",
+      logs: ".cache/memory-bench/220.1/logs",
+      outputPrefix: pilot ? "pilot-220.1-m41" : "run-220.1-m41",
+      summaryPath: `docs/_evidence/memory-bench/220.1/runs/execution-${phase}.json`,
+      journalPath: `.cache/memory-bench/220.1/journal-${phase}.json`,
+      summaryKind: "220.1-m41-run",
+      timeout: "172800s",
+      maxAttempts: 3,
+      freeRouteRetries: true,
+      haltOnQuotaWindow: true,
+      haltOnRouteUnavailable: true,
+      build: async () => {
+        built = await (await m41()).buildExecutableM41Manifest({ pilot });
+        return built;
+      },
+      preflight: async (manifest) => (await m41()).preflightM41(manifest),
+      write: async () => {
+        const { M41_RUNS } = await m41();
+        await mkdir(M41_RUNS, { recursive: true });
+        await writeFile(
+          built.executionManifestPath,
           `${JSON.stringify({ generatedAt: new Date().toISOString(), ...built, results: [] }, null, 2)}\n`,
         );
       },
@@ -1044,11 +1197,11 @@ function maxInputFor(job, available) {
   return Math.floor(Math.min(available, suiteCap));
 }
 
-export async function runCampaign(mode = "task6", { parallelArms = 1, screen = false } = {}) {
+export async function runCampaign(mode = "task6", { parallelArms = 1, screen = false, spec: specOverride } = {}) {
   if (!Number.isSafeInteger(parallelArms) || parallelArms < 1 || parallelArms > 8)
     throw new Error("MemoryBenchArguments: --parallel-arms must be 1-8");
   if (mode === "baseline202" && parallelArms !== 1) throw new Error("BaselineReadiness: serial arms required");
-  const spec = runSpec(mode);
+  const spec = specOverride ?? runSpec(mode);
   await mkdir(spec.logs, { recursive: true });
   await mkdir(spec.evidence, { recursive: true });
   const manifest = await spec.build();
@@ -1061,6 +1214,9 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
   const jobLimit = Number(process.env.PRISM_MEMORY_BENCH_MAX_JOBS ?? 0);
   if (Number.isSafeInteger(jobLimit) && jobLimit > 0) manifest.jobs = manifest.jobs.slice(0, jobLimit);
   manifest.results ??= [];
+  if (manifest.jobs.some((job) => job.suite === "locomo")) {
+    preflightLocomoF1(resolve(process.env.PRISM_MEMORY_BENCH_PYTHON ?? ".cache/memory-bench/python/bin/python3"));
+  }
   if (spec.preflight) await spec.preflight(manifest);
   // Validate the screen profile and the declared dependencies before any evidence file is written.
   const profile = screen ? assertScreenProfile(mode, manifest) : null;
@@ -1110,6 +1266,18 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
         writeSideDirs.set(job.id, resolve(`${WRITE_SIDE_CACHE}/${job.snapshotKey ?? (await writeSideCacheDir({ config: job.config }))}`));
     const writeSideDir = (jobId) => writeSideDirs.get(jobId) ?? null;
     const pushResult = (row) => manifest.results.push(row);
+    const productHashes = new Map();
+    const productHashFor = (cwd) => {
+      const root = resolve(cwd ?? ".");
+      if (!productHashes.has(root))
+        productHashes.set(
+          root,
+          !cwd && (mode === "gateM3" || mode === "gateMT" || mode === "gateM4" || mode === "gateM41")
+            ? manifest.productHash
+            : memoryProductHash(root, null),
+        );
+      return productHashes.get(root);
+    };
     const jobArgv = (job, attempt, maxInput) => {
       // Plan 217 Task 6: a live long-session job (gate M-1), from this tree or the pinned OM-before worktree (`job.cwd`).
       if (job.kind === "long-session")
@@ -1145,6 +1313,21 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
                 ...(job.maxOutputTokens ? ["--max-output-tokens", String(job.maxOutputTokens)] : []),
               ]
             : []),
+        ];
+      // Plan 219 Task 7: a gate M-3 script job (the live multi-session lifecycle, AMA-Bench) with its own fixed argv.
+      if (job.kind === "m3-script")
+        return [
+          "timeout",
+          job.wallTimeCapHours ? `${Math.ceil(job.wallTimeCapHours * 3600)}s` : spec.timeout,
+          "bun",
+          job.script,
+          "--job",
+          job.id,
+          ...job.args,
+          "--max-input-tokens",
+          String(maxInput),
+          "--output",
+          attempt.output,
         ];
       // Plan 209 Task 6: a work-outcome job is its own child (`work-outcome/live.mjs`), under the same journal.
       if (job.kind === "work-outcome")
@@ -1212,6 +1395,12 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
       if (job.maxQuestions) argv.push("--max-questions", String(job.maxQuestions));
       if (job.concurrency) argv.push("--concurrency", String(job.concurrency));
       if (job.ability) argv.push("--ability", job.ability);
+      // Plan 219 Task 7: the STM/Rehearsal worker route of a `full-r` job, and its store snapshots for plan 219.1.
+      if (job.worker) argv.push("--worker", job.worker);
+      if (job.questionIds) argv.push("--question-ids", job.questionIds.join(","));
+      if (job.writeSnapshot) argv.push("--write-snapshot", resolve(job.writeSnapshot));
+      // Plan 219.1 Task 9: a read-time arm answers from another full-r job's per-conversation stores (shared ingest).
+      if (job.seedSnapshot) argv.push("--seed-snapshot", resolve(job.seedSnapshot));
       if (job.seed) argv.push("--seed", String(job.seed));
       for (const spec of job.ablate ?? []) argv.push("--ablate", spec);
       argv.push(...ontologyJobArgs(job));
@@ -1223,7 +1412,10 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
       if (job.writeSide) argv.push("--seed-snapshot", writeSideDir(job.writeSide));
       return argv;
     };
+    let quotaHalted = false;
+    let routeHalted = false;
     const runJob = async (job) => {
+      if (quotaHalted || routeHalted) return { halt: true };
       const retained = mode === "baseline202" ? await assertBaselineContinuation(job) : null;
       if (job.retainedCompletion) {
         pushResult({
@@ -1242,13 +1434,17 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
         pushResult({ id: job.id, status: "deferred", wave: job.wave });
         return;
       }
+      const productHash = await productHashFor(job.cwd);
       const latest = latestAttempt(journal, job.id);
-      if (latest && latest.status === "completed") {
+      if (latest?.status === "completed" && latest.output && existsSync(latest.output)) {
+        const completed = JSON.parse(await readFile(latest.output, "utf8"));
+        if (completed.productHash !== productHash && !(job.cwd && !completed.productHash))
+          throw new Error("MemoryBenchProduct: completed attempt uses a different product; start a new journal");
         pushResult({
           id: job.id,
           attemptId: latest.attemptId,
           status: "completed",
-          usageComplete: latest.usageComplete !== false,
+          usageComplete: latest.usageComplete === true,
           reused: true,
           charged: attemptCharge(latest),
         });
@@ -1316,54 +1512,36 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
         await saveJournal(journalPath, journal);
         return { halt: true };
       }
-      const previous = latest;
-      const candidateSource = previous?.output && existsSync(previous.output) ? previous.output : job.resumeCheckpoint?.path;
-      const candidateReport = candidateSource
-        ? candidateSource === job.resumeCheckpoint?.path
-          ? retained
-          : JSON.parse(await readFile(candidateSource, "utf8"))
-        : null;
-      // A changed product revision changes the protocol hash, so its checkpoints must not be resumed. A run that pins
-      // its source label (PRISM_MEMORY_BENCH_SOURCE, plan 210 C-1) drops checkpoints stamped with another label too.
-      const armRevision = manifest.productRevision?.[job.role] ?? process.env.PRISM_MEMORY_BENCH_SOURCE;
-      const staleResume = Boolean(candidateReport) && armRevision && candidateReport.sourceRevision !== armRevision;
-      if (staleResume)
-        console.log(
-          `drop ${job.id}: checkpoint is from ${candidateReport.sourceRevision?.slice(0, 8)}, arm runs ${armRevision.slice(0, 8)}`,
-        );
-      const resumeSource = staleResume ? null : candidateSource;
-      const resumeReport = staleResume ? null : candidateReport;
+      const armRevision = manifest.productRevision?.[job.role] ?? process.env.PRISM_MEMORY_BENCH_SOURCE ?? productHash;
+      const stem = `${spec.outputPrefix ?? (mode === "task6" ? "v2" : "final")}-${job.id.replace(/[\\/]/g, "-")}`;
+      const scriptJob = ["long-session", "m3-script", "work-outcome"].includes(job.kind);
+      const qaJob = !scriptJob && job.suite !== "lifecycle" && !producers.has(job.id);
+      const priorPath = latest?.output && existsSync(latest.output) ? latest.output : job.resumeCheckpoint?.path;
+      const resumeCandidates = qaJob
+        ? [...new Set([...(priorPath ? [resolve(priorPath)] : []), ...(await checkpointReports(spec.evidence, stem, productHash))])]
+        : [];
       const attemptNumber = journal.attempts.filter((item) => item.jobId === job.id).length;
-      const attempt = reserveAttempt(journal, {
-        jobId: job.id,
-        // Absolute, so a worktree child writes into this repo's evidence and the child's
-        // --output matches the reservation byte for byte.
-        // A job id carries `provider/model`, so it must be flattened or the report lands in a
-        // directory the aggregator never reads.
-        output: resolve(
-          `${spec.evidence}/${spec.outputPrefix ?? (mode === "task6" ? "v2" : "final")}-${job.id.replace(/[\\/]/g, "-")}${attemptNumber > 0 ? `-${attemptNumber + 1}` : ""}.json`,
-        ),
-        maxInputTokens: maxInput,
-      });
-      await saveJournal(journalPath, journal);
-      // This job's own attempt. With --parallel-arms, a sibling reserves after it, so the journal's last attempt is not
-      // this one (gate M-2 sitting 1): its cause would decide this job's retry, pause or halt.
-      const ownAttempt = () => journal.attempts.find((item) => item.attemptId === attempt.attemptId);
+      let output = resolve(spec.evidence, `${stem}${attemptNumber > 0 ? `-${attemptNumber + 1}` : ""}.json`);
+      // A new journal restarts attempt numbering. Preserve the earlier report and its billing evidence.
+      if (mode === "gateM3" || mode === "gateMT" || mode === "gateM4" || mode === "gateM41" || existsSync(output))
+        output = resolve(spec.evidence, `${stem}-${BigInt(`0x${randomBytes(8).toString("hex")}`)}.json`);
       const variants = historicalVariants(job.ablate ?? []);
-      // Provenance is local work: resolve it before the reservation so a network error cannot
-      // strand a reserved attempt.
       await variantProvenance(variants);
+      const attempt = reserveAttempt(journal, { jobId: job.id, output, maxInputTokens: maxInput });
+      await saveJournal(journalPath, journal);
+      const ownAttempt = () => journal.attempts.find((item) => item.attemptId === attempt.attemptId);
       const argv = jobArgv(job, attempt, maxInput);
-      // Continue only a same-protocol checkpoint; the child validates the hash and refuses mismatches.
-      if (resumeSource) argv.push("--resume", resumeSource);
-      const log = openSync(`${spec.logs}/${attempt.attemptId.replace(/[^\w.-]/g, "_")}.log`, "w");
+      for (const path of resumeCandidates) argv.push("--resume-candidate", path);
+      const log = openSync(join(spec.logs, `${basename(output, ".json")}.log`), "w");
       const child = Bun.spawn(argv, {
         cwd: job.cwd ?? process.cwd(),
         env: {
           ...process.env,
           PRISM_MEMORY_BENCH_VARIANTS: JSON.stringify(variants),
           // The report's revision is the product bytes, so a harness commit cannot orphan a checkpoint.
-          ...(armRevision ? { PRISM_MEMORY_BENCH_SOURCE: armRevision } : {}),
+          PRISM_MEMORY_BENCH_SOURCE: armRevision,
+          PRISM_MEMORY_BENCH_PRODUCT_HASH: productHash,
+          PRISM_MEMORY_BENCH_HALT_ON_QUOTA: spec.haltOnQuotaWindow ? "1" : "0",
           PRISM_MEMORY_BENCH_PYTHON: resolve(process.env.PRISM_MEMORY_BENCH_PYTHON ?? ".cache/memory-bench/python/bin/python3"),
           PRISM_MEMORY_BENCH_JOURNAL: journalPath,
           PRISM_MEMORY_BENCH_ATTEMPT: attempt.attemptId,
@@ -1385,6 +1563,8 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
               (stalledJob([...(await priorReports(journal, job.id, attempt.attemptId)), report]) ? "stalled-no-progress" : null))
             : null);
         const dailyQuota = dailyFreeQuotaFailure(report);
+        const resumedPath = resumeCandidates[report.resumedFrom?.candidate];
+        const attemptUsage = incrementalAttemptUsage(report, resumedPath ? JSON.parse(await readFile(resumedPath, "utf8")) : null);
         const quotaWindow =
           !dailyQuota &&
           (quotaWindowFailure(report) ||
@@ -1414,14 +1594,7 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
                     ? "token-ceiling"
                     : "failed",
           cause: dailyQuota ? "quota-daily" : quotaWindow ? "quota-window" : transient ? "transient" : (permanent ?? undefined),
-          ...(mode === "baseline202"
-            ? incrementalAttemptUsage(report, resumeReport)
-            : {
-                inputTokens: report.inputTokens,
-                usageComplete: report.usageComplete !== false,
-                cacheReadTokens: report.cacheReadTokens,
-                outputTokens: report.outputTokens,
-              }),
+          ...attemptUsage,
         });
         pushResult({
           id: job.id,
@@ -1443,7 +1616,7 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
               : transient
                 ? "transient"
                 : (permanent ?? report.failure?.message ?? null),
-          usageComplete: report.usageComplete !== false,
+          usageComplete: attemptUsage.usageComplete,
           charged: attemptCharge(ownAttempt()),
         });
       } else {
@@ -1453,10 +1626,14 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
           inputTokens: attempt.reservedInputTokens,
           usageComplete: false,
         });
-        pushResult({ id: job.id, attemptId: attempt.attemptId, status: "setup-failure", exit });
+        pushResult({ id: job.id, attemptId: attempt.attemptId, status: "setup-failure", exit, usageComplete: false });
         console.error(`failed ${attempt.attemptId}; no report (exit ${exit}); reserved ${attempt.reservedInputTokens}`);
         // Plan 210: a child killed by the host (OOM, signal) before its first report write is retried a bounded number
         // of times; repeated setup failures mean broken arguments and halt as before.
+        if (quotaHalted || routeHalted) {
+          await saveJournal(journalPath, journal);
+          return { halt: true };
+        }
         if (spec.freeRouteRetries) {
           const setups = journal.attempts.filter((item) => item.jobId === job.id && item.status === "setup-failure").length;
           if (setups <= SETUP_RETRIES) {
@@ -1469,6 +1646,17 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
         // arms, but let the running siblings reconcile. A rerun resumes from the journal.
         journal.status = "setup-failure";
         await saveJournal(journalPath, journal);
+        return { halt: true };
+      }
+      if (quotaHalted || routeHalted) {
+        await saveJournal(journalPath, journal);
+        return { halt: true };
+      }
+      if (ownAttempt()?.cause === "model-unavailable" && spec.haltOnRouteUnavailable) {
+        routeHalted = true;
+        journal.status = "route-unavailable";
+        await saveJournal(journalPath, journal);
+        console.error(`halt ${attempt.attemptId}: route disappeared mid-gate; owner must choose to re-run on one route or stop`);
         return { halt: true };
       }
       if (ownAttempt()?.cause === "quota-daily") {
@@ -1490,6 +1678,14 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
         return { halt: true };
       }
       if (ownAttempt()?.cause === "quota-window") {
+        // Plan 219 Task 7 (owner, 2026-11-30: "Go on till you hit quota limits"): a usage limit ends the campaign.
+        if (spec.haltOnQuotaWindow) {
+          quotaHalted = true;
+          journal.status = "quota-exhausted";
+          await saveJournal(journalPath, journal);
+          console.error(`halt ${attempt.attemptId}: provider usage limit reached; the jobs not run read missing`);
+          return { halt: true };
+        }
         if (mode === "baseline202") {
           journal.status = "quota-unavailable";
           await recordBaselineQuota(attempt.attemptId);
@@ -1548,7 +1744,7 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
             attemptId,
             jobId,
             status,
-            usageComplete: usageComplete !== false,
+            usageComplete: usageComplete === true,
             reservedInputTokens,
             confirmedInputTokens: confirmedInputTokens ?? null,
           })),
@@ -1566,18 +1762,67 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
   }
 }
 
+/**
+ * Plan 220.1 Task 8: the flags this entry reads, and the ones that take a value. Anything else is refused before any
+ * manifest is read or job reserved (`campaign_refuses_unknown_flag`): a misspelt flag never silently runs the default.
+ */
+export const CAMPAIGN_FLAGS = Object.freeze({
+  valued: Object.freeze(["--plan", "--gate", "--partition", "--parallel-arms"]),
+  switches: Object.freeze([
+    "--manifest",
+    "--pilot",
+    "--screen",
+    "--baseline-202",
+    "--task5",
+    "--task5-smoke",
+    "--acceptance",
+    "--acceptance-188.8",
+    "--acceptance-188.9",
+    "--acceptance-188.9-probe",
+    "--acceptance-188.9-screen",
+    "--acceptance-188.10",
+    "--acceptance-188.10-screen-a",
+  ]),
+});
+export function assertCampaignArgv(argv) {
+  for (let index = 0; index < argv.length; index++) {
+    const arg = argv[index];
+    if (CAMPAIGN_FLAGS.valued.includes(arg)) {
+      if (argv[index + 1] === undefined || argv[index + 1].startsWith("--")) throw new Error(`MemoryBenchArguments: ${arg} needs a value`);
+      index += 1;
+    } else if (!CAMPAIGN_FLAGS.switches.includes(arg)) throw new Error(`MemoryBenchArguments: unknown flag ${arg}`);
+  }
+  if (argv.includes("--pilot") && !(argv.includes("--gate") && argv[argv.indexOf("--gate") + 1] === "M-4.1"))
+    throw new Error("MemoryBenchArguments: --pilot belongs to --gate M-4.1");
+  return argv;
+}
+
 if (import.meta.main) {
+  try {
+    assertCampaignArgv(process.argv.slice(2));
+  } catch (error) {
+    console.error(`${error.name}: ${error.message}`);
+    process.exit(1);
+  }
   const planArg = process.argv.includes("--plan") ? process.argv[process.argv.indexOf("--plan") + 1] : undefined;
   const gateArg = process.argv.includes("--gate") ? process.argv[process.argv.indexOf("--gate") + 1] : undefined;
-  if (planArg === "memory-model" && !["M-1", "M-2"].includes(gateArg)) {
-    console.error(`MemoryBenchArguments: --plan memory-model supports --gate M-1 or M-2 (got ${gateArg ?? "none"})`);
+  if (planArg === "memory-model" && !["M-1", "M-2", "M-3", "M-T", "M-4", "M-4.1"].includes(gateArg)) {
+    console.error(`MemoryBenchArguments: --plan memory-model supports --gate M-1, M-2, M-3, M-T, M-4 or M-4.1 (got ${gateArg ?? "none"})`);
     process.exit(1);
   }
   const mode =
     planArg === "memory-model"
-      ? gateArg === "M-2"
-        ? "gateM2"
-        : "gateM1"
+      ? gateArg === "M-4.1"
+        ? "gateM41"
+        : gateArg === "M-4"
+          ? "gateM4"
+          : gateArg === "M-T"
+            ? "gateMT"
+            : gateArg === "M-3"
+              ? "gateM3"
+              : gateArg === "M-2"
+                ? "gateM2"
+                : "gateM1"
       : planArg === "210"
         ? "campaign210"
         : planArg === "208"
@@ -1671,21 +1916,70 @@ if (import.meta.main) {
       process.exit(0);
     }
   }
-  if (mode === "gateM2") {
-    // Plan 218 Task 6: gate M-2 reads the development partition only; held-out reads are gate A's (plan 223).
-    const { assertM2Partition, writeM2Manifest, M2_MANIFEST } = await import("./wm-gate.mjs");
+  if (mode === "gateM3") {
+    // Plan 219 Task 7: gate M-3 reads the development partition only; held-out reads are gate A's (plan 223).
+    const { assertM3Partition, writeM3Manifest, M3_MANIFEST } = await import("./rehearsal-gate.mjs");
     const partition = process.argv.includes("--partition") ? process.argv[process.argv.indexOf("--partition") + 1] : undefined;
     try {
-      assertM2Partition(partition);
+      assertM3Partition(partition);
     } catch (error) {
       console.error(`${error.name}: ${error.message}`);
       process.exit(1);
     }
     if (process.argv.includes("--manifest")) {
-      const manifest = await writeM2Manifest();
-      console.log(`manifest ${manifest.manifestHash}; ${manifest.jobs.length} jobs; ${M2_MANIFEST}`);
+      const manifest = await writeM3Manifest();
+      console.log(`manifest ${manifest.manifestHash}; ${manifest.jobs.length} jobs; ${M3_MANIFEST}`);
       process.exit(0);
     }
+  }
+  if (mode === "gateMT") {
+    // Plan 219.1 Task 9: gate M-T reads the development partition only.
+    const partition = process.argv.includes("--partition") ? process.argv[process.argv.indexOf("--partition") + 1] : undefined;
+    if (partition !== "dev") {
+      console.error(`MTPartition: gate M-T reads the dev partition only, not ${partition ?? "(none)"}`);
+      process.exit(1);
+    }
+    if (process.argv.includes("--manifest")) {
+      const { writeMTManifest, MT_MANIFEST } = await import("./retrieval-gate.mjs");
+      const manifest = await writeMTManifest();
+      console.log(`manifest ${manifest.manifestHash}; ${manifest.jobs.length} jobs; ${MT_MANIFEST}`);
+      process.exit(0);
+    }
+  }
+  if (mode === "gateM4") {
+    // Plan 220 Task 8: gate M-4 reads the development partition only.
+    const partition = process.argv.includes("--partition") ? process.argv[process.argv.indexOf("--partition") + 1] : undefined;
+    if (partition !== "dev") {
+      console.error(`M4Partition: gate M-4 reads the dev partition only, not ${partition ?? "(none)"}`);
+      process.exit(1);
+    }
+    if (process.argv.includes("--manifest")) {
+      const { writeM4Manifest, M4_MANIFEST } = await import("./non-declarative-gate.mjs");
+      const manifest = await writeM4Manifest();
+      console.log(`manifest ${manifest.manifestHash}; ${manifest.jobs.length} jobs; ${M4_MANIFEST}`);
+      process.exit(0);
+    }
+  }
+  if (mode === "gateM41") {
+    // Plan 220.1 Task 8: gate M-4.1 reads the development partition only; `--pilot` runs Task 9's pilot phase.
+    const partition = process.argv.includes("--partition") ? process.argv[process.argv.indexOf("--partition") + 1] : undefined;
+    if (partition !== "dev") {
+      console.error(`M41Partition: gate M-4.1 reads the dev partition only, not ${partition ?? "(none)"}`);
+      process.exit(1);
+    }
+    const pilot = process.argv.includes("--pilot");
+    if (pilot) process.env.PRISM_MEMORY_BENCH_2201_PHASE = "pilot";
+    if (process.argv.includes("--manifest")) {
+      const { writeM41Manifest } = await import("./nondeclarative-gate-41.mjs");
+      const { manifest, path } = await writeM41Manifest({ pilot });
+      console.log(`manifest ${manifest.manifestHash}; ${manifest.jobs.length} jobs; ${path}`);
+      process.exit(0);
+    }
+  }
+  if (mode === "gateM2") {
+    const error = gateM2Dropped();
+    console.error(`${error.name}: ${error.message}`);
+    process.exit(1);
   }
   if (process.argv.includes("--manifest") && process.argv.includes("--plan")) {
     const plan = process.argv[process.argv.indexOf("--plan") + 1];

@@ -12,8 +12,8 @@ import {
   providerDone,
   providerTextDelta,
 } from "@arnilo/prism";
-import { packageConformance } from "@arnilo/prism/testing";
 import { providerPackage } from "@arnilo/prism/provider-kit";
+import { packageConformance } from "@arnilo/prism/testing";
 import modelRouter, { createModelRouter } from "../index.js";
 
 function mockProvider(
@@ -412,6 +412,162 @@ describe("model router and package model calls (plan 225 Task 5)", () => {
       decisions.map((event) => (event as { data: { candidate?: { model?: string } } }).data.candidate?.model),
       Array(decisions.length).fill("chosen"),
     );
+    await agent.dispose();
+  });
+});
+
+describe("model router circuit accounting (plan 249 Task 5)", () => {
+  /** A provider whose first `stalls` calls wait for the caller's abort before any output; later calls answer. */
+  function stallingProvider(id: string, stalls: number, mode: "abort" | "error" = "abort"): ModelProvider & { calls: () => number } {
+    let calls = 0;
+    return {
+      id,
+      calls: () => calls,
+      async *generate(request: ProviderRequest): AsyncIterable<ProviderEvent> {
+        calls++;
+        if (calls <= stalls) {
+          if (mode === "error") throw new Error(`${id}: provider failure`);
+          await new Promise<never>((_, reject) => {
+            const signal = request.signal!;
+            if (signal.aborted) reject(signal.reason);
+            signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+          });
+        }
+        yield providerTextDelta(`answer ${calls}`);
+        yield providerDone({ inputTokens: 1, outputTokens: 1, totalTokens: 2 });
+      },
+    };
+  }
+
+  async function routedClient(provider: ModelProvider, router: Parameters<typeof modelRouter>[0]) {
+    let client: import("@arnilo/prism").ModelClient | undefined;
+    const side = definePackage<any>({
+      name: "@acme/side",
+      version: "1.0.0",
+      requires: { api: 2 },
+      capabilities: ["models"],
+      setup: ({ models }: any) => {
+        client = models.client(`${provider.id}/m`);
+      },
+    });
+    const agent = await createAgent({
+      id: `agent-${provider.id}`,
+      model: { provider: provider.id, model: "m" },
+      slots: { store: createMemorySessionStore() },
+      packages: [providerPackage(`pkg-${provider.id}`, [provider]), modelRouter(router), side],
+    });
+    assert.ok(client);
+    return { agent, client };
+  }
+
+  async function abortedCall(client: import("@arnilo/prism").ModelClient, extra?: Record<string, unknown>): Promise<void> {
+    const controller = new AbortController();
+    const done = (async () => {
+      for await (const _event of client.generate({
+        messages: [],
+        signal: controller.signal,
+        ...(extra ? { options: { extra } as ProviderRequest["options"] } : {}),
+      }));
+    })();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    controller.abort(new Error("user cancelled"));
+    await assert.rejects(done, /user cancelled/);
+  }
+
+  async function text(client: import("@arnilo/prism").ModelClient, extra?: Record<string, unknown>): Promise<string> {
+    let out = "";
+    for await (const event of client.generate({ messages: [], ...(extra ? { options: { extra } as ProviderRequest["options"] } : {}) })) {
+      if (event.type === "content_delta" && event.content.type === "text") out += event.content.text;
+    }
+    return out;
+  }
+
+  it("router_user_aborts_do_not_open_circuit", async () => {
+    const provider = stallingProvider("p-abort", 3);
+    const { agent, client } = await routedClient(provider, {
+      candidates: ["p-abort/m"],
+      circuit: { failureThreshold: 3, cooldownMs: 30_000 },
+    });
+    for (let i = 0; i < 3; i++) await abortedCall(client);
+    await text(client);
+    assert.equal(provider.calls(), 4, "the fourth call reached the provider: the circuit stayed closed");
+    await agent.dispose();
+  });
+
+  it("router_early_close_does_not_count_as_failure", async () => {
+    const provider = stallingProvider("p-close", 0);
+    const { agent, client } = await routedClient(provider, {
+      candidates: ["p-close/m"],
+      circuit: { failureThreshold: 1, cooldownMs: 30_000 },
+    });
+    for (let i = 0; i < 2; i++) {
+      for await (const _event of client.generate({ messages: [] })) break;
+    }
+    await text(client);
+    assert.equal(provider.calls(), 3, "an abandoned stream did not open a one-failure circuit");
+    await agent.dispose();
+  });
+
+  it("router_provider_error_still_opens_circuit", async () => {
+    const provider = stallingProvider("p-error", 3, "error");
+    const { agent, client } = await routedClient(provider, {
+      candidates: ["p-error/m"],
+      circuit: { failureThreshold: 3, cooldownMs: 30_000 },
+    });
+    for (let i = 0; i < 3; i++) await assert.rejects(text(client), /provider failure/);
+    await assert.rejects(text(client), /circuit open: p-error\/m/);
+    assert.equal(provider.calls(), 3, "the open circuit kept the fourth call off the provider");
+    await agent.dispose();
+  });
+
+  it("router_aborted_reservation_without_output_is_released", async () => {
+    const provider = stallingProvider("p-budget", 1);
+    const { agent, client } = await routedClient(provider, {
+      candidates: ["p-budget/m"],
+      budgets: { maxTokens: 100, windowMs: 60_000 },
+    });
+    await abortedCall(client, { maxTokens: 60 });
+    // 60 reserved + 60 requested > 100: only admitted because the aborted call released its reservation.
+    assert.match(await text(client, { maxTokens: 60 }), /answer 2/);
+    await agent.dispose();
+  });
+});
+
+describe("model router request caps (plan 249 Task 6)", () => {
+  it("router_request_cap_is_not_a_window_budget", async () => {
+    let calls = 0;
+    const provider: ModelProvider = {
+      id: "p-cap",
+      async *generate(): AsyncIterable<ProviderEvent> {
+        calls++;
+        yield providerTextDelta(`answer ${calls}`);
+        yield providerDone({ inputTokens: 250, outputTokens: 250, totalTokens: 500 });
+      },
+    };
+    let client: import("@arnilo/prism").ModelClient | undefined;
+    const side = definePackage<any>({
+      name: "@acme/side",
+      version: "1.0.0",
+      requires: { api: 2 },
+      capabilities: ["models"],
+      setup: ({ models }: any) => {
+        client = models.client({ provider: "p-cap", model: "m", limits: { maxOutputTokens: 1_000 } });
+      },
+    });
+    const agent = await createAgent({
+      id: "agent-p-cap",
+      model: { provider: "p-cap", model: "m" },
+      slots: { store: createMemorySessionStore() },
+      packages: [providerPackage("pkg-p-cap", [provider]), modelRouter({ candidates: ["p-cap/m"] }), side],
+    });
+    assert.ok(client);
+    for (let turn = 1; turn <= 3; turn++) {
+      let out = "";
+      for await (const event of client.generate({ messages: [] })) {
+        if (event.type === "content_delta" && event.content.type === "text") out += event.content.text;
+      }
+      assert.equal(out, `answer ${turn}`);
+    }
     await agent.dispose();
   });
 });

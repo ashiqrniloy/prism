@@ -65,6 +65,27 @@ export async function resolveRepoPath(
   }
 }
 
+/**
+ * For a backend that does not honor `skipPath` (its result has no `filesSkippedProtected`): drop the
+ * skipped paths from its result after the fact, keeping a file named directly as the start path.
+ * Returns the paths kept and how many distinct paths were dropped.
+ */
+export function filterSkippedPaths<T>(
+  items: readonly T[],
+  pathOf: (item: T) => string,
+  skipPath: (relativePath: string) => boolean,
+  startPath: string,
+): { readonly kept: T[]; readonly skipped: number } {
+  const dropped = new Set<string>();
+  const kept: T[] = [];
+  for (const item of items) {
+    const path = pathOf(item);
+    if (path !== startPath && skipPath(path)) dropped.add(path);
+    else kept.push(item);
+  }
+  return { kept, skipped: dropped.size };
+}
+
 export function shouldSkipName(name: string, includeHidden: boolean, exclude: ReadonlySet<string>): boolean {
   if (name === "." || name === "..") return true;
   if (exclude.has(name)) return true;

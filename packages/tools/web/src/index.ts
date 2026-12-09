@@ -48,7 +48,7 @@ import { createExaSearch } from "./exa.js";
 import { createFirecrawlExtractor, createFirecrawlFetch } from "./firecrawl.js";
 import { createKagiSearch } from "./kagi.js";
 import { resolveWebLimits } from "./limits.js";
-import { createNativeFetch } from "./native/fetch.js";
+import { createHtmlConverter, createNativeFetch, type HtmlConverter } from "./native/fetch.js";
 import { OBSCURA_GUARDED_VERSION, probeObscuraVersion } from "./obscura/cli.js";
 import { resolveObscuraWebLimits } from "./obscura/limits.js";
 import { resolveObscuraCommand } from "./obscura/process.js";
@@ -130,10 +130,16 @@ function extractAdapter(
 }
 
 /** `fetch.userAgent` over the package's own name, keyless: no credential source is involved. */
-function nativeFetch(config: ToolsWebConfig, limits: ReturnType<typeof resolveWebLimits>, domains?: DomainPolicy): WebFetchAdapter {
+function nativeFetch(
+  config: ToolsWebConfig,
+  limits: ReturnType<typeof resolveWebLimits>,
+  converter: HtmlConverter,
+  domains?: DomainPolicy,
+): WebFetchAdapter {
   return createNativeFetch({
     userAgent: config.fetch?.userAgent ?? DEFAULT_USER_AGENT,
     limits,
+    converter,
     ...(domains === undefined ? {} : { domains }),
   });
 }
@@ -182,6 +188,9 @@ const definition = definePackage<ToolsWebConfig>({
     } catch (error) {
       throw new Error(`prism-tools-web: invalid limits config: ${errorMessage(error)}`);
     }
+    // One set of HTML conversion workers per agent (none start until the first HTML page).
+    const converter = createHtmlConverter(limits);
+    prism.onDispose(() => converter.close());
 
     let domains: DomainPolicy | undefined;
     if (prism.config.domains !== undefined) {
@@ -233,7 +242,7 @@ const definition = definePackage<ToolsWebConfig>({
       let fetchAdapter: WebFetchAdapter | undefined;
       let extract: ReturnType<typeof createFirecrawlExtractor> | undefined;
       if (fetchBackend === "native") {
-        fetchAdapter = nativeFetch(prism.config, limits, domains);
+        fetchAdapter = nativeFetch(prism.config, limits, converter, domains);
         // Extraction is a Firecrawl endpoint: without its key the rest of the package still works.
         if (prism.config.extract !== undefined)
           prism.status.note("warn", `${name}: extract needs fetch backend firecrawl with an apiKey ref; skipping web_extract`);
@@ -263,7 +272,7 @@ const definition = definePackage<ToolsWebConfig>({
     };
 
     if (backend === "native") {
-      const fetch = nativeFetch(prism.config, limits, domains);
+      const fetch = nativeFetch(prism.config, limits, converter, domains);
       tools.push(...createWebTools({ fetch, ...toolOptions }));
       service = fetchService(fetch, domains);
     } else if (backend === "obscura") {
@@ -308,7 +317,7 @@ const definition = definePackage<ToolsWebConfig>({
         // The same page path the web_fetch tool uses, so wiki and RAG URL ingestion work with Obscura.
         service = guardService(createObscuraPageFetcher({ command, ...bounds }), domains);
       } else {
-        const fetch = nativeFetch(prism.config, limits, domains);
+        const fetch = nativeFetch(prism.config, limits, converter, domains);
         tools.push(...createWebTools({ fetch, ...toolOptions }));
         service = fetchService(fetch, domains);
       }

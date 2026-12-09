@@ -28,7 +28,7 @@ import {
   type StorageWeights,
   storageStrength,
 } from "../lifecycle/index.js";
-import { globMatches } from "../scope/recall.js";
+import { globMatches } from "../scope/glob.js";
 import { type MemoryNoteMetadata, parseMemoryNoteMetadata } from "../types.js";
 
 export interface MemoryFabricCuesConfig {

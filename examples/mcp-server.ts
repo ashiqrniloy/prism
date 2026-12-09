@@ -3,7 +3,7 @@ import { mockProvider } from "@arnilo/prism/testing";
 import { mcpHost, serveMcp } from "@arnilo/prism-hosts/mcp-server";
 
 // One agent, one tool: `serveMcp` exposes the agent as a single `prompt` tool and
-// lists its commands as MCP prompts. `mcpHost()` wires approvals: a suspended run
+// lists the commands named in `prompts` as MCP prompts (none by default). `mcpHost()` wires approvals: a suspended run
 // answers `input_required` and resumes on the client's elicitation response.
 const agent = await createAgent({
   id: "mcp-server-demo",
@@ -34,7 +34,8 @@ if (process.argv.includes("--stdio")) {
   //
   //   import { createServer as createHttpServer } from "node:http";
   //   const { handler } = serveMcp(agent, {
-  //     http: { allowedOrigins: ["https://example.test"] }, // exact origin allowlist
+  //     http: { allowedOrigins: ["https://example.test"] }, // exact origin allowlist; Host defaults to loopback
+  //     authorize: ({ authInfo }) => (verify(authInfo) ? { allowed: true } : false), // required over HTTP
   //   });
   //   createHttpServer(async (req, res) => {
   //     const request = toWebRequest(req); // from @modelcontextprotocol/node

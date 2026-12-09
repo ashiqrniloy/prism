@@ -1,13 +1,14 @@
 /**
- * The memory system's components (plan 216 Task 6, design §6): `stm`, `wm`, `rehearsal`, `ltm` and `sleep`, each an
- * object (on) or `false` (off). An omitted component resolves from the others; an explicitly configured one whose
+ * The memory system's components (plan 216 Task 6, design §6): `stm`, `rehearsal`, `ltm` and `sleep`, each an object
+ * (on) or `false` (off). Working memory was removed by plan 218.4. An omitted component resolves from the others; an explicitly configured one whose
  * dependency is off fails closed with `memory_system_component_missing`, naming both components.
  */
 import type { Capability } from "@arnilo/prism";
 import type { MemorySystemConfig } from "./config.js";
+import { retiredMemorySystemKeyError } from "./session/config.js";
 
 /** The memory system's component names, in pipeline order. */
-export const MEMORY_SYSTEM_COMPONENTS = ["stm", "wm", "rehearsal", "ltm", "sleep"] as const;
+export const MEMORY_SYSTEM_COMPONENTS = ["stm", "rehearsal", "ltm", "sleep"] as const;
 export type MemorySystemComponent = (typeof MEMORY_SYSTEM_COMPONENTS)[number];
 
 /** Which components are on for one package instance. */
@@ -39,21 +40,20 @@ const isOn = (value: unknown): boolean => typeof value === "object" && value !==
 
 /**
  * Resolves the enabled components and fails closed on a missing dependency. Omitted (`undefined` or `null`):
- * `stm` is on; `wm`, `ltm` and `sleep` are off (an object turns one on; plan 240 Task 4 turned `wm` off by default, its code
- * kept, until plan 218.5 decides it); `rehearsal` is on only when `wm` and `ltm` are.
+ * `stm` is on; `ltm` and `sleep` are off (an object turns one on); `rehearsal` is on only when `stm` and `ltm` are.
+ * A `wm` key (plan 218.4) or a `recall` key (plan 219 Task 4) fails with the retired-key error.
  */
 export function resolveMemorySystemComponents(config: MemorySystemConfig = {}): MemorySystemComponents {
+  for (const key of ["wm", "recall"]) if (key in config) throw retiredMemorySystemKeyError(key);
   const omitted = (value: unknown) => value === undefined || value === null;
   const stm = config.stm !== false;
   const ltm = isOn(config.ltm);
-  const wm = isOn(config.wm);
-  if (wm && !stm) missing("wm", "stm");
-  const rehearsal = omitted(config.rehearsal) ? wm && ltm : config.rehearsal !== false;
-  if (rehearsal && !wm) missing("rehearsal", "wm");
+  const rehearsal = omitted(config.rehearsal) ? stm && ltm : config.rehearsal !== false;
+  if (rehearsal && !stm) missing("rehearsal", "stm");
   if (rehearsal && !ltm) missing("rehearsal", "ltm");
   const sleep = isOn(config.sleep);
   if (sleep && !ltm) missing("sleep", "ltm");
-  return { stm, wm, rehearsal, ltm, sleep };
+  return { stm, rehearsal, ltm, sleep };
 }
 
 function missing(component: MemorySystemComponent, needs: MemorySystemComponent): never {

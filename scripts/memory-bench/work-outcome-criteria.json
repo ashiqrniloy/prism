@@ -24,8 +24,8 @@
     "threeTierCriteriaHash": "3d5a5c10fddda0931d00003aad8f2fccf5bdef2a829fa0b09bfac004b2bd263f",
     "robustnessCriteriaHash": "dd1add49cd1d4f023c8ecf027145ac69d10d764137db87cb015166bd80e80ea7",
     "partitionIdsHash": {
-      "coding": "0afe60bde67d5bd5a6e0c316a96d90f4e7a48033a7b6aa75a929b7565c82a016",
-      "assistant": "bfb4907b13aa27c2e1148a0939371f220550948de2f6f9ba9cec4ee962ea0984"
+      "coding": "a5182e79ec481d191aa4ee206d45a2347a1060103891ac5169773afeac76895c",
+      "assistant": "13da54ddf7ad32b6175f5337b73da97a74f276e66968b149bab6650a84bf6b98"
     }
   },
   "partitions": {
@@ -34,8 +34,8 @@
     "heldOutOwner": "plan 210 Task 9 (gate 3); heldout-b is the one shared remediation round, never a second"
   },
   "families": {
-    "coding": { "personas": 12, "sessionsPerPersona": 6, "projects": 2, "returningSessions": [5, 6] },
-    "assistant": { "personas": 9, "sessionsPerPersona": 6, "projects": 2, "returningSessions": [5, 6] }
+    "coding": { "personas": 48, "sessionsPerPersona": 6, "projects": 2, "returningSessions": [5, 6] },
+    "assistant": { "personas": 36, "sessionsPerPersona": 6, "projects": 2, "returningSessions": [5, 6] }
   },
   "arms": {
     "memory-off": { "fabric": null },
@@ -145,5 +145,16 @@
     }
   },
   "budget": { "offlineWallSecondsAtMost": 600, "perPersonaReported": ["wallMs", "modelRequests", "inputTokens"] },
-  "noTextRule": "Reports carry ids, labels, counts, rates and scores; never persona, message, note, claim or fixture text."
+  "noTextRule": "Reports carry ids, labels, counts, rates and scores; never persona, message, note, claim or fixture text.",
+  "amendments": [
+    {
+      "previousHash": "d30681ec13dfd1e9f01ce9fdfe8ad2caa674b97182210c12788bd0bc77717bd2",
+      "date": "2026-12-02",
+      "plan": "219.2",
+      "task": 15,
+      "changesThresholds": false,
+      "awaitingOwnerApproval": true,
+      "reason": "Plan 219.2 Task 15 (T2, W1 power): extended dev partition by 36 coding personas (wc12-wc47) and 27 assistant personas (wa9-wa35) to 70 dev personas (140 W1 rows, powered for M-3's 7.14pp W1 effect at alpha=0.05, power=0.80 up to ICC=0.25). The original 12/9 three-way draw (baseIdsHash 0afe60bd..., bfb4907b...), heldout-a, heldout-b, metrics, arms, rows, thresholds and statistics are unchanged. Awaits owner confirmation before gate M-T."
+    }
+  ]
 }

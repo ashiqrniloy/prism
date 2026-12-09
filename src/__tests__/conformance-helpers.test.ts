@@ -40,6 +40,30 @@ void describe("store conformance helper", () => {
     await assert.rejects(() => storeConformance(leakingStore), /\[list-and-delete\].*outside the scope/);
   });
 
+  it("owner_scope_leg_fails_when_owner_columns_are_unwritten", async () => {
+    // The pre-0.15.0 SQLite shape (plan 246 Task 1): scoped search reads an owner index that only
+    // `appendSession` fills, so kernel-stamped sessions are invisible to a tenant-scoped search.
+    const unwrittenOwnerIndex = () => {
+      const store = createMemorySessionStore();
+      const owners = new Map<string, string>();
+      const search = store.searchSessions!.bind(store);
+      return {
+        ...store,
+        append: store.append.bind(store),
+        list: store.list.bind(store),
+        appendSession: (session: { id: string; tenantId?: string }) => {
+          if (session.tenantId) owners.set(session.id, session.tenantId);
+        },
+        async searchSessions(query: Parameters<typeof search>[0]) {
+          const { tenantId, ...rest } = query;
+          const page = await search(rest);
+          return tenantId === undefined ? page : { items: page.items.filter((hit) => owners.get(hit.sessionId) === tenantId) };
+        },
+      } as SessionStore;
+    };
+    await assert.rejects(() => storeConformance(unwrittenOwnerIndex), /\[owner-scope\].*searchSessions/);
+  });
+
   it("store_conformance_fails_a_store_that_drops_package_state_on_reopen", async () => {
     await assert.rejects(
       () => storeConformance(createMemorySessionStore, { reopen: createMemorySessionStore }),

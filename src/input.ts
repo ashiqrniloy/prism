@@ -1,4 +1,3 @@
-import { deferSkillCatalog } from "./skills-catalog.js";
 import { assertMessagesSupportModelCapabilities } from "./content.js";
 import type {
   ContentBlock,
@@ -19,15 +18,16 @@ import { applyDefaultProviderRequestOptions } from "./provider-kit/provider-requ
 import type { SecretRedactor } from "./redaction.js";
 import { loadTextResource } from "./resources.js";
 import {
-  capSkillCatalog,
-  missingSkillTools,
-  selectSkillsForPrompt,
-  skillHasRenderableBody,
   skillMessages as buildSkillMessages,
+  capSkillCatalog,
   type LoadedSkillSet,
+  missingSkillTools,
   type SkillCatalogOptions,
   type SkillsDisclosure,
+  selectSkillsForPrompt,
+  skillHasRenderableBody,
 } from "./skill-disclosure.js";
+import { deferSkillCatalog } from "./skills-catalog.js";
 export type AgentInput = string | Message | readonly Message[];
 
 /**
@@ -53,14 +53,20 @@ const UNTRUSTED_CLOSE = "</untrusted_external_content>";
  * body cannot close it early. The model sees the same string in the transcript, in folded text, and
  * through every codec.
  */
-export function formatUntrustedToolText(result: Pick<ToolResult, "name" | "content" | "value" | "metadata">): string {
+export function formatUntrustedToolText(result: Pick<ToolResult, "name" | "content" | "value" | "metadata" | "error">): string {
   const text = (result.content ?? [])
     .filter((block): block is Extract<ContentBlock, { type: "text" }> => block.type === "text")
     .map((block) => block.text)
     .filter(Boolean)
     .join("\n");
   const body =
-    text.length > 0 ? text : result.value === undefined ? EMPTY_TOOL_RESULT_TEXT : (JSON.stringify(result.value) ?? EMPTY_TOOL_RESULT_TEXT);
+    text.length > 0
+      ? text
+      : result.value !== undefined
+        ? (JSON.stringify(result.value) ?? EMPTY_TOOL_RESULT_TEXT)
+        : typeof result.error?.message === "string" && result.error.message.length > 0
+          ? result.error.message
+          : EMPTY_TOOL_RESULT_TEXT;
   const source = untrustedSource(result.metadata);
   return [
     UNTRUSTED_PREAMBLE,
@@ -387,8 +393,9 @@ export function toToolResultMessage(result: ToolResult): Message {
 }
 
 function toolResultPayload(result: ToolResult): unknown {
-  const errored = result.error !== undefined && result.error !== null;
-  if (!errored && result.metadata?.trust === UNTRUSTED_EXTERNAL_TRUST) return formatUntrustedToolText(result);
+  // An untrusted result is wrapped whether or not it errored: a failed page action's detail is
+  // still page text.
+  if (result.metadata?.trust === UNTRUSTED_EXTERNAL_TRUST) return formatUntrustedToolText(result);
   if (result.value !== undefined) return result.value;
   const text = (result.content ?? [])
     .filter((block): block is Extract<ContentBlock, { type: "text" }> => block.type === "text")

@@ -69,7 +69,7 @@ function harness(entries: () => readonly SessionEntry[], stm: Record<string, unk
     log,
     config: resolveMemorySystemConfig(
       { stm: { triggerTokens: 1, verbatimUserChars: 0, ...stm }, worker: { maxTurns: 1 } },
-      { wm: false, rehearsal: false },
+      { rehearsal: false },
     ),
     readState: () => ({ enabled: true }),
     onStatus: () => {},
@@ -113,7 +113,7 @@ describe("habituation and event boundaries (plan 217 Task 3)", () => {
     // Folding the repeat twice cannot over-count.
     assert.equal(activeObservations(foldObservationalMemoryLedger([...data, repeat as unknown as JsonValue]))[0]?.count, 3);
 
-    assert.match(renderObservationalMemory([], activeObservations(ledger)), /result ×3: CI status poll/);
+    assert.match(renderObservationalMemory(activeObservations(ledger)), /result ×3: CI status poll/);
     assert.match(stmRecentIndex(activeObservations(ledger))[0]!, /result ×3:/);
   });
 
@@ -277,7 +277,7 @@ describe("STM source batches fit the worker model (plan 218.3 Task 12)", () => {
     const small = { provider: "mock", model: "small", limits: { contextWindow: 8_000, maxOutputTokens: 1_000 } };
     const flush = createObservationalFlush({
       log,
-      config: resolveMemorySystemConfig({ stm: { triggerTokens: 1 }, worker: { maxTurns: 1 } }, { wm: false, rehearsal: false }),
+      config: resolveMemorySystemConfig({ stm: { triggerTokens: 1 }, worker: { maxTurns: 1 } }, { rehearsal: false }),
       readState: () => ({ enabled: true }),
       onStatus: () => {},
       clientFor: () => clientFor(provider, small as never),

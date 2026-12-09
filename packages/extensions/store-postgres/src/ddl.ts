@@ -499,6 +499,7 @@ CREATE INDEX IF NOT EXISTS prism_session_entries_session_seq_idx ON ${entries} (
 
 export const ADAPTER_INDEX_NAMES = [
   "prism_sessions_tenant_created_idx",
+  "prism_sessions_owner_updated_idx",
   "prism_sessions_expires_idx",
   "prism_sessions_link_parent_idx",
   "prism_sessions_link_agent_idx",
@@ -540,10 +541,90 @@ export const ADAPTER_INDEX_NAMES = [
   "prism_run_feedback_trace_created_idx",
   "prism_agent_definitions_name_version_idx",
   "prism_legal_holds_owner_resource_idx",
+  "prism_legal_holds_resource_idx",
   "prism_legal_holds_created_id_idx",
   "prism_tenant_quotas_owner_kind_idx",
   "prism_migrations_name_version_idx",
 ] as const;
+
+/** Plan 241 Task 8: an owner-free hold lookup, so a delete sees a hold placed under any scope. */
+export function buildMigration014Ddl(schema: string): string {
+  return `
+CREATE INDEX IF NOT EXISTS prism_legal_holds_resource_idx
+  ON ${qualifyTable(schema, "prism_legal_holds")} (resource_kind, resource_id);
+`;
+}
+
+const OWNER_COLUMNS = ["tenant_id", "account_id", "user_id"] as const;
+const OWNER_KEYS = ["tenantId", "accountId", "userId"] as const;
+
+/**
+ * Plan 246 Task 2: the owner columns of a session with entries become the value every entry carries for that key
+ * (a non-null pre-existing column counts as one more stamp), else NULL — the append-time rule of Task 1 applied to
+ * all entries at once. A non-string stamp counts as missing. Entry-less rows are untouched. The previous values of
+ * every row the backfill changes go to `prism_session_owner_backup` first; a re-run keeps the first backup.
+ */
+export function buildMigration015Ddl(schema: string): string {
+  const sessions = qualifyTable(schema, "prism_sessions");
+  const backup = qualifyTable(schema, "prism_session_owner_backup");
+  const stamps = `(
+  SELECT session_id,
+    ${OWNER_COLUMNS.map(
+      (column) => `CASE WHEN count(${column}) = count(*) AND min(${column}) = max(${column}) THEN min(${column}) END AS ${column}`,
+    ).join(",\n    ")}
+  FROM (
+    SELECT session_id,
+      ${OWNER_KEYS.map(
+        (key, index) => `CASE WHEN jsonb_typeof(m -> '${key}') = 'string' THEN m ->> '${key}' END AS ${OWNER_COLUMNS[index]}`,
+      ).join(",\n      ")}
+    FROM (SELECT session_id, metadata::jsonb AS m FROM ${qualifyTable(schema, "prism_session_entries")}) AS e
+  ) AS stamped
+  GROUP BY session_id
+)`;
+  const next = (column: string) => `CASE WHEN s.${column} IS NULL OR s.${column} = o.${column} THEN o.${column} END`;
+  const changed = OWNER_COLUMNS.map((column) => `(${next(column)}) IS DISTINCT FROM s.${column}`).join(" OR ");
+  return `
+CREATE TABLE IF NOT EXISTS ${backup} (
+  session_id TEXT NOT NULL PRIMARY KEY,
+  tenant_id TEXT,
+  account_id TEXT,
+  user_id TEXT,
+  migrated_at TEXT NOT NULL
+);
+INSERT INTO ${backup} (session_id, tenant_id, account_id, user_id, migrated_at)
+  SELECT s.id, s.tenant_id, s.account_id, s.user_id, to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+  FROM ${sessions} AS s JOIN ${stamps} AS o ON o.session_id = s.id
+  WHERE ${changed}
+  ON CONFLICT (session_id) DO NOTHING;
+UPDATE ${sessions} AS s SET
+  ${OWNER_COLUMNS.map((column) => `${column} = ${next(column)}`).join(",\n  ")}
+  FROM ${stamps} AS o
+  WHERE o.session_id = s.id AND (${changed});
+CREATE INDEX IF NOT EXISTS prism_sessions_owner_updated_idx
+  ON ${sessions} (tenant_id, account_id, user_id, updated_at, id);
+`;
+}
+
+/**
+ * Reverses migration 015 exactly: restores the backed-up owner values, drops the index and the backup table, and
+ * deletes the 015 history row, so a 0.14.x store (schema 14) opens the schema. The text is one transaction.
+ */
+export function buildRollback015Ddl(schema: string): string {
+  const backup = qualifyTable(schema, "prism_session_owner_backup");
+  return `
+BEGIN;
+UPDATE ${qualifyTable(schema, "prism_sessions")} AS s SET
+  tenant_id = b.tenant_id,
+  account_id = b.account_id,
+  user_id = b.user_id
+  FROM ${backup} AS b
+  WHERE s.id = b.session_id;
+DROP INDEX IF EXISTS ${quoteIdentifier(schema)}.prism_sessions_owner_updated_idx;
+DROP TABLE IF EXISTS ${backup};
+DELETE FROM ${qualifyTable(schema, "prism_migrations")} WHERE name = '015_session_owner_columns';
+COMMIT;
+`;
+}
 
 export function buildMigration011Ddl(schema: string): string {
   return `

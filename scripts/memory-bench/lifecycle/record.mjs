@@ -36,7 +36,7 @@ export async function recordLedger({
     "supportingObservationIds",
     "supersededReflectionIds",
     "consumedObservationIds",
-    // WM records (plan 218 Task 2).
+    // WM records (plan 218 Task 2): plan 218.4 removed WM, but a recorded old ledger can still hold them.
     "citedIds",
     "supersededItemIds",
     "processedIds",

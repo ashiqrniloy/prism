@@ -1,0 +1,947 @@
+{
+  "schemaVersion": 1,
+  "kind": "memory-model-decay-fit",
+  "plan": "220",
+  "task": 2,
+  "snapshots": [
+    {
+      "seed": 1,
+      "route": "opencode-go/hy4-flash-free",
+      "sha256": "485f6b5775bf0bbf2bd207579cef257460f0952252e01d30c0e497bc8e41b2e2"
+    },
+    {
+      "seed": 2,
+      "route": "opencode-go/hy4-flash-free",
+      "sha256": "1a4c76fdc559deed7160396a806d5668c09fcfdcc6232f60b083bc4a206027c2"
+    },
+    {
+      "seed": 3,
+      "route": "opencode-go/hy4-flash-free",
+      "sha256": "6e8ffee866a362ed44239bc97fd73adb73893ac9428ec53c1f2641a9157de2a1"
+    },
+    {
+      "seed": 4,
+      "route": "opencode-go/hy4-flash-free",
+      "sha256": "bba1d05b9861334ed16c01d773d8431649750c3ffd422c03f72c3730828017dd"
+    },
+    {
+      "seed": 5,
+      "route": "opencode-go/hy4-flash",
+      "sha256": "67aacf24d7eb0309b2c721496dfdc72b5990fef7dace19bf60341413f8eda8b6"
+    },
+    {
+      "seed": 6,
+      "route": "opencode-go/hy4-flash",
+      "sha256": "625adee1cfaa50c75d74e5724822bd7647dfd6167c30a8d3f549a80dd105dc67"
+    },
+    {
+      "seed": 7,
+      "route": "opencode-go/hy4-flash",
+      "sha256": "d9abf27f6f0f2999e56abf2a3d5f3fbbd1dd878dc942fccbb900f40b97983298"
+    }
+  ],
+  "rule": "Each arm recalls every answerable lifecycle key through the memory.recall tool at the project's own scope clock. An arm that changes no row against `shipped` is a tie.",
+  "armsDifferingFromShipped": [],
+  "perArm": {
+    "shipped": {
+      "decay": {
+        "episode": 0.8,
+        "fact": 0.4,
+        "preference": 0.2,
+        "procedure": 0.4,
+        "decision": 0.2,
+        "file": 0.4,
+        "exchange": 0.5,
+        "trigger": 0.4
+      },
+      "pooled": {
+        "rows": 138,
+        "shownCoverage": 0.8482,
+        "hit5": 1,
+        "candidateRecall32": 1
+      },
+      "byAbility": {
+        "decision": {
+          "rows": 21,
+          "shownCoverage": 0.9484,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "fact": {
+          "rows": 42,
+          "shownCoverage": 0.9103,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "preference": {
+          "rows": 37,
+          "shownCoverage": 0.8902,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "procedure": {
+          "rows": 38,
+          "shownCoverage": 0.6832,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "unanswerable": {
+          "rows": 0,
+          "shownCoverage": 0,
+          "hit5": 0,
+          "candidateRecall32": 0
+        }
+      }
+    },
+    "shared": {
+      "decay": {
+        "episode": 0.4,
+        "fact": 0.4,
+        "preference": 0.4,
+        "procedure": 0.4,
+        "decision": 0.4,
+        "file": 0.4,
+        "exchange": 0.4,
+        "trigger": 0.4
+      },
+      "pooled": {
+        "rows": 138,
+        "shownCoverage": 0.8482,
+        "hit5": 1,
+        "candidateRecall32": 1
+      },
+      "byAbility": {
+        "decision": {
+          "rows": 21,
+          "shownCoverage": 0.9484,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "fact": {
+          "rows": 42,
+          "shownCoverage": 0.9103,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "preference": {
+          "rows": 37,
+          "shownCoverage": 0.8902,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "procedure": {
+          "rows": 38,
+          "shownCoverage": 0.6832,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "unanswerable": {
+          "rows": 0,
+          "shownCoverage": 0,
+          "hit5": 0,
+          "candidateRecall32": 0
+        }
+      }
+    },
+    "episode=0.2,procedure=0.2": {
+      "decay": {
+        "episode": 0.2,
+        "fact": 0.4,
+        "preference": 0.2,
+        "procedure": 0.2,
+        "decision": 0.2,
+        "file": 0.4,
+        "exchange": 0.5,
+        "trigger": 0.4
+      },
+      "pooled": {
+        "rows": 138,
+        "shownCoverage": 0.8482,
+        "hit5": 1,
+        "candidateRecall32": 1
+      },
+      "byAbility": {
+        "decision": {
+          "rows": 21,
+          "shownCoverage": 0.9484,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "fact": {
+          "rows": 42,
+          "shownCoverage": 0.9103,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "preference": {
+          "rows": 37,
+          "shownCoverage": 0.8902,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "procedure": {
+          "rows": 38,
+          "shownCoverage": 0.6832,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "unanswerable": {
+          "rows": 0,
+          "shownCoverage": 0,
+          "hit5": 0,
+          "candidateRecall32": 0
+        }
+      }
+    },
+    "episode=0.2,procedure=0.4": {
+      "decay": {
+        "episode": 0.2,
+        "fact": 0.4,
+        "preference": 0.2,
+        "procedure": 0.4,
+        "decision": 0.2,
+        "file": 0.4,
+        "exchange": 0.5,
+        "trigger": 0.4
+      },
+      "pooled": {
+        "rows": 138,
+        "shownCoverage": 0.8482,
+        "hit5": 1,
+        "candidateRecall32": 1
+      },
+      "byAbility": {
+        "decision": {
+          "rows": 21,
+          "shownCoverage": 0.9484,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "fact": {
+          "rows": 42,
+          "shownCoverage": 0.9103,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "preference": {
+          "rows": 37,
+          "shownCoverage": 0.8902,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "procedure": {
+          "rows": 38,
+          "shownCoverage": 0.6832,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "unanswerable": {
+          "rows": 0,
+          "shownCoverage": 0,
+          "hit5": 0,
+          "candidateRecall32": 0
+        }
+      }
+    },
+    "episode=0.2,procedure=0.6": {
+      "decay": {
+        "episode": 0.2,
+        "fact": 0.4,
+        "preference": 0.2,
+        "procedure": 0.6,
+        "decision": 0.2,
+        "file": 0.4,
+        "exchange": 0.5,
+        "trigger": 0.4
+      },
+      "pooled": {
+        "rows": 138,
+        "shownCoverage": 0.8482,
+        "hit5": 1,
+        "candidateRecall32": 1
+      },
+      "byAbility": {
+        "decision": {
+          "rows": 21,
+          "shownCoverage": 0.9484,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "fact": {
+          "rows": 42,
+          "shownCoverage": 0.9103,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "preference": {
+          "rows": 37,
+          "shownCoverage": 0.8902,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "procedure": {
+          "rows": 38,
+          "shownCoverage": 0.6832,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "unanswerable": {
+          "rows": 0,
+          "shownCoverage": 0,
+          "hit5": 0,
+          "candidateRecall32": 0
+        }
+      }
+    },
+    "episode=0.2,procedure=0.8": {
+      "decay": {
+        "episode": 0.2,
+        "fact": 0.4,
+        "preference": 0.2,
+        "procedure": 0.8,
+        "decision": 0.2,
+        "file": 0.4,
+        "exchange": 0.5,
+        "trigger": 0.4
+      },
+      "pooled": {
+        "rows": 138,
+        "shownCoverage": 0.8482,
+        "hit5": 1,
+        "candidateRecall32": 1
+      },
+      "byAbility": {
+        "decision": {
+          "rows": 21,
+          "shownCoverage": 0.9484,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "fact": {
+          "rows": 42,
+          "shownCoverage": 0.9103,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "preference": {
+          "rows": 37,
+          "shownCoverage": 0.8902,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "procedure": {
+          "rows": 38,
+          "shownCoverage": 0.6832,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "unanswerable": {
+          "rows": 0,
+          "shownCoverage": 0,
+          "hit5": 0,
+          "candidateRecall32": 0
+        }
+      }
+    },
+    "episode=0.4,procedure=0.2": {
+      "decay": {
+        "episode": 0.4,
+        "fact": 0.4,
+        "preference": 0.2,
+        "procedure": 0.2,
+        "decision": 0.2,
+        "file": 0.4,
+        "exchange": 0.5,
+        "trigger": 0.4
+      },
+      "pooled": {
+        "rows": 138,
+        "shownCoverage": 0.8482,
+        "hit5": 1,
+        "candidateRecall32": 1
+      },
+      "byAbility": {
+        "decision": {
+          "rows": 21,
+          "shownCoverage": 0.9484,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "fact": {
+          "rows": 42,
+          "shownCoverage": 0.9103,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "preference": {
+          "rows": 37,
+          "shownCoverage": 0.8902,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "procedure": {
+          "rows": 38,
+          "shownCoverage": 0.6832,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "unanswerable": {
+          "rows": 0,
+          "shownCoverage": 0,
+          "hit5": 0,
+          "candidateRecall32": 0
+        }
+      }
+    },
+    "episode=0.4,procedure=0.4": {
+      "decay": {
+        "episode": 0.4,
+        "fact": 0.4,
+        "preference": 0.2,
+        "procedure": 0.4,
+        "decision": 0.2,
+        "file": 0.4,
+        "exchange": 0.5,
+        "trigger": 0.4
+      },
+      "pooled": {
+        "rows": 138,
+        "shownCoverage": 0.8482,
+        "hit5": 1,
+        "candidateRecall32": 1
+      },
+      "byAbility": {
+        "decision": {
+          "rows": 21,
+          "shownCoverage": 0.9484,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "fact": {
+          "rows": 42,
+          "shownCoverage": 0.9103,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "preference": {
+          "rows": 37,
+          "shownCoverage": 0.8902,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "procedure": {
+          "rows": 38,
+          "shownCoverage": 0.6832,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "unanswerable": {
+          "rows": 0,
+          "shownCoverage": 0,
+          "hit5": 0,
+          "candidateRecall32": 0
+        }
+      }
+    },
+    "episode=0.4,procedure=0.6": {
+      "decay": {
+        "episode": 0.4,
+        "fact": 0.4,
+        "preference": 0.2,
+        "procedure": 0.6,
+        "decision": 0.2,
+        "file": 0.4,
+        "exchange": 0.5,
+        "trigger": 0.4
+      },
+      "pooled": {
+        "rows": 138,
+        "shownCoverage": 0.8482,
+        "hit5": 1,
+        "candidateRecall32": 1
+      },
+      "byAbility": {
+        "decision": {
+          "rows": 21,
+          "shownCoverage": 0.9484,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "fact": {
+          "rows": 42,
+          "shownCoverage": 0.9103,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "preference": {
+          "rows": 37,
+          "shownCoverage": 0.8902,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "procedure": {
+          "rows": 38,
+          "shownCoverage": 0.6832,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "unanswerable": {
+          "rows": 0,
+          "shownCoverage": 0,
+          "hit5": 0,
+          "candidateRecall32": 0
+        }
+      }
+    },
+    "episode=0.4,procedure=0.8": {
+      "decay": {
+        "episode": 0.4,
+        "fact": 0.4,
+        "preference": 0.2,
+        "procedure": 0.8,
+        "decision": 0.2,
+        "file": 0.4,
+        "exchange": 0.5,
+        "trigger": 0.4
+      },
+      "pooled": {
+        "rows": 138,
+        "shownCoverage": 0.8482,
+        "hit5": 1,
+        "candidateRecall32": 1
+      },
+      "byAbility": {
+        "decision": {
+          "rows": 21,
+          "shownCoverage": 0.9484,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "fact": {
+          "rows": 42,
+          "shownCoverage": 0.9103,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "preference": {
+          "rows": 37,
+          "shownCoverage": 0.8902,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "procedure": {
+          "rows": 38,
+          "shownCoverage": 0.6832,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "unanswerable": {
+          "rows": 0,
+          "shownCoverage": 0,
+          "hit5": 0,
+          "candidateRecall32": 0
+        }
+      }
+    },
+    "episode=0.6,procedure=0.2": {
+      "decay": {
+        "episode": 0.6,
+        "fact": 0.4,
+        "preference": 0.2,
+        "procedure": 0.2,
+        "decision": 0.2,
+        "file": 0.4,
+        "exchange": 0.5,
+        "trigger": 0.4
+      },
+      "pooled": {
+        "rows": 138,
+        "shownCoverage": 0.8482,
+        "hit5": 1,
+        "candidateRecall32": 1
+      },
+      "byAbility": {
+        "decision": {
+          "rows": 21,
+          "shownCoverage": 0.9484,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "fact": {
+          "rows": 42,
+          "shownCoverage": 0.9103,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "preference": {
+          "rows": 37,
+          "shownCoverage": 0.8902,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "procedure": {
+          "rows": 38,
+          "shownCoverage": 0.6832,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "unanswerable": {
+          "rows": 0,
+          "shownCoverage": 0,
+          "hit5": 0,
+          "candidateRecall32": 0
+        }
+      }
+    },
+    "episode=0.6,procedure=0.4": {
+      "decay": {
+        "episode": 0.6,
+        "fact": 0.4,
+        "preference": 0.2,
+        "procedure": 0.4,
+        "decision": 0.2,
+        "file": 0.4,
+        "exchange": 0.5,
+        "trigger": 0.4
+      },
+      "pooled": {
+        "rows": 138,
+        "shownCoverage": 0.8482,
+        "hit5": 1,
+        "candidateRecall32": 1
+      },
+      "byAbility": {
+        "decision": {
+          "rows": 21,
+          "shownCoverage": 0.9484,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "fact": {
+          "rows": 42,
+          "shownCoverage": 0.9103,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "preference": {
+          "rows": 37,
+          "shownCoverage": 0.8902,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "procedure": {
+          "rows": 38,
+          "shownCoverage": 0.6832,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "unanswerable": {
+          "rows": 0,
+          "shownCoverage": 0,
+          "hit5": 0,
+          "candidateRecall32": 0
+        }
+      }
+    },
+    "episode=0.6,procedure=0.6": {
+      "decay": {
+        "episode": 0.6,
+        "fact": 0.4,
+        "preference": 0.2,
+        "procedure": 0.6,
+        "decision": 0.2,
+        "file": 0.4,
+        "exchange": 0.5,
+        "trigger": 0.4
+      },
+      "pooled": {
+        "rows": 138,
+        "shownCoverage": 0.8482,
+        "hit5": 1,
+        "candidateRecall32": 1
+      },
+      "byAbility": {
+        "decision": {
+          "rows": 21,
+          "shownCoverage": 0.9484,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "fact": {
+          "rows": 42,
+          "shownCoverage": 0.9103,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "preference": {
+          "rows": 37,
+          "shownCoverage": 0.8902,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "procedure": {
+          "rows": 38,
+          "shownCoverage": 0.6832,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "unanswerable": {
+          "rows": 0,
+          "shownCoverage": 0,
+          "hit5": 0,
+          "candidateRecall32": 0
+        }
+      }
+    },
+    "episode=0.6,procedure=0.8": {
+      "decay": {
+        "episode": 0.6,
+        "fact": 0.4,
+        "preference": 0.2,
+        "procedure": 0.8,
+        "decision": 0.2,
+        "file": 0.4,
+        "exchange": 0.5,
+        "trigger": 0.4
+      },
+      "pooled": {
+        "rows": 138,
+        "shownCoverage": 0.8482,
+        "hit5": 1,
+        "candidateRecall32": 1
+      },
+      "byAbility": {
+        "decision": {
+          "rows": 21,
+          "shownCoverage": 0.9484,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "fact": {
+          "rows": 42,
+          "shownCoverage": 0.9103,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "preference": {
+          "rows": 37,
+          "shownCoverage": 0.8902,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "procedure": {
+          "rows": 38,
+          "shownCoverage": 0.6832,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "unanswerable": {
+          "rows": 0,
+          "shownCoverage": 0,
+          "hit5": 0,
+          "candidateRecall32": 0
+        }
+      }
+    },
+    "episode=0.8,procedure=0.2": {
+      "decay": {
+        "episode": 0.8,
+        "fact": 0.4,
+        "preference": 0.2,
+        "procedure": 0.2,
+        "decision": 0.2,
+        "file": 0.4,
+        "exchange": 0.5,
+        "trigger": 0.4
+      },
+      "pooled": {
+        "rows": 138,
+        "shownCoverage": 0.8482,
+        "hit5": 1,
+        "candidateRecall32": 1
+      },
+      "byAbility": {
+        "decision": {
+          "rows": 21,
+          "shownCoverage": 0.9484,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "fact": {
+          "rows": 42,
+          "shownCoverage": 0.9103,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "preference": {
+          "rows": 37,
+          "shownCoverage": 0.8902,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "procedure": {
+          "rows": 38,
+          "shownCoverage": 0.6832,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "unanswerable": {
+          "rows": 0,
+          "shownCoverage": 0,
+          "hit5": 0,
+          "candidateRecall32": 0
+        }
+      }
+    },
+    "episode=0.8,procedure=0.4": {
+      "decay": {
+        "episode": 0.8,
+        "fact": 0.4,
+        "preference": 0.2,
+        "procedure": 0.4,
+        "decision": 0.2,
+        "file": 0.4,
+        "exchange": 0.5,
+        "trigger": 0.4
+      },
+      "pooled": {
+        "rows": 138,
+        "shownCoverage": 0.8482,
+        "hit5": 1,
+        "candidateRecall32": 1
+      },
+      "byAbility": {
+        "decision": {
+          "rows": 21,
+          "shownCoverage": 0.9484,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "fact": {
+          "rows": 42,
+          "shownCoverage": 0.9103,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "preference": {
+          "rows": 37,
+          "shownCoverage": 0.8902,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "procedure": {
+          "rows": 38,
+          "shownCoverage": 0.6832,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "unanswerable": {
+          "rows": 0,
+          "shownCoverage": 0,
+          "hit5": 0,
+          "candidateRecall32": 0
+        }
+      }
+    },
+    "episode=0.8,procedure=0.6": {
+      "decay": {
+        "episode": 0.8,
+        "fact": 0.4,
+        "preference": 0.2,
+        "procedure": 0.6,
+        "decision": 0.2,
+        "file": 0.4,
+        "exchange": 0.5,
+        "trigger": 0.4
+      },
+      "pooled": {
+        "rows": 138,
+        "shownCoverage": 0.8482,
+        "hit5": 1,
+        "candidateRecall32": 1
+      },
+      "byAbility": {
+        "decision": {
+          "rows": 21,
+          "shownCoverage": 0.9484,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "fact": {
+          "rows": 42,
+          "shownCoverage": 0.9103,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "preference": {
+          "rows": 37,
+          "shownCoverage": 0.8902,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "procedure": {
+          "rows": 38,
+          "shownCoverage": 0.6832,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "unanswerable": {
+          "rows": 0,
+          "shownCoverage": 0,
+          "hit5": 0,
+          "candidateRecall32": 0
+        }
+      }
+    },
+    "episode=0.8,procedure=0.8": {
+      "decay": {
+        "episode": 0.8,
+        "fact": 0.4,
+        "preference": 0.2,
+        "procedure": 0.8,
+        "decision": 0.2,
+        "file": 0.4,
+        "exchange": 0.5,
+        "trigger": 0.4
+      },
+      "pooled": {
+        "rows": 138,
+        "shownCoverage": 0.8482,
+        "hit5": 1,
+        "candidateRecall32": 1
+      },
+      "byAbility": {
+        "decision": {
+          "rows": 21,
+          "shownCoverage": 0.9484,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "fact": {
+          "rows": 42,
+          "shownCoverage": 0.9103,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "preference": {
+          "rows": 37,
+          "shownCoverage": 0.8902,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "procedure": {
+          "rows": 38,
+          "shownCoverage": 0.6832,
+          "hit5": 1,
+          "candidateRecall32": 1
+        },
+        "unanswerable": {
+          "rows": 0,
+          "shownCoverage": 0,
+          "hit5": 0,
+          "candidateRecall32": 0
+        }
+      }
+    }
+  }
+}

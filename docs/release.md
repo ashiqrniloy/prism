@@ -269,17 +269,19 @@ The inventory and the provider adapters below are generated from the workspace m
 | `@arnilo/prism-extensions` | 0.14.1 | capability |
 | `@arnilo/prism-hosts` | 0.14.3 | library bundle — host protocols, channels, evaluations, devtools, headless routing, process driver and version-exact host-builder kit |
 | `@arnilo/prism-knowledge` | 0.14.0-experimental.1 | capability — experimental knowledge bundle: wiki and RAG subpaths; depends on the memory-system range |
-| `@arnilo/prism-memory-system` | 0.14.1 | capability — the memory system: session memory (STM) that observes the session, keeps a source-backed ledger, and compacts from it when the host turns it on; experimental WM, rehearsal and long-term memory (ltm), the store of record behind the memory.* tools |
+| `@arnilo/prism-memory-system` | 0.14.1 | capability — the memory system: session memory (STM) that observes the session, keeps a source-backed ledger, and compacts from it when the host turns it on; experimental rehearsal and long-term memory (ltm), the store of record behind the memory.* tools |
 | `@arnilo/prism-tools` | 0.14.0 | capability |
 <!-- generated:package-truth:inventory end -->
 
 All eleven provider subpaths ship in `@arnilo/prism-ai` at 0.13.0, including Command Code and Ollama Cloud. Their live rows remain non-gating under the existing owner-approved live scope.
 
 <!-- generated:package-truth:providers begin -->
-**11 provider adapters** — first-party adapters ship as `@arnilo/prism-ai/<provider>` subpaths (importing one never evaluates another):
+**13 provider adapters** — first-party adapters ship as `@arnilo/prism-ai/<provider>` subpaths (importing one never evaluates another):
 
 | adapter package | version |
 | --- | --- |
+| `@arnilo/prism-ai/anthropic` | 0.14.1 |
+| `@arnilo/prism-ai/bedrock` | 0.14.1 |
 | `@arnilo/prism-ai/commandcode` | 0.14.1 |
 | `@arnilo/prism-ai/hyper` | 0.14.1 |
 | `@arnilo/prism-ai/kilo` | 0.14.1 |

@@ -13,13 +13,13 @@ const handle = createAgUiHandler(agent, { authorize: (req) => checkBearer(req) }
 Bun.serve({ port: 8787, fetch: handle });
 ```
 
-`createAgUiHandler(agent, options?)` returns a `(request: Request) => Promise<Response>` and a schema-validated `capabilities` snapshot:
+`createAgUiHandler(agent, options?)` returns a `(request: Request) => Promise<Response>`, a schema-validated `capabilities` snapshot, and `close()`:
 
-- `threadId` selects the session: `agent.session({ id: threadId, create: true, ownership: authorization.ownership })`.
+- `threadId` selects the session: `agent.session({ id: threadId, create: true, ownership: authorization.ownership })`. The handler keeps that one handle for the thread and its ownership scope across requests, so a thread's per-session package state (a background `shell`, a worktree binding) lives as long as the conversation, not one request. See [Thread sessions](#thread-sessions).
 - The run streams `session.stream(messages, { ownership: authorization.ownership, interactive: false })` as bounded AG-UI SSE through `createAgUiEventMapper`.
 - A suspended run ends in `RUN_FINISHED` with `outcome: { type: "interrupt", interrupts }`. Each interrupt stands for one pending decision and carries its `approvalId`, tool call id, tool name, and redacted reason in `metadata`.
 - A later request resumes per `@ag-ui/core` `ResumeEntry`: `{ interruptId, status: "resolved" | "cancelled", payload? }`. `status: "cancelled"` is `reject_once`; a resolved payload is exactly `{ outcome: ApprovalOutcome }`. The batch becomes `session.resume(decisions, { ownership: authorization.ownership })` after opening `agent.session({ id: threadId, ownership: authorization.ownership })`.
-- A client disconnect (or the request's `signal`) aborts the run through `session.abort()`.
+- A client disconnect (or the request's `signal`) aborts the run through `session.abort()` and returns the thread's handle.
 - `authorize` is the per-request gate and defaults to **default-deny**: omit it, or return `false`, and the request is `403` before any session opens.
 
 `allow_once` / `allow_for_run` / `reject_once` / `reject_for_run` map straight through to the kernel's `ApprovalOutcome`; the kernel re-validates every decision against the recorded pending set under CAS, so a foreign interrupt id, an unknown id, or a drifted agent fails closed before any tool runs.
@@ -40,10 +40,27 @@ Hosts supply authorization, redaction, safe projections, and replay correlation 
 
 ACP v1 serving lives in [`@arnilo/prism-hosts/acp`](../acp/README.md) (plan 161). `@arnilo/prism-hosts/ag-ui` no longer ships the `./acp` subpath: `serveAcp(agent, …)` and `acpHost()` serve any Prism `Agent`, and the ACP event mapper lives there too. See [docs/acp.md](../acp/README.md) for the released 0.12 contract.
 
+## Thread sessions
+
+The handler holds one session handle per `threadId` and ownership scope (`authorization.ownership`), so two scopes never share a handle.
+
+- A run or resume request leases the handle for its SSE stream and returns it when the stream ends, is cancelled, or the request aborts. A second request for a thread whose handle is leased answers `409 ERR_PRISM_AG_UI_BUSY`.
+- A handle idle for `limits.idleSessionMs` (default 900,000, 15 minutes) is closed; the thread's next request reopens it from the store. One timer serves the whole handler.
+- At `limits.maxOpenSessions` (default 256) handles, a request for a new thread closes the least recently used idle handle. With every handle leased, it answers `429 ERR_PRISM_AG_UI_OVERLOADED`.
+- `await handler.close()` closes every handle (a leased one is aborted first). Requests after it answer `503 ERR_PRISM_AG_UI_CLOSED`. Call it when the server shuts down.
+
+Memory cost: up to `maxOpenSessions` idle handles, each with its history snapshot and per-session package state, for up to `idleSessionMs`. A lower `idleSessionMs` trades that memory for a store read on the next request of an idle thread. A session deleted from the store while its handle is held is not seen until the handle is closed.
+
+```ts
+const handler = createAgUiHandler(agent, { authorize, limits: { idleSessionMs: 600_000, maxOpenSessions: 128 } });
+// on shutdown
+await handler.close();
+```
+
 ## Cost, security, and failure behavior
 
 - **Retried provider attempts:** a `turn.completed` with `error` is not a `RUN_ERROR` (the run may retry it; a final failure arrives as `run.failed`). The mapper ends the failed attempt's text and reasoning messages, and the retry's `turn.started` emits a `prism.retry` custom event (with `includeCustomEvents`) whose `discardMessageIds` names them, since AG-UI cannot retract text.
-- **Narrow-only session ownership:** `createAgUiHandler` passes `authorization.ownership` both when opening the session (`agent.session({ id: threadId, create, ownership: authorization.ownership })`) and on `session.stream` / `session.resume`. Both session opens happen before the SSE response starts.
+- **Narrow-only session ownership:** `createAgUiHandler` passes `authorization.ownership` both when opening the session (`agent.session({ id: threadId, create, ownership: authorization.ownership })`) and on `session.stream` / `session.resume`. A session open happens before the SSE response starts.
 - **Indistinguishable `404` on absent or foreign sessions:** `SessionNotFoundError` and `OwnershipScopeError` map to `404 ERR_PRISM_AG_UI_NOT_FOUND` (`{"error":{"code":"ERR_PRISM_AG_UI_NOT_FOUND","message":"Session not found"}}`) before the SSE stream opens, so a response never distinguishes an absent thread from another user's thread.
 - **Scoped pending interrupts:** the handler's in-memory `pending` interrupt map records `authorization.ownership` alongside `threadId` and `approvalId`. A resume request from a different ownership scope is rejected before any session open as a foreign interrupt (`400 ERR_PRISM_AG_UI_INPUT`, matching a wrong `threadId`).
 - **Thread-id squatting avoidance:** because `create: true` on a `threadId` already owned by another scope fails closed with `404 ERR_PRISM_AG_UI_NOT_FOUND`, multi-user hosts should generate `threadId` values on the server or namespace client-supplied ids by principal/scope (for example `${tenantId}:${userId}:${clientThreadId}`).

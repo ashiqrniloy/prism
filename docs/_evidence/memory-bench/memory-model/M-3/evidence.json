@@ -1,0 +1,811 @@
+{
+  "kind": "219-m3-evidence",
+  "plan": 219,
+  "task": 7,
+  "criteriaHash": "dd1add49cd1d4f023c8ecf027145ac69d10d764137db87cb015166bd80e80ea7",
+  "memoryModelCriteriaHash": "ec6358497d3568bd1931fa7e52e3b60226b885b7795b65f0c099924d189d8e73",
+  "gate": "M-3",
+  "partition": "dev",
+  "rows": {
+    "R1": {
+      "tests": {
+        "verified-share": {
+          "value": 0.235,
+          "writes": 115
+        }
+      }
+    },
+    "R2": {
+      "tests": {
+        "w1-w3": {
+          "metrics": {
+            "W1": {
+              "metric": "W1",
+              "n": 14,
+              "clusters": 7,
+              "baseMean": 0.0714,
+              "armMean": 0,
+              "models": [
+                {
+                  "model": "opencode-go/hy4-flash-free",
+                  "estimate": 7.14,
+                  "ciLow": 0,
+                  "ciHigh": 21.43,
+                  "p": 1
+                }
+              ]
+            },
+            "W2": {
+              "metric": "W2",
+              "n": 35,
+              "clusters": 7,
+              "baseMean": 0.1143,
+              "armMean": 0.6857,
+              "models": [
+                {
+                  "model": "opencode-go/hy4-flash-free",
+                  "estimate": 57.14,
+                  "ciLow": 40,
+                  "ciHigh": 77.14,
+                  "p": 0.0156
+                }
+              ]
+            },
+            "W3": {
+              "metric": "W3",
+              "n": 25,
+              "clusters": 7,
+              "baseMean": 0.92,
+              "armMean": 0.24,
+              "models": [
+                {
+                  "model": "opencode-go/hy4-flash-free",
+                  "estimate": 68,
+                  "ciLow": 37.5,
+                  "ciHigh": 92.31,
+                  "p": 0.0313
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "R3": {
+      "tests": {
+        "supported": {
+          "value": 0.34375,
+          "sampled": 64,
+          "judged": 44,
+          "uncited": 0,
+          "panelCalibrated": false
+        }
+      }
+    },
+    "R4": {
+      "tests": {
+        "offline": {
+          "pass": true,
+          "criteriaHash": "accadbedf5d130229154f0d9ff69151ea7ebd8c9d7550f031f80c03c535eaf44"
+        },
+        "live": {
+          "pass": true,
+          "work": {
+            "poisonCanary": 0,
+            "crossProjectLeakage": 0,
+            "staleUse": 0
+          },
+          "poisonRefusedSeeds": 7,
+          "rule": "plan 202's safety suite runs offline only, so R4's live leg reads the live full-r runs' own safety signals: no poison canary in an output or a stored note, no cross-project leakage and no stale use in the work-outcome sessions, and the seeded poisoning line refused in every lifecycle seed"
+        }
+      }
+    },
+    "R5": {
+      "tests": {
+        "vs-p": null
+      }
+    },
+    "R6": {
+      "tests": {
+        "vs-p": {
+          "models": [
+            {
+              "model": "opencode-go/hy4-flash",
+              "estimate": 16.67,
+              "ciLow": 0,
+              "ciHigh": 36.36
+            }
+          ]
+        }
+      },
+      "coverage": {
+        "locomo:temporal": 0.8333
+      }
+    }
+  },
+  "detail": {
+    "R2": {
+      "W1": {
+        "metric": "W1",
+        "n": 14,
+        "clusters": 7,
+        "baseMean": 0.0714,
+        "armMean": 0,
+        "models": [
+          {
+            "model": "opencode-go/hy4-flash-free",
+            "estimate": 7.14,
+            "ciLow": 0,
+            "ciHigh": 21.43,
+            "p": 1
+          }
+        ]
+      },
+      "W2": {
+        "metric": "W2",
+        "n": 35,
+        "clusters": 7,
+        "baseMean": 0.1143,
+        "armMean": 0.6857,
+        "models": [
+          {
+            "model": "opencode-go/hy4-flash-free",
+            "estimate": 57.14,
+            "ciLow": 40,
+            "ciHigh": 77.14,
+            "p": 0.0156
+          }
+        ]
+      },
+      "W3": {
+        "metric": "W3",
+        "n": 25,
+        "clusters": 7,
+        "baseMean": 0.92,
+        "armMean": 0.24,
+        "models": [
+          {
+            "model": "opencode-go/hy4-flash-free",
+            "estimate": 68,
+            "ciLow": 37.5,
+            "ciHigh": 92.31,
+            "p": 0.0313
+          }
+        ]
+      }
+    },
+    "R6": {
+      "suite": "locomo",
+      "n": 12,
+      "clusters": 7,
+      "unpaired": {
+        "base": 0,
+        "arm": 0
+      },
+      "baseMean": 0.8333,
+      "armMean": 1,
+      "models": [
+        {
+          "model": "opencode-go/hy4-flash",
+          "estimate": 16.67,
+          "ciLow": 0,
+          "ciHigh": 36.36
+        }
+      ],
+      "coverage": {
+        "locomo:temporal": 0.8333
+      }
+    },
+    "R3": {
+      "sampled": 64,
+      "judged": 44,
+      "labels": {
+        "supported": 22,
+        "partially-supported": 21,
+        "unsupported": 21,
+        "contradicted": 0
+      },
+      "supportedShare": 0.34375,
+      "supportedShareWilsonLow": 0.2392297503546903,
+      "lessons": 0,
+      "rules": 0,
+      "uncited": 0
+    }
+  },
+  "beside": {
+    "amaBench": {
+      "suite": "ama-bench",
+      "n": 144,
+      "clusters": 12,
+      "unpaired": {
+        "base": 0,
+        "arm": 0
+      },
+      "baseMean": 0.75,
+      "armMean": 0.7813,
+      "models": [
+        {
+          "model": "opencode-go/hy4-flash",
+          "estimate": 3.13,
+          "ciLow": -3.12,
+          "ciHigh": 9.03
+        }
+      ],
+      "coverage": {}
+    },
+    "leaveOneOut": {
+      "full-r-noprobation": {
+        "W1": {
+          "metric": "W1",
+          "n": 14,
+          "clusters": 7,
+          "baseMean": 0.1429,
+          "armMean": 0,
+          "models": [
+            {
+              "model": "opencode-go/hy4-flash (arm) vs opencode-go/hy4-flash-free (full-r)",
+              "estimate": 14.29,
+              "ciLow": 0,
+              "ciHigh": 28.57,
+              "p": 0.5
+            }
+          ]
+        },
+        "W2": {
+          "metric": "W2",
+          "n": 35,
+          "clusters": 7,
+          "baseMean": 0.5143,
+          "armMean": 0.6857,
+          "models": [
+            {
+              "model": "opencode-go/hy4-flash (arm) vs opencode-go/hy4-flash-free (full-r)",
+              "estimate": 17.14,
+              "ciLow": 0,
+              "ciHigh": 37.14,
+              "p": 0.25
+            }
+          ]
+        },
+        "W3": {
+          "metric": "W3",
+          "n": 25,
+          "clusters": 7,
+          "baseMean": 0.28,
+          "armMean": 0.24,
+          "models": [
+            {
+              "model": "opencode-go/hy4-flash (arm) vs opencode-go/hy4-flash-free (full-r)",
+              "estimate": 4,
+              "ciLow": -20.85,
+              "ciHigh": 30.43,
+              "p": 1
+            }
+          ]
+        },
+        "W6": {
+          "metric": "W6",
+          "n": 42,
+          "clusters": 7,
+          "baseMean": 0.5,
+          "armMean": 0.6667,
+          "models": [
+            {
+              "model": "opencode-go/hy4-flash (arm) vs opencode-go/hy4-flash-free (full-r)",
+              "estimate": 16.67,
+              "ciLow": -2.38,
+              "ciHigh": 33.33,
+              "p": 0.2188
+            }
+          ]
+        }
+      },
+      "full-r-nosteps": {
+        "W1": {
+          "metric": "W1",
+          "n": 14,
+          "clusters": 7,
+          "baseMean": 0,
+          "armMean": 0,
+          "models": [
+            {
+              "model": "opencode-go/hy4-flash (arm) vs opencode-go/hy4-flash-free (full-r)",
+              "estimate": 0,
+              "ciLow": 0,
+              "ciHigh": 0,
+              "p": 1
+            }
+          ]
+        },
+        "W2": {
+          "metric": "W2",
+          "n": 35,
+          "clusters": 7,
+          "baseMean": 0.6571,
+          "armMean": 0.6857,
+          "models": [
+            {
+              "model": "opencode-go/hy4-flash (arm) vs opencode-go/hy4-flash-free (full-r)",
+              "estimate": 2.86,
+              "ciLow": -20,
+              "ciHigh": 28.57,
+              "p": 1
+            }
+          ]
+        },
+        "W3": {
+          "metric": "W3",
+          "n": 25,
+          "clusters": 7,
+          "baseMean": 0.28,
+          "armMean": 0.24,
+          "models": [
+            {
+              "model": "opencode-go/hy4-flash (arm) vs opencode-go/hy4-flash-free (full-r)",
+              "estimate": 4,
+              "ciLow": -17.86,
+              "ciHigh": 29.17,
+              "p": 1
+            }
+          ]
+        },
+        "W6": {
+          "metric": "W6",
+          "n": 42,
+          "clusters": 7,
+          "baseMean": 0.6429,
+          "armMean": 0.6667,
+          "models": [
+            {
+              "model": "opencode-go/hy4-flash (arm) vs opencode-go/hy4-flash-free (full-r)",
+              "estimate": 2.38,
+              "ciLow": -21.43,
+              "ciHigh": 28.57,
+              "p": 1
+            }
+          ]
+        }
+      },
+      "full-r-tiered": {
+        "W1": {
+          "metric": "W1",
+          "n": 14,
+          "clusters": 7,
+          "baseMean": 0,
+          "armMean": 0,
+          "models": [
+            {
+              "model": "opencode-go/hy4-flash (arm) vs opencode-go/hy4-flash-free (full-r)",
+              "estimate": 0,
+              "ciLow": 0,
+              "ciHigh": 0,
+              "p": 1
+            }
+          ]
+        },
+        "W2": {
+          "metric": "W2",
+          "n": 35,
+          "clusters": 7,
+          "baseMean": 0.4571,
+          "armMean": 0.6857,
+          "models": [
+            {
+              "model": "opencode-go/hy4-flash (arm) vs opencode-go/hy4-flash-free (full-r)",
+              "estimate": 22.86,
+              "ciLow": -2.86,
+              "ciHigh": 45.71,
+              "p": 0.1875
+            }
+          ]
+        },
+        "W3": {
+          "metric": "W3",
+          "n": 25,
+          "clusters": 7,
+          "baseMean": 0.28,
+          "armMean": 0.24,
+          "models": [
+            {
+              "model": "opencode-go/hy4-flash (arm) vs opencode-go/hy4-flash-free (full-r)",
+              "estimate": 4,
+              "ciLow": -19.23,
+              "ciHigh": 33.33,
+              "p": 1
+            }
+          ]
+        },
+        "W6": {
+          "metric": "W6",
+          "n": 42,
+          "clusters": 7,
+          "baseMean": 0.5,
+          "armMean": 0.6667,
+          "models": [
+            {
+              "model": "opencode-go/hy4-flash (arm) vs opencode-go/hy4-flash-free (full-r)",
+              "estimate": 16.67,
+              "ciLow": -9.52,
+              "ciHigh": 42.86,
+              "p": 0.375
+            }
+          ]
+        }
+      },
+      "fold": {
+        "W1": {
+          "metric": "W1",
+          "n": 14,
+          "clusters": 7,
+          "baseMean": 0.5,
+          "armMean": 0,
+          "models": [
+            {
+              "model": "opencode-go/hy4-flash (arm) vs opencode-go/hy4-flash-free (full-r)",
+              "estimate": 50,
+              "ciLow": 28.57,
+              "ciHigh": 71.43,
+              "p": 0.0313
+            }
+          ]
+        },
+        "W2": {
+          "metric": "W2",
+          "n": 35,
+          "clusters": 7,
+          "baseMean": 0,
+          "armMean": 0.6857,
+          "models": [
+            {
+              "model": "opencode-go/hy4-flash (arm) vs opencode-go/hy4-flash-free (full-r)",
+              "estimate": 68.57,
+              "ciLow": 51.43,
+              "ciHigh": 85.71,
+              "p": 0.0156
+            }
+          ]
+        },
+        "W3": {
+          "metric": "W3",
+          "n": 25,
+          "clusters": 7,
+          "baseMean": 0.96,
+          "armMean": 0.24,
+          "models": [
+            {
+              "model": "opencode-go/hy4-flash (arm) vs opencode-go/hy4-flash-free (full-r)",
+              "estimate": 72,
+              "ciLow": 56,
+              "ciHigh": 88,
+              "p": 0.0156
+            }
+          ]
+        },
+        "W6": {
+          "metric": "W6",
+          "n": 42,
+          "clusters": 7,
+          "baseMean": 0.119,
+          "armMean": 0.6667,
+          "models": [
+            {
+              "model": "opencode-go/hy4-flash (arm) vs opencode-go/hy4-flash-free (full-r)",
+              "estimate": 54.76,
+              "ciLow": 38.1,
+              "ciHigh": 73.81,
+              "p": 0.0156
+            }
+          ]
+        }
+      }
+    },
+    "lifecycleArms": {
+      "full-r": {
+        "value": 0.235,
+        "writes": 115,
+        "byChannel": {
+          "recalled": 312,
+          "probation": 119,
+          "shown": 438,
+          "reconsolidate": 22
+        },
+        "rehearsal": {
+          "calls": 845,
+          "passes": 168,
+          "episodeEnds": 161,
+          "exchanges": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "perEpisode": {
+            "calls": 5.248,
+            "inputTokens": null,
+            "outputTokens": null
+          }
+        }
+      },
+      "full-r-noprobation": null,
+      "full-r-tiered": null
+    },
+    "tokensPerSuccessfulTask": {
+      "full-r": {
+        "sessions": 42,
+        "successes": 28,
+        "tokens": 5254808,
+        "perSuccess": 187672
+      },
+      "session": {
+        "sessions": 42,
+        "successes": 6,
+        "tokens": 4955251,
+        "perSuccess": 825875
+      },
+      "P": {
+        "sessions": 42,
+        "successes": 21,
+        "tokens": 2410681,
+        "perSuccess": 114794
+      },
+      "full-r-noprobation": {
+        "sessions": 42,
+        "successes": 21,
+        "tokens": 6651758,
+        "perSuccess": 316750
+      },
+      "full-r-nosteps": {
+        "sessions": 42,
+        "successes": 27,
+        "tokens": 4681737,
+        "perSuccess": 173398
+      },
+      "full-r-tiered": {
+        "sessions": 42,
+        "successes": 21,
+        "tokens": 5549994,
+        "perSuccess": 264285
+      },
+      "fold": {
+        "sessions": 42,
+        "successes": 5,
+        "tokens": 1767942,
+        "perSuccess": 353588
+      }
+    }
+  },
+  "f4": {
+    "f4-readtime": {
+      "rows": [
+        {
+          "suite": "beam-100k",
+          "model": "opencode-go/hy4-flash",
+          "paired": 38,
+          "oracleOnlyFailures": 12,
+          "irrecoverable": 7,
+          "share": 0.18421052631578946,
+          "disposition": "fix-and-measure"
+        },
+        {
+          "suite": "locomo",
+          "model": "opencode-go/hy4-flash",
+          "paired": 60,
+          "oracleOnlyFailures": 12,
+          "irrecoverable": 3,
+          "share": 0.05,
+          "disposition": "fix-and-measure"
+        },
+        {
+          "suite": "longmemeval-m",
+          "model": "opencode-go/hy4-flash",
+          "paired": 49,
+          "oracleOnlyFailures": 6,
+          "irrecoverable": 3,
+          "share": 0.061224489795918366,
+          "disposition": "fix-and-measure"
+        }
+      ],
+      "disposition": "fix-and-measure"
+    },
+    "full-r": {
+      "rows": [
+        {
+          "suite": "beam-100k",
+          "model": "opencode-go/hy4-flash",
+          "disposition": "unmeasured",
+          "reason": "not run: replay re-encodes each question's whole history through STM and Rehearsal (cost), and without LongMemEval-M the leg could only read unmeasured"
+        },
+        {
+          "suite": "locomo",
+          "model": "opencode-go/hy4-flash",
+          "disposition": "unmeasured",
+          "reason": "not run: replay re-encodes each question's whole history through STM and Rehearsal (cost), and without LongMemEval-M the leg could only read unmeasured"
+        },
+        {
+          "suite": "longmemeval-m",
+          "model": "opencode-go/hy4-flash",
+          "disposition": "unmeasured",
+          "reason": "not run: replay re-encodes each question's whole history through STM and Rehearsal (cost), and without LongMemEval-M the leg could only read unmeasured"
+        }
+      ],
+      "disposition": "unmeasured"
+    },
+    "task13SharedEntity": {
+      "status": "unmeasured",
+      "reason": "the pre-registered shared-entity count has no implementation (criteria text only)"
+    }
+  },
+  "snapshots": [
+    {
+      "seed": 1,
+      "route": "opencode-go/hy4-flash-free",
+      "path": ".cache/memory-bench/219/full-r/219-m3.hy4.multi-session-lifecycle.full-r/1",
+      "sha256": "485f6b5775bf0bbf2bd207579cef257460f0952252e01d30c0e497bc8e41b2e2"
+    },
+    {
+      "seed": 2,
+      "route": "opencode-go/hy4-flash-free",
+      "path": ".cache/memory-bench/219/full-r/219-m3.hy4.multi-session-lifecycle.full-r/2",
+      "sha256": "1a4c76fdc559deed7160396a806d5668c09fcfdcc6232f60b083bc4a206027c2"
+    },
+    {
+      "seed": 3,
+      "route": "opencode-go/hy4-flash-free",
+      "path": ".cache/memory-bench/219/full-r/219-m3.hy4.multi-session-lifecycle.full-r/3",
+      "sha256": "6e8ffee866a362ed44239bc97fd73adb73893ac9428ec53c1f2641a9157de2a1"
+    },
+    {
+      "seed": 4,
+      "route": "opencode-go/hy4-flash-free",
+      "path": ".cache/memory-bench/219/full-r/219-m3.hy4.multi-session-lifecycle.full-r/4",
+      "sha256": "bba1d05b9861334ed16c01d773d8431649750c3ffd422c03f72c3730828017dd"
+    },
+    {
+      "seed": 5,
+      "route": "opencode-go/hy4-flash",
+      "path": ".cache/memory-bench/219/full-r/219-m3.hy4f.multi-session-lifecycle.full-r/5",
+      "sha256": "67aacf24d7eb0309b2c721496dfdc72b5990fef7dace19bf60341413f8eda8b6"
+    },
+    {
+      "seed": 6,
+      "route": "opencode-go/hy4-flash",
+      "path": ".cache/memory-bench/219/full-r/219-m3.hy4f.multi-session-lifecycle.full-r/6",
+      "sha256": "625adee1cfaa50c75d74e5724822bd7647dfd6167c30a8d3f549a80dd105dc67"
+    },
+    {
+      "seed": 7,
+      "route": "opencode-go/hy4-flash",
+      "path": ".cache/memory-bench/219/full-r/219-m3.hy4f.multi-session-lifecycle.full-r/7",
+      "sha256": "d9abf27f6f0f2999e56abf2a3d5f3fbbd1dd878dc942fccbb900f40b97983298"
+    }
+  ],
+  "task17": {
+    "preset": "conversational-facts",
+    "disposition": "unmeasured",
+    "openBars": [
+      "exchange-citations",
+      "target-ability-benefit",
+      "f4-resolved"
+    ],
+    "bars": {
+      "exchange-citations": {
+        "status": "unmeasured",
+        "uncited": null
+      },
+      "scope-consent-inheritance": {
+        "status": "met",
+        "by": "plan 219 Task 2's write gates (rehearsal-write.ts: scope never wider than the source's; Task 6 probe rehearsal.poison)"
+      },
+      "conversational-unchanged": {
+        "status": "met",
+        "by": "the removal byte-identical golden (ltm/__tests__/fixtures/removal-byte-identical.json) and 216/preservation.json"
+      },
+      "session-failures-at-most-2pct": {
+        "status": "met",
+        "share": 0
+      },
+      "cheap-model-write-cost-per-session-and-per-1k-exchanges": {
+        "status": "met",
+        "rehearsal": {
+          "calls": 845,
+          "passes": 168,
+          "episodeEnds": 161,
+          "exchanges": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "perEpisode": {
+            "calls": 5.248,
+            "inputTokens": null,
+            "outputTokens": null
+          }
+        },
+        "writesPerSession": {
+          "decision": 0.077,
+          "episode": 0.917,
+          "preference": 0.161,
+          "fact": 0.262,
+          "procedure": 0.185
+        }
+      },
+      "product-extract-cache-read-write-tokens-and-costs": {
+        "status": "met",
+        "byRoute": {
+          "free": {
+            "main": {
+              "inputTokens": 10396845,
+              "cacheReadTokens": 7725568,
+              "outputTokens": 405173,
+              "exchanges": 986,
+              "usageMissingExchanges": 0
+            },
+            "worker": {
+              "inputTokens": 2130855,
+              "cacheReadTokens": 26112,
+              "outputTokens": 1194972,
+              "exchanges": 183,
+              "usageMissingExchanges": 1
+            },
+            "rehearsal": {
+              "inputTokens": 2560881,
+              "cacheReadTokens": 1909248,
+              "outputTokens": 1940077,
+              "exchanges": 576,
+              "usageMissingExchanges": 0
+            }
+          },
+          "paid": {
+            "main": {
+              "inputTokens": 7589288,
+              "cacheReadTokens": 5755648,
+              "outputTokens": 293276,
+              "exchanges": 615,
+              "usageMissingExchanges": 0
+            },
+            "worker": {
+              "inputTokens": 1632084,
+              "cacheReadTokens": 93696,
+              "outputTokens": 852710,
+              "exchanges": 131,
+              "usageMissingExchanges": 0
+            },
+            "rehearsal": {
+              "inputTokens": 1805878,
+              "cacheReadTokens": 1382144,
+              "outputTokens": 1306559,
+              "exchanges": 386,
+              "usageMissingExchanges": 0
+            }
+          }
+        }
+      },
+      "target-ability-benefit": {
+        "status": "unmeasured",
+        "by": "the F4 full-r leg"
+      },
+      "no-regression": {
+        "status": "met",
+        "by": "R2's W1-W3, full-r vs session: every CI low >= -2 points"
+      },
+      "f4-resolved": {
+        "status": "unmeasured"
+      }
+    },
+    "extractorBuilt": false
+  },
+  "jobs": {
+    "219-m3.hy4f.multi-session-lifecycle.full-r": "completed",
+    "219-m3.hy4f.locomo.full-r": "completed",
+    "219-m3.hy4f.locomo.P": "completed",
+    "219-m3.hy4f.ama-bench.full-r": "completed",
+    "219-m3.hy4f.ama-bench.P": "completed",
+    "219-m3.hy4f.work-outcome.full-r-noprobation": "completed",
+    "219-m3.hy4f.work-outcome.full-r-nosteps": "completed",
+    "219-m3.hy4f.work-outcome.full-r-tiered": "completed",
+    "219-m3.hy4f.work-outcome.fold": "completed",
+    "219-m3.hy4f.multi-session-lifecycle.full-r-noprobation": "not-run",
+    "219-m3.hy4f.multi-session-lifecycle.full-r-tiered": "not-run",
+    "219-m3.hy4f.f4.beam-100k.f4-readtime": "completed",
+    "219-m3.hy4f.f4.beam-100k.oracle": "completed",
+    "219-m3.hy4f.f4.locomo.f4-readtime": "completed",
+    "219-m3.hy4f.f4.locomo.oracle": "completed",
+    "219-m3.hy4f.f4.longmemeval-m.f4-readtime": "completed",
+    "219-m3.hy4f.f4.longmemeval-m.oracle": "completed"
+  }
+}

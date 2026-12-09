@@ -1,7 +1,7 @@
 import type { JsonObject } from "@arnilo/prism";
 import { MemoryValidationError } from "../errors.js";
 import type { MemoryVectorRecord } from "../types.js";
-import { fabricKind, noteDescription, noteTitle } from "./layout.js";
+import { episodeTitle, fabricKind, noteDescription, noteTitle } from "./layout.js";
 
 /**
  * OKF v0.2 markdown codec for the markdown fabric store (plan 188.1 Task 4).
@@ -146,7 +146,7 @@ export function renderNoteFile(record: MemoryVectorRecord): string {
   const lines = [
     "---",
     `type: ${json(okfTypeForKind(fabricKind(record)))}`,
-    `title: ${json(noteTitle(record.text))}`,
+    `title: ${json(episodeTitle(record) ?? noteTitle(record.text))}`,
     `description: ${json(noteDescription(record.text))}`,
   ];
   if (fabric?.tags !== undefined) lines.push(`tags: ${json(fabric.tags)}`);
@@ -280,6 +280,17 @@ export function renderIndexLine(entry: IndexEntry): string {
   return `- [${entry.title}](${encodeURI(entry.path)}) - ${entry.description}`;
 }
 
+/** Code-unit order: settles two strings the collation holds equal, so the order never depends on insertion. */
+const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+const byIndexSection = (a: string, b: string): number => a.localeCompare(b) || byCodeUnit(a, b);
+/** Entry order within a section: title, then path. */
+function byIndexEntry(a: IndexEntry, b: IndexEntry): number {
+  return a.title.localeCompare(b.title) || a.path.localeCompare(b.path) || byCodeUnit(a.path, b.path);
+}
+const indexSection = (dir: string, lines: readonly string[]): string => `## ${dir}\n\n${lines.join("\n")}`;
+const indexDocument = (sections: readonly string[]): string =>
+  `---\nokf_version: ${json(OKF_VERSION)}\n---\n\n# Memory Index\n\nCatalog of durable memory notes.\n\n${sections.join("\n\n")}\n`;
+
 /** Root `index.md` (OKF §8): only `okf_version` frontmatter plus sectioned bullet listings. */
 export function renderIndexFile(entries: readonly IndexEntry[], line: (entry: IndexEntry) => string = renderIndexLine): string {
   const groups = new Map<string, IndexEntry[]>();
@@ -288,17 +299,168 @@ export function renderIndexFile(entries: readonly IndexEntry[], line: (entry: In
     list.push(entry);
     groups.set(entry.dir, list);
   }
-  const sections = [...groups.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([dir, list]) => {
-      const items = list
-        .sort((a, b) => a.title.localeCompare(b.title) || a.path.localeCompare(b.path))
-        .map(line)
-        .join("\n");
-      return `## ${dir}\n\n${items}`;
-    })
-    .join("\n\n");
-  return `---\nokf_version: ${json(OKF_VERSION)}\n---\n\n# Memory Index\n\nCatalog of durable memory notes.\n\n${sections}\n`;
+  return indexDocument(
+    [...groups.entries()]
+      .sort(([a], [b]) => byIndexSection(a, b))
+      .map(([dir, list]) => indexSection(dir, list.sort(byIndexEntry).map(line))),
+  );
+}
+
+/** Entries per block of a section. A change joins one block's lines again; every other block keeps its text. */
+const INDEX_BLOCK = 256;
+
+/** A run of a section's entries in order, each entry's bullet beside it, and the run's text until an entry changes. */
+interface IndexBlock {
+  readonly entries: IndexEntry[];
+  readonly lines: string[];
+  text: string | undefined;
+}
+
+/** One `## <dir>` section: its blocks in order, and its text until a block changes. */
+interface IndexSection {
+  readonly blocks: IndexBlock[];
+  text: string | undefined;
+}
+
+/**
+ * `index.md` kept in order between writes. {@link renderIndexFile} sorts and joins every entry on every call; a
+ * catalog holds each section sorted in blocks, places a changed entry by binary search and joins only that block's
+ * lines again. `render` returns the bytes `renderIndexFile` returns for the same entries.
+ */
+export class IndexCatalog {
+  readonly #line: (entry: IndexEntry) => string;
+  readonly #entries = new Map<string, IndexEntry>();
+  readonly #sections = new Map<string, IndexSection>();
+  #dirs: readonly string[] | undefined;
+
+  constructor(line: (entry: IndexEntry) => string = renderIndexLine) {
+    this.#line = line;
+  }
+
+  /** Replace every entry: one sort per section. For an open, a rebuild, or a batch too large to place one by one. */
+  reset(entries: Iterable<readonly [string, IndexEntry]>): void {
+    this.#entries.clear();
+    this.#sections.clear();
+    this.#dirs = undefined;
+    const groups = new Map<string, IndexEntry[]>();
+    for (const [key, entry] of entries) {
+      this.#entries.set(key, entry);
+      const list = groups.get(entry.dir) ?? [];
+      list.push(entry);
+      groups.set(entry.dir, list);
+    }
+    for (const [dir, list] of groups) {
+      list.sort(byIndexEntry);
+      const blocks: IndexBlock[] = [];
+      for (let start = 0; start < list.length; start += INDEX_BLOCK) blocks.push(this.#block(list.slice(start, start + INDEX_BLOCK)));
+      this.#sections.set(dir, { blocks, text: undefined });
+    }
+  }
+
+  /** Set the entry held under `key`, or remove it with `undefined`. */
+  set(key: string, entry: IndexEntry | undefined): void {
+    const previous = this.#entries.get(key);
+    if (previous === entry) return;
+    if (previous !== undefined) this.#take(previous);
+    if (entry === undefined) {
+      this.#entries.delete(key);
+      return;
+    }
+    this.#entries.set(key, entry);
+    let section = this.#sections.get(entry.dir);
+    if (section === undefined) {
+      section = { blocks: [this.#block([])], text: undefined };
+      this.#sections.set(entry.dir, section);
+      this.#dirs = undefined;
+    }
+    // The first block that does not end before the entry holds its place; past every block, the last one does.
+    const index = Math.min(IndexCatalog.#blockOf(section.blocks, entry), section.blocks.length - 1);
+    const block = section.blocks[index] as IndexBlock;
+    const at = IndexCatalog.#position(block.entries, entry);
+    block.entries.splice(at, 0, entry);
+    block.lines.splice(at, 0, this.#line(entry));
+    block.text = undefined;
+    section.text = undefined;
+    if (block.entries.length > 2 * INDEX_BLOCK)
+      section.blocks.splice(index, 1, this.#block(block.entries.slice(0, INDEX_BLOCK)), this.#block(block.entries.slice(INDEX_BLOCK)));
+  }
+
+  render(): string {
+    this.#dirs ??= [...this.#sections.keys()].sort(byIndexSection);
+    return indexDocument(
+      this.#dirs.map((dir) => {
+        const section = this.#sections.get(dir);
+        if (section === undefined) return "";
+        section.text ??= indexSection(
+          dir,
+          section.blocks.map((block) => {
+            block.text ??= block.lines.join("\n");
+            return block.text;
+          }),
+        );
+        return section.text;
+      }),
+    );
+  }
+
+  #block(entries: IndexEntry[]): IndexBlock {
+    return { entries, lines: entries.map(this.#line), text: undefined };
+  }
+
+  #take(entry: IndexEntry): void {
+    const section = this.#sections.get(entry.dir);
+    if (section === undefined) return;
+    let index = IndexCatalog.#blockOf(section.blocks, entry);
+    let at = -1;
+    if (index < section.blocks.length) {
+      const entries = (section.blocks[index] as IndexBlock).entries;
+      // Entries that compare equal sit together; the scan from the first of them finds this one.
+      at = IndexCatalog.#position(entries, entry);
+      while (at < entries.length && entries[at] !== entry && byIndexEntry(entries[at] as IndexEntry, entry) === 0) at += 1;
+      if (entries[at] !== entry) at = -1;
+    }
+    if (at === -1) {
+      // Not where the order puts it (equal entries across a block boundary): find it by identity.
+      index = section.blocks.findIndex((candidate) => candidate.entries.includes(entry));
+      if (index === -1) return;
+      at = (section.blocks[index] as IndexBlock).entries.indexOf(entry);
+    }
+    const block = section.blocks[index] as IndexBlock;
+    block.entries.splice(at, 1);
+    block.lines.splice(at, 1);
+    block.text = undefined;
+    section.text = undefined;
+    if (block.entries.length === 0) section.blocks.splice(index, 1);
+    if (section.blocks.length === 0) {
+      this.#sections.delete(entry.dir);
+      this.#dirs = undefined;
+    }
+  }
+
+  /** The first block whose last entry does not sort before `entry`; the block count when every block ends before it. */
+  static #blockOf(blocks: readonly IndexBlock[], entry: IndexEntry): number {
+    let low = 0;
+    let high = blocks.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      const last = (blocks[middle] as IndexBlock).entries.at(-1);
+      if (last !== undefined && byIndexEntry(last, entry) < 0) low = middle + 1;
+      else high = middle;
+    }
+    return low;
+  }
+
+  /** The first position whose entry does not sort before `entry`. */
+  static #position(entries: readonly IndexEntry[], entry: IndexEntry): number {
+    let low = 0;
+    let high = entries.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (byIndexEntry(entries[middle] as IndexEntry, entry) < 0) low = middle + 1;
+      else high = middle;
+    }
+    return low;
+  }
 }
 
 export interface LogEntry {
@@ -311,28 +473,45 @@ export interface LogEntry {
   readonly note?: string;
 }
 
+const logLine = (entry: LogEntry): string =>
+  `* **${entry.verb}**${entry.by === undefined ? "" : ` (${entry.by})`}: ${entry.id}${entry.note === undefined ? "" : ` — ${entry.note}`}`;
+
+/**
+ * A log file as its dated sections: `## YYYY-MM-DD` headings, newest first, each entry's line in the order it was
+ * added. Adding an entry extends its date's text by one line, so a long log is not rendered whole on every write.
+ */
+export class LogDocument {
+  readonly #dates = new Map<string, { text: string | undefined }>();
+  #order: readonly string[] | undefined;
+
+  constructor(entries: readonly LogEntry[] = []) {
+    this.add(entries);
+  }
+
+  /** Add entries, each after the entries its date already holds. */
+  add(entries: readonly LogEntry[]): void {
+    for (const entry of entries) {
+      let section = this.#dates.get(entry.date);
+      if (section === undefined) {
+        section = { text: undefined };
+        this.#dates.set(entry.date, section);
+        this.#order = undefined;
+      }
+      // Entries only ever follow the ones a date holds, so its text grows by one line and is never joined again.
+      const line = logLine(entry);
+      section.text = section.text === undefined ? `## ${entry.date}\n\n${line}` : `${section.text}\n${line}`;
+    }
+  }
+
+  render(): string {
+    this.#order ??= [...this.#dates.keys()].sort((a, b) => b.localeCompare(a));
+    return `# Memory Log\n\n${this.#order.map((date) => this.#dates.get(date)?.text ?? "").join("\n\n")}\n`;
+  }
+}
+
 /** `log.md`: `## YYYY-MM-DD` headings, newest first, ids, verbs, and the writer. */
 export function renderLogFile(entries: readonly LogEntry[]): string {
-  const groups = new Map<string, LogEntry[]>();
-  for (const entry of entries) {
-    const list = groups.get(entry.date) ?? [];
-    list.push(entry);
-    groups.set(entry.date, list);
-  }
-  const sections = [...groups.keys()]
-    .sort((a, b) => b.localeCompare(a))
-    .map(
-      (date) =>
-        `## ${date}\n\n${groups
-          .get(date)!
-          .map(
-            (entry) =>
-              `* **${entry.verb}**${entry.by === undefined ? "" : ` (${entry.by})`}: ${entry.id}${entry.note === undefined ? "" : ` — ${entry.note}`}`,
-          )
-          .join("\n")}`,
-    )
-    .join("\n\n");
-  return `# Memory Log\n\n${sections}\n`;
+  return new LogDocument(entries).render();
 }
 
 export function parseLogFile(content: string): LogEntry[] {

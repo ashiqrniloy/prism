@@ -2,12 +2,13 @@ import type { JsonObject, ModelProvider, ProviderRequest } from "@arnilo/prism";
 import {
   anthropicAdaptiveThinking,
   createRoutedProvider,
+  type ProviderTransportConfig,
   parseRetryAfterMs,
   providerHttpError,
-  type ProviderTransportConfig,
   type RoutedProviderRoute,
-  sanitizeCacheKey,
+  resolveReasoningEffort,
   type SecretSource,
+  sanitizeCacheKey,
 } from "@arnilo/prism/provider-kit";
 import { COMMAND_CODE_DEFAULT_BASE_URL, type CommandCodeRoute, routeForCommandCodeModel } from "./models.js";
 
@@ -32,12 +33,22 @@ export function commandCodeThinking(request: ProviderRequest): JsonObject | unde
   return anthropicAdaptiveThinking(request);
 }
 
+/**
+ * `reasoning_effort` on the chat wire. Command Code names "no reasoning" `off` and refuses `none` with a 400 that lists
+ * `off|low|medium|high|xhigh|max` (measured 2026-12-04 on tencent/hy4-flash), so a host `none` level is sent as `off`.
+ */
+function commandCodeReasoningEffort(request: ProviderRequest): string | undefined {
+  const effort = resolveReasoningEffort(request);
+  return effort === "none" ? "off" : effort;
+}
+
 export const COMMAND_CODE_CHAT_ROUTE: RoutedProviderRoute<"openai-chat"> = {
   format: "openai-chat",
   path: "/chat/completions",
   auth: "bearer",
   codec: {
     maxTokensField: "max_tokens",
+    reasoningEffort: commandCodeReasoningEffort,
     // Measured: reasoning arrives as `delta.reasoning` + `reasoning_details[]`; replay the
     // recorded items unchanged so a multi-turn thinking session keeps its trace.
     reasoningReplay: "reasoning_details",

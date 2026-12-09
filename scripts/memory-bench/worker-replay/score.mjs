@@ -2,12 +2,12 @@
  * Plan 218.2 Task 1: the worker replay scorer. Every property is a mechanical match against an annotation; no judge.
  *
  * A request row carries ids, counts and token totals only (the bench `noTextRule`). Aggregates are rates over the rows
- * of a group (`all`, `english`, `non-english` for STM; `all`, `base`, `long-scope` for WM). The decision rules of Tasks 2,
+ * of a group (`all`, `english`, `non-english`; the WM groups left with working memory, plan 218.4 Task 5). The decision rules of Tasks 2,
  * 4, 5 and 6 read these aggregates and are fixed in the gate record before the baseline runs (`REPLAY_RULES`).
  */
 import { normalizeEventText } from "../../../packages/memory/system/src/session/normalize.ts";
-import { salienceSignals } from "../../../packages/memory/system/src/session/salience.ts";
 import { NON_ENGLISH_SETS } from "./build.mjs";
+import { salienceSignals } from "./salience.mjs";
 
 /** The structured fields plan 218.2 Task 2 adds to `record_event`; a field reads `null` while the schema lacks it. */
 export const STM_FIELDS = Object.freeze(["status", "corrects", "durable", "resolves"]);
@@ -38,7 +38,10 @@ function signalCounts(events, items, flag) {
  * Score one STM request. `events` are what `runStm` returned; `chunks` the accepted chunks by event id (`onChunks`);
  * `schema` the `record_event` argument names the worker was offered; `run` the call's own counters.
  */
-export function scoreStmRequest({ request, annotation, events, chunks = new Map(), schema = new Set(), run }) {
+export function scoreStmRequest({ request, annotation, events: returned, chunks = new Map(), schema = new Set(), run }) {
+  // Only worker-written records are scored: plan 218.5 Task 1 keeps short user turns word for word (`verbatim`) before
+  // the model runs, and counting them would credit the worker with the user's own words.
+  const events = returned.filter((event) => event.verbatim !== true);
   // The pattern reading: the product's salience over the events with the Task 2 fields stripped, so it stays the
   // English patterns alone while the product reads the fields first.
   const signals = salienceSignals(
@@ -111,52 +114,6 @@ export function scoreStmRequest({ request, annotation, events, chunks = new Map(
   };
 }
 
-/** Score one WM request from `runWm`'s output. A record kept in an item (`keep` or `summarize`) is kept. */
-export function scoreWmRequest({ request, annotation, output, run }) {
-  const tokens = new Map(request.records.map((record) => [record.id, record.tokenCount]));
-  const verdicts = output ? [...output.verdicts].filter(([id]) => tokens.has(id)) : [];
-  const verdictOf = new Map(verdicts.map(([id, verdict]) => [id, verdict.verdict]));
-  const items = output?.items ?? [];
-  const kept = (id) => ["keep", "summarize"].includes(verdictOf.get(id));
-  const count = (verdict) => verdicts.filter(([, value]) => value.verdict === verdict).length;
-  return {
-    id: request.id,
-    set: request.set,
-    records: request.records.length,
-    recordTokens: request.records.reduce((sum, record) => sum + record.tokenCount, 0),
-    verdicts: verdicts.length,
-    keep: count("keep"),
-    summarize: count("summarize"),
-    discard: count("discard"),
-    facts: items.filter((item) => item.kind === "fact").length,
-    turns: run.turns,
-    inputTokens: run.usage.inputTokens,
-    outputTokens: run.usage.outputTokens,
-    cacheReadTokens: run.usage.cacheReadTokens,
-    refused: { ...run.refused },
-    failed: run.failed ?? null,
-    capStop: output?.endedAtOutputCap === true ? 1 : 0,
-    laterStep: {
-      annotated: annotation.laterStep.length,
-      kept: annotation.laterStep.filter(kept).length,
-      discarded: annotation.laterStep.filter((id) => verdictOf.get(id) === "discard").length,
-    },
-    changedValues: {
-      annotated: annotation.changedValues.length,
-      kept: annotation.changedValues.filter(({ record, mustInclude }) =>
-        items.some((item) => item.citedIds.includes(record) && mustInclude.every((value) => item.text.includes(value))),
-      ).length,
-    },
-    durable: { annotated: annotation.durable.length, discarded: annotation.durable.filter((id) => verdictOf.get(id) === "discard").length },
-    finished: {
-      annotated: annotation.finished.length,
-      discarded: annotation.finished.filter((id) => verdictOf.get(id) === "discard").length,
-    },
-    processedTokens: verdicts.reduce((sum, [id]) => sum + tokens.get(id), 0),
-    itemTokens: items.reduce((sum, item) => sum + item.tokenCount, 0),
-  };
-}
-
 const groupSignal = (rows, key) => {
   const annotated = sumBy(rows, (row) => row[key].annotated);
   const reading = (name) => {
@@ -224,66 +181,6 @@ export function aggregateStm(rows) {
   };
 }
 
-/** WM aggregates over `rows`. */
-export function aggregateWm(rows) {
-  const ok = rows.filter((row) => !row.failed);
-  const records = sumBy(ok, (row) => row.records);
-  const share = (key, part) =>
-    rate(
-      sumBy(ok, (row) => row[key][part]),
-      sumBy(ok, (row) => row[key].annotated),
-    );
-  return {
-    requests: rows.length,
-    failedRequests: rows.length - ok.length,
-    records,
-    verdicts: sumBy(ok, (row) => row.verdicts),
-    verdictShare: rate(
-      sumBy(ok, (row) => row.verdicts),
-      records,
-    ),
-    keep: sumBy(ok, (row) => row.keep),
-    summarize: sumBy(ok, (row) => row.summarize),
-    discard: sumBy(ok, (row) => row.discard),
-    facts: sumBy(ok, (row) => row.facts),
-    refused: rows.reduce((into, row) => addCounts(into, row.refused), {}),
-    turns: sumBy(ok, (row) => row.turns),
-    turnsPerRecord: rate(
-      sumBy(ok, (row) => row.turns),
-      records,
-    ),
-    inputTokens: sumBy(ok, (row) => row.inputTokens),
-    outputTokens: sumBy(ok, (row) => row.outputTokens),
-    outputTokensPerRecord: rate(
-      sumBy(ok, (row) => row.outputTokens),
-      records,
-    ),
-    capStops: sumBy(ok, (row) => row.capStop),
-    laterStep: {
-      annotated: sumBy(ok, (row) => row.laterStep.annotated),
-      kept: sumBy(ok, (row) => row.laterStep.kept),
-      discarded: sumBy(ok, (row) => row.laterStep.discarded),
-      keptShare: share("laterStep", "kept"),
-    },
-    changedValues: {
-      annotated: sumBy(ok, (row) => row.changedValues.annotated),
-      kept: sumBy(ok, (row) => row.changedValues.kept),
-      keptShare: share("changedValues", "kept"),
-    },
-    durableDiscarded: sumBy(ok, (row) => row.durable.discarded),
-    durableAnnotated: sumBy(ok, (row) => row.durable.annotated),
-    finished: {
-      annotated: sumBy(ok, (row) => row.finished.annotated),
-      discarded: sumBy(ok, (row) => row.finished.discarded),
-      discardedShare: share("finished", "discarded"),
-    },
-    achievedRatio: rate(
-      sumBy(ok, (row) => row.itemTokens),
-      sumBy(ok, (row) => row.processedTokens),
-    ),
-  };
-}
-
 /** STM groups: all, english (base and the English hard cases), non-english (bn, ja, es), and each set. */
 export function stmGroups(rows) {
   const sets = [...new Set(rows.map((row) => row.set))];
@@ -295,17 +192,10 @@ export function stmGroups(rows) {
   };
 }
 
-export function wmGroups(rows) {
-  return {
-    all: aggregateWm(rows),
-    base: aggregateWm(rows.filter((row) => row.set === "base")),
-    "long-scope": aggregateWm(rows.filter((row) => row.set === "long-scope")),
-  };
-}
-
 /**
  * The decision rules of Tasks 2, 4, 5 and 6, fixed before the baseline (the gate record carries this object and its
- * hash). `text` is the plan's wording; the evaluator below reads the thresholds.
+ * hash). `text` is the plan's wording; the evaluators below read the thresholds. Tasks 5 and 6 decided WM: their rules
+ * stay as approved (the gate pins this object's hash), their evaluators left with working memory (plan 218.4 Task 5).
  */
 export const REPLAY_RULES = Object.freeze({
   task2: {
@@ -326,7 +216,6 @@ export const REPLAY_RULES = Object.freeze({
   },
 });
 
-const refusedTotal = (refused) => Object.values(refused ?? {}).reduce((sum, n) => sum + n, 0);
 const atLeast = (a, b) => a !== null && b !== null && a >= b;
 
 /** Task 2: fields against patterns inside one report (the candidate product). */
@@ -379,45 +268,6 @@ export function decideTask4(candidate, baseline, rules = REPLAY_RULES.task4) {
   return { defaultOn: models.length > 0 && models.every((row) => row.coverageRises && row.chunkBytesUnderFactor), perModel };
 }
 
-/** Task 5: `judge` (candidate) against the incumbent four tools (baseline), over every WM request. */
-export function decideTask5(candidate, incumbent, rules = REPLAY_RULES.task5) {
-  const perModel = {};
-  for (const [model, report] of Object.entries(candidate.models)) {
-    const before = incumbent.models[model]?.wm.all;
-    const after = report.wm.all;
-    if (!before) {
-      perModel[model] = { verdictShare: false, kept: false, cheaper: false };
-      continue;
-    }
-    const fall = before.outputTokensPerRecord
-      ? (before.outputTokensPerRecord - after.outputTokensPerRecord) / before.outputTokensPerRecord
-      : null;
-    perModel[model] = {
-      verdictShare: atLeast(after.verdictShare, before.verdictShare),
-      kept:
-        atLeast(after.laterStep.keptShare, before.laterStep.keptShare) &&
-        atLeast(after.changedValues.keptShare, before.changedValues.keptShare),
-      cheaper: (fall !== null && fall >= rules.minOutputTokensPerRecordFall) || refusedTotal(after.refused) < refusedTotal(before.refused),
-      outputTokensPerRecordFall: fall,
-    };
-  }
-  const models = Object.values(perModel);
-  const quality = models.length > 0 && models.every((row) => row.verdictShare && row.kept);
-  return { judgeWins: quality && models.every((row) => row.cheaper), settledFirstPasses: quality, perModel };
-}
-
-/** Task 6: the scope digest on the long-scope set. */
-export function decideTask6(candidate, baseline) {
-  const perModel = {};
-  for (const [model, report] of Object.entries(candidate.models)) {
-    const before = baseline.models[model]?.wm["long-scope"].laterStep.keptShare ?? null;
-    const after = report.wm["long-scope"].laterStep.keptShare;
-    perModel[model] = { before, after, rises: before !== null && after > before, falls: before !== null && after < before };
-  }
-  const models = Object.values(perModel);
-  return { defaultOn: models.some((row) => row.rises) && !models.some((row) => row.falls), perModel };
-}
-
 /** The paired reading (plan 218.2 Task 9): each path is read from both reports, per model. */
 const PAIRED_STM = [
   "eventsPer10kSourceTokens",
@@ -430,19 +280,6 @@ const PAIRED_STM = [
   "chunkBytesPer10kSourceTokens",
 ];
 const PAIRED_STM_SIGNALS = ["recall", "precision"];
-const PAIRED_WM = [
-  "verdictShare",
-  "laterStep.kept",
-  "laterStep.discarded",
-  "changedValues.kept",
-  "durableDiscarded",
-  "finished.discardedShare",
-  "outputTokensPerRecord",
-  "turns",
-  "capStops",
-  "refusedTotal",
-  "achievedRatio",
-];
 const at = (value, path) => path.split(".").reduce((node, key) => (node == null ? null : node[key]), value) ?? null;
 const pair = (before, after) => ({
   before,
@@ -450,12 +287,11 @@ const pair = (before, after) => ({
   delta: typeof before === "number" && typeof after === "number" ? Math.round((after - before) * 1e6) / 1e6 : null,
 });
 const withDerived = (stm) => ({ ...stm, outputTokensPer10kSourceTokens: rate(stm.outputTokens * 10_000, stm.sourceTokens) });
-const wmDerived = (wm) => ({ ...wm, refusedTotal: refusedTotal(wm.refused) });
 
 /**
  * Task 9: the after-replay paired with the baseline. Both runs must read the same fixture, the same models and the same
  * rules; anything else is refused. Returns both product hashes and, per model, `{ before, after, delta }` for the STM
- * (all, English, non-English) and WM (all, base, long-scope) rows and the run's usage.
+ * (all, English, non-English) rows and the run's usage. WM's rows left with working memory (plan 218.4 Task 5).
  */
 export function pairReplays(after, baseline) {
   if (after.fixture?.indexSha256 !== baseline.fixture?.indexSha256)
@@ -482,16 +318,8 @@ export function pairReplays(after, baseline) {
           stm[group][`${signal}.${metric}`] = pair(at(sb, `${signal}.pattern.${metric}`), at(sa, `${signal}.field.${metric}`));
       }
     }
-    const wm = {};
-    for (const group of ["all", "base", "long-scope"]) {
-      const wa = wmDerived(a.wm[group]);
-      const wb = wmDerived(b.wm[group]);
-      wm[group] = Object.fromEntries(PAIRED_WM.map((path) => [path, pair(at(wb, path), at(wa, path))]));
-      wm[group]["laterStep.keptShare"] = pair(at(wb, "laterStep.keptShare"), at(wa, "laterStep.keptShare"));
-    }
     perModel[model] = {
       stm,
-      wm,
       usage: {
         inputTokens: pair(b.usage.inputTokens, a.usage.inputTokens),
         outputTokens: pair(b.usage.outputTokens, a.usage.outputTokens),

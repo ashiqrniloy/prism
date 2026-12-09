@@ -1,0 +1,39 @@
+{
+  "kind": "219-work-outcome-job",
+  "plan": 219,
+  "task": 7,
+  "jobId": "219-m3.hy4f.work-outcome.full-r-noprobation",
+  "attemptId": "219-m3.hy4f.work-outcome.full-r-noprobation@8",
+  "arm": "full-r-noprobation",
+  "worker": "opencode-go/hy4-flash",
+  "partition": "dev",
+  "maxInputTokens": 80000000,
+  "usageSource": "wire-proxy",
+  "status": "failed",
+  "inputTokens": 0,
+  "cacheReadTokens": 0,
+  "outputTokens": 0,
+  "usageComplete": true,
+  "usageMissingExchanges": 0,
+  "byRoute": {
+    "answer": {
+      "inputTokens": 0,
+      "cacheReadTokens": 0,
+      "outputTokens": 0,
+      "exchanges": 0,
+      "usageMissingExchanges": 0
+    },
+    "simulator": {
+      "inputTokens": 0,
+      "cacheReadTokens": 0,
+      "outputTokens": 0,
+      "exchanges": 0,
+      "usageMissingExchanges": 0
+    }
+  },
+  "judgeUsage": null,
+  "failure": {
+    "name": "Error",
+    "message": "MemoryBenchModel: free-only route refused"
+  }
+}

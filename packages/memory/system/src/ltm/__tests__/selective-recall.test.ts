@@ -28,7 +28,7 @@ it("hybrid recall applies cosine floor before fusion and admits lexical-only ide
   assert.equal((await fabric.recall("the", { minSimilarity: 0.9 })).hits.length, 0);
 });
 
-it("link expansion fetches outside the batch and filters consent and validity", async () => {
+it("association neighbours are read outside the batch and filtered by consent, hold and validity", async () => {
   const store = createMemoryVectorStore();
   let gets = 0;
   const memory = createMemory({
@@ -53,7 +53,7 @@ it("link expansion fetches outside the batch and filters consent and validity", 
   const fabric = createLongTermMemory({ memory, consolidate: false });
   const target = await fabric.remember({ kind: "fact", content: "distant detail" });
   const seed = await fabric.remember({ kind: "fact", content: "seed", links: [{ id: target.id }] });
-  assert.ok((await fabric.recall("seed", { topK: 1 })).hits.some((hit) => hit.id === target.id));
+  assert.ok((await fabric.recall("seed", { topK: 2 })).hits.some((hit) => hit.id === target.id));
   assert.equal(gets, 1);
   await memory.setConsent(target.id, { visible: false });
   assert.deepEqual(
@@ -61,19 +61,19 @@ it("link expansion fetches outside the batch and filters consent and validity", 
     [seed.id],
   );
   assert.deepEqual(
-    (await fabric.recall("seed", { topK: 1 })).hits.map((hit) => hit.id),
+    (await fabric.recall("seed", { topK: 2 })).hits.map((hit) => hit.id),
     [seed.id],
   );
   await memory.setConsent(target.id, { visible: true });
   await memory.forget({ ids: [target.id], hold: true });
   assert.deepEqual(
-    (await fabric.recall("seed", { topK: 1 })).hits.map((hit) => hit.id),
+    (await fabric.recall("seed", { topK: 2 })).hits.map((hit) => hit.id),
     [seed.id],
   );
   const future = await fabric.remember({ kind: "fact", content: "future", validFrom: "2099-01-01T00:00:00Z" });
   await fabric.remember({ kind: "fact", id: seed.id, content: "seed", links: [{ id: future.id }] });
   assert.deepEqual(
-    (await fabric.recall("seed", { topK: 1 })).hits.map((hit) => hit.id),
+    (await fabric.recall("seed", { topK: 2 })).hits.map((hit) => hit.id),
     [seed.id],
   );
 });

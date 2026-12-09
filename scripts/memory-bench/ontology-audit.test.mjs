@@ -162,6 +162,14 @@ test("unresolved_citation_and_failed_panel_count_against_the_claim", async () =>
     ],
   );
   assert.equal(calls, 2, "the unresolved claim makes no judge call");
+  // Plan 219.2 Task 19: `retries` re-judges a lost quorum once; the row is still `failed` when the retry fails too.
+  const retried = await judgeClaims([{ ...base, id: "failing-again", text: "t", cites: ["a"], notes: ["n"] }], {
+    panel,
+    neededLog,
+    retries: 1,
+  });
+  assert.equal(calls, 6, "one retry: two more calls per judge");
+  assert.equal(retried[0].failed, true);
   assert.throws(() => parseClaimVerdict("not json", 2), /invalid claim-support verdict JSON/);
   assert.throws(() => parseClaimVerdict('{"label":"maybe"}', 2), /label/);
   assert.throws(() => parseClaimVerdict('{"label":"supported","needed":[3]}', 2), /needed/);

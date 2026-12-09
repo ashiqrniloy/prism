@@ -123,3 +123,22 @@ test("cancelled_wave_rows_recorded_unmeasured_not_removed", () => {
   for (const arm of ["gather", "expansion", "precision-filter", "aggregation-loo", "decisions-p3", "decisions-p5"])
     expect(value.report.predictions.find((item) => item.arm === arm).outcome).toBe("cancelled");
 });
+
+test("a later gate's disposition renders with its arm, verdict and date, and names a ledger row", () => {
+  const row = { feature: "recall.expansion", gate: "M-T", plan: "219.1", arm: "RT+expansion", verdict: "stays off", date: "2026-12-04" };
+  const { record } = build((value) => {
+    value.dispositions.laterGates = [row];
+  });
+  expect(record.laterGates).toEqual([row]);
+  expect(renderDecisionMarkdown(record)).toContain("| `recall.expansion` | M-T (plan 219.1) | RT+expansion | stays off | 2026-12-04 |");
+  expect(() =>
+    build((value) => {
+      value.dispositions.laterGates = [{ ...row, feature: "no.such-row" }];
+    }),
+  ).toThrow(/not a ledger row/);
+  expect(() =>
+    build((value) => {
+      value.dispositions.laterGates = [{ ...row, date: "" }];
+    }),
+  ).toThrow(/lacks date/);
+});

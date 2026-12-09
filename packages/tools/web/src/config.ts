@@ -108,6 +108,9 @@ const limitProperties: Readonly<Record<string, JsonSchema>> = {
   maxPollingAttempts: { type: "number", minimum: 1 },
   pollingDelayMs: { type: "number", minimum: 0 },
   timeoutMs: { type: "number", minimum: 1 },
+  maxHtmlDepth: { type: "number", minimum: 1 },
+  maxHtmlElements: { type: "number", minimum: 1 },
+  convertTimeoutMs: { type: "number", minimum: 1 },
 };
 
 const obscuraLimitProperties: Readonly<Record<string, JsonSchema>> = {

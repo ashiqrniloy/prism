@@ -6,7 +6,6 @@ import { relative, resolve } from "node:path";
 const root = resolve(import.meta.dir, "../..");
 const om = "packages/memory/system/src/session/";
 const fabric = "packages/memory/system/src/ltm/";
-const signals = ["explicit", "correction", "outcome", "recurrence", "generality", "ephemerality", "derivability"];
 // Process-local historical experiments. Package files and public config stay unchanged.
 export const VARIANT_PATHS = {
   "fabric.stem=off": ["packages/memory/core/src/lexical.ts"],
@@ -15,18 +14,19 @@ export const VARIANT_PATHS = {
   // 188.8's passive delivery rule (whole notes, 600 tokens, top 3, similarity 0.35) so the held-out
   // baseline reproduces 188.8 post-fix instead of the 4000/12/0.2 delivery 188.9 Task 5 shipped.
   "fabric.delivery=188.8": [`${fabric}config.ts`, `${fabric}context.ts`],
-  "fabric.keyWeight=off": ["packages/memory/core/src/sqlite/index.ts"],
-  "om.dates=off": [`${om}serialize.ts`, `${om}render.ts`, `${om}workers/wm.ts`],
+  // Plan 219.1 Task 3 moved the keys weight from SQLite's FTS5 bm25() into the shared BM25F scorer's defaults.
+  "fabric.keyWeight=off": ["packages/memory/core/src/sqlite/index.ts", "packages/memory/core/src/scoring.ts"],
+  // Plan 218.4 Task 3 removed `workers/wm.ts` with working memory; the dates live in the serializer and the render.
+  "om.dates=off": [`${om}serialize.ts`, `${om}render.ts`],
   "om.taskState=off": [`${om}workers/stm.ts`, `${om}render.ts`],
   "om.replaceOnReflect=off": [`${om}flush.ts`],
   "fabric.crossSourceDedup=off": [`${fabric}context.ts`],
   "lifecycle.verification=retrieval": [`${fabric}context.ts`],
-  "lifecycle.promotion=every-reflection": [`${fabric}create.ts`],
   "lifecycle.capacity=off": [`${fabric}lifecycle/maintain.ts`],
   "lifecycle.merge=off": [`${fabric}lifecycle/maintain.ts`],
   "lifecycle.clock=calendar": [`${fabric}lifecycle/clock.ts`, `${fabric}lifecycle/maintain.ts`, `${fabric}index.ts`],
   "lifecycle.decayMode=exponential": [`${fabric}lifecycle/strength.ts`],
-  ...Object.fromEntries(signals.map((name) => [`promote.signal.${name}=off`, [`${fabric}consolidation/score.ts`]])),
+  // Plan 219 Task 3 retired session consolidation, and with it the `promote.signal.<name>=off` score variants.
   // Plan 210 Task 5: test-only switches for the candidates that have no config field (never a product field).
   "fabric.unmatchedTerms=off": [`${fabric}tools.ts`],
   "fabric.navigation=off": [`${fabric}tools.ts`],
@@ -34,7 +34,6 @@ export const VARIANT_PATHS = {
   "fabric.aggregation=off": [`${fabric}tools.ts`],
   // Plan 216 Task 3: the passive concept pointer moved into the wiki's own context block.
   "ontology.pointer=off": ["packages/knowledge/wiki/src/context.ts"],
-  "om.reflector=off": [`${om}flush.ts`],
   "lifecycle.exchangeExempt=on": [`${fabric}lifecycle/maintain.ts`],
 };
 
@@ -62,7 +61,6 @@ export function parseVariantSpecs(value = []) {
         ...(path === "lifecycle.decayMode" ? ["power-law"] : []),
         ...(path === "lifecycle.clock" ? ["scope-session"] : []),
         ...(path === "lifecycle.verification" ? ["use"] : []),
-        ...(path === "lifecycle.promotion" ? ["gated"] : []),
       ].includes(setting)
     )
       throw new Error("MemoryBenchVariant: unsupported setting");
@@ -84,7 +82,14 @@ export function transformVariantSource(path, source, input = []) {
   // Plan 216 Task 4 moved and renamed the session tiers; a pinned pre-move revision keeps the old text.
   const replaceEither = (anchors, after) => replace(anchors.find((anchor) => source.split(anchor).length === 2) ?? anchors[0], after);
   const active = (spec) => specs.includes(spec) && VARIANT_PATHS[spec].includes(path);
-  if (active("fabric.stem=off")) replace("terms.add(stemLexical(raw));", "terms.add(raw);");
+  // Plan 219.1 Task 3 moved stemming into `analyzeLexicalTokens`; a pinned pre-219.1 revision keeps `lexicalTerms`.
+  if (active("fabric.stem=off")) {
+    const [before, after] = [
+      ["out.push(stemLexical(raw));", "out.push(raw);"],
+      ["terms.add(stemLexical(raw));", "terms.add(raw);"],
+    ].find(([anchor]) => source.split(anchor).length === 2) ?? ["out.push(stemLexical(raw));", ""];
+    replace(before, after);
+  }
   if (active("fabric.multiQuery=off")) {
     replace(
       "Pass `query`, or `queries` with up to 4 phrasings (synonyms, aliases) fused into one ranked list.",
@@ -109,8 +114,8 @@ export function transformVariantSource(path, source, input = []) {
   for (const budget of [600, 1200, 2400]) {
     if (active(`fabric.snippetBudget=${budget}`)) {
       replace(
-        'const budget = typeof args.budget === "number" ? args.budget : gather ? GATHER_BUDGET_TOKENS : 1200;',
-        `const budget = typeof args.budget === "number" ? args.budget : gather ? GATHER_BUDGET_TOKENS : ${budget};`,
+        'const budget = typeof args.budget === "number" ? args.budget : wide ? modes.gather.budget : 1200;',
+        `const budget = typeof args.budget === "number" ? args.budget : wide ? modes.gather.budget : ${budget};`,
       );
       replace(
         "Ceiling on the summed tokens of the rendered snippet lines; default 1200.",
@@ -131,10 +136,26 @@ export function transformVariantSource(path, source, input = []) {
       );
     } else {
       replace("minSimilarity: inject.minSimilarity ?? 0.2,", "minSimilarity: inject.minSimilarity ?? 0.35,");
-      replace("inject.budgetTokens ?? 4000,", "inject.budgetTokens ?? 600,");
+      // Plan 218.3 (6c625ae9) named the default `DEFAULT_INJECT_BUDGET_TOKENS`; older revisions carry the literal.
+      replaceEither(
+        ["inject.budgetTokens ?? 4000,", "inject.budgetTokens ?? DEFAULT_INJECT_BUDGET_TOKENS,"],
+        "inject.budgetTokens ?? 600,",
+      );
       replace("inject.topK ?? 12,", "inject.topK ?? 3,");
-      replace(
-        `          const { hits, lines: semanticLines } = fitInjection(
+      // Plan 219.1 Task 3 renamed `lexicalTerms` to `analyzeLexical`; a pinned pre-219.1 revision keeps the old name.
+      replaceEither(
+        [
+          `          const { hits, lines: semanticLines } = fitInjection(
+            eligible,
+            analyzeLexical(query),
+            inject.budgetTokens ?? 600,
+            inject.topK ?? 3,
+            eligible.length,
+            inject.minScore,
+            fullTextScore,
+            inject.cardExcerpt,
+          );`,
+          `          const { hits, lines: semanticLines } = fitInjection(
             eligible,
             lexicalTerms(query),
             inject.budgetTokens ?? 600,
@@ -144,6 +165,7 @@ export function transformVariantSource(path, source, input = []) {
             fullTextScore,
             inject.cardExcerpt,
           );`,
+        ],
         `          const hits: MemoryNoteHit[] = [];
           const semanticLines: string[] = ["Cite the ids you use as [id]."];
           let tokens = Math.ceil(semanticLines[0]!.length / 4);
@@ -159,7 +181,17 @@ export function transformVariantSource(path, source, input = []) {
       );
     }
   }
-  if (active("fabric.keyWeight=off")) replace("-bm25(semantic_memory_fts, 1.0, 3.0)", "-bm25(semantic_memory_fts, 1.0, 1.0)");
+  if (active("fabric.keyWeight=off")) {
+    // A pre-219.1 revision weighs keys in SQLite's bm25(); a later one in DEFAULT_LEXICAL_FIELD_WEIGHTS. Each file is
+    // transformed where it carries the weight and must otherwise show the other layout, so drift still fails.
+    const weights = "DEFAULT_LEXICAL_FIELD_WEIGHTS: LexicalFieldWeights = Object.freeze({ body: 1, keys: 3, cues: 2 });";
+    if (path.endsWith("sqlite/index.ts")) {
+      if (source.includes("bm25(semantic_memory_fts"))
+        replace("-bm25(semantic_memory_fts, 1.0, 3.0)", "-bm25(semantic_memory_fts, 1.0, 1.0)");
+      else if (!source.includes("lex_keys")) throw new Error(`MemoryBenchVariant source drift: ${path}`);
+    } else if (source.includes("DEFAULT_LEXICAL_FIELD_WEIGHTS")) replace(weights, weights.replace("keys: 3", "keys: 1"));
+    else if (source.includes("scoreLexical")) throw new Error(`MemoryBenchVariant source drift: ${path}`);
+  }
   if (active("om.dates=off")) {
     if (path === `${om}serialize.ts`) {
       // Plan 218 Task 4.1: message lines lead with their role (`label`); before it, the kind.
@@ -172,34 +204,22 @@ export function transformVariantSource(path, source, input = []) {
         source.includes("if (elapsed < 600_000) return undefined;") ? "return undefined;" : "if (false && elapsed >= 600_000) {",
       );
     } else if (path === `${om}render.ts`) {
-      // Plan 218 Task 2 moved the WM item span into `renderWmItem`.
-      replaceEither(
-        [
-          'const span = item.observedFrom && item.observedTo ? `(${item.observedFrom} – ${item.observedTo}) ` : "";',
-          '${item.observedFrom && item.observedTo ? `(${item.observedFrom} – ${item.observedTo}) ` : ""}',
-        ],
-        source.includes("const span = item.observedFrom") ? 'const span = "";' : "",
-      );
+      // Plan 218 Task 2 moved the WM item span into `renderWmItem`; plan 218.4 Task 3 removed WM items from the render.
+      if (source.includes("item.observedFrom && item.observedTo"))
+        replaceEither(
+          [
+            'const span = item.observedFrom && item.observedTo ? `(${item.observedFrom} – ${item.observedTo}) ` : "";',
+            '${item.observedFrom && item.observedTo ? `(${item.observedFrom} – ${item.observedTo}) ` : ""}',
+          ],
+          source.includes("const span = item.observedFrom") ? 'const span = "";' : "",
+        );
       replace(
         "if (date.slice(0, 10) !== previousDate) lines.push(`### ${date.slice(0, 10)}`);",
         "if (false) lines.push(`### ${date.slice(0, 10)}`);",
       );
       replace("${date.slice(11, 16)} (${item.relevance})", "(${item.relevance})");
       replace('${item.referencedAt ? ` (refers to ${item.referencedAt})` : ""}', "");
-    } else
-      replaceEither(
-        [
-          "${record.observedAt ?? record.timestamp} ${attributionLabel(record.kind, record.attribution, isAssistantProposal(record))}${count}",
-          "${record.observedAt ?? record.timestamp} ${record.kind}${count}",
-          "${item.observedAt ?? item.timestamp} ${item.kind}: ${item.description}",
-        ],
-        // Plan 218 Task 4.1 added the speaker mark to the WM record line.
-        source.includes("${attributionLabel(record.kind, record.attribution, isAssistantProposal(record))}${count}")
-          ? "${attributionLabel(record.kind, record.attribution, isAssistantProposal(record))}${count}"
-          : source.includes("${record.observedAt ?? record.timestamp} ${record.kind}${count}")
-            ? "${record.kind}${count}"
-            : "${item.kind}: ${item.description}",
-      );
+    }
   }
   if (active("om.taskState=off")) {
     if (path === `${om}render.ts`) replace("const task = options.taskState;", "const task = undefined;");
@@ -217,45 +237,6 @@ export function transformVariantSource(path, source, input = []) {
   }
   if (active("fabric.crossSourceDedup=off")) replace("const duplicate = visibleMemory(draft, entries);", "const duplicate = () => false;");
   if (active("lifecycle.verification=retrieval")) replace("return state ? [...state.cited] : [];", "return state ? [...state.shown] : [];");
-  if (active("lifecycle.promotion=every-reflection")) {
-    // The current source already imports the trust scan (from memory-core since plan 216 Task 3); only historical
-    // sources need the line.
-    if (!source.includes('import { scanScopedMemoryContent } from "./scoped/trust.js";') && !source.includes("scanScopedMemoryContent")) {
-      replace(
-        'import { randomUUID } from "node:crypto";',
-        'import { randomUUID } from "node:crypto";\nimport { scanScopedMemoryContent } from "./scoped/trust.js";',
-      );
-    }
-    replace(
-      "    consolidate,\n    recall,",
-      `    consolidate: async (session, consolidateOptions = {}) => {
-      if (promotion === undefined) return {ran: false, reason: "disabled"};
-      if (!consolidationLease.enter(session.id)) return {ran: false, reason: "busy"};
-      try {
-        const entries = await session.entries();
-        const ledger = foldObservationalMemoryLedger(entries);
-        const writer = createLongTermMemory({...options, observational: {session}});
-        // Plan 218 Task 2 renamed reflections to WM items (\`wmItems\`, \`text\`); a pinned older revision keeps the old names.
-        const items = ledger.wmItems ?? ledger.reflections;
-        const report = {pass: randomUUID(), at: new Date().toISOString(), candidates: items.length, extracted: items.length, accepted: 0,
-          rejected: {score: 0, ephemeral: 0, derivable: 0, trust: 0, secret: 0}, written: 0, updated: 0, exceptions: 0, retired: 0, modelCalls: 0};
-        for (const reflection of items) {
-          consolidateOptions.signal?.throwIfAborted();
-          const content = reflection.text ?? reflection.content;
-          if (!scanScopedMemoryContent(content).ok) {report.rejected.trust++; continue;}
-          if (redactor !== undefined && redactor.redact(content) !== content) {report.rejected.secret++; continue;}
-          const id = createMemoryId(content, [session.id, reflection.id]);
-          if (await memory.getEntry(id, consolidateOptions.signal === undefined ? {} : {signal: consolidateOptions.signal})) continue;
-          await writer.remember({kind: "fact", id, reflectionId: reflection.id}, {generatedBy: "promotion", sessionId: session.id, ...(consolidateOptions.signal === undefined ? {} : {signal: consolidateOptions.signal})});
-          report.accepted++;
-          report.written++;
-        }
-        return {ran: report.written > 0, ...(report.written ? {} : {reason: "empty"}), ...(entries.at(-1)?.id === undefined ? {} : {cursor: entries.at(-1).id}), report};
-      } finally {consolidationLease.exit(session.id);}
-    },
-    recall,`,
-    );
-  }
   if (active("lifecycle.capacity=off"))
     replace(
       "if (overCapacity(usage, limits)) {\n      const result = await enforceCapacity",
@@ -320,17 +301,23 @@ export function benchmarkCalendarClock(): number {
       "Math.exp(-decay * (Math.max(1, Math.floor(clock) - (metadata.created ?? 0) + 1) - 1))",
     );
   }
-  for (const name of signals) {
-    if (active(`promote.signal.${name}=off`))
-      replace("  const score = (Object.keys(signals)", `  signals.${name} = 0;\n  const score = (Object.keys(signals)`);
-  }
   // Plan 210 Task 5 leave-one-out switches. Each removes one feature's effect and nothing else.
   if (active("fabric.unmatchedTerms=off")) {
-    replace(
-      'if (unmatchedTerms.length && hits.length > 0)\n            lines.push(`Unmatched terms in returned notes: ${unmatchedTerms.join(", ")}. Try another phrasing.`);',
-      "",
-    );
-    replace("              unmatchedTerms,\n              page,", "              page,");
+    // Plan 219.1 Task 8 moved the terms into the confidence line; a pinned earlier revision has the rephrase line.
+    const termLine = "            const termLists =\n              unmatchedTerms.length && hits.length > 0";
+    if (source.includes(termLine)) {
+      replace(termLine, "            const termLists =\n              hits.length < 0");
+      replace(
+        "                matchedTerms: [...queryTerms].filter((term) => matchedTerms.has(term)),\n                unmatchedTerms,\n",
+        "",
+      );
+    } else {
+      replace(
+        'if (unmatchedTerms.length && hits.length > 0)\n              lines.push(`Unmatched terms in returned notes: ${unmatchedTerms.join(", ")}. Try another phrasing.`);',
+        "",
+      );
+      replace("                unmatchedTerms,\n                page,", "                page,");
+    }
   }
   if (active("fabric.navigation=off")) {
     replace(
@@ -349,7 +336,10 @@ export function benchmarkCalendarClock(): number {
       '          if (args.around !== undefined || args.session !== undefined || args.page !== undefined)\n            throw new MemoryValidationError("navigation is disabled in this benchmark arm");\n          if ([args.path, args.id, args.ids, args.around, args.session].filter((value) => value !== undefined).length !== 1)',
     );
   }
-  if (active("fabric.grouping=off")) replace("  if (hits.length < 2) return [...hits];", "  if (hits.length >= 0) return [...hits];");
+  // Read-time grouping left with plan 219.1 Task 7 (the `history` recall mode replaced it): only a pinned earlier
+  // revision still has the function this switch turns off.
+  if (active("fabric.grouping=off") && source.includes("export function groupRecallHits("))
+    replace("  if (hits.length < 2) return [...hits];", "  if (hits.length >= 0) return [...hits];");
   if (active("fabric.aggregation=off")) {
     replace(
       " For aggregation questions, list the instances and their ids before counting or totalling, and issue two or three differently-worded queries.",
@@ -359,33 +349,28 @@ export function benchmarkCalendarClock(): number {
       ", preceded by a grouped summary: matches, distinct sessions, per-session counts and dates, and how many more are not shown.",
       ".",
     );
-    replace(
-      'const summaryReserve = Math.ceil((renderRecallSummary(summaryInput).join("\\n").length || 0) / 4);',
-      "const summaryReserve = 0;",
-    );
-    replace("if (hits.length > 0 && top >= RECALL_NO_MATCH_CONFIDENCE) {", "if (hits.length < 0) {");
-    replace("          if (top < RECALL_NO_MATCH_CONFIDENCE) {", "          if (hits.length < 0) {");
+    // Plan 219.1 Task 7 adds the mode line's reserve and Task 8 the confidence line's; a pinned earlier revision has
+    // the summary's alone.
+    const withConfidence =
+      'const summaryReserve =\n              modeReserve + confidenceReserve + Math.ceil((renderRecallSummary(summaryInput).join("\\n").length || 0) / 4);';
+    const withMode = 'const summaryReserve = modeReserve + Math.ceil((renderRecallSummary(summaryInput).join("\\n").length || 0) / 4);';
+    if (source.includes(withConfidence)) replace(withConfidence, "const summaryReserve = modeReserve + confidenceReserve;");
+    else if (source.includes(withMode)) replace(withMode, "const summaryReserve = modeReserve;");
+    else
+      replace(
+        'const summaryReserve = Math.ceil((renderRecallSummary(summaryInput).join("\\n").length || 0) / 4);',
+        "const summaryReserve = 0;",
+      );
+    // Plan 219.1 Task 8: the metamemory outcome replaced the 0.34 floor; either way the abstention goes with the summary.
+    if (source.includes('if (hits.length > 0 && outcome !== "none") {')) {
+      replace('if (hits.length > 0 && outcome !== "none") {', "if (hits.length < 0) {");
+      replace('            if (outcome === "none") {', "            if (hits.length < 0) {");
+    } else {
+      replace("if (hits.length > 0 && top >= RECALL_NO_MATCH_CONFIDENCE) {", "if (hits.length < 0) {");
+      replace("          if (top < RECALL_NO_MATCH_CONFIDENCE) {", "          if (hits.length < 0) {");
+    }
   }
   if (active("ontology.pointer=off")) replace("            if (!conceptInPlay(record, terms, touched)) continue;", "            continue;");
-  // Plan 218 Task 4: the WM pass also runs for a pending scope-change re-judgment.
-  if (active("om.reflector=off") && source.includes("if (config.wm.enabled && (surface.length || scopeChange) && "))
-    replace("if (config.wm.enabled && (surface.length || scopeChange) && ", "if (surface.length < 0 && ");
-  // Plan 218 Task 2: the WM pass gates on the STM surface (records without a verdict).
-  else if (active("om.reflector=off") && source.includes("if (config.wm.enabled && surface.length && "))
-    replace("if (config.wm.enabled && surface.length && ", "if (surface.length < 0 && ");
-  // Plan 217 Task 6 split the WM condition over lines (the backoff after an empty attempt).
-  else if (active("om.reflector=off") && source.includes("      config.wm.enabled &&\n      uncovered.length &&\n"))
-    replace("      config.wm.enabled &&\n      uncovered.length &&\n", "      uncovered.length < 0 &&\n");
-  else if (active("om.reflector=off"))
-    replaceEither(
-      [
-        // Plan 216 Task 6 gated the pass on the `wm` component; the older anchors keep historical revisions building.
-        "if (config.wm.enabled && uncovered.length && uncoveredTokens >= config.wm.observationTokens) {",
-        "if (uncovered.length && uncoveredTokens >= config.wm.observationTokens) {",
-        "if (uncovered.length && uncoveredTokens >= config.reflector.observationTokens) {",
-      ],
-      "if (uncovered.length < 0) {",
-    );
   if (active("lifecycle.exchangeExempt=on"))
     replace(
       "        shouldArchive(row.metadata, clock, decision) &&",

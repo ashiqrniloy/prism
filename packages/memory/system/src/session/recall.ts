@@ -1,6 +1,6 @@
 import type { SessionEntry } from "@arnilo/prism";
 import { redactSecrets } from "@arnilo/prism";
-import { lexicalCoverage, lexicalTerms, truncateWorkerText } from "@arnilo/prism-memory-system/core";
+import { lexicalCoverage, analyzeLexical, truncateWorkerText } from "@arnilo/prism-memory-system/core";
 import { entriesById, isEligibleObservationSourceEntry } from "./coverage-helpers.js";
 import { foldObservationalMemoryLedger, type ObservationalMemoryLedger } from "./ledger.js";
 import {
@@ -12,13 +12,13 @@ import {
 } from "./limits.js";
 import { boundedOriginals, headerReserve, originalEntryText, originalPageHeader, originalSlice } from "./original.js";
 import { renderRecentMessageWindow } from "./recent-messages.js";
-import { isMemoryId, type MemoryObservation, type MemoryTaskState, type MemoryTombstone, type MemoryWmItem } from "./types.js";
+import { isMemoryId, type MemoryObservation, type MemoryTaskState } from "./types.js";
 
-export type RecallKind = "observation" | "wm_item" | "task_state";
+export type RecallKind = "observation" | "task_state";
 export type RecallPageDirection = "forward" | "backward";
 export type RecallPageDetail = "summary" | "full";
-/** Where an STM record stands: on the surface, dropped, or tombstoned by a WM verdict (surface removed, still found). */
-export type RecallRecordState = "active" | "dropped" | "tombstoned";
+/** Where an STM record stands: on the surface, or dropped (still found). */
+export type RecallRecordState = "active" | "dropped";
 
 export interface MemoryRecallResult {
   readonly found: boolean;
@@ -26,17 +26,13 @@ export interface MemoryRecallResult {
   readonly kind?: RecallKind;
   readonly observation?: MemoryObservation;
   readonly taskState?: MemoryTaskState;
-  readonly wmItem?: MemoryWmItem;
-  /** A WM item's state: on the WM surface, or superseded by a later item. */
-  readonly superseded?: boolean;
-  readonly citedObservations?: readonly MemoryObservation[];
-  readonly missingCitedIds?: readonly string[];
   readonly sourceEntries?: readonly SessionEntry[];
   readonly missingSourceEntryIds?: readonly string[];
   readonly dropped?: boolean;
   /** An STM record's state (plan 217 Task 4). */
   readonly state?: RecallRecordState;
-  readonly tombstone?: MemoryTombstone;
+  /** Why a dropped record left the surface (plan 219 Task 4). */
+  readonly stateReason?: string;
   readonly text: string;
   readonly reason?: "invalid_id" | "unknown_id" | "revoked";
 }
@@ -66,11 +62,11 @@ export interface RecallMemoryOptions {
   readonly detail?: RecallPageDetail;
   /** The ledger, when the caller already folded it. */
   readonly ledger?: ObservationalMemoryLedger;
-  /** Bytes the answer's text may take; source evidence past it names the `recall { entry, offset }` to read on. Default 16_384. */
+  /** Bytes the answer's text may take; source evidence past it names the `memory.recall { entry, offset }` to read on. Default 16_384. */
   readonly pageBytes?: number;
 }
 
-/** `recall { entry, offset, limit }`: one page of one original entry (plan 218.3 Task 4). */
+/** `memory.recall { entry, offset, limit }`: one page of one original entry (plan 218.3 Task 4). */
 export interface RecallEntryPageRequest {
   /** A current-branch user, assistant or tool message entry id (a parent's id resolves to a fork's copy). */
   readonly entry: string;
@@ -134,63 +130,9 @@ export function recallObservationalMemory(
         text: `Observation [${id}] withheld (revoked). sources: ${observation.sourceEntryIds.join(", ") || "none"}; time: ${observation.timestamp}.`,
       };
     }
-    const state: RecallRecordState = Object.hasOwn(ledger.tombstones ?? {}, id) ? "tombstoned" : dropped.has(id) ? "dropped" : "active";
-    return recallObservation(id, observation, entryById, state, ledger, secrets, options?.detail === "full", pageBytes);
-  }
-
-  const wmItem = ledger.wmItems.find((item) => item.id === id);
-  if (wmItem) {
-    const observationById = new Map(ledger.observations.map((item) => [item.id, item]));
-    // Invalidation always wins: an item citing a revoked record (or a record whose source was revoked) is withheld.
-    const revoked =
-      invalidated.has(id) ||
-      wmItem.citedIds.some(
-        (cited) =>
-          invalidated.has(cited) || (observationById.get(cited)?.sourceEntryIds.some((sourceId) => invalidated.has(sourceId)) ?? false),
-      );
-    if (revoked) {
-      return {
-        found: true,
-        id,
-        kind: "wm_item",
-        dropped: true,
-        reason: "revoked",
-        text: `WM item [${id}] withheld (revoked). cites: ${wmItem.citedIds.join(", ") || "none"}.`,
-      };
-    }
-    const wmIds = new Set(ledger.wmItems.map((item) => item.id));
-    const citedObservations = wmItem.citedIds.flatMap((cited) => observationById.get(cited) ?? []);
-    const missingCitedIds = wmItem.citedIds.filter((cited) => !observationById.has(cited) && !wmIds.has(cited));
-    const superseded = (ledger.supersededWmItemIds ?? []).includes(id);
-    const sourceIds = new Set(citedObservations.flatMap((item) => item.sourceEntryIds));
-    const sourceEntries = [...sourceIds].flatMap((sourceId) => entryById.get(sourceId) ?? []);
-    const head = [
-      `WM item [${id}]${superseded ? " (superseded)" : ""}: ${wmItem.kind} (${wmItem.relevance}): ${wmItem.text}`,
-      ...(wmItem.observedFrom
-        ? [`time: ${wmItem.observedFrom}${wmItem.observedTo && wmItem.observedTo !== wmItem.observedFrom ? ` – ${wmItem.observedTo}` : ""}`]
-        : []),
-      ...(wmItem.reason ? [`kept because: ${wmItem.reason}`] : []),
-      "",
-      "Cited STM records:",
-      ...citedObservations.map((item) => {
-        const tombstone = ledger.tombstones?.[item.id];
-        return `- [${item.id}]${dropped.has(item.id) ? " (dropped)" : tombstone ? ` (tombstoned: ${tombstone.reason})` : ""} ${item.kind}: ${item.description}`;
-      }),
-      ...wmItem.citedIds.filter((cited) => wmIds.has(cited)).map((cited) => `- [${cited}] WM item`),
-      ...(missingCitedIds.length ? ["", `Missing cited ids: ${missingCitedIds.join(", ")}`] : []),
-    ].join("\n");
-    return {
-      found: true,
-      id,
-      kind: "wm_item",
-      wmItem,
-      superseded,
-      citedObservations,
-      missingCitedIds,
-      sourceEntries,
-      missingSourceEntryIds: [...sourceIds].filter((sourceId) => !entryById.has(sourceId)),
-      text: withEvidence(head, sourceEntries, secrets, pageBytes),
-    };
+    const state: RecallRecordState = dropped.has(id) ? "dropped" : "active";
+    const stateReason = state === "dropped" ? (ledger.dropReasons?.[id] ?? "dropped") : undefined;
+    return recallObservation(id, observation, entryById, state, stateReason, secrets, options?.detail === "full", pageBytes);
   }
 
   return {
@@ -201,18 +143,18 @@ export function recallObservationalMemory(
   };
 }
 
-/** Where a query hit stands: an STM record's state, or a WM item on the surface or superseded. */
-export type RecallQueryHitState = RecallRecordState | "superseded";
+/** Where a query hit stands: an STM record's state. */
+export type RecallQueryHitState = RecallRecordState;
 
 /** One query hit: a session record whose description shares terms with the query. */
 export interface RecallQueryHit {
   readonly id: string;
-  readonly kind: "observation" | "wm_item";
-  /** The record's kind (`request`, `error`, … for STM; `fact`, `summary`, `event` for WM). */
+  readonly kind: "observation";
+  /** The record's kind (`request`, `error`, …). */
   readonly recordKind: string;
   readonly time: string;
   readonly state: RecallQueryHitState;
-  /** The tombstone reason (`wm discard <reason>`, `wm keep <id>`, …) or the drop reason. */
+  /** The drop reason. */
   readonly stateReason?: string;
   readonly description: string;
   /** Share of the query's terms the description holds, in (0,1]. */
@@ -228,19 +170,18 @@ export interface RecallQueryResult {
   readonly found: boolean;
   readonly query: string;
   readonly limit: number;
-  /** The tiers searched: always `stm` and `wm`. */
-  readonly tiers: readonly ("stm" | "wm")[];
+  /** The tiers searched: always `stm`. */
+  readonly tiers: readonly "stm"[];
   readonly hits: readonly RecallQueryHit[];
   readonly text: string;
   readonly reason?: "invalid_query" | "no_match" | "limit_exceeded";
 }
 
-const RECALL_QUERY_TIERS = ["stm", "wm"] as const;
+const RECALL_QUERY_TIERS = ["stm"] as const;
 
 /**
- * Plan 218.2 Task 7: a lexical query over this session's STM record and WM item descriptions, tombstoned, dropped and
- * superseded ones included, so a record WM discarded stays findable without its id. Ordered by term coverage, then
- * newest first. An in-memory scan of the folded ledger: no store read, no model call. Results never enter LTM ranking.
+ * Plan 218.2 Task 7: a lexical query over this session's STM record descriptions, dropped ones included, so a record
+ * stays findable without its id. Ordered by term coverage, then newest first. An in-memory scan of the folded ledger: no store read, no model call. Results never enter LTM ranking.
  */
 export function recallObservationalMemoryQuery(
   entries: readonly SessionEntry[],
@@ -261,23 +202,20 @@ export function recallObservationalMemoryQuery(
       text: `Query limit must be a positive safe integer at most ${maxLimit}.`,
     };
   }
-  const terms = lexicalTerms(query);
+  const terms = analyzeLexical(query);
   if (!terms.size) {
     return { ...base, found: false, limit, reason: "invalid_query", text: "Invalid query; expected at least one search term." };
   }
   const ledger = options?.ledger ?? foldObservationalMemoryLedger(entries);
   const dropped = new Set(ledger.droppedObservationIds);
-  const superseded = new Set(ledger.supersededWmItemIds ?? []);
-  const tombstones = ledger.tombstones ?? {};
   const candidates: RecallQueryHit[] = [];
   const consider = (hit: Omit<RecallQueryHit, "coverage">) => {
     const coverage = recordCoverage(terms, hit.description);
     if (coverage > 0) candidates.push({ ...hit, coverage });
   };
   for (const item of ledger.observations) {
-    const tombstone = Object.hasOwn(tombstones, item.id) ? tombstones[item.id] : undefined;
-    const state: RecallRecordState = tombstone ? "tombstoned" : dropped.has(item.id) ? "dropped" : "active";
-    const stateReason = tombstone ? tombstone.reason : state === "dropped" ? (ledger.dropReasons?.[item.id] ?? "dropped") : undefined;
+    const state: RecallRecordState = dropped.has(item.id) ? "dropped" : "active";
+    const stateReason = state === "dropped" ? (ledger.dropReasons?.[item.id] ?? "dropped") : undefined;
     consider({
       id: item.id,
       kind: "observation",
@@ -286,16 +224,6 @@ export function recallObservationalMemoryQuery(
       state,
       ...(stateReason ? { stateReason } : {}),
       description: item.description,
-    });
-  }
-  for (const item of ledger.wmItems) {
-    consider({
-      id: item.id,
-      kind: "wm_item",
-      recordKind: item.kind,
-      time: item.observedTo ?? item.observedFrom ?? "",
-      state: superseded.has(item.id) ? "superseded" : "active",
-      description: item.text,
     });
   }
   const hits = candidates
@@ -308,19 +236,19 @@ export function recallObservationalMemoryQuery(
       found: false,
       limit,
       reason: "no_match",
-      text: `No session memory record matches "${redactSecrets(query, secrets)}" (searched STM records and WM items, discarded ones included).`,
+      text: `No session memory record matches "${redactSecrets(query, secrets)}" (searched STM records, dropped ones included).`,
     };
   }
   const line = (hit: RecallQueryHit) => {
     const state = hit.state === "active" || !hit.stateReason ? hit.state : `${hit.state}: ${hit.stateReason}`;
     const time = hit.time ? ` ${hit.time}` : "";
-    return `- [${hit.id}] ${hit.kind === "wm_item" ? "WM " : ""}${hit.recordKind}${time} (${state}): ${hit.description}`;
+    return `- [${hit.id}] ${hit.recordKind}${time} (${state}): ${hit.description}`;
   };
   const answer = (shown: readonly RecallQueryHit[]): RecallQueryResult => {
     const more = hits.length - shown.length;
     const text = redactSecrets(
       [
-        `${shown.length} session memory record(s) match; call recall with an id for the record and its original source entries.`,
+        `${shown.length} session memory record(s) match; call memory.recall with ids for a record and its original source entries.`,
         ...shown.map(line),
         ...(more ? [`${more} more record(s) match past this page; narrow the query to see them.`] : []),
       ].join("\n"),
@@ -337,79 +265,9 @@ export function recallObservationalMemoryQuery(
   return result;
 }
 
-/** The query scorer `recall { query }` and WM's look-ahead share: the share of the query's terms a description holds. */
+/** The query scorer of `memory.recall { query }`: the share of the query's terms a description holds. */
 function recordCoverage(queryTerms: ReadonlySet<string>, description: string): number {
-  return lexicalCoverage(queryTerms, lexicalTerms(description));
-}
-
-/** One earlier STM record offered to a WM pass for a coming scope step (plan 218.3 Task 8). */
-export interface LookAheadCandidate {
-  readonly record: MemoryObservation;
-  /** The remaining step ordinal the record matched best. */
-  readonly step: number;
-  /** Share of that step's terms the record's description holds, in (0,1]. */
-  readonly coverage: number;
-  readonly state: RecallRecordState;
-}
-
-export interface LookAheadOptions {
-  /** Most records one pass is offered (`wm.lookAheadRecords`); 0 offers none. */
-  readonly maxRecords: number;
-  /** Most record tokens one pass is offered (`wm.lookAheadTokens`). */
-  readonly maxTokens: number;
-  /** Record ids never offered: the flush passes the STM surface (its batches reach WM) and the re-judged records. */
-  readonly exclude?: ReadonlySet<string>;
-}
-
-/**
- * WM's look-ahead (plan 218.3 Task 8): earlier STM records whose description matches a remaining scope step, whatever
- * their state, except those `exclude` names (the flush passes the STM surface, which WM's batches already reach) and
- * those an active WM item already cites.
- * The scorer is `recall { query }`'s with each step's text as the query; a record must share at least two of the
- * step's terms (all of them for a one-term step). Each record goes to the step it covers best (the earlier step on a
- * tie); the next step's records come first, then higher coverage, then newer. Bounded by records and tokens. A pure
- * read of the folded ledger: no store read, no model call.
- */
-export function selectLookAheadRecords(
-  ledger: ObservationalMemoryLedger,
-  remaining: readonly { readonly step: number; readonly text: string }[],
-  options: LookAheadOptions,
-): readonly LookAheadCandidate[] {
-  if (!remaining.length || options.maxRecords < 1 || options.maxTokens < 1) return [];
-  const steps = remaining
-    .map((step, position) => ({ ...step, position, terms: lexicalTerms(step.text) }))
-    .filter((step) => step.terms.size);
-  if (!steps.length) return [];
-  const superseded = new Set(ledger.supersededWmItemIds ?? []);
-  const inWm = new Set(ledger.wmItems.filter((item) => !superseded.has(item.id)).flatMap((item) => item.citedIds));
-  const dropped = new Set(ledger.droppedObservationIds);
-  const tombstones = ledger.tombstones ?? {};
-  const scored: (LookAheadCandidate & { readonly position: number; readonly index: number })[] = [];
-  for (const [index, record] of ledger.observations.entries()) {
-    if (inWm.has(record.id) || options.exclude?.has(record.id)) continue;
-    const terms = lexicalTerms(record.description);
-    let best: { step: number; position: number; coverage: number } | undefined;
-    for (const step of steps) {
-      let matched = 0;
-      for (const term of step.terms) if (terms.has(term)) matched += 1;
-      if (matched < Math.min(2, step.terms.size)) continue;
-      const coverage = matched / step.terms.size;
-      if (!best || coverage > best.coverage) best = { step: step.step, position: step.position, coverage };
-    }
-    if (!best) continue;
-    const state: RecallRecordState = Object.hasOwn(tombstones, record.id) ? "tombstoned" : dropped.has(record.id) ? "dropped" : "active";
-    scored.push({ record, step: best.step, coverage: best.coverage, state, position: best.position, index });
-  }
-  scored.sort((a, b) => a.position - b.position || b.coverage - a.coverage || b.index - a.index);
-  const chosen: LookAheadCandidate[] = [];
-  let tokens = 0;
-  for (const { position: _position, index: _index, ...candidate } of scored) {
-    if (chosen.length >= options.maxRecords) break;
-    if (tokens + candidate.record.tokenCount > options.maxTokens) continue;
-    chosen.push(candidate);
-    tokens += candidate.record.tokenCount;
-  }
-  return chosen;
+  return lexicalCoverage(queryTerms, analyzeLexical(description));
 }
 
 export function recallObservationalMemoryBranchPage(
@@ -476,7 +334,7 @@ export function recallObservationalMemoryBranchPage(
   const start = direction === "backward" ? Math.max(0, index - limit + 1) : index;
   const end = direction === "backward" ? index + 1 : Math.min(messages.length, index + limit);
   const page = messages.slice(start, end);
-  // `full` pages the original entries within the page bytes; an entry past them names the `recall { entry }` to read it.
+  // `full` pages the original entries within the page bytes; an entry past them names the `memory.recall { entry }` to read it.
   const text =
     detail === "full"
       ? boundedOriginals(page, secrets, resolveRecallPageBytes(options?.pageBytes)) || "none"
@@ -495,7 +353,7 @@ export function recallObservationalMemoryBranchPage(
 }
 
 /**
- * `recall { entry, offset, limit }` (plan 218.3 Task 4): one page of one current-branch message entry's original content,
+ * `memory.recall { entry, offset, limit }` (plan 218.3 Task 4): one page of one current-branch message entry's original content,
  * read from the session store and redacted, header included within `pageBytes`. The page names the offset to read on.
  * A parent's entry id resolves to a fork's copy; an entry after the fork point is not on the fork's branch.
  */
@@ -572,16 +430,16 @@ function recallObservation(
   observation: MemoryObservation,
   entryById: ReadonlyMap<string, SessionEntry>,
   state: RecallRecordState,
-  ledger: ObservationalMemoryLedger,
+  stateReason: string | undefined,
   secrets: readonly (string | undefined)[],
   full: boolean,
   pageBytes: number,
 ): MemoryRecallResult {
-  const tombstone = state === "tombstoned" ? ledger.tombstones?.[id] : undefined;
   const sourceEntries = observation.sourceEntryIds.flatMap((sourceId) => entryById.get(sourceId) ?? []);
   const missingSourceEntryIds = observation.sourceEntryIds.filter((sourceId) => !entryById.has(sourceId));
   const count = observation.count ?? 1;
-  const stateLabel = state === "tombstoned" ? ` (tombstoned: ${tombstone?.reason ?? "unknown"})` : state === "dropped" ? " (dropped)" : "";
+  // A released record names why it left the surface (plan 219 Task 4).
+  const stateLabel = state === "dropped" ? ` (dropped${stateReason && stateReason !== "dropped" ? `: ${stateReason}` : ""})` : "";
   const head = [
     `Observation [${id}]${stateLabel}: ${observation.kind}${count > 1 ? ` ×${count}` : ""}: ${observation.description}`,
     `time: ${observation.observedAt ?? observation.timestamp}${count > 1 && observation.lastAt ? `; last seen ${observation.lastAt}` : ""}${observation.referencedAt ? `; refers to ${observation.referencedAt}` : ""}`,
@@ -593,7 +451,7 @@ function recallObservation(
     kind: "observation",
     observation,
     state,
-    ...(tombstone ? { tombstone } : {}),
+    ...(stateReason === undefined ? {} : { stateReason }),
     ...(full ? { sourceEntries } : {}),
     missingSourceEntryIds,
     dropped: state === "dropped",
@@ -601,8 +459,9 @@ function recallObservation(
   };
 }
 
-/** The marker a cut summary page ends with: the entry ids on the page read whole through `recall { entry }`. */
-export const RECALL_PAGE_CUT_MARKER = "\n[page cut at the page bytes: read one entry whole with recall { entry: <entry id>, offset }]";
+/** The marker a cut summary page ends with: the entry ids on the page read whole through `memory.recall { entry }`. */
+export const RECALL_PAGE_CUT_MARKER =
+  "\n[page cut at the page bytes: read one entry whole with memory.recall { entry: <entry id>, offset }]";
 
 /** A summary page within `pageBytes`; a cut page says how to read an entry whole (plan 218.3 Task 12). */
 function boundedSummary(text: string, pageBytes: number): string {

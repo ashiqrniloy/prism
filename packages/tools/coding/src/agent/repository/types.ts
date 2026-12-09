@@ -44,6 +44,8 @@ export interface RepositoryGlobResult {
   readonly scannedFiles: number;
   readonly nextOffset?: number;
   readonly offset: number;
+  /** Files a `skipPath` predicate skipped. Absent from a backend that does not honor `skipPath`. */
+  readonly filesSkippedProtected?: number;
 }
 
 export type RepoSearchMode = "literal" | "indexed_literal" | "semantic";
@@ -70,6 +72,13 @@ export interface RepositorySearchResult {
   readonly scannedEntries: number;
   readonly filesSkippedBinary: number;
   readonly filesSkippedOversize: number;
+  /** Files a `skipPath` predicate skipped. Absent from a backend that does not honor `skipPath`. */
+  readonly filesSkippedProtected?: number;
+  /**
+   * Set when a sandbox search could not prefilter with the image's `grep` (it exited 2) and read
+   * every listed file instead. Results are the same; only the exec count differs.
+   */
+  readonly fallback?: "no-grep";
   /** Present only for indexed_literal/semantic queries: provenance and freshness. */
   readonly indexed?: {
     readonly mode: "indexed_literal" | "semantic";
@@ -115,6 +124,12 @@ export interface RepositoryLimitOptions {
   readonly exclude?: readonly string[];
 }
 
+/**
+ * A predicate on a workspace-relative (`/`-separated) path: `true` skips the file during a
+ * directory walk in `search` and `glob`. A file named directly as the start path is not skipped.
+ */
+export type RepositoryPathSkip = (relativePath: string) => boolean;
+
 export interface RepositoryListRequest {
   readonly root: string;
   readonly path?: string;
@@ -145,6 +160,8 @@ export interface RepositorySearchRequest {
    * worker-backed regex matcher; a backend that does not honor it cannot run regex.
    */
   readonly matcher?: RepositoryFileMatcher;
+  /** Files a directory walk skips without reading; counted in `filesSkippedProtected`. */
+  readonly skipPath?: RepositoryPathSkip;
   readonly signal?: AbortSignal;
   readonly deadlineMs?: number;
 }
@@ -177,6 +194,8 @@ export interface RepositoryGlobRequest {
   readonly offset?: number;
   /** Bounded `{a,b}` expansion (default true; set `false` to reject braces; bounds in glob-match.ts). */
   readonly braceExpansion?: boolean;
+  /** Files a directory walk skips; counted in `filesSkippedProtected`. */
+  readonly skipPath?: RepositoryPathSkip;
   readonly signal?: AbortSignal;
   readonly deadlineMs?: number;
 }

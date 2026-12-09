@@ -1478,3 +1478,101 @@ describe("stratified weighted online sampling", () => {
     }
   });
 });
+
+describe("plan 248 Task 5: the gate fails incomplete experiments", () => {
+  const tenItems = defineDataset({ id: "gate", items: Array.from({ length: 10 }, (_, i) => ({ id: `i${i}`, input: `q${i}` })) });
+  const exact = defineScorer({ id: "exact", score: ({ result }) => ({ score: result.text === "ok" ? 1 : 0 }) });
+  const qualityGate = { minimumMacroMean: 0.95, minimumByScorer: { exact: 0.95 }, minimumLowerBound: { exact: 0.5 } };
+
+  // Probe e1 part (a): the agent factory throws for half the items before any RunResult.
+  async function halfThrown() {
+    return await runExperiment({
+      agent: async ({ item }) => {
+        if (Number(item.id.slice(1)) % 2 === 1) throw new Error("factory failed");
+        return await mockAgent("ok");
+      },
+      dataset: tenItems,
+      scorers: [exact],
+    });
+  }
+
+  // Probe e1 part (b): a CI timeout aborts the run after two items.
+  async function abortedAfterTwo() {
+    const controller = new AbortController();
+    let done = 0;
+    return await runExperiment({
+      agent: async () => await mockAgent("ok"),
+      dataset: tenItems,
+      scorers: [exact],
+      concurrency: 1,
+      signal: controller.signal,
+      onItem: () => {
+        if (++done === 2) controller.abort(new Error("ci timeout"));
+      },
+    });
+  }
+
+  it("gate_fails_when_runs_throw_before_a_result", async () => {
+    const report = await halfThrown();
+    assert.equal(report.status, "failed");
+    assert.equal(report.aggregate.failedCount, 0);
+    assert.equal(report.aggregate.failedItemCount, 5);
+    assert.equal(report.aggregate.macroMean, 1);
+    assert.throws(
+      () => assertEvaluationThreshold(report, qualityGate),
+      (error: EvalError) =>
+        error.code === "ERR_PRISM_EVAL_THRESHOLD" &&
+        /experiment status failed/.test(error.message) &&
+        /failed items 5 > 0/.test(error.message),
+    );
+  });
+
+  it("gate_fails_on_an_aborted_experiment", async () => {
+    const report = await abortedAfterTwo();
+    assert.equal(report.status, "aborted");
+    assert.equal(report.aggregate.macroMean, 1);
+    assert.equal(report.aggregate.failedItemCount, 8);
+    assert.throws(() => assertEvaluationThreshold(report, qualityGate), /experiment status aborted.*failed items 8 > 0/);
+  });
+
+  it("allow_incomplete_with_bounded_failed_items_passes", async () => {
+    const report = await halfThrown();
+    assert.doesNotThrow(() => assertEvaluationThreshold(report, { ...qualityGate, allowIncomplete: true, maximumFailedItems: 5 }));
+    assert.throws(
+      () => assertEvaluationThreshold(report, { ...qualityGate, allowIncomplete: true, maximumFailedItems: 4 }),
+      (error: Error) => /failed items 5 > 4/.test(error.message) && !/experiment status/.test(error.message),
+    );
+  });
+
+  it("minimum_scored_items_guards_a_small_sample", async () => {
+    const report = await abortedAfterTwo();
+    const lenient = { allowIncomplete: true, maximumFailedItems: 10 };
+    assert.doesNotThrow(() => assertEvaluationThreshold(report, { ...lenient, minimumScoredItems: 2 }));
+    assert.throws(() => assertEvaluationThreshold(report, { ...lenient, minimumScoredItems: 8 }), /scored items 2 < 8/);
+    const complete = await runExperiment({ agent: await mockAgent("ok"), dataset: tenItems, scorers: [exact] });
+    assert.equal(complete.status, "succeeded");
+    assert.equal(complete.aggregate.failedItemCount, 0);
+    assert.doesNotThrow(() => assertEvaluationThreshold(complete, { ...qualityGate, minimumScoredItems: 10 }));
+  });
+
+  it("external_score_only_report_without_failed_item_count_is_gated_from_items", async () => {
+    const report = await halfThrown();
+    const { failedItemCount: _omitted, ...aggregate } = report.aggregate;
+    const external = { ...report, status: "succeeded" as const, aggregate };
+    assert.equal("failedItemCount" in external.aggregate, false);
+    assert.throws(() => assertEvaluationThreshold(external, qualityGate), /failed items 5 > 0/);
+    assert.doesNotThrow(() => assertEvaluationThreshold(external, { ...qualityGate, maximumFailedItems: 5 }));
+  });
+
+  it("invalid_item_thresholds_throw", async () => {
+    const report = await runExperiment({ agent: await mockAgent("ok"), dataset: tenItems, scorers: [exact] });
+    for (const value of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      assert.throws(() => assertEvaluationThreshold(report, { maximumFailedItems: value }), /maximumFailedItems must be/);
+      assert.throws(() => assertEvaluationThreshold(report, { minimumScoredItems: value }), /minimumScoredItems must be/);
+    }
+    assert.throws(
+      () => assertEvaluationThreshold({ wins: {}, failures: 0 } as never, { maximumFailedItems: -1 }),
+      (error: EvalError) => error.code === "ERR_PRISM_EVAL_THRESHOLD",
+    );
+  });
+});

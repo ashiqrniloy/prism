@@ -61,6 +61,7 @@ import {
   entrySearchFields,
   rowToRunFeedbackRecord as mapFeedbackRow,
   ownershipColumns,
+  PersistenceLifecycleError,
   parseSessionMetadata,
   prepareRunFeedback,
   readBranchTail,
@@ -111,6 +112,7 @@ const {
 import { createSqliteCheckpointStore } from "./checkpoints.js";
 import { createSqliteLeaseStore } from "./leases.js";
 import { createSqlitePersistenceLifecycle } from "./lifecycle.js";
+import { deleteSqliteSession, ownerScopeFilters } from "./session-delete.js";
 import type { SqlitePersistenceOptions } from "./types.js";
 import { DEFAULT_BUSY_TIMEOUT_MS } from "./types.js";
 
@@ -180,6 +182,20 @@ export function createSqlitePersistence(options: SqlitePersistenceOptions): Sqli
     WHERE (? IS NULL)
        OR (? > 0 AND prism_sessions.version = ? AND tenant_id IS ? AND account_id IS ? AND user_id IS ?)
     RETURNING version`,
+  );
+  // Plan 246 Task 1: the owner columns index the entry stamps. Per key, an entry-less row with a NULL column
+  // takes the stamp; otherwise the column stays when it equals the stamp and becomes NULL when it does not.
+  // NULL absorbs: once entries disagree (or one is unstamped) the session is in no named scope for that key.
+  // Runs before the entry insert, so the EXISTS sees the entries written before this one.
+  const updateSessionOwner = db.prepare(
+    `UPDATE prism_sessions SET
+      ${(["tenant_id", "account_id", "user_id"] as const)
+        .map(
+          (column, index) =>
+            `${column} = CASE WHEN ${column} IS NULL AND NOT EXISTS (SELECT 1 FROM prism_session_entries WHERE session_id = ?1) THEN ?${index + 2} WHEN ${column} IS ?${index + 2} THEN ${column} ELSE NULL END`,
+        )
+        .join(",\n      ")}
+     WHERE id = ?1`,
   );
   const setSessionLinks = db.prepare(
     `UPDATE prism_sessions SET ${SESSION_LINK_COLUMN_NAMES.map((column) => `${column} = ?`).join(", ")} WHERE id = ?`,
@@ -636,6 +652,7 @@ export function createSqlitePersistence(options: SqlitePersistenceOptions): Sqli
   /** The rows one entry owns: the entry, its search row, and the session's link columns for the links entry. */
   function writeEntryRows(entry: SessionEntry, linear: boolean): void {
     const row = sessionEntryToRow(entry);
+    updateSessionOwner.run(entry.sessionId, ...ownerStamps(entry));
     insertEntry.run(
       row.id,
       row.session_id,
@@ -766,12 +783,12 @@ export function createSqlitePersistence(options: SqlitePersistenceOptions): Sqli
     },
 
     async deleteSession(sessionId: string, scope?: OwnershipScope): Promise<boolean> {
-      // One transaction: a refused delete writes nothing, and an accepted one removes every row the session owns.
-      return db.transaction(() => {
-        if (!sqliteSessionInScope(db, sessionId, scope)) return false;
-        deleteSqliteSessionRows(db, sessionId);
-        return true;
-      })();
+      // A refused delete writes nothing; a held session throws `ERR_PRISM_SESSION_HELD` (plan 241 Task 8).
+      const outcome = deleteSqliteSession(db, sessionId, { scope });
+      if (outcome === "held") {
+        throw new PersistenceLifecycleError(`session ${sessionId} is under a legal hold`, "ERR_PRISM_SESSION_HELD");
+      }
+      return outcome === "deleted";
     },
 
     readBranchPath: readEntryBranch,
@@ -1196,6 +1213,15 @@ function isLinearIndexViolation(error: unknown): boolean {
   );
 }
 
+/** An entry's owner stamps in column order; a missing or non-string stamp is `NULL` (it matches no named scope). */
+function ownerStamps(entry: SessionEntry): [string | null, string | null, string | null] {
+  const stamp = (key: "tenantId" | "accountId" | "userId") => {
+    const value = entry.metadata?.[key];
+    return typeof value === "string" ? value : null;
+  };
+  return [stamp("tenantId"), stamp("accountId"), stamp("userId")];
+}
+
 function findLatestLeafId(db: Database, sessionId: string): string | undefined {
   const row = db
     .prepare(
@@ -1212,70 +1238,10 @@ function findLatestLeafId(db: Database, sessionId: string): string | undefined {
   return row?.id;
 }
 
-const ENTRY_SCOPE_KEYS = ["tenantId", "accountId", "userId"] as const;
-
-/**
- * The kernel's `entriesInScope` in SQL: a session is inside `scope` only when every entry it holds
- * carries each named key with the same value (an entry without the stamp is outside any named scope).
- * `sessionIdExpression` is the session-id SQL expression the subquery compares against, so the same
- * helper serves a page query (`s.id`, no params) and a single-session check (`?`, the id param).
- */
-function entryScopeFilters(
-  scope: OwnershipScope,
-  sessionIdExpression: string,
-  sessionIdParams: readonly unknown[] = [],
-): { readonly clause: string; readonly params: readonly unknown[] }[] {
-  const filters: { clause: string; params: readonly unknown[] }[] = [];
-  for (const key of ENTRY_SCOPE_KEYS) {
-    const value = scope[key];
-    if (value === undefined) continue;
-    filters.push({
-      clause: `NOT EXISTS (SELECT 1 FROM prism_session_entries scoped WHERE scoped.session_id = ${sessionIdExpression} AND json_extract(scoped.metadata, '$.${key}') IS NOT ?)`,
-      params: [...sessionIdParams, value],
-    });
-  }
-  return filters;
-}
-
-/** Fail-closed, non-enumerating scope check for `deleteSession`: an absent, entry-less, or foreign-scope session is a miss. */
-function sqliteSessionInScope(db: Database, sessionId: string, scope: OwnershipScope | undefined): boolean {
-  const filters = scope ? entryScopeFilters(scope, "?", [sessionId]) : [];
-  const clauses = [
-    "EXISTS (SELECT 1 FROM prism_session_entries present WHERE present.session_id = s.id)",
-    ...filters.map((filter) => filter.clause),
-  ];
-  const params = [sessionId, ...filters.flatMap((filter) => filter.params)];
-  // bun:sqlite's get() answers null (not undefined) on a miss, so the check is truthiness, not a nullish comparison.
-  return Boolean(db.prepare(`SELECT 1 FROM prism_sessions s WHERE s.id = ? AND ${clauses.join(" AND ")}`).get(...params));
-}
-
-/**
- * One transaction, child rows first: the session's entries (and their FTS rows and idempotency keys),
- * branches, runs (feedback cascades from `prism_runs` by foreign key), events, tool calls, usage, and
- * finally the session record. The ownership decision happens before this runs, never inside it.
- */
-function deleteSqliteSessionRows(db: Database, sessionId: string): void {
-  for (const statement of [
-    "DELETE FROM prism_session_search_fts WHERE session_id = ?",
-    "DELETE FROM prism_session_append_idempotency WHERE session_id = ?",
-    "DELETE FROM prism_session_entries WHERE session_id = ?",
-    "DELETE FROM prism_branches WHERE session_id = ?",
-    "DELETE FROM prism_agent_events WHERE session_id = ?",
-    "DELETE FROM prism_agent_event_streams WHERE session_id = ?",
-    "DELETE FROM prism_tool_calls WHERE session_id = ?",
-    "DELETE FROM prism_usage WHERE session_id = ?",
-    "DELETE FROM prism_evaluations WHERE session_id = ? OR run_id IN (SELECT id FROM prism_runs WHERE session_id = ?1)",
-    "DELETE FROM prism_runs WHERE session_id = ?",
-    "DELETE FROM prism_sessions WHERE id = ?",
-  ]) {
-    db.prepare(statement).run(sessionId);
-  }
-}
-
 /**
  * Bounded session listing: one indexed page query on `prism_sessions(updated_at, id)` (migration 004),
  * plus one leaf query and one message-count query for the page — never per row, and never the
- * transcript. The scope filter is the entry-metadata rule above, and the cursor is the
+ * transcript. The scope filter is the owner columns (`ownerScopeFilters`), and the cursor is the
  * `(updated_at, id)` keyset pair the other SQL pages use, so a page always resumes strictly after the
  * last served session.
  *
@@ -1290,12 +1256,9 @@ function listSqliteSessions(db: Database, query: SessionListQuery, limits: Resol
   const order = query.order ?? "desc";
   if (order !== "asc" && order !== "desc") throw new TypeError('SessionListQuery.order must be "asc" or "desc"');
 
-  const filters = ["EXISTS (SELECT 1 FROM prism_session_entries present WHERE present.session_id = s.id)"];
-  const params: unknown[] = [];
-  for (const filter of entryScopeFilters(query, "s.id")) {
-    filters.push(filter.clause);
-    params.push(...filter.params);
-  }
+  const owner = ownerScopeFilters(query, "s");
+  const filters = ["EXISTS (SELECT 1 FROM prism_session_entries present WHERE present.session_id = s.id)", ...owner.clauses];
+  const params: unknown[] = [...owner.params];
   assertSessionLinkFilter(query);
   for (const [column, value] of sessionLinkFilterColumns(query)) {
     filters.push(`s.${column} = ?`);
@@ -1385,20 +1348,9 @@ function searchSqliteSessions(
   const q = resolveSessionSearchQuery(query, limits);
   q.signal?.throwIfAborted();
 
-  const filters: string[] = [];
-  const params: unknown[] = [];
-  if (q.tenantId) {
-    filters.push("s.tenant_id = ?");
-    params.push(q.tenantId);
-  }
-  if (q.accountId) {
-    filters.push("s.account_id = ?");
-    params.push(q.accountId);
-  }
-  if (q.userId) {
-    filters.push("s.user_id = ?");
-    params.push(q.userId);
-  }
+  const owner = ownerScopeFilters(q, "s");
+  const filters: string[] = [...owner.clauses];
+  const params: unknown[] = [...owner.params];
   for (const [column, value] of sessionLinkFilterColumns(q)) {
     filters.push(`s.${column} = ?`);
     params.push(value);

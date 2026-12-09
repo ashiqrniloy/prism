@@ -1,8 +1,30 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import { createAgent, createMemorySessionStore, definePackage, type PackageAPI, providerDone, providerTextDelta } from "@arnilo/prism";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type Agent,
+  createAgent,
+  createMemorySessionStore,
+  definePackage,
+  type PackageAPI,
+  providerDone,
+  providerTextDelta,
+} from "@arnilo/prism";
 import { mockProvider } from "@arnilo/prism/testing";
-import workflows, { defineWorkflow, functionNode, type WorkflowRun, type WorkflowRuntime, workflowCommand } from "../index.js";
+import { sqliteStore } from "@arnilo/prism-extensions/store-sqlite";
+import workflows, {
+  defineWorkflow,
+  functionNode,
+  humanGate,
+  resumeWorkflow,
+  type WorkflowDefinition,
+  type WorkflowRun,
+  type WorkflowRuntime,
+  workflowCommand,
+  workflowNode,
+} from "../index.js";
 
 function build(register: (prism: PackageAPI) => void) {
   const host = definePackage({
@@ -137,6 +159,121 @@ describe("workflowCommand", () => {
     await assert.rejects(agent.commands.run("typed", {}, { session }));
     assert.equal(ran, 0);
     assert.equal(((await agent.commands.run("typed", { goal: "x" }, { session })) as { status: string }).status, "succeeded");
+    await agent.dispose();
+  });
+});
+
+/** `build` → `review` (`humanGate`, back edge to `build`) → `ship`; records the side-effect nodes. */
+function reviewWorkflow(ran: string[]): WorkflowDefinition {
+  return defineWorkflow({
+    id: "review",
+    revision: "1",
+    limits: { maxSupersteps: 10 },
+    nodes: {
+      build: functionNode({ activation: "any", execute: () => ran.push("build") }),
+      review: humanGate({ request: { kind: "confirm", title: "Ship it?" } }),
+      ship: functionNode({ execute: () => ran.push("ship") }),
+    },
+    edges: [
+      ["build", "review"],
+      ["review", "build"],
+      ["review", "ship"],
+    ],
+  });
+}
+
+/** An agent with no host UI, the SQLite store at `path`, and `register` in a host package. */
+function storeAgent(path: string, register: (prism: PackageAPI) => void): Promise<Agent> {
+  return createAgent({
+    model: { provider: "mock", model: "demo" },
+    packages: [
+      mockProvider([[providerTextDelta("ok"), providerDone()]]),
+      sqliteStore({ path }),
+      workflows,
+      definePackage({ name: "test-host-durable", version: "1.0.0", requires: { api: 2 }, setup: register }),
+    ],
+  });
+}
+
+describe("workflowCommand with a store", () => {
+  async function withDir(fn: (path: string) => Promise<void>) {
+    const dir = await mkdtemp(join(tmpdir(), "prism-wf-cmd-"));
+    try {
+      await fn(join(dir, "store.sqlite"));
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+
+  it("workflow_command_uses_store_checkpoints", async () => {
+    await withDir(async (path) => {
+      const ran: string[] = [];
+      let api: PackageAPI | undefined;
+      const agent = await storeAgent(path, (prism) => {
+        api = prism;
+        prism.commands.register(workflowCommand(prism, "review", () => reviewWorkflow(ran)));
+      });
+      const result = (await agent.commands.run("review", {})) as { workflowRunId: string; status: string };
+      assert.equal(result.status, "suspended");
+      assert.deepEqual(ran, ["build"]);
+      const record = await api!.services
+        .consume<WorkflowRuntime>("workflows")!
+        .checkpoints.load({ workflowId: "review", runId: result.workflowRunId });
+      assert.equal(record?.value.status, "suspended");
+      await agent.dispose();
+    });
+  });
+
+  it("workflow_command_run_resumes_in_new_agent", async () => {
+    await withDir(async (path) => {
+      const ran: string[] = [];
+      const first = await storeAgent(path, (prism) => prism.commands.register(workflowCommand(prism, "review", () => reviewWorkflow(ran))));
+      const started = (await first.commands.run("review", {})) as { workflowRunId: string; status: string };
+      assert.equal(started.status, "suspended");
+      await first.dispose();
+
+      let api: PackageAPI | undefined;
+      const second = await storeAgent(path, (prism) => {
+        api = prism;
+      });
+      const def = reviewWorkflow(ran);
+      const saved = await api!.services
+        .consume<WorkflowRuntime>("workflows")!
+        .checkpoints.load({ workflowId: def.id, runId: started.workflowRunId });
+      assert.ok(saved);
+      const resumed = await resumeWorkflow(def, started.workflowRunId, {
+        prism: api,
+        resume: { decision: "approve", input: true, expectedVersion: saved.version },
+      });
+      assert.equal(resumed.status, "succeeded");
+      assert.deepEqual(ran, ["build", "ship"]);
+      await second.dispose();
+    });
+  });
+
+  it("nested_child_of_command_run_uses_same_adapter", async () => {
+    await withDir(async (path) => {
+      const ran: string[] = [];
+      const parent = defineWorkflow({ id: "outer", revision: "1", nodes: { sub: workflowNode({ workflow: reviewWorkflow(ran) }) } });
+      let api: PackageAPI | undefined;
+      const agent = await storeAgent(path, (prism) => {
+        api = prism;
+        prism.commands.register(workflowCommand(prism, "outer", parent));
+      });
+      const result = (await agent.commands.run("outer", {})) as { workflowRunId: string; status: string };
+      assert.equal(result.status, "suspended");
+      const checkpoints = api!.services.consume<WorkflowRuntime>("workflows")!.checkpoints;
+      const child = await checkpoints.load({ workflowId: "review", runId: `${result.workflowRunId}~sub` });
+      assert.equal(child?.value.status, "suspended");
+      await agent.dispose();
+    });
+  });
+
+  it("run_workflow_with_prism_and_no_store_writes_no_checkpoints", async () => {
+    const ran: string[] = [];
+    const agent = await build((prism) => prism.commands.register(workflowCommand(prism, "review", () => reviewWorkflow(ran))));
+    // No `checkpoints` service: a humanGate without a UI cannot suspend durably, as before.
+    await assert.rejects(() => agent.commands.run("review", {}), /Durable workflow suspension requires checkpoints/);
     await agent.dispose();
   });
 });

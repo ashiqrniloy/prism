@@ -25,6 +25,7 @@ import { sourceFingerprint } from "../acceptance.mjs";
 import { ONTOLOGY_PRODUCT_PATHS } from "../audit/readiness.mjs";
 import { stableHash } from "../journal.mjs";
 import { SCREEN208_JUDGES, SCREEN208_MODELS, SCREEN208_QUICK_QUESTIONS, SCREEN208_SUITES, screen208Job } from "../ontology-screen.mjs";
+import { BENCH_PRIMING_FIELDS } from "../priming-config.mjs";
 import { ROBUSTNESS_PARTITIONS, THREE_TIER_CRITERIA } from "../robustness.mjs";
 import { pairedAnalysis } from "../stats.mjs";
 import { assertWorkOutcomeCriteriaPin, o8Row, WORK_OUTCOME_ARMS, WORK_OUTCOME_CRITERIA, workOutcomeManifestPin } from "./metrics.mjs";
@@ -149,7 +150,10 @@ export function assertTuningRevision({ before, after, evidence = {} }) {
   const changed = [...fields].filter((field) => before?.[field] !== after?.[field]).sort();
   for (const field of changed) {
     if (!SCREEN209_TUNING_FIELDS.includes(field)) throw new Error(`Screen209Revision: ${field} is not a plan 209 tuning-tier value`);
-    if (schemaStability(field) !== "tuning") throw new Error(`Screen209Revision: the fabric schema marks ${field} as a contract field`);
+    // Plan 209's field names predate plan 220 Task 5: `rules.maxTokens` is the product's `delivery.priming.rules.maxTokens`.
+    const productField = BENCH_PRIMING_FIELDS.includes(field.split(".")[0]) ? `delivery.priming.${field}` : field;
+    if (schemaStability(productField) !== "tuning")
+      throw new Error(`Screen209Revision: the fabric schema marks ${field} as a contract field`);
     if (!Number.isSafeInteger(after?.[field]) || after[field] < 1)
       throw new Error(`Screen209Revision: ${field} must stay a positive integer`);
     if (typeof evidence[field] !== "string" || !evidence[field].trim())

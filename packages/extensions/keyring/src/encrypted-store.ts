@@ -1,9 +1,14 @@
-import type { Secret, CredentialRecord, CredentialRequest, OAuthCredentials } from "@arnilo/prism";
+import type { CredentialRecord, CredentialRequest, OAuthCredentials, Secret } from "@arnilo/prism";
 import { decryptBytes, encryptBytes, parseEncryptedEnvelope, resolveScryptParameters } from "./envelope.js";
 import { CredentialDecryptError, CredentialStoreError, WeakKdfParametersError } from "./errors.js";
-import { assertCredentialFileMode, atomicWriteFile, readFileIfExists } from "./file-io.js";
+import { assertCredentialFileMode, atomicWriteFile, fileStamp, readFileIfExists, resolveLockTimeoutMs, withFileLock } from "./file-io.js";
 import { type ResolvedEncryptedCredentialStoreLimits, resolveEncryptedCredentialStoreLimits } from "./limits.js";
-import type { EncryptedCredentialStoreOptions, EncryptedEnvelope, RotateEncryptedCredentialStoreOptions } from "./types.js";
+import type {
+  CredentialVault,
+  EncryptedCredentialStoreOptions,
+  EncryptedEnvelope,
+  RotateEncryptedCredentialStoreOptions,
+} from "./types.js";
 import { DEFAULT_FILE_MODE } from "./types.js";
 import {
   createEmptyVault,
@@ -69,80 +74,121 @@ function writeEnvelope(path: string, envelope: EncryptedEnvelope, fileMode: numb
   atomicWriteFile(path, bytes, fileMode);
 }
 
+function deleted(result: { vault: CredentialVault; deleted: boolean }): CredentialVault | undefined {
+  return result.deleted ? result.vault : undefined;
+}
+
+/**
+ * Writes (`set`, `delete`, `setOAuth`, `deleteOAuth`, `flush`) run one at a time through a per-store
+ * queue, each under the `<path>.lock` file: inside the lock the store reloads the vault if another
+ * handle or process changed the file, applies its mutation to that vault, and writes atomically. Reads
+ * reload first when the file changed (one `stat`; scrypt runs only on a change).
+ */
 export function createEncryptedCredentialStore(options: EncryptedCredentialStoreOptions): EncryptedCredentialStore {
   const fileMode = options.fileMode ?? DEFAULT_FILE_MODE;
   assertCredentialFileMode(fileMode);
   const limits = resolveEncryptedCredentialStoreLimits(options.limits);
   const scrypt = resolveScryptParameters(options.scrypt, limits.maxScryptMemoryBytes);
+  const lockTimeoutMs = resolveLockTimeoutMs(options.lockTimeoutMs);
   let vault = createEmptyVault();
+  /** The stamp of the file contents `vault` was read from or written as; `undefined` before any read. */
+  let stamp: string | undefined;
+  let queue: Promise<unknown> = Promise.resolve();
 
-  const persist = async (nextVault = vault): Promise<void> => {
+  const serialize = <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = queue.then(fn, fn);
+    queue = run.catch(() => undefined);
+    return run;
+  };
+
+  const persist = async (nextVault: CredentialVault): Promise<void> => {
     const plaintext = serializeVault(nextVault, limits.maxVaultBytes);
     try {
       const passphrase = await resolvePassphrase(options.getPassphrase);
       const envelope = await encryptBytes(plaintext, passphrase, scrypt, limits);
       writeEnvelope(options.path, envelope, fileMode, limits.maxFileBytes);
       vault = nextVault;
+      stamp = fileStamp(options.path);
     } finally {
       plaintext.fill(0);
     }
   };
 
   const load = async (): Promise<void> => {
+    // Stamp before reading: a write landing in between makes the next check reload again, never miss it.
+    const nextStamp = fileStamp(options.path);
     const existing = readEnvelope(options.path, limits);
     if (!existing) {
       vault = createEmptyVault();
+      stamp = undefined;
       return;
     }
     const passphrase = await resolvePassphrase(options.getPassphrase);
     const plaintext = await decryptBytes(existing, passphrase, limits);
     try {
       vault = parseVault(plaintext, limits.maxVaultBytes);
+      stamp = nextStamp;
     } finally {
       plaintext.fill(0);
     }
   };
 
+  const refresh = async (): Promise<void> => {
+    if (fileStamp(options.path) !== stamp) await load();
+  };
+
+  const read = <T>(fn: (current: CredentialVault) => T): Promise<T> =>
+    serialize(async () => {
+      await refresh();
+      return fn(vault);
+    });
+
+  /** `mutate` returns the next vault, or `undefined` when there is nothing to write. */
+  const write = (mutate: (current: CredentialVault) => CredentialVault | undefined): Promise<boolean> =>
+    serialize(() =>
+      withFileLock(options.path, lockTimeoutMs, async () => {
+        await refresh();
+        const next = mutate(vault);
+        if (next === undefined) return false;
+        await persist(next);
+        return true;
+      }),
+    );
+
   return {
     path: options.path,
-    async resolve(request) {
-      return getCredentialEntry(vault, request.name, request.provider);
+    resolve(request) {
+      return read((current) => getCredentialEntry(current, request.name, request.provider));
     },
-    async get(request) {
-      return getCredentialEntry(vault, request.name, request.provider);
+    get(request) {
+      return read((current) => getCredentialEntry(current, request.name, request.provider));
     },
     async set(record) {
-      await persist(upsertCredentialEntry(vault, record));
+      await write((current) => upsertCredentialEntry(current, record));
     },
-    async delete(request) {
-      const result = deleteCredentialEntry(vault, request.name, request.provider);
-      if (!result.deleted) return false;
-      await persist(result.vault);
-      return true;
+    delete(request) {
+      return write((current) => deleted(deleteCredentialEntry(current, request.name, request.provider)));
     },
     async setOAuth(provider, credentials, accountId) {
-      await persist(upsertOAuthEntry(vault, provider, credentials, accountId));
+      await write((current) => upsertOAuthEntry(current, provider, credentials, accountId));
     },
-    async getOAuth(provider, accountId) {
-      return getOAuthEntry(vault, provider, accountId);
+    getOAuth(provider, accountId) {
+      return read((current) => getOAuthEntry(current, provider, accountId));
     },
-    async deleteOAuth(provider, accountId) {
-      const result = deleteOAuthEntry(vault, provider, accountId);
-      if (!result.deleted) return false;
-      await persist(result.vault);
-      return true;
+    deleteOAuth(provider, accountId) {
+      return write((current) => deleted(deleteOAuthEntry(current, provider, accountId)));
     },
-    async list() {
-      return vaultToCredentialRecords(vault);
+    list() {
+      return read((current) => vaultToCredentialRecords(current));
     },
-    async listOAuth() {
-      return listOAuthEntries(vault);
+    listOAuth() {
+      return read((current) => listOAuthEntries(current));
     },
-    async reload() {
-      await load();
+    reload() {
+      return serialize(load);
     },
     async flush() {
-      await persist();
+      await write((current) => current);
     },
   };
 }
@@ -158,21 +204,24 @@ export async function rotateEncryptedCredentialStorePassphrase(options: RotateEn
   assertCredentialFileMode(fileMode);
   const limits = resolveEncryptedCredentialStoreLimits(options.limits);
   const scrypt = resolveScryptParameters(options.scrypt, limits.maxScryptMemoryBytes);
-  const existing = readEnvelope(options.path, limits);
-  if (!existing) return;
-  const current = await resolvePassphrase(options.getCurrentPassphrase);
-  const plaintext = await decryptBytes(existing, current, limits);
-  try {
-    const vault = parseVault(plaintext, limits.maxVaultBytes);
-    const serialized = serializeVault(vault, limits.maxVaultBytes);
+  const lockTimeoutMs = resolveLockTimeoutMs(options.lockTimeoutMs);
+  await withFileLock(options.path, lockTimeoutMs, async () => {
+    const existing = readEnvelope(options.path, limits);
+    if (!existing) return;
+    const current = await resolvePassphrase(options.getCurrentPassphrase);
+    const plaintext = await decryptBytes(existing, current, limits);
     try {
-      const next = await resolvePassphrase(options.getNewPassphrase);
-      const envelope = await encryptBytes(serialized, next, scrypt, limits);
-      writeEnvelope(options.path, envelope, fileMode, limits.maxFileBytes);
+      const vault = parseVault(plaintext, limits.maxVaultBytes);
+      const serialized = serializeVault(vault, limits.maxVaultBytes);
+      try {
+        const next = await resolvePassphrase(options.getNewPassphrase);
+        const envelope = await encryptBytes(serialized, next, scrypt, limits);
+        writeEnvelope(options.path, envelope, fileMode, limits.maxFileBytes);
+      } finally {
+        serialized.fill(0);
+      }
     } finally {
-      serialized.fill(0);
+      plaintext.fill(0);
     }
-  } finally {
-    plaintext.fill(0);
-  }
+  });
 }

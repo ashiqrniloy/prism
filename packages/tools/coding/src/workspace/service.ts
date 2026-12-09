@@ -144,6 +144,11 @@ export interface WorkspaceServiceOptions {
    * ACP lifecycle mapper) sees worktree movement again after plan 189 removed the `git_worktree` tool.
    */
   readonly onEvent?: (event: CodingLifecycleEvent) => void;
+  /**
+   * The author worktree commits use; wins over the service's own lookup of the repository's
+   * `user.name`/`user.email`. The coding package passes the identity `git_commit` uses.
+   */
+  readonly commitIdentity?: { readonly name: string; readonly email: string };
   /** Test seam: a custom git runner. */
   readonly runner?: GitRunner;
   /** Sandbox-style execFile adapter. */
@@ -198,6 +203,8 @@ export async function createWorkspaceService(options: WorkspaceServiceOptions): 
 
   /** The repository's configured commit identity; never invented. */
   async function configuredIdentity(): Promise<{ name: string; email: string } | undefined> {
+    const given = options.commitIdentity;
+    if (given !== undefined) return { name: given.name, email: given.email };
     identityPromise ??= (async () => {
       const read = async (key: string): Promise<string | undefined> => {
         const result = await runner.exec({ args: ["config", "--get", key], cwd: root, maxOutputBytes: 64 * 1024 });

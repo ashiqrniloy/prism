@@ -10,6 +10,7 @@
  * })` so runners share the same tree/cwd. Not folded into coding tools.
  */
 import type { ToolDefinition } from "@arnilo/prism";
+import type { ExecutionPolicy } from "../agent/execution-policy.js";
 import {
   createCodingTools,
   createReadOnlyTools,
@@ -17,13 +18,14 @@ import {
   type DeleteToolOptions,
   type EditOperations,
   type EditToolOptions,
+  type GrepToolOptions,
   type MoveOperations,
   type MoveToolOptions,
   type ReadOperations,
   type ReadToolOptions,
   type RepositoryLimitOptions,
   type RepositoryOperations,
-  type GrepToolOptions,
+  type RepositoryPathSkip,
   type ShellToolOptions,
   type ToolsOptions,
   type WriteOperations,
@@ -37,7 +39,6 @@ import {
   type SandboxExportMetadata,
 } from "./sandbox.js";
 import { createSandboxFilesystemOperations, createSandboxRepositoryOperations } from "./sandbox-fs-operations.js";
-import type { ExecutionPolicy } from "../agent/execution-policy.js";
 
 export type WorkspaceMode = "host" | "sandbox";
 
@@ -119,7 +120,7 @@ export interface SandboxCodingToolsOptions {
   /** Sandbox tree root for mode `"sandbox"` (default `/workspace`). */
   readonly workspaceRoot?: string;
   readonly executionPolicy?: ExecutionPolicy;
-  readonly repository?: RepositoryLimitOptions & { operations?: RepositoryOperations };
+  readonly repository?: RepositoryLimitOptions & { operations?: RepositoryOperations; skipPath?: RepositoryPathSkip };
   readonly shell?: Omit<ShellToolOptions, "operations">;
   readonly read?: ReadToolOptions;
   readonly write?: WriteToolOptions;

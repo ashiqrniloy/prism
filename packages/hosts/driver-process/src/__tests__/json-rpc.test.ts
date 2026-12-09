@@ -223,18 +223,6 @@ test("json_rpc_capture_includes_invalid_and_unknown_notifications", async () => 
     },
   );
 });
-test("json_rpc_open_frame_backlog_is_bounded", async () => {
-  await run(
-    {
-      adapter: rpcAdapter,
-      source: `import {createInterface} from 'node:readline';createInterface({input:process.stdin}).once('line',()=>{for(let i=0;i<257;i++)console.log(JSON.stringify({jsonrpc:'2.0',method:'activity',params:{kind:'notice',level:'info',code:'flood',message:'flood'}}));});`,
-    },
-    (_, result) => {
-      expect(result.error?.message).toContain("pending frame limit exceeded");
-    },
-  );
-});
-
 test("json_rpc_open_notifications_precede_result_and_prompt", async () => {
   const decoded: string[] = [];
   await run(

@@ -19,6 +19,30 @@ function sse(lines: readonly string[]): ReadableStream<Uint8Array> {
 const STOP = JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] });
 
 describe("routed-provider", () => {
+  it("routed_provider_x_api_key_auth_sends_no_authorization_header", async () => {
+    let captured: Headers | undefined;
+    const provider = createRoutedProvider({
+      id: "x-api-key-test",
+      baseUrl: "https://api.test.example/v1",
+      apiKey: async () => "test-key-xyz",
+      fetch: (async (_url, init) => {
+        captured = new Headers(init?.headers);
+        return new Response(sse([STOP, "[DONE]"]), { status: 200 });
+      }) as typeof fetch,
+      routes: { anthropic: { format: "anthropic-messages", path: "/messages", auth: "x-api-key" } },
+    });
+    for await (const _ of provider.generate({
+      model: { provider: "x-api-key-test", model: "m" },
+      messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+      options: { headers: { authorization: "Bearer hijack", "anthropic-version": "1999-01-01" } },
+    })) {
+      // drain
+    }
+    assert.equal(captured?.get("x-api-key"), "test-key-xyz");
+    assert.equal(captured?.get("anthropic-version"), "2023-06-01");
+    assert.equal(captured?.get("authorization"), null);
+  });
+
   it("routed_provider_unknown_route_fails_closed", async () => {
     const provider = createRoutedProvider({
       id: "test-routed",

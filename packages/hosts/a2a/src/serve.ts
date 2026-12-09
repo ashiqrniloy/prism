@@ -55,7 +55,10 @@ export interface A2AAuthorizeInput {
 /** Who is calling and which ownership scope their contexts live in. */
 export interface A2AAuthorization {
   readonly principal: Principal;
-  /** Session ownership for this caller. When absent, `ownershipFor(principal)` is used, else sessions are unscoped. */
+  /**
+   * Session ownership for this caller. When absent, `ownershipFor(principal)` is used, else the scope derived from
+   * the principal (`{ userId: principalKey }`, no `userId` when the agent's own `ownership` sets one).
+   */
   readonly ownership?: OwnershipScope;
 }
 
@@ -67,6 +70,10 @@ export interface ServeA2AOptions {
    * caller, or `false`. Required: without it every call is refused.
    */
   readonly authorize: (input: A2AAuthorizeInput) => A2AAuthorization | false | Promise<A2AAuthorization | false>;
+  /**
+   * Ownership for a caller whose authorization carries none. Default: `{ userId: principalKey }`, so each
+   * principal sees only its own contexts and tasks, stored or open. `() => ({})` turns that isolation off.
+   */
   readonly ownershipFor?: (principal: Principal) => OwnershipScope;
   /** Signs the served card (ES256). `key` is an `env:` / `keyring:` ref to a PKCS#8 P-256 PEM; a literal throws. */
   readonly signing?: { readonly key: string; readonly keyId: string };
@@ -716,8 +723,9 @@ export function serveA2A(agent: Agent, options: ServeA2AOptions): A2AHandler {
     if (!result || !principal || typeof principal.kind !== "string" || typeof principal.id !== "string" || principal.id.length === 0) {
       throw new A2AError("invalidRequest", "Unauthorized", 401);
     }
-    const ownership = result.ownership ?? options.ownershipFor?.(principal);
-    return { principal, ownership, principalKey: `${principal.kind.length}:${principal.kind}:${principal.id}` };
+    const principalKey = principalKeyOf(principal);
+    const ownership = result.ownership ?? options.ownershipFor?.(principal) ?? principalOwnership(agent, principalKey);
+    return { principal, ownership, principalKey };
   }
 
   async function close(): Promise<void> {
@@ -853,6 +861,16 @@ async function readJson(request: Request, maxBytes: number): Promise<unknown> {
   } catch {
     throw new A2AError("parseError", "Invalid JSON");
   }
+}
+
+/** Collision-free key for a principal; the same format as remote's `principalKeyOf` (plan 262 merges the two). */
+function principalKeyOf(principal: Principal): string {
+  return `${principal.kind.length}:${principal.kind}:${principal.id}`;
+}
+
+/** The default scope: `userId` is the principal's key, unless the agent's own `ownership` sets `userId`. */
+function principalOwnership(agent: Agent, principalKey: string): OwnershipScope {
+  return agent.config?.ownership?.userId !== undefined ? {} : { userId: principalKey };
 }
 
 function resolverOf(agent: Agent): CredentialResolver {

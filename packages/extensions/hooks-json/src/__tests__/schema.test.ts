@@ -19,7 +19,7 @@ import { mockProvider } from "@arnilo/prism/testing";
 async function load(config: object) {
   return createAgent({
     model: { provider: "mock", model: "demo" },
-    packages: [hooksJson({ config: { ...(config as HooksJsonConfig), allowCommands: "all" } }), mockProvider([[providerDone()]])],
+    packages: [hooksJson({ allowCommands: "all", config: config as HooksJsonConfig }), mockProvider([[providerDone()]])],
   });
 }
 

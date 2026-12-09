@@ -633,7 +633,7 @@ export async function runPilot({ freeze = false, answersOnly = false, scoreOnly 
       const before = session.usage();
       const state = {
         phase: "ingest",
-        calls: { observer: 0, reflector: 0, dropper: 0, embedding: 0, decider: 0 },
+        calls: { stm: 0, rehearsal: 0, embedding: 0 },
         turns: 0,
         injections: [],
         injectionText: new Map(),
@@ -802,7 +802,7 @@ async function completionProbe() {
         const modelConfig = session.live.models.get(ref);
         const state = {
           phase: "ingest",
-          calls: { observer: 0, reflector: 0, dropper: 0, embedding: 0, decider: 0 },
+          calls: { stm: 0, rehearsal: 0, embedding: 0 },
           turns: 0,
           injections: [],
           injectionText: new Map(),

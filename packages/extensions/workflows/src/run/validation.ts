@@ -4,7 +4,7 @@ import type { JsonObject } from "@arnilo/prism";
 import { WorkflowRuntimeError } from "../errors.js";
 import { DEFAULT_MAX_STATE_BYTES, DEFAULT_MAX_STATE_HISTORY } from "../limits.js";
 import type { RunWorkflowOptions } from "../types.js";
-import { assertWithinBytes, redactValue } from "../util.js";
+import { assertWithinBytes, redactValue, stableStringify } from "../util.js";
 import { cloneState } from "./checkpoint.js";
 import type { SchedulerState } from "./main.js";
 
@@ -44,11 +44,44 @@ export async function updateWorkflowState(
   updateOptions: import("../types.js").WorkflowStateUpdateOptions | undefined,
   options: RunWorkflowOptions,
 ): Promise<Readonly<JsonObject>> {
+  return commitWorkflowState(state, options, (current) =>
+    updateOptions?.mode === "replace" ? cloneState(patch) : { ...cloneState(current), ...cloneState(patch) },
+  );
+}
+
+/**
+ * Apply a finished nested run's changes to the parent state as one version: top-level keys the child added or
+ * changed (canonical JSON comparison against `base`, the child's starting state) are set, keys it removed are
+ * removed, and every other key of the parent's current state is kept. On a key both changed, the child wins.
+ */
+export async function applyWorkflowStateDelta(
+  state: SchedulerState,
+  base: JsonObject,
+  final: JsonObject,
+  options: RunWorkflowOptions,
+): Promise<Readonly<JsonObject>> {
+  return commitWorkflowState(state, options, (current) => {
+    const next: Record<string, JsonObject[string]> = cloneState(current);
+    for (const [key, value] of Object.entries(final)) {
+      if (!Object.hasOwn(base, key) || stableStringify(base[key]) !== stableStringify(value)) next[key] = structuredClone(value);
+    }
+    for (const key of Object.keys(base)) {
+      if (!Object.hasOwn(final, key)) delete next[key];
+    }
+    return next;
+  });
+}
+
+async function commitWorkflowState(
+  state: SchedulerState,
+  options: RunWorkflowOptions,
+  compute: (current: JsonObject) => JsonObject,
+): Promise<Readonly<JsonObject>> {
   let result: JsonObject = state.state;
   const update = state.stateChain
     .catch(() => undefined)
     .then(async () => {
-      const next = updateOptions?.mode === "replace" ? cloneState(patch) : { ...cloneState(state.state), ...cloneState(patch) };
+      const next = compute(state.state);
       const redacted = redactValue(next, options.redactor);
       const maxHistory = state.workflow.limits?.maxStateHistory ?? DEFAULT_MAX_STATE_HISTORY;
       if (state.stateVersion + 1 >= maxHistory) {

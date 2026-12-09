@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultSnapshot, memoryConfigs } from "./ablations.mjs";
-import { calibrateConsolidation, calibrateFiles, calibrateInjection, calibratePromotion, calibrateRetention } from "./calibrate.mjs";
+import { calibrateConsolidation, calibrateFiles, calibrateInjection, calibrateRetention } from "./calibrate.mjs";
 import defaults from "./defaults.json" with { type: "json" };
 import { parseArgs, runBench } from "./run.mjs";
 
@@ -109,14 +109,15 @@ test("memory_bench_calibrate_consolidation_threshold_meets_precision_floor", () 
 test("memory_bench_ablate_flag_toggles_feature", async () => {
   const options = parseArgs(["--offline", "--config", "fabric", "--ablate", "fabric.inject=off", "--ablate", "fabric.directory=off"]);
   const report = await runBench(options);
-  assert.equal(report.memoryConfig.fabric.inject, false);
-  assert.equal(report.memoryConfig.fabric.directory, false);
+  // The bench's `fabric.inject` path lands on the product's `delivery.priming.inject` (plan 220 Task 5).
+  assert.equal(report.memoryConfig.fabric.delivery.priming.inject, false);
+  assert.equal(report.memoryConfig.fabric.delivery.priming.directory, false);
   assert.equal(report.injections.length, 0);
   assert.equal(report.recallCalls, 0);
   assert.deepEqual(report.ablations, options.ablate);
   const on = memoryConfigs({ config: "fabric", ablate: ["fabric.inject.budgetTokens=1200", "fabric.inject.query=user"] });
-  assert.equal(on.fabric.inject.budgetTokens, 1200);
-  assert.equal(on.fabric.inject.query, "user");
+  assert.equal(on.fabric.delivery.priming.inject.budgetTokens, 1200);
+  assert.equal(on.fabric.delivery.priming.inject.query, "user");
   assert.throws(() => memoryConfigs({ config: "full", ablate: ["fabric.inject=off"] }));
   assert.throws(() => memoryConfigs({ config: "fabric", ablate: ["fabric.stem=off"] }));
   assert.throws(() => memoryConfigs({ config: "fabric", ablate: ["fabric.inject.budgetTokens=-1"] }));
@@ -129,82 +130,34 @@ test("memory_bench_ablate_flag_toggles_feature", async () => {
   );
   assert.throws(() => memoryConfigs({ config: "fabric-hybrid" }), /fabric-hybrid was removed/);
   assert.throws(() => memoryConfigs({ config: "fabric-agentic", ablate: ["fabric.inject=on"] }));
-  assert.throws(() => memoryConfigs({ config: "om", ablate: ["om.dropper.targetTokens=5000"] }));
-  const om = memoryConfigs({ config: "om", ablate: ["om.reflector.observationTokens=5000", "om.dropper.targetTokens=5000"] });
-  assert.equal(om.observational.rehearsal.targetTokens, 5000);
+  // Plan 218.4 removed working memory: the reflector's (WM's) paths are no ablation, and Rehearsal's target no longer
+  // has a WM trigger to stay above.
+  for (const path of ["om.reflector.observationTokens=5000", "session.wm.triggerTokens=5000", "session.wm.policy=model"])
+    assert.throws(() => memoryConfigs({ config: "om", ablate: [path] }), /unsupported or conflicting setting/, path);
+  // Plan 219 Task 2: Rehearsal's token target is retired; its backstop and ratio are the ablation paths.
+  for (const path of ["om.dropper.targetTokens=5000", "session.rehearsal.targetTokens=5000"])
+    assert.throws(() => memoryConfigs({ config: "om", ablate: [path] }), /unsupported or conflicting setting/, path);
+  const om = memoryConfigs({ config: "om", ablate: ["session.rehearsal.triggerTokens=5000", "om.dropper.policy=lowest-relevance"] });
+  assert.equal(om.observational.rehearsal.triggerTokens, 5000);
+  assert.equal(om.observational.rehearsal.policy, "lowest-relevance");
   const policy = { inject: { query: "user" } };
   memoryConfigs({ config: "fabric", ablate: ["fabric.inject.query=task"] }, { lifecycle: true, policy });
   assert.equal(policy.inject.query, "user");
-  await assert.rejects(runBench({ replay: "ignored", ablate: ["fabric.promote=off"] }), /use --policy/);
+  await assert.rejects(runBench({ replay: "ignored", ablate: ["fabric.inject=off"] }), /use --policy/);
+  // Plan 219 Task 3 retired session consolidation: `fabric.promote` and its weights are no ablation path.
+  for (const path of ["fabric.promote=off", "fabric.promote.minScore=0", "fabric.promote.weights.explicit=0"])
+    assert.throws(() => memoryConfigs({ config: "fabric", ablate: [path] }), /unsupported or conflicting setting/, path);
+  await assert.rejects(calibrateFiles({ kind: "promotion" }), /retired by plan 219 Task 3/);
   const lifecycle = await runBench({
     suite: "lifecycle",
     config: "om+fabric",
     offline: true,
     projects: 1,
     sessions: 1,
-    ablate: ["fabric.promote=off", "om.observer.messageTokens=2"],
+    ablate: ["om.observer.messageTokens=2"],
   });
-  assert.equal(lifecycle.memoryConfig.fabric.promote.enabled, false);
+  assert.equal(Object.hasOwn(lifecycle.memoryConfig.fabric, "promote"), false);
   assert.equal(lifecycle.memoryConfig.observational.stm.triggerTokens, 2);
-});
-
-test("promotion_fit_splits_personas_preserves_hard_gates_and_never_tunes_heldout", () => {
-  const signals = { explicit: 0, correction: 0, outcome: 0, recurrence: 0, generality: 1, ephemerality: 0, derivability: 0, duplicate: 0 };
-  const rows = ["a", "b", "c", "d", "e"].flatMap((persona) => [
-    { persona, label: true, signals },
-    { persona, label: false, signals: { ...signals, generality: 0 } },
-    { persona, label: false, signals: { ...signals, explicit: 1, derivability: 1 } },
-    { persona, label: false, signals: { ...signals, ephemerality: 1 } },
-    { persona, label: true, signals: { ...signals, explicit: 1, ephemerality: 1 } },
-  ]);
-  const result = calibratePromotion(rows);
-  assert.deepEqual(result.split.heldout, ["e"]);
-  assert.equal(result.selected.train.precision, 1);
-  assert.equal(result.selected.train.f1, 1);
-  assert.equal(result.heldout.f1, 1);
-  assert.equal(result.provisional, true);
-  const changed = rows.map((row) => (row.persona === "e" ? { ...row, label: !row.label } : row));
-  assert.deepEqual(calibratePromotion(changed).selected, result.selected);
-  assert.deepEqual(calibratePromotion([...rows].reverse()).selected, result.selected);
-  assert.throws(() => calibratePromotion(rows.filter((row) => row.persona === "a")), /personas/);
-  assert.throws(() => calibratePromotion([{ ...rows[0], signals: { ...signals, duplicate: NaN } }]));
-  assert.equal(calibratePromotion(rows, { audit: { n: 20, kappa: 1, errorRate: 0, provisional: true } }).provisional, true);
-});
-
-test("promotion_fit_changes_weights_and_keeps_unaudited_gold_provisional", async () => {
-  const signals = { explicit: 0, correction: 0, outcome: 0, recurrence: 0, generality: 0, ephemerality: 0, derivability: 0, duplicate: 0 };
-  const rows = ["a", "b", "c", "d", "e"].flatMap((persona) => [
-    { persona, label: true, signals: { ...signals, recurrence: 1 } },
-    { persona, label: false, signals: { ...signals, generality: 1 } },
-  ]);
-  const result = calibratePromotion(rows);
-  assert.equal(result.baseline.train.f1, 2 / 3);
-  assert.equal(result.selected.train.f1, 1);
-  assert.notDeepEqual(result.selected.weights, result.baseline.weights);
-  assert.equal(result.heldout.precision, 1);
-  assert.equal(calibratePromotion(rows.map((row) => ({ ...row, label: false }))).selected, null);
-  const dir = await mkdtemp(join(tmpdir(), "prism-promotion-calibration-"));
-  try {
-    const pairs = join(dir, "rows.jsonl"),
-      goldReport = join(dir, "gold.json");
-    await writeFile(pairs, rows.map((row) => JSON.stringify(row)).join("\n"));
-    await writeFile(
-      goldReport,
-      JSON.stringify({
-        dataset: "a".repeat(64),
-        provenance: "synthetic-construction",
-        status: "complete",
-        provisional: false,
-        fields: { shouldPromote: { n: 20, kappa: 1, errorRate: 0, provisional: false, text: "private" } },
-      }),
-    );
-    const report = await calibrateFiles({ kind: "promotion", pairs, goldReport });
-    assert.equal(report.provisional, true);
-    assert.equal(report.audit.kappa, 1);
-    assert.ok(!JSON.stringify(report).includes("private"));
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
 });
 
 test("calibration_does_not_promote_sparse_or_unaudited_bins_to_defaults", () => {
@@ -229,7 +182,12 @@ test("bench_fabric_x_tools_is_the_preset", async () => {
   const { resolveMemoryFabricConfig } = await import("@arnilo/prism-memory-system");
   const { BENCH_SCOPES } = await import("./bench-scope.mjs");
   // The 188.10 Task 9 `fabric-x-tools` arm as it was spelled before the preset existed.
-  const accepted = { retrieval: "lexical", inject: { query: "task", kinds: ["exchange"] }, scopes: BENCH_SCOPES, exchanges: {} };
+  const accepted = {
+    retrieval: "lexical",
+    delivery: { priming: { inject: { query: "task", kinds: ["exchange"] } } },
+    scopes: BENCH_SCOPES,
+    exchanges: {},
+  };
   for (const config of ["fabric-x", "fabric-x-tools"]) {
     const arm = memoryConfigs({ config }).fabric;
     assert.equal(arm.preset, "conversational", `${config} is expressed as the preset`);
@@ -239,5 +197,5 @@ test("bench_fabric_x_tools_is_the_preset", async () => {
   }
   // An ablation of one nested key starts from the preset's field, as the arm did before the preset.
   const ablated = memoryConfigs({ config: "fabric-x-tools", ablate: ["fabric.inject.budgetTokens=1200"] }).fabric;
-  assert.deepEqual(ablated.inject, { query: "task", kinds: ["exchange"], budgetTokens: 1200 });
+  assert.deepEqual(ablated.delivery.priming.inject, { query: "task", kinds: ["exchange"], budgetTokens: 1200 });
 });

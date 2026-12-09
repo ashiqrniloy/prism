@@ -14,6 +14,7 @@ import type {
   ProviderTurnResult,
   ResolvedRunOptions,
   ToolCallContent,
+  ToolCallDeltaContent,
   ToolResult,
   TurnBudgets,
   Usage,
@@ -43,7 +44,14 @@ import {
   throwIfAborted,
 } from "../helpers.js";
 import { tryAgentRuntime } from "../runtime-registry.js";
+import { RunToolCallIds } from "../tool-call-ids.js";
 import type { RoundContext, SessionHost } from "./types.js";
+
+async function* stampThinkingProvider(stream: AsyncIterable<ProviderEvent>, provider: string): AsyncIterable<ProviderEvent> {
+  for await (const event of stream) {
+    yield event.type === "content_delta" && event.content.type === "thinking" ? { ...event, content: { ...event.content, provider } } : event;
+  }
+}
 
 function pushCoalescedContent(content: ContentBlock[], block: ContentBlock): void {
   const merged = mergeContentBlocks(content.at(-1), block);
@@ -380,7 +388,8 @@ export async function generateProviderTurn(
   });
   const content: ContentBlock[] = [];
   const calls: ToolCallContent[] = [];
-  const toolDeltas: ProviderEvent[] = [];
+  const toolDeltas: ToolCallDeltaContent[] = [];
+  const callIds = (session.activeToolCallIds ?? new RunToolCallIds()).turn();
   let messageId: string | undefined;
   let started = false;
   let usage: Usage | undefined;
@@ -416,8 +425,10 @@ export async function generateProviderTurn(
     // passes it on learns who the call is for (`CredentialContext`). Bound at the call, after every `model.call` copy,
     // and revoked when the stream settles.
     const caller = { sessionId: session.id, principal: session.activePrincipal ?? session.agent.config.principal };
+    // Plan 245 Task 5: every thinking block is stamped with the provider of the request that produced it — this inner
+    // request, not the outer one, since a `model.call` handler may answer from another model.
     const call = (target: ModelProvider, request: ProviderRequest) =>
-      runtime ? runtime.packages.generateFor(target, request, caller) : target.generate(request);
+      stampThinkingProvider(runtime ? runtime.packages.generateFor(target, request, caller) : target.generate(request), request.model.provider);
     const stream = await session.hooks().around(
       "model.call",
       turnRequest,
@@ -446,11 +457,13 @@ export async function generateProviderTurn(
           started = true;
         }
         if (event.type === "tool_call_delta") {
-          toolDeltas.push(event);
-          emitOutput({ type: "message.delta", sessionId: session.id, runId, content: providerToolCallDeltaContent(event) });
+          // Plan 243 Task 2: session-unique ids before any `message.delta` shows the call.
+          const delta = callIds.delta(providerToolCallDeltaContent(event));
+          toolDeltas.push(delta);
+          emitOutput({ type: "message.delta", sessionId: session.id, runId, content: delta });
           continue;
         }
-        const block = providerContent(event);
+        const block = event.type === "tool_call" ? callIds.call(event.call) : providerContent(event);
         pushCoalescedContent(content, block);
         if (block.type === "tool_call") calls.push(block);
         emitOutput({ type: "message.delta", sessionId: session.id, runId, content: block });
@@ -461,6 +474,7 @@ export async function generateProviderTurn(
       calls.push(call);
       emitOutput({ type: "message.delta", sessionId: session.id, runId, content: call });
     }
+    callIds.commit();
     // Plan 103 T5: strict refuses a completed turn that reported no usage *before* the usage seam
     // runs, so no estimate is projected, the cost catalog is not consulted, and the fail-closed
     // `recordUsage(undefined)` maxCost breach cannot preempt the refusal. Marking the seam

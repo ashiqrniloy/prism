@@ -4,11 +4,11 @@
   "task": 2,
   "file": "scripts/memory-bench/memory-model-criteria.json",
   "frozen": "2026-11-08",
-  "memoryModelCriteriaHash": "019cb2e9b1f7089a4f516aeea0c8e4dd61de894ab50816689960c2580c334804",
+  "memoryModelCriteriaHash": "108ab43c2081d343c8fcc19452145cd13c3a6d2ad0616fa945a0230c55cc5382",
   "pins": {
     "robustness-criteria.json": "dd1add49cd1d4f023c8ecf027145ac69d10d764137db87cb015166bd80e80ea7",
     "three-tier-criteria.json": "3d5a5c10fddda0931d00003aad8f2fccf5bdef2a829fa0b09bfac004b2bd263f",
-    "work-outcome-criteria.json": "d30681ec13dfd1e9f01ce9fdfe8ad2caa674b97182210c12788bd0bc77717bd2"
+    "work-outcome-criteria.json": "bddeb7b39e7d86f29e9e76b2ff23bd77f7bcee3de515fce5f8f3a7d81edf276f"
   },
   "amendments": [
     {
@@ -102,6 +102,195 @@
       "kind": "owner-decision",
       "decision": "sessionBenchRows",
       "reason": "rows M6 (WM vs STM-only) and M7 (STM-only vs memory-off-llm) read Session-Bench dev under gate M-2; fixture session-bench hashed (v3, fbedb2ee...); S3's held-out reading is Session-Bench heldout-a; fixture long-horizon removed with its family; closed gate M-1 keeps 1a768299...; no threshold, test kind, partition or statistic changes"
+    },
+    {
+      "previousHash": "019cb2e9b1f7089a4f516aeea0c8e4dd61de894ab50816689960c2580c334804",
+      "hash": "44a21d6cae35f890fc24771d0ffc5f60bb164d2c2c1b40ab4870d5af08165cf0",
+      "plan": "218.4",
+      "task": 5,
+      "date": "2026-11-29",
+      "kind": "owner-decision",
+      "decision": "workingMemoryRemoved",
+      "reason": "rows M1-M7 and gate M-2 dropped (owner, 2026-11-21: working memory removed, plan 218.4), text kept; ownerDecisions.memoryModel amended (STM -> Rehearsal -> LTM, plus Sleep); arms WM, session and full-r note the removal; fixture worker-replay re-hashed (6d946ce4..., the WM set gone); no threshold, test kind, partition or statistic changes; confirmed by the owner 2026-11-29 (plan 218.4 Task 1 decision 9)"
+    },
+    {
+      "previousHash": "44a21d6cae35f890fc24771d0ffc5f60bb164d2c2c1b40ab4870d5af08165cf0",
+      "hash": "ec6358497d3568bd1931fa7e52e3b60226b885b7795b65f0c099924d189d8e73",
+      "plan": 219,
+      "task": 7,
+      "date": "2026-11-30",
+      "reason": "fixture hashes for multi-session-lifecycle and ama-bench (fixtures.rule; ama-bench adopted by the owner 2026-11-30); no row changes"
+    },
+    {
+      "previousHash": "ec6358497d3568bd1931fa7e52e3b60226b885b7795b65f0c099924d189d8e73",
+      "hash": "74f1e8f74e20fe636f936918a2dc3487a0a80a94fb1260bbaf1c16e8c90e6ebb",
+      "plan": "219.2",
+      "task": 15,
+      "date": "2026-12-02",
+      "reason": "prospective power blocks and hy4-flash costs for R6 (60 LoCoMo temporal), R2/W1 (70 work-outcome dev personas), R1 (15 lifecycle seeds) and AMA-Bench (102 episodes) for gates M-T to A, plus refreshed work-outcome-criteria.json pin for the dev persona extension (heldout-a and heldout-b untouched); no row threshold changes; awaits owner approval"
+    },
+    {
+      "previousHash": "74f1e8f74e20fe636f936918a2dc3487a0a80a94fb1260bbaf1c16e8c90e6ebb",
+      "hash": "85a27c78b793396227a9a7fe66e4e69e5d00f033cb9367cafef509e29bf42d13",
+      "plan": "219.2",
+      "task": 17,
+      "date": "2026-12-02",
+      "kind": "owner-decision",
+      "decision": "f4LegAmended",
+      "reason": "the F4 diagnostic leg (moved from plan 210) runs on beam-100k/dev and locomo/dev, records the supersession-hint removal, adds the full-r extraction leg on a shared per-conversation ingest and implements plan 202 Task 13's shared-entity count; rule and thresholds unchanged; approved by the owner 2026-12-02"
+    },
+    {
+      "previousHash": "85a27c78b793396227a9a7fe66e4e69e5d00f033cb9367cafef509e29bf42d13",
+      "hash": "1bc5ec12b739b941c13cacba7dec18dfdae1550659f88fd98cbe4eb78ac79ff1",
+      "plan": "219.2",
+      "task": 18,
+      "date": "2026-12-02",
+      "kind": "owner-decision",
+      "decision": "r4LiveSafetyLeg",
+      "reason": "R4's live test is plan 202's safety suite run live (safety/run.mjs --live: poisoning, leakage and deletion through live full-r agents, liveSafetyVerdict on the frozen safety thresholds) from gate M-T on, replacing gate M-3's mapping; no threshold changes; approved by the owner 2026-12-02"
+    },
+    {
+      "previousHash": "1bc5ec12b739b941c13cacba7dec18dfdae1550659f88fd98cbe4eb78ac79ff1",
+      "hash": "a978e5df37abb53e7cc307fbde99e257ad86c113c105bdc740bd90d6ff27b848",
+      "plan": "219.2",
+      "task": 21,
+      "date": "2026-12-02",
+      "approved": "owner, 2026-12-03 (amendment 18)",
+      "reason": "multi-session-lifecycle-paraphrased enters the fixture index hashed (paraphrased-index.json): the natural-language variant of the lifecycle fixture with the same beats plus the superseding decision's use at sessions 7 and 8 and a passed outcome naming the database fact; the templated fixture keeps its hash; no row or threshold changes; R1's reading on the variant from the next live gate awaits owner confirmation"
+    },
+    {
+      "previousHash": "a978e5df37abb53e7cc307fbde99e257ad86c113c105bdc740bd90d6ff27b848",
+      "hash": "7148d60840f121140c6dc725555cb69844b16c9332efbc2c74694ee1ad7255f3",
+      "plan": "219.1",
+      "task": 2,
+      "date": "2026-12-03",
+      "kind": "owner-decision",
+      "decision": "amendments14And17Approved",
+      "reason": "the owner approves amendments 14 (plan 219.2 Task 15) and 17 (plan 219.2 Task 21); their flags and the four proposed power blocks read approved; no row, threshold or hash changes"
+    },
+    {
+      "previousHash": "7148d60840f121140c6dc725555cb69844b16c9332efbc2c74694ee1ad7255f3",
+      "hash": "bd50302599006ba7c3644cbafb54a0fdb50efb80a81bcce5a279e00f44e8faa6",
+      "plan": "219.1",
+      "task": 2,
+      "date": "2026-12-03",
+      "reason": "the four retrieval sets (paraphrase, non-english, parity, abstention) and the full-r snapshot manifest are frozen and hashed into the fixture index and retrievalSets.hashes; no row or threshold changes"
+    },
+    {
+      "previousHash": "bd50302599006ba7c3644cbafb54a0fdb50efb80a81bcce5a279e00f44e8faa6",
+      "hash": "f565b27d47da93af20a3394665b2f214e20c1e589362a686171129ea68b91686",
+      "plan": "219.1",
+      "task": 8,
+      "date": "2026-12-03",
+      "reason": "retrievalSets.thresholds: the fitted metamemory thresholds (answer 0.2779, partial 0.0006); no row or threshold changes"
+    },
+    {
+      "previousHash": "f565b27d47da93af20a3394665b2f214e20c1e589362a686171129ea68b91686",
+      "hash": "a72ff0b74ad60b13dd38c06528b65dde7fe5b9d479dea57a0f0c09a9571a6f2a",
+      "plan": "219.1",
+      "task": 9,
+      "date": "2026-12-05",
+      "reason": "owner decision deliveryRowT9: gate M-T gains row T9 (session-start delivery, offline work-outcome, RT against full-r, nonInferior); no other row changes"
+    },
+    {
+      "previousHash": "a72ff0b74ad60b13dd38c06528b65dde7fe5b9d479dea57a0f0c09a9571a6f2a",
+      "hash": "935c9d67427f3504e2593d55e4f944794e6a8ccfd0761142c47fb02815aad449",
+      "plan": "219.3",
+      "task": 2,
+      "date": "2026-12-05",
+      "reason": "owner decision denseLegExplored: gate M-D (D1-D7), rows D8-D10 at gates M-4, M-5 and A, the dense arms, and denseLeg (pinned embedders, the offline screen's rule) frozen before any reading; no existing row changes"
+    },
+    {
+      "previousHash": "935c9d67427f3504e2593d55e4f944794e6a8ccfd0761142c47fb02815aad449",
+      "hash": "85be8fa944de694566c8113733f2819e8a841e071b6659c1c227bbfbb502dbf8",
+      "plan": "219.3",
+      "task": 2,
+      "date": "2026-12-05",
+      "reason": "owner decision denseLegClosed: the offline screen failed its registered rule; gate M-D and rows D1-D10 carry a dropped disposition, their text kept; no other row changes"
+    },
+    {
+      "previousHash": "85be8fa944de694566c8113733f2819e8a841e071b6659c1c227bbfbb502dbf8",
+      "hash": "28e184cbca4bacc4357c3c8c0e51be13583b7297ad48b17250ea504539a08f98",
+      "plan": "220",
+      "task": 7,
+      "date": "2026-12-06",
+      "reason": "fixtures.rule: the recurring-failure family's frozen partition file and the multi-session-non-declarative overlay are hashed before gate M-4; no row, threshold or partition changes"
+    },
+    {
+      "previousHash": "28e184cbca4bacc4357c3c8c0e51be13583b7297ad48b17250ea504539a08f98",
+      "hash": "08aa24656d183ea98958e1536ddac8cf63a1df1c246e3f847d70efa025f18a18",
+      "plan": "220",
+      "task": 8,
+      "date": "2026-12-06",
+      "kind": "owner-decision",
+      "decision": "m4AnyWrongAction",
+      "reason": "owner decision m4AnyWrongAction (gate M-4 smoke): rows L1 and L2 read W1 and RF as any value of the action other than the right one; no threshold, test kind or comparator changes; the earlier gates keep the literal reading"
+    },
+    {
+      "previousHash": "08aa24656d183ea98958e1536ddac8cf63a1df1c246e3f847d70efa025f18a18",
+      "hash": "d0776a64827f9744d1c6e7ccfbe9a6a65e0500c59319dac1395a7741897fd139",
+      "plan": "220.1",
+      "task": 7,
+      "date": "2026-12-07",
+      "kind": "owner-decision",
+      "decision": "m41Harness",
+      "reason": "owner decision m41Harness (plan 220.1 Task 7): gate M-4.1, rows N1-N10 and their arms, registered by docs/_evidence/memory-bench/220.1/harness-design.md before any data; answer models gpt-6.1-terra and Claude Haiku 5.5; seeded background store; no existing row, threshold, test kind or fixture hash changes; L1-L4 stay on gate M-4's frozen record"
+    },
+    {
+      "previousHash": "d0776a64827f9744d1c6e7ccfbe9a6a65e0500c59319dac1395a7741897fd139",
+      "hash": "9ee600caaa5a44aed1b860f36222fb33be1439fc2326ad4f26d0d0b0ec8bb863",
+      "plan": "220.1",
+      "task": 8,
+      "date": "2026-12-07",
+      "reason": "fixtures.rule (plan 220.1 Task 8): gate M-4.1's family partition file (work-outcome-m41.json) and seeded-store index (m41-store-index.json) hashed into fixtures.index before any run; no row, gate, arm, threshold or other fixture changes"
+    },
+    {
+      "previousHash": "9ee600caaa5a44aed1b860f36222fb33be1439fc2326ad4f26d0d0b0ec8bb863",
+      "hash": "f0d586b0a722b7ecf1de5d690202d2b00a1403a68707e8b84777e0c7444b89ac",
+      "plan": "220.1",
+      "task": "9.1",
+      "date": "2026-12-08",
+      "kind": "owner-decision",
+      "decision": "m41PilotRedesign",
+      "reason": "owner decision m41PilotRedesign (plan 220.1 Task 9.1): +all-41's rules block capped at 600 tokens; m41-families re-pinned after the acquisition and graduation runner fix; no row, gate, threshold or other fixture changes"
+    },
+    {
+      "previousHash": "f0d586b0a722b7ecf1de5d690202d2b00a1403a68707e8b84777e0c7444b89ac",
+      "hash": "a430a7980549c87f09b517ba792bfeed14f1d80c2d3f6f69332f34437fc44b04",
+      "plan": "220.1",
+      "task": 10,
+      "date": "2026-12-08",
+      "kind": "owner-decision",
+      "decision": "m41ExternalSuites",
+      "reason": "owner decision m41ExternalSuites (plan 220.1 Task 10): external suites AMA-Bench and FrontierMemory (MemoryArena chosen, then dropped); arms memory off and Mem0 beside RT and +all-41; row L4 stays missing explicitly; no other row, gate, threshold or fixture changes"
+    },
+    {
+      "previousHash": "a430a7980549c87f09b517ba792bfeed14f1d80c2d3f6f69332f34437fc44b04",
+      "hash": "405e81893108feb4e7731776cdb9a5228b9b29a76c80185e2b097b61115ec258",
+      "plan": "220.1",
+      "task": 11,
+      "date": "2026-12-09",
+      "reason": "fixture frontiermemory (plan 220.1 Task 11): gate M-4.1's FrontierMemory pins (code, licence, notices, 15 task checksums, corpus digest, environment lock) hashed before any run; no row, gate, arm, threshold or other fixture changes"
+    },
+    {
+      "previousHash": "405e81893108feb4e7731776cdb9a5228b9b29a76c80185e2b097b61115ec258",
+      "hash": "775edb9ff1877c0d52f6e0db7e14f4fcf2439b2e0fbd22dcc8f3000a96d64bef",
+      "plan": "220.1",
+      "task": 12,
+      "date": "2026-12-09",
+      "kind": "owner-decision",
+      "decision": "m41GateModels",
+      "reason": "owner decision m41GateModels (plan 220.1 Task 12): gate M-4.1's legs are Claude Haiku 5.5 and DeepSeek v4.1 flash (terra out), panel Haiku/Ergo/DeepSeek, sizes 24/24/8/8; no row, gate, arm, threshold or fixture changes"
+    },
+    {
+      "previousHash": "775edb9ff1877c0d52f6e0db7e14f4fcf2439b2e0fbd22dcc8f3000a96d64bef",
+      "hash": "108ab43c2081d343c8fcc19452145cd13c3a6d2ad0616fa945a0230c55cc5382",
+      "plan": "220.1",
+      "task": 12,
+      "date": "2026-12-09",
+      "kind": "owner-decision",
+      "decision": "m41SecondLeg",
+      "reason": "owner decision m41SecondLeg (plan 220.1 Task 12): gate M-4.1's second leg is SubQ Savant 1.4 free on OpenCode Go (Responses route) in place of DeepSeek v4.1 flash; panel Haiku/Ergo/DeepSeek; no row, gate, arm, threshold or fixture changes"
     }
   ],
   "rule": "An amendment adds an `amendments` entry with `previousHash` to the criteria file, then replaces memoryModelCriteriaHash here and appends {previousHash, hash, plan, task, date} to `amendments`. Amendments add hashes or fitted values and change no row, except by a recorded owner decision (`kind` owner-decision, `decision`), as amendment 6 does."

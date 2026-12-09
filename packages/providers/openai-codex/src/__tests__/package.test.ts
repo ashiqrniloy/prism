@@ -253,6 +253,36 @@ describe("@arnilo/prism-ai/openai-codex package", () => {
     assert.deepEqual(decision, { retry: false }, "a quota failure is declined by the default policy");
   });
 
+  it("codex_429_retry_after_is_honored", async () => {
+    // Plan 245 Task 6 (providers P1): the Retry-After hint reaches the policy as a property.
+    const answer = (body: unknown) =>
+      (async () =>
+        new Response(JSON.stringify(body), {
+          status: 429,
+          headers: { "content-type": "application/json", "retry-after": "30" },
+        })) as typeof fetch;
+    const terminalError = async (body: unknown) => {
+      const events = await collect(createOpenAICodexProvider({ apiKey: async () => KEY, fetch: answer(body) }), request());
+      const last = events.at(-1);
+      assert.equal(last?.type, "error");
+      return (last as Extract<ProviderEvent, { type: "error" }>).error;
+    };
+    const limited = await terminalError({ error: { message: "rate limit exceeded" } });
+    assert.equal(limited.retryAfterMs, 30_000);
+    assert.equal(limited.failureClass, "rate_limited");
+    const decision = await createDefaultRetryPolicy({ random: () => 0.5 }).decide({
+      sessionId: "s",
+      runId: "r",
+      attempt: 1,
+      error: limited,
+    });
+    assert.deepEqual(decision, { retry: true, delayMs: 30_000 });
+    // The plan's usage limit stays quota (its code wins over the header) and keeps its note.
+    const usage = await terminalError({ detail: "usage limit", code: "subscription_sharing_usage_limit_exceeded" });
+    assert.equal(usage.failureClass, "quota");
+    assert.ok(usage.message.includes(USAGE_LIMIT_NOTE));
+  });
+
   it("openai_codex_overflow_body_classifies_context_overflow", async () => {
     const provider = createOpenAICodexProvider({
       apiKey: async () => KEY,

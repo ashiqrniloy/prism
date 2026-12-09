@@ -19,6 +19,11 @@ export interface SandboxExecFileRequest {
   readonly signal?: AbortSignal;
   /** Wall timeout in milliseconds. */
   readonly timeout?: number;
+  /**
+   * Bytes written to the command's stdin, which is then closed. Only adapters that set
+   * {@link DisposableSandbox.supportsStdin} read it; callers check that flag first.
+   */
+  readonly stdin?: Uint8Array;
 }
 
 export type SandboxStatusState = "running" | "stopped" | "removed" | "failed";
@@ -125,6 +130,11 @@ export interface DisposableSandbox extends SandboxAdapter {
   /** Present after a successful `close({ export })`; use for resume hash checks. */
   readonly lastExportIdentity?: SandboxExportMetadata;
   execFile(request: SandboxExecFileRequest): Promise<{ exitCode: number | null }>;
+  /**
+   * True when `execFile` writes `request.stdin` to the command and closes it. Unset means the
+   * adapter ignores `stdin`; sandbox file writes then fall back to argv chunks.
+   */
+  readonly supportsStdin?: boolean;
   status(): Promise<SandboxStatus>;
   stop(options?: { graceMs?: number; signal?: AbortSignal }): Promise<void>;
   kill(options?: { signal?: AbortSignal }): Promise<void>;

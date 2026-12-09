@@ -172,6 +172,8 @@ before(() => {
     "@arnilo/prism-ai/laya",
     "@arnilo/prism-ai/liquid",
     "@arnilo/prism-ai/openai-codex",
+    "@arnilo/prism-ai/anthropic",
+    "@arnilo/prism-ai/bedrock",
     "@arnilo/prism-ai/commandcode",
     "@arnilo/prism-ai/kilo",
     "@arnilo/prism-ai/litellm",

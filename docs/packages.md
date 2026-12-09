@@ -61,8 +61,9 @@ status note instead of failing the load. `requires` is:
 | `packages` | `{ name: range }`. Those packages must be loaded and are set up first. |
 | `services` | Service names some loaded package must `provide` during its `setup`. |
 
-A package admits any kernel that supports its API level, so `requires.api: 1` loads on kernel 0.14 as
-well as 0.13. The stability promise, the additive-vs-breaking rule, and the rules a package follows to stay
+A package loads on any kernel whose supported API levels include its `requires.api`. A `0.Y.0` release may
+raise the level, and a package that targets a level the kernel no longer supports fails to load with
+`kernel_api`. The stability promise, the additive-vs-breaking rule, and the rules a package follows to stay
 compatible with later minors live in [compatibility.md](compatibility.md).
 
 Ranges support `^`, `~`, exact, `>=`, `>`, `<=`, `<`, space-joined comparators (AND), `||`, and
@@ -126,7 +127,7 @@ from `{ ...agent.config }` reloads independently.
 | `models.embeddings(ref?)` | Needs `models`. The model's embeddings adapter (see [Models](models.md)). |
 | `models.decisions(ref?)` | Needs `models`. The model's typed decision adapter, with the resolved model id bound (see [Decisions](decisions.md)). |
 | `credentials.resolve(ref)` | Needs `credentials`. Resolves `env:`/`keyring:` refs through the `credentials` slot and returns a `Secret`. The value is added to the agent's secret set. |
-| `credentials.store(ref, secret)` / `credentials.delete(ref)` | Needs `credentials` **and** `credentials:write`. Writes a rotated credential through the slot, which is the only way a package can persist one (a refresh token rotates, so keeping it in memory loses the login). `env:` refs are never writable (`CredentialRefNotWritableError`, `credential_ref_unsupported`); a slot with no `store` fails closed (`CredentialStoreUnavailableError`, `credential_store_unavailable`); the written value joins the agent's secret set. Without the capability both members are `undefined` rather than throwing. |
+| `credentials.store(ref, secret, request?)` / `credentials.delete(ref, request?)` | Needs `credentials` **and** `credentials:write`. Writes a rotated credential through the slot, which is the only way a package can persist one (a refresh token rotates, so keeping it in memory loses the login). `env:` refs are never writable (`CredentialRefNotWritableError`, `credential_ref_unsupported`); a slot with no `store` fails closed (`CredentialStoreUnavailableError`, `credential_store_unavailable`); the written value joins the agent's secret set. Pass the provider `request` a model call is serving (as for `resolve`) and the slot's `CredentialContext` names its session and principal; without it the context is `{ package }`. Without the capability both members are `undefined` rather than throwing. |
 | `sessions.open(options)` | Needs `sessions`. Opens a child session on this agent, linked to `options.parent.sessionId`, which must name a session of this agent that is open now (usually the tool call's `context.sessionId`). See "Child sessions". Throws `state_not_ready` during `setup`. |
 | `state.session(key, initial)` / `state.agent(key, initial)` | Session state persisted as `package_state` entries (needs `session-state`), and process memory. See "Session state and background work". |
 | `services.provide / consume / require` | A duplicate is `service_conflict`. `consume` returns `undefined` when absent, and a later package's service is visible at call time. `require` throws `missing_service`. |

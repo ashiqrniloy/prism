@@ -3,7 +3,7 @@
  * it, so message text cannot claim to be the user's; a wrong citation shows as a wrong attribution, never a forged one.
  */
 import type { SessionEntry } from "@arnilo/prism";
-import type { MemoryAttribution, MemoryEventKind, MemoryObservation, MemoryWmItem } from "./types.js";
+import type { MemoryAttribution, MemoryEventKind, MemoryObservation } from "./types.js";
 
 /** Event kinds that state or propose something; an assistant-only one renders as an `assistant proposal`. */
 const PROPOSAL_KINDS: ReadonlySet<MemoryEventKind> = new Set(["request", "statement", "decision"]);
@@ -43,8 +43,7 @@ export function isUserStatement(record: Pick<MemoryObservation, "kind" | "attrib
 }
 
 /**
- * The records working memory never gives a verdict (so never tombstones) and the `protect-user` eviction order leaves
- * out last: a record marked `durable`, or a user statement ({@link isUserStatement}).
+ * The records the `protect-user` eviction order leaves out last: a record marked `durable`, or a user statement ({@link isUserStatement}).
  */
 export function isDurableOrUserStatement(record: Pick<MemoryObservation, "kind" | "attribution" | "verbatim" | "durable">): boolean {
   return record.durable !== undefined || isUserStatement(record);
@@ -53,24 +52,6 @@ export function isDurableOrUserStatement(record: Pick<MemoryObservation, "kind" 
 /** True when an STM record is something the assistant proposed, not something the user stated or that happened. */
 export function isAssistantProposal(record: Pick<MemoryObservation, "kind" | "attribution">): boolean {
   return record.attribution === "assistant" && PROPOSAL_KINDS.has(record.kind);
-}
-
-/**
- * A WM item's attribution from what it rests on. An assistant proposal adds `assistant`; an assistant record of another
- * kind (an action, a result) adds no side, so an item resting only on those is unmarked. A source without an
- * attribution (written before Task 4.1) leaves the item without one.
- */
-export function attributionOfSources(records: readonly MemoryObservation[], items: readonly MemoryWmItem[]): MemoryAttribution | undefined {
-  const sides: MemoryAttribution[] = [];
-  for (const record of records) {
-    if (!record.attribution) return undefined;
-    if (record.attribution !== "assistant" || isAssistantProposal(record)) sides.push(record.attribution);
-  }
-  for (const item of items) {
-    if (!item.attribution) return undefined;
-    sides.push(item.attribution);
-  }
-  return combineAttribution(sides);
 }
 
 /** The render mark of an attribution: `assistant proposal` replaces the label, `(user + assistant)` follows it. */

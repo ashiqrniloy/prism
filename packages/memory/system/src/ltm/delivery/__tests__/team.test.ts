@@ -25,7 +25,7 @@ import type { MemoryVectorRecord, VectorStore } from "@arnilo/prism-memory-syste
 import { createHashEmbedder, createMemoryVectorStore } from "@arnilo/prism-memory-system/core";
 import memorySystem, { createMemory, createLongTermMemory } from "../../../index.js";
 import { resolveProjectIdentity } from "../../scope/identity.js";
-import { DEFAULT_SCOPE_PRIORS } from "../../scope/recall.js";
+import { DEFAULT_SCOPE_LEVELS } from "../../retrieval/activation.js";
 import { createLongTermMemoryTools } from "../../tools.js";
 import { encodeMemoryNoteMetadata, MEMORY_NOTE_METADATA_KEY, type MemoryFabric } from "../../types.js";
 import { createFabricTeam, type FabricTeam, resolveFabricTeamOptions, TEAM_RESOURCE, TEAM_TENANT } from "../team.js";
@@ -139,8 +139,8 @@ describe("team project store (plan 188.5 Task 3)", () => {
     assert.equal(shared?.level, "team", "a team note is recalled as scope team");
     assert.equal(shared?.kind, "fact");
     assert.equal(memory.scope.resourceId, PROJECT);
-    assert.ok(DEFAULT_SCOPE_PRIORS.team < DEFAULT_SCOPE_PRIORS.project, "team ranks below the private project store");
-    assert.ok(DEFAULT_SCOPE_PRIORS.team > DEFAULT_SCOPE_PRIORS.agent, "team ranks above the agent-wide store");
+    assert.ok(DEFAULT_SCOPE_LEVELS.team < DEFAULT_SCOPE_LEVELS.project, "team ranks below the private project store");
+    assert.ok(DEFAULT_SCOPE_LEVELS.team > DEFAULT_SCOPE_LEVELS.agent, "team ranks above the agent-wide store");
   });
 
   it("team_config_resolves_off_by_default_and_bounded_to_the_project", async () => {

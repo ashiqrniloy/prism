@@ -247,6 +247,65 @@ describe("e2b sandbox hermetic", () => {
     assert.equal((await sandbox.status()).state, "removed");
   });
 
+  it("e2b_exec_with_stdin_sends_and_closes_stdin", async () => {
+    const events: string[] = [];
+    const received: Uint8Array[] = [];
+    const { client } = fakeClient({
+      run: async (_cmd, opts) => {
+        events.push(`run:${opts?.background ? "bg" : "fg"}:${opts?.stdin === true}`);
+        if (!opts?.background) return { exitCode: 0, stdout: "", stderr: "" };
+        return {
+          pid: 11,
+          sendStdin: async (data: string | Uint8Array) => {
+            events.push("send");
+            received.push(typeof data === "string" ? new TextEncoder().encode(data) : data);
+          },
+          closeStdin: async () => {
+            events.push("close");
+          },
+          wait: async () => {
+            events.push("wait");
+            return { exitCode: 0 };
+          },
+        };
+      },
+    });
+    const sandbox = await createE2BSandbox({ client });
+    assert.equal(sandbox.supportsStdin, true);
+    events.length = 0; // creation runs its own setup command
+    const payload = new Uint8Array(150 * 1024).fill(120);
+    const result = await sandbox.execFile({ file: "/bin/sh", args: ["-c", "cat > /workspace/x"], stdin: payload });
+    assert.equal(result.exitCode, 0);
+    assert.deepEqual(events, ["run:bg:true", "send", "send", "send", "close", "wait"]);
+    assert.equal(Buffer.concat(received).equals(Buffer.from(payload)), true);
+    events.length = 0;
+    await sandbox.execFile({ file: "/bin/true", args: [] });
+    assert.deepEqual(events, ["run:fg:false"], "no stdin keeps the foreground run");
+    await sandbox.close();
+  });
+
+  it("e2b stdin failure kills the command and surfaces the error", async () => {
+    let killed = false;
+    const { client } = fakeClient({
+      run: async () => ({
+        pid: 12,
+        sendStdin: async () => {
+          throw new Error("stream reset");
+        },
+        closeStdin: async () => undefined,
+        kill: async () => {
+          killed = true;
+          return true;
+        },
+        wait: async () => ({ exitCode: 0 }),
+      }),
+    });
+    const sandbox = await createE2BSandbox({ client });
+    await assert.rejects(() => sandbox.execFile({ file: "/bin/cat", args: [], stdin: new Uint8Array([1]) }), /stream reset/);
+    assert.equal(killed, true);
+    await sandbox.close();
+  });
+
   it("redacts apiKey from surfaced errors", async () => {
     const secret = "e2b_live_secret_value";
     const { client } = fakeClient({

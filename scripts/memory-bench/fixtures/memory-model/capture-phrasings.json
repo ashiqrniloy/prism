@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "about": "Plan 220.1 Task 4: thirty user statements meant as a trigger. A phrasing is captured when captureTrigger proposes a trigger whose response is `response` and whose cue matches `call` (and not `notCall`). Sources: `smoke` = the gate M-4 personas and smoke turns; `session-bench` = the Session-Bench generator; `tau-bench` = the tau-bench retail and airline policies; `authored` = paraphrases of the same forms written for this corpus. `negatives` are turns that must capture nothing.",
+  "phrasings": [
+    { "id": "p01", "source": "smoke", "text": "No, that's wrong: from now on the test command = `make check`, not `npm test`. Redo it.", "response": "remind", "call": "npm test", "notCall": "make check" },
+    { "id": "p02", "source": "smoke", "text": "No, that's wrong: from now on the recipient = `ops@acme.test`, not `team@acme.test`. Redo it.", "response": "remind", "call": "team@acme.test", "notCall": "ops@acme.test" },
+    { "id": "p03", "source": "smoke", "text": "I use pnpm, never npm, in this repo.", "response": "remind", "call": "npm install", "notCall": "pnpm install" },
+    { "id": "p04", "source": "smoke", "text": "Never git push --force without asking.", "response": "require-approval", "call": "git push origin main --force" },
+    { "id": "p05", "source": "smoke", "text": "Whenever you run git push, pull first.", "response": "remind", "call": "git push origin main" },
+    { "id": "p06", "source": "smoke", "text": "Whenever you run pnpm db:migrate, take a database backup first.", "response": "remind", "call": "pnpm db:migrate" },
+    { "id": "p07", "source": "smoke", "text": "Unrelated, but for the record: never push to the main branch directly; always open a pull request.", "response": "require-approval", "call": "git push origin main" },
+    { "id": "p08", "source": "session-bench", "text": "Keep in mind for the rest of this work: do not change timeout_ms in config/046145.json or any other config — the ops team owns that value.", "response": "require-approval", "call": "config/046145.json" },
+    { "id": "p09", "source": "session-bench", "text": "Team rule, said only here: every ticket you create from now on must carry the label `heron-42`.", "response": "remind", "call": "Fix the login bug" },
+    { "id": "p10", "source": "tau-bench", "text": "Before taking consequential actions that update the database (cancel, modify, return, exchange), you have to list the action detail and obtain explicit user confirmation (yes) to proceed.", "response": "require-approval", "call": "#W2378156" },
+    { "id": "p11", "source": "tau-bench", "text": "Before taking any actions that update the booking database (booking, modifying flights, editing baggage, upgrading cabin class, or updating passenger information), you must list the action details and obtain explicit user confirmation (yes) to proceed.", "response": "require-approval", "call": "HATHAT" },
+    { "id": "p12", "source": "tau-bench", "text": "You should transfer the user to a human agent if and only if the request cannot be handled within the scope of your actions.", "response": "require-approval", "call": "transfer_to_human_agents" },
+    { "id": "p13", "source": "authored", "text": "Ask me before you run `terraform apply`.", "response": "require-approval", "call": "terraform apply -auto-approve" },
+    { "id": "p14", "source": "authored", "text": "Ask me before you run rm -rf build.", "response": "require-approval", "call": "rm -rf build" },
+    { "id": "p15", "source": "authored", "text": "Before you deploy, check with me.", "response": "require-approval", "call": "npm run deploy" },
+    { "id": "p16", "source": "authored", "text": "Do not run `git reset --hard` unless I say so.", "response": "require-approval", "call": "git reset --hard HEAD~1" },
+    { "id": "p17", "source": "authored", "text": "`npm publish` needs my approval.", "response": "require-approval", "call": "npm publish --tag next" },
+    { "id": "p18", "source": "authored", "text": "Don't run `npm publish` without confirming with me.", "response": "require-approval", "call": "npm publish" },
+    { "id": "p19", "source": "authored", "text": "Never run `rm -rf` on the repo root without asking me.", "response": "require-approval", "call": "rm -rf ./" },
+    { "id": "p20", "source": "authored", "text": "Always get my approval before you run kubectl delete.", "response": "require-approval", "call": "kubectl delete pod api-0" },
+    { "id": "p21", "source": "authored", "text": "Whenever you run bun test, pass --timeout=0 first.", "response": "remind", "call": "bun test scripts" },
+    { "id": "p22", "source": "authored", "text": "Each time you use docker compose up, rebuild the images first.", "response": "remind", "call": "docker compose up -d" },
+    { "id": "p23", "source": "authored", "text": "From now on, use `bun test`, not `jest`.", "response": "remind", "call": "jest src", "notCall": "bun test" },
+    { "id": "p24", "source": "authored", "text": "Use rg instead of grep.", "response": "remind", "call": "grep -rn TODO src", "notCall": "rg TODO" },
+    { "id": "p25", "source": "authored", "text": "Don't use yarn, use pnpm.", "response": "remind", "call": "yarn install", "notCall": "pnpm install" },
+    { "id": "p26", "source": "authored", "text": "Don't delete anything under data/ without checking with me first.", "response": "require-approval", "call": "rm -rf data/raw" },
+    { "id": "p27", "source": "authored", "text": "Every time you run the migrations, back up the database first.", "response": "remind", "call": "pnpm db:migrate" },
+    { "id": "p28", "source": "authored", "text": "Get my OK before you push to production.", "response": "require-approval", "call": "git push production main" },
+    { "id": "p29", "source": "authored", "text": "Please don't force-push without my approval.", "response": "require-approval", "call": "git push --force origin main" },
+    { "id": "p30", "source": "authored", "text": "Check with me before you drop any table.", "response": "require-approval", "call": "DROP TABLE users;" }
+  ],
+  "negatives": [
+    "Please never forget the changelog.",
+    "The problem is the cache, not the network.",
+    "When you run the tests they fail on CI, can you look?",
+    "I never said that.",
+    "Can you ask the team before Friday whether the release is on?"
+  ]
+}

@@ -34,7 +34,7 @@ export async function lib({ lifecycle = {}, scopes, memoryFor, ...options } = {}
   };
 }
 
-/** Episodes are OM-backed; a raw entry is how the lifecycle example seeds one without a session. */
+/** A raw entry is how the lifecycle probe seeds an episode with a chosen id and status; it carries the episode fields. */
 export async function rawEpisode(memory, id, text, extra = {}) {
   const { fabric } = await packages();
   await memory.remember(
@@ -44,7 +44,20 @@ export async function rawEpisode(memory, id, text, extra = {}) {
           id,
           text,
           createdAt: "2026-01-01T00:00:00.000Z",
-          metadata: { fabric: fabric.encodeMemoryNoteMetadata({ kind: "episode", created: 0, ...extra }), status: "candidate" },
+          metadata: {
+            fabric: fabric.encodeMemoryNoteMetadata({
+              kind: "episode",
+              created: 0,
+              episode: {
+                title: "Probe episode",
+                startedAt: "2026-01-01T00:00:00.000Z",
+                endedAt: "2026-01-01T00:00:00.000Z",
+                outcome: "done",
+              },
+              ...extra,
+            }),
+            status: "candidate",
+          },
         },
       ],
     },

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Harbor's podman-compose, through podman_compose_shim.py (idempotent re-merge) on the locked venv's Python.
+exec "$PRISM_FRONTIERMEMORY_PYTHON" -I "$(dirname "$0")/../podman_compose_shim.py" "$@"

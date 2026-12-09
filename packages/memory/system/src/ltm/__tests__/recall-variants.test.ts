@@ -5,7 +5,6 @@ import { createLongTermMemory, createMemory } from "../../index.js";
 import { resolveMemoryFabricConfig } from "../config.js";
 import { fitInjection } from "../excerpt.js";
 import { expandLexicalQuery } from "../lexical-expansion.js";
-import { groupRecallHits } from "../recall.js";
 import type { MemoryNoteHit } from "../types.js";
 
 /** A synthetic exchange or fact hit: only the fields the read-time grouping reads. */
@@ -25,20 +24,9 @@ function hit(id: string, tRef: string, extra: Partial<MemoryNoteHit> = {}): Memo
 }
 
 describe("plan 210 Task 3.1 recall variants", () => {
-  // The read-time grouping marks an older member "superseded by" a newer one (plan 210 Task 7 removed the second mode).
-  it("supersession_hint_marks_every_older_group_member", () => {
-    const keyedOld = hit("fact-old", "2023-01-01T00:00:00.000Z", { kind: "fact", key: "budget" });
-    const keyedNew = hit("fact-new", "2023-03-01T00:00:00.000Z", { kind: "fact", key: "budget" });
-    const chatA = hit("chat-a", "2023-01-05T00:00:00.000Z");
-    const chatB = hit("chat-b", "2023-02-05T00:00:00.000Z");
-    const byId = new Map(groupRecallHits([keyedNew, keyedOld, chatB, chatA]).map((item) => [item.id, item]));
-    assert.equal(byId.get("fact-old")?.supersededBy?.id, "fact-new", "the grouping marks the keyed update");
-    assert.equal(byId.get("chat-a")?.supersededBy?.id, "chat-b", "and a similarity-only group");
-  });
-
   it("recall_variant_fields_default_off_and_fail_closed_on_unknown_values", () => {
     const base = resolveMemoryFabricConfig({});
-    assert.deepEqual(base.recall, { expansion: false, gather: false, window: 32 });
+    assert.deepEqual(base.recall, { expansion: false, window: 32 });
     assert.equal(resolveMemoryFabricConfig({ recall: { window: 200 } }).recall.window, 200);
     assert.throws(() => resolveMemoryFabricConfig({ recall: { window: 0 } }), /recall\.window/);
     assert.throws(() => resolveMemoryFabricConfig({ recall: { expansion: "yes" as never } }), /recall\.expansion/);
@@ -66,12 +54,19 @@ describe("plan 210 Task 3.1 recall variants", () => {
 
   it("inject_card_excerpt_field_is_head_by_default_and_fails_closed_on_unknown_values", () => {
     assert.equal(
-      resolveMemoryFabricConfig({ inject: {} }).inject !== false &&
-        (resolveMemoryFabricConfig({ inject: {} }).inject as { cardExcerpt?: string }).cardExcerpt,
+      resolveMemoryFabricConfig({ delivery: { priming: { inject: {} } } }).delivery.priming.inject !== false &&
+        (resolveMemoryFabricConfig({ delivery: { priming: { inject: {} } } }).delivery.priming.inject as { cardExcerpt?: string }).cardExcerpt,
       undefined,
     );
-    assert.throws(() => resolveMemoryFabricConfig({ inject: { cardExcerpt: "wide" as never } }), /inject\.cardExcerpt/);
-    assert.equal((resolveMemoryFabricConfig({ inject: { cardExcerpt: "query" } }).inject as { cardExcerpt?: string }).cardExcerpt, "query");
+    assert.throws(
+      () => resolveMemoryFabricConfig({ delivery: { priming: { inject: { cardExcerpt: "wide" as never } } } }),
+      /inject\.cardExcerpt/,
+    );
+    assert.equal(
+      (resolveMemoryFabricConfig({ delivery: { priming: { inject: { cardExcerpt: "query" } } } }).delivery.priming.inject as { cardExcerpt?: string })
+        .cardExcerpt,
+      "query",
+    );
   });
   // `recall.expansion`: a deterministic table of informal and formal forms, no embeddings and no model call.
   it("expansion_matches_informal_forms_and_leaves_unrelated_queries_unchanged", () => {
@@ -139,19 +134,20 @@ describe("plan 210 Task 3.1 recall variants", () => {
     assert.equal(resolveMemoryFabricConfig({ recall: { expansion: true } }).recall.expansion, true);
     assert.throws(() => resolveMemoryFabricConfig({ recall: { expansion: "yes" as never } }), /recall\.expansion must be a boolean/);
   });
-  // `recall.gather`: one call returns the whole matching history, oldest first, instead of a five-hit relevance page.
-  describe("recall.gather", () => {
+  // `mode: "gather"`/`"chronology"` (plan 219.1 Task 7, replacing plan 210's `recall.gather`): one call returns the whole
+  // matching history, instead of a five-hit relevance page.
+  describe("gather and chronology modes", () => {
     const context = { sessionId: "s1", runId: "r1", toolCallId: "c1" };
-    const make = (gather?: boolean) => {
+    const make = (modes?: boolean) => {
       const vectorStore = createMemoryVectorStore();
       const memory = createMemory({ tenantId: "t", resourceId: "u", threadId: "th", vectorStore });
-      return createLongTermMemory({ memory, vectorStore, consolidate: false, ...(gather === undefined ? {} : { gather }) });
+      return createLongTermMemory({ memory, vectorStore, consolidate: false, ...(modes === undefined ? {} : { activation: { modes } }) });
     };
     const recallTool = (fabric: ReturnType<typeof createLongTermMemory>) => fabric.tools().find((tool) => tool.name === "memory.recall")!;
     const textOf = (result: { content?: readonly { type: string; text?: string }[] }) => String(result.content?.[0]?.text ?? "");
 
-    it("gather_returns_every_matching_exchange_in_time_order_past_the_five_hit_page_and_respects_scope", async () => {
-      const fabric = make(true);
+    it("chronology_returns_every_matching_exchange_in_time_order_past_the_five_hit_page_and_respects_scope", async () => {
+      const fabric = make();
       const ids: string[] = [];
       for (let month = 1; month <= 12; month += 1) {
         const note = await fabric.remember({
@@ -165,8 +161,8 @@ describe("plan 210 Task 3.1 recall variants", () => {
       const plain = textOf(await recallTool(fabric).execute({ query: "James dog" } as never, context));
       const shownPlain = ids.filter((id) => plain.includes(id)).length;
       assert.ok(shownPlain <= 5, `the default page shows at most five hits, got ${shownPlain}`);
-      const gathered = textOf(await recallTool(fabric).execute({ query: "James dog", gather: true } as never, context));
-      assert.equal(ids.filter((id) => gathered.includes(id)).length, 12, "gather shows every matching exchange in one call");
+      const gathered = textOf(await recallTool(fabric).execute({ query: "James dog", mode: "chronology" } as never, context));
+      assert.equal(ids.filter((id) => gathered.includes(id)).length, 12, "chronology shows every matching exchange in one call");
       const positions = ids.map((id) => gathered.indexOf(id));
       assert.deepEqual(
         [...positions].sort((a, b) => a - b),
@@ -175,16 +171,25 @@ describe("plan 210 Task 3.1 recall variants", () => {
       );
     });
 
-    it("gather_is_absent_from_the_tool_schema_unless_enabled_so_the_default_surface_is_unchanged", () => {
+    it("mode_is_in_the_tool_schema_unless_modes_are_off_and_gather_is_retired", async () => {
       const props = (fabric: ReturnType<typeof createLongTermMemory>) =>
         Object.keys(((recallTool(fabric).parameters as { properties?: Record<string, unknown> }).properties ?? {}) as object);
-      assert.ok(!props(make()).includes("gather"));
-      assert.ok(!props(make(false)).includes("gather"));
-      assert.ok(props(make(true)).includes("gather"));
+      assert.ok(props(make()).includes("mode"));
+      assert.ok(props(make(true)).includes("mode"));
+      assert.ok(!props(make(false)).includes("mode"), "retrieval.modes: false leaves every call a lookup");
+      assert.ok(!props(make()).includes("gather"), "the plan 210 gather flag is gone, with no alias");
+      await assert.rejects(
+        async () => recallTool(make(false)).execute({ query: "James dog", mode: "gather" } as never, context),
+        /recall modes are off/,
+      );
+      await assert.rejects(
+        async () => recallTool(make()).execute({ query: "James dog", mode: "all" } as never, context),
+        /mode must be one of/,
+      );
     });
 
     it("gather_never_widens_scope_a_forgotten_note_is_not_gathered", async () => {
-      const fabric = make(true);
+      const fabric = make();
       const keep = await fabric.remember({
         kind: "exchange",
         content: "James: the dog is fine",
@@ -198,7 +203,7 @@ describe("plan 210 Task 3.1 recall variants", () => {
         tRef: "2022-02-01T00:00:00.000Z",
       });
       await fabric.forget({ id: gone.id });
-      const out = textOf(await recallTool(fabric).execute({ query: "James dog", gather: true } as never, context));
+      const out = textOf(await recallTool(fabric).execute({ query: "James dog", mode: "gather" } as never, context));
       assert.ok(out.includes(keep.id) && !out.includes(gone.id));
     });
 
@@ -206,7 +211,7 @@ describe("plan 210 Task 3.1 recall variants", () => {
       const vectorStore = createMemoryVectorStore();
       const own = createMemory({ tenantId: "t", resourceId: "u", threadId: "th", vectorStore });
       const other = createMemory({ tenantId: "t", resourceId: "someone-else", threadId: "th", vectorStore });
-      const fabric = createLongTermMemory({ memory: own, vectorStore, consolidate: false, gather: true });
+      const fabric = createLongTermMemory({ memory: own, vectorStore, consolidate: false });
       const foreign = createLongTermMemory({ memory: other, vectorStore, consolidate: false });
       const keep = await fabric.remember({
         kind: "exchange",
@@ -237,11 +242,11 @@ describe("plan 210 Task 3.1 recall variants", () => {
         },
         { wait: true },
       );
-      const gathered = textOf(await recallTool(fabric).execute({ query: "James dog", gather: true } as never, context));
+      const gathered = textOf(await recallTool(fabric).execute({ query: "James dog", mode: "gather" } as never, context));
       assert.ok(gathered.includes(keep.id), "the own-scope note is gathered");
       assert.ok(!gathered.includes(theirs.id), "another scope's note is never gathered");
       assert.ok(!gathered.includes(flagged), "a quarantined note is never gathered");
-      // The relevance page still shows the quarantined note with its flag, as before: only gather leaves it out.
+      // The lookup page still shows the quarantined note with its flag, as before: only gather and chronology leave it out.
       const plain = textOf(await recallTool(fabric).execute({ query: "James dog" } as never, context));
       assert.ok(!plain.includes(theirs.id));
       assert.ok(plain.includes(flagged) && /\[flagged: prompt-injection\]/.test(plain), "the default page is unchanged");
@@ -255,7 +260,7 @@ describe("plan 210 Task 3.1 recall variants", () => {
     };
     const unset = make({});
     // Every variant field named, each at its default: the same fabric as one that names none.
-    const named = make({ queryExpansion: false, gather: false });
+    const named = make({ queryExpansion: false });
     for (const fabric of [unset, named]) {
       await fabric.remember({ kind: "fact", content: "project budget is 600 dollars", key: "budget", tags: ["budget"] });
       await fabric.remember({ kind: "fact", content: "project budget is 450 dollars", key: "budget", tags: ["budget"] });

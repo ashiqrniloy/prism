@@ -81,7 +81,7 @@ export function serveAcp(prism: Agent, options: ServeAcpOptions): ServeAcpHandle
     assertAuthorized(authorized, opened);
     rejectMcpServers(ctx.params.mcpServers);
     const session = await prism.session();
-    remember(session, ctx.client);
+    await remember(session, ctx.client);
     await publishCommands(ctx.client, session);
     return { sessionId: session.id };
   });
@@ -89,7 +89,7 @@ export function serveAcp(prism: Agent, options: ServeAcpOptions): ServeAcpHandle
     assertAuthorized(authorized, opened);
     rejectMcpServers(ctx.params.mcpServers);
     const session = await openStored(prism, ctx.params.sessionId);
-    remember(session, ctx.client);
+    await remember(session, ctx.client);
     await replay(ctx.client, session);
     await publishCommands(ctx.client, session);
     return {};
@@ -118,27 +118,46 @@ export function serveAcp(prism: Agent, options: ServeAcpOptions): ServeAcpHandle
   });
 
   const connection = app.connect(stream);
+  // The connection owns its handles: when it ends, by either side, every handle is aborted and closed.
+  const released = connection.closed.catch(() => undefined).then(releaseAll);
   return {
     closed: connection.closed,
     close: async () => {
-      for (const id of sessions.keys()) unbindAcpSession(host, id);
-      sessions.clear();
       connection.close();
-      await connection.closed.catch(() => undefined);
+      await released;
     },
   };
 
-  function remember(session: Session, client: AgentContext): void {
+  async function releaseAll(): Promise<void> {
+    const handles = [...sessions.values()];
+    sessions.clear();
+    await Promise.all(
+      handles.map(async (session) => {
+        unbindAcpSession(host, session.id);
+        session.abort();
+        await session.close().catch(() => undefined);
+      }),
+    );
+  }
+
+  async function remember(session: Session, client: AgentContext): Promise<void> {
+    const replaced = sessions.get(session.id);
     sessions.set(session.id, session);
-    if (!host) return;
-    bindAcpSession(host, session.id, {
-      elicitation,
-      notify: async (text) => {
-        await send(client, session.id, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: clip(text) } });
-      },
-      elicit: (request) => elicit(client, session.id, request),
-      cancelPermission: () => cancelled.add(session.id),
-    });
+    if (host) {
+      bindAcpSession(host, session.id, {
+        elicitation,
+        notify: async (text) => {
+          await send(client, session.id, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: clip(text) } });
+        },
+        elicit: (request) => elicit(client, session.id, request),
+        cancelPermission: () => cancelled.add(session.id),
+      });
+    }
+    // A reload of an open id replaces its handle: the old one could no longer be cancelled, so it is closed.
+    if (replaced && replaced !== session) {
+      replaced.abort();
+      await replaced.close().catch(() => undefined);
+    }
   }
 
   async function runPrompt(

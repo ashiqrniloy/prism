@@ -15,6 +15,10 @@ import {
 import { createMemoryCheckpointStore, createMemoryLeaseStore } from "../memory-stores.js";
 import { providerPackage } from "@arnilo/prism/provider-kit";
 import {
+  type ChannelAuthorization,
+  type ChannelAuthorizeInput,
+  ChannelAuthorizeRequiredError,
+  CHANNEL_AUTHORIZE_REQUIRED_CODE,
   ChannelTokenLiteralError,
   CHANNEL_TOKEN_LITERAL_CODE,
   channelHostUi,
@@ -22,8 +26,25 @@ import {
   connectTelegram,
   connectSignal,
   resolveChannelSecretRef,
+  type SignalConnectOptions,
+  type TelegramConnectOptions,
 } from "../index.js";
 import { createTelegramWebhookHandler, type TelegramAdapterOptions, type TelegramWebhookHandlerOptions } from "../telegram.js";
+
+/** Plan 248 Task 1: connect* requires `authorize`; this grants each sender its own verified user identity. */
+function allowSender(input: ChannelAuthorizeInput): ChannelAuthorization {
+  return {
+    identity: {
+      tenantId: "default",
+      userId: input.externalActorId,
+      principal: { kind: "user", id: input.externalActorId },
+      scopes: ["chat"],
+      issuedAt: new Date(0).toISOString(),
+      verified: true,
+    },
+    grantRevision: "1",
+  };
+}
 
 function textProvider(calls: { count: number }, answer = (n: number) => `answer ${n}`): ModelProvider {
   return {
@@ -136,6 +157,119 @@ function signalDirectMessage(text = "hello Prism", overrides: Record<string, unk
   };
 }
 
+describe("plan 248 Task 1: Telegram and Signal are closed by default", () => {
+  async function closedAgent(calls: { count: number }) {
+    return await createAgent({
+      id: "closed-default-agent",
+      model: { provider: "mock", model: "demo" },
+      slots: { store: createMemorySessionStore() },
+      packages: [providerPackage("test-provider", [textProvider(calls)])],
+    });
+  }
+  function recordingFetch(sent: Array<{ url: string; body: Record<string, unknown> }>) {
+    return (async (input: unknown, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : (input as Request).url;
+      sent.push({ url, body: init?.body ? JSON.parse(init.body as string) : {} });
+      return Response.json({ ok: true, result: { message_id: sent.length } });
+    }) as NonNullable<TelegramAdapterOptions["fetch"]>;
+  }
+  function forgedUpdate(headers: Record<string, string> = {}): Request {
+    return new Request("https://bot.example/telegram", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify({
+        update_id: 1,
+        message: { message_id: 1, chat: { id: 999, type: "private" }, from: { id: 999, is_bot: false }, text: "run something" },
+      }),
+    });
+  }
+
+  it("unsigned_telegram_webhook_is_refused: a forged POST gets 401, its body is unread, no turn and no sendMessage", async () => {
+    process.env.TEST_TG_UNSIGNED_TOKEN = "123456:unsigned-token";
+    const calls = { count: 0 };
+    const sent: Array<{ url: string; body: Record<string, unknown> }> = [];
+    // forged_webhook_with_authorize_but_no_secret_is_refused: even an authorizer that would admit user 999 is never reached.
+    const handle = await connectTelegram(await closedAgent(calls), {
+      token: "env:TEST_TG_UNSIGNED_TOKEN",
+      fetch: recordingFetch(sent),
+      authorize: allowSender,
+    });
+    try {
+      const request = forgedUpdate();
+      const response = (await handle.handle(request)) as Response;
+      assert.equal(response.status, 401);
+      assert.equal(request.bodyUsed, false);
+      await handle.drain();
+      assert.equal(calls.count, 0);
+      assert.equal(sent.length, 0);
+    } finally {
+      await handle.close();
+      delete process.env.TEST_TG_UNSIGNED_TOKEN;
+    }
+  });
+
+  it("signed_webhook_still_admits: with webhookSecret and the right header an authorized sender runs one turn", async () => {
+    process.env.TEST_TG_SIGNED_TOKEN = "123456:signed-token";
+    process.env.TEST_TG_SIGNED_SECRET = "signed-webhook-secret";
+    const calls = { count: 0 };
+    const sent: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const handle = await connectTelegram(await closedAgent(calls), {
+      token: "env:TEST_TG_SIGNED_TOKEN",
+      webhookSecret: "env:TEST_TG_SIGNED_SECRET",
+      fetch: recordingFetch(sent),
+      authorize: allowSender,
+    });
+    try {
+      const wrong = (await handle.handle(forgedUpdate({ "x-telegram-bot-api-secret-token": "wrong" }))) as Response;
+      assert.notEqual(wrong.status, 200);
+      assert.notEqual(wrong.status, 204);
+      const response = (await handle.handle(forgedUpdate({ "x-telegram-bot-api-secret-token": "signed-webhook-secret" }))) as Response;
+      assert.ok(response.status === 200 || response.status === 204, `status ${response.status}`);
+      await handle.drain();
+      assert.equal(calls.count, 1);
+      assert.equal(sent.filter((call) => call.url.endsWith("/sendMessage")).length, 1);
+    } finally {
+      await handle.close();
+      delete process.env.TEST_TG_SIGNED_TOKEN;
+      delete process.env.TEST_TG_SIGNED_SECRET;
+    }
+  });
+
+  it("connect_telegram_without_authorize_throws and connect_signal_without_authorize_throws before any fetch or connect", async () => {
+    const calls = { count: 0 };
+    const agent = await closedAgent(calls);
+    const sent: Array<{ url: string; body: Record<string, unknown> }> = [];
+    let connects = 0;
+    const isRequired = (connect: string) => (err: unknown) => {
+      assert.ok(err instanceof ChannelAuthorizeRequiredError);
+      assert.equal(err.code, CHANNEL_AUTHORIZE_REQUIRED_CODE);
+      assert.equal(err.code, "ERR_PRISM_CHANNEL_AUTHORIZE_REQUIRED");
+      assert.match(err.message, new RegExp(`${connect}.*authorize`));
+      return true;
+    };
+    // A literal token proves the check runs before token resolution (it would otherwise throw ChannelTokenLiteralError).
+    await assert.rejects(
+      connectTelegram(agent, { token: "123456:literal", fetch: recordingFetch(sent) } as unknown as TelegramConnectOptions),
+      isRequired("connectTelegram"),
+    );
+    await assert.rejects(
+      connectSignal(agent, {
+        account: "+15550000000",
+        socketPath: "/run/prism/none.sock",
+        connect: () => {
+          connects += 1;
+          throw new Error("must not connect");
+        },
+        authorize: "yes",
+      } as unknown as SignalConnectOptions),
+      isRequired("connectSignal"),
+    );
+    assert.equal(sent.length, 0);
+    assert.equal(connects, 0);
+    assert.equal(calls.count, 0);
+  });
+});
+
 describe("connectTelegram and connectSignal host bindings", () => {
   it("connect_telegram_turn_runs_bound_session: two messages in one chat continue one session", async () => {
     process.env.TEST_TG_TOKEN_1 = "123456:secret-token-1";
@@ -158,6 +292,7 @@ describe("connectTelegram and connectSignal host bindings", () => {
     }) as NonNullable<TelegramAdapterOptions["fetch"]>;
 
     const handle = await connectTelegram(agent, {
+      authorize: allowSender,
       token: "env:TEST_TG_TOKEN_1",
       fetch: mockFetch,
     });
@@ -223,6 +358,7 @@ describe("connectTelegram and connectSignal host bindings", () => {
     }) as NonNullable<TelegramAdapterOptions["fetch"]>;
 
     const handle = await connectTelegram(agent, {
+      authorize: allowSender,
       token: "env:TEST_TG_TOKEN_2",
       fetch: mockFetch,
     });
@@ -303,6 +439,7 @@ describe("connectTelegram and connectSignal host bindings", () => {
 
     const agent1 = await buildAgent();
     const handle1 = await connectTelegram(agent1, {
+      authorize: allowSender,
       token: "env:TEST_TG_TOKEN_3",
       checkpoints,
       leases,
@@ -333,6 +470,7 @@ describe("connectTelegram and connectSignal host bindings", () => {
 
     const agent2 = await buildAgent();
     const handle2 = await connectTelegram(agent2, {
+      authorize: allowSender,
       token: "env:TEST_TG_TOKEN_3",
       checkpoints,
       leases,
@@ -388,6 +526,7 @@ describe("connectTelegram and connectSignal host bindings", () => {
     }) as NonNullable<TelegramAdapterOptions["fetch"]>;
 
     const handle = await connectTelegram(agent, {
+      authorize: allowSender,
       token: "env:TEST_TG_TOKEN_4",
       fetch: mockFetch,
     });
@@ -422,6 +561,7 @@ describe("connectTelegram and connectSignal host bindings", () => {
     await assert.rejects(
       async () => {
         await connectTelegram(dummyAgent, {
+          authorize: allowSender,
           token: "123456:literal-raw-token",
         });
       },
@@ -435,6 +575,7 @@ describe("connectTelegram and connectSignal host bindings", () => {
     await assert.rejects(
       async () => {
         await connectSignal(dummyAgent, {
+          authorize: allowSender,
           account: "+15551234567",
           socketPath: "/tmp/fake.sock",
         });
@@ -469,7 +610,7 @@ describe("connectTelegram and connectSignal host bindings", () => {
     process.env.TEST_TG_REF_ONLY_TOKEN = "123456:env-token";
     try {
       await assert.rejects(
-        connectTelegram(agent, { token: "keyring:telegram-token", webhookSecret: "literal-webhook-secret" }),
+        connectTelegram(agent, { token: "keyring:telegram-token", webhookSecret: "literal-webhook-secret", authorize: allowSender }),
         (err: unknown) => err instanceof ChannelTokenLiteralError && err.code === CHANNEL_TOKEN_LITERAL_CODE,
       );
       // An assigned slot owns every ref: it answers keyring refs (`Secret.value`), and an env ref it does not know fails closed.
@@ -525,6 +666,7 @@ describe("connectTelegram and connectSignal host bindings", () => {
     }) as NonNullable<TelegramAdapterOptions["fetch"]>;
 
     const handle = await connectTelegram(agent, {
+      authorize: allowSender,
       token: "env:TEST_TG_SECRET_NEVER_LEAK",
       fetch: mockFetch,
     });
@@ -582,6 +724,7 @@ describe("connectTelegram and connectSignal host bindings", () => {
     });
 
     const handle = await connectSignal(agent, {
+      authorize: allowSender,
       account: "env:TEST_SIGNAL_ACCOUNT",
       socketPath: "/run/prism/signal.sock",
       connect: () => {

@@ -468,6 +468,8 @@ describe("packaging guard", () => {
     const bundle = activeBundles(repoRoot).find((bundle: { dir: string }) => bundle.dir === "packages/providers");
     const shipped = bundle.subpaths.map((row: { dir: string }) => row.dir).sort();
     assert.deepEqual(shipped, [
+      "anthropic",
+      "bedrock",
       "commandcode",
       "hyper",
       "kilo",

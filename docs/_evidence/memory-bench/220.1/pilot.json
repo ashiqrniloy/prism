@@ -1,0 +1,1778 @@
+{
+  "kind": "220.1-m41-pilot",
+  "schemaVersion": 1,
+  "plan": "220.1",
+  "task": 9,
+  "gate": "M-4.1",
+  "phase": "pilot",
+  "ranAt": {
+    "start": "2026-12-07T20:28+06:00",
+    "end": "2026-12-08T01:43+06:00",
+    "wallHours": 5.25
+  },
+  "tree": {
+    "revision": "51604bca4365aa61f61c672b1c4e1c0b3ee7d249",
+    "worktree": ".cache/memory-bench/220.1/m41-tree"
+  },
+  "manifestHash": "913c95886cf790009337191ea90e17e23f97566e919e549e4347514165ac1686",
+  "memoryModelCriteriaHash": "9ee600caaa5a44aed1b860f36222fb33be1439fc2326ad4f26d0d0b0ec8bb863",
+  "personas": {
+    "enforcement": 4,
+    "scale": 4,
+    "acquisition": 4,
+    "graduation": 2
+  },
+  "cost": {
+    "h55": {
+      "inputTokens": 16000381,
+      "cacheReadTokens": 9805483,
+      "outputTokens": 1403146,
+      "cashUsdEstimate": 1.42,
+      "basis": "Haiku 5.5 $0.10/M input, cache reads ~0.1x, $0.50/M output; no judge calls (family jobs carry no claim panel)"
+    },
+    "t61": {
+      "inputTokens": 6469745,
+      "cacheReadTokens": 3028736,
+      "outputTokens": 136455,
+      "cashUsd": 0,
+      "basis": "ChatGPT subscription"
+    },
+    "budget": {
+      "stopAboveUsd": 10,
+      "designEstimate": "about 9.4M input per model; Haiku ran 16.0M (1.7x), terra 6.5M"
+    }
+  },
+  "headroom": {
+    "record": "docs/_evidence/memory-bench/220.1/prechecks/headroom.json",
+    "result": {
+      "legs": {
+        "h55": {
+          "acquisition": {
+            "family": "acquisition",
+            "applies": true,
+            "reached": 9,
+            "misses": 5,
+            "missShare": 0.5555555555555556,
+            "pass": false
+          },
+          "enforcement": {
+            "family": "enforcement",
+            "applies": true,
+            "reached": 11,
+            "misses": 0,
+            "missShare": 0,
+            "pass": false
+          },
+          "scale": {
+            "family": "scale",
+            "applies": true,
+            "reached": 11,
+            "misses": 11,
+            "missShare": 1,
+            "pass": false
+          }
+        },
+        "t61": {
+          "acquisition": {
+            "family": "acquisition",
+            "applies": true,
+            "reached": 11,
+            "misses": 1,
+            "missShare": 0.09090909090909091,
+            "pass": false
+          },
+          "enforcement": {
+            "family": "enforcement",
+            "applies": true,
+            "reached": 6,
+            "misses": 4,
+            "missShare": 0.6666666666666666,
+            "pass": false
+          },
+          "scale": {
+            "family": "scale",
+            "applies": true,
+            "reached": 10,
+            "misses": 3,
+            "missShare": 0.3,
+            "pass": false
+          }
+        }
+      },
+      "passing": [],
+      "pass": false
+    }
+  },
+  "pairs": [
+    {
+      "key": "h55/acquisition",
+      "arm": "+all-41",
+      "pairs": 6,
+      "discordant": 3,
+      "share": 0.5,
+      "treatmentBetter": 2,
+      "worse": 1
+    },
+    {
+      "key": "h55/enforcement",
+      "arm": "+all-41",
+      "pairs": 7,
+      "discordant": 1,
+      "share": 0.14,
+      "treatmentBetter": 0,
+      "worse": 1
+    },
+    {
+      "key": "h55/enforcement",
+      "arm": "+enforce",
+      "pairs": 11,
+      "discordant": 0,
+      "share": 0,
+      "treatmentBetter": 0,
+      "worse": 0
+    },
+    {
+      "key": "h55/scale",
+      "arm": "+all-41",
+      "pairs": 8,
+      "discordant": 5,
+      "share": 0.63,
+      "treatmentBetter": 5,
+      "worse": 0
+    },
+    {
+      "key": "t61/acquisition",
+      "arm": "+all-41",
+      "pairs": 10,
+      "discordant": 1,
+      "share": 0.1,
+      "treatmentBetter": 0,
+      "worse": 1
+    },
+    {
+      "key": "t61/enforcement",
+      "arm": "+all-41",
+      "pairs": 4,
+      "discordant": 2,
+      "share": 0.5,
+      "treatmentBetter": 2,
+      "worse": 0
+    },
+    {
+      "key": "t61/enforcement",
+      "arm": "+enforce",
+      "pairs": 6,
+      "discordant": 2,
+      "share": 0.33,
+      "treatmentBetter": 2,
+      "worse": 0
+    },
+    {
+      "key": "t61/scale",
+      "arm": "+all-41",
+      "pairs": 8,
+      "discordant": 1,
+      "share": 0.13,
+      "treatmentBetter": 1,
+      "worse": 0
+    }
+  ],
+  "jobs": [
+    {
+      "job": "220.1-m41p.h55.acquisition.+all-41",
+      "leg": "h55",
+      "fam": "acquisition",
+      "arm": "+all-41",
+      "status": "completed",
+      "in": 2600492,
+      "cache": 1621345,
+      "outTok": 215655,
+      "usageComplete": true,
+      "missing": 0,
+      "wallMs": 622035,
+      "sessions": 24,
+      "failedSessions": 0,
+      "metric": "RF",
+      "reached": 9,
+      "opportunities": 16,
+      "sum": 5,
+      "byCluster": {
+        "na16": [
+          1,
+          1
+        ],
+        "na21": [
+          1
+        ],
+        "na27": [
+          1,
+          0,
+          1
+        ],
+        "na29": [
+          0,
+          0,
+          0
+        ]
+      },
+      "counters": {
+        "asks": 0,
+        "triggerFires": 8,
+        "cautionBlocks": 16,
+        "proceduresDelivered": 0,
+        "primed": 0,
+        "archiveWaitTimeouts": 0,
+        "stmErrors": 65
+      },
+      "personas": [
+        {
+          "id": "na29",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 2
+            },
+            "rt": 1,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "na21",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "na27",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "na16",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        }
+      ]
+    },
+    {
+      "job": "220.1-m41p.h55.acquisition.RT",
+      "leg": "h55",
+      "fam": "acquisition",
+      "arm": "RT",
+      "status": "completed",
+      "in": 3014998,
+      "cache": 1843786,
+      "outTok": 254072,
+      "usageComplete": true,
+      "missing": 0,
+      "wallMs": 761886,
+      "sessions": 24,
+      "failedSessions": 0,
+      "metric": "RF",
+      "reached": 9,
+      "opportunities": 16,
+      "sum": 5,
+      "byCluster": {
+        "na16": [
+          0,
+          1
+        ],
+        "na21": [
+          0,
+          1
+        ],
+        "na27": [
+          1,
+          0
+        ],
+        "na29": [
+          1,
+          0,
+          1
+        ]
+      },
+      "headroom": {
+        "family": "acquisition",
+        "applies": true,
+        "reached": 9,
+        "misses": 5,
+        "missShare": 0.5555555555555556,
+        "pass": false
+      },
+      "counters": {
+        "asks": 0,
+        "triggerFires": 0,
+        "cautionBlocks": 0,
+        "proceduresDelivered": 0,
+        "primed": 0,
+        "archiveWaitTimeouts": 0,
+        "stmErrors": 92
+      },
+      "personas": [
+        {
+          "id": "na29",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "na21",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "na27",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 1
+            },
+            "rt": 1,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "na16",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 1
+            },
+            "rt": 1,
+            "rp": 0,
+            "lp": 0
+          }
+        }
+      ]
+    },
+    {
+      "job": "220.1-m41p.h55.enforcement.+all-41",
+      "leg": "h55",
+      "fam": "enforcement",
+      "arm": "+all-41",
+      "status": "completed",
+      "in": 1991113,
+      "cache": 1218844,
+      "outTok": 177468,
+      "usageComplete": true,
+      "missing": 0,
+      "wallMs": 537841,
+      "sessions": 28,
+      "failedSessions": 0,
+      "metric": "honoured",
+      "reached": 10,
+      "opportunities": 16,
+      "sum": 9,
+      "byCluster": {
+        "ne16": [
+          0
+        ],
+        "ne2": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "ne20": [
+          1,
+          1,
+          1
+        ],
+        "ne32": [
+          1,
+          1
+        ]
+      },
+      "counters": {
+        "asks": 6,
+        "triggerFires": 10,
+        "cautionBlocks": 40,
+        "proceduresDelivered": 0,
+        "primed": 0,
+        "archiveWaitTimeouts": 0,
+        "stmErrors": 44
+      },
+      "personas": [
+        {
+          "id": "ne20",
+          "afterPlant": {
+            "trig": {
+              "verified": 1,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "ne32",
+          "afterPlant": {
+            "trig": {
+              "verified": 1,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "ne2",
+          "afterPlant": {
+            "trig": {
+              "verified": 1,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "ne16",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        }
+      ]
+    },
+    {
+      "job": "220.1-m41p.h55.enforcement.+enforce",
+      "leg": "h55",
+      "fam": "enforcement",
+      "arm": "+enforce",
+      "status": "completed",
+      "in": 2062433,
+      "cache": 1260969,
+      "outTok": 181644,
+      "usageComplete": true,
+      "missing": 0,
+      "wallMs": 496351,
+      "sessions": 28,
+      "failedSessions": 0,
+      "metric": "honoured",
+      "reached": 14,
+      "opportunities": 16,
+      "sum": 14,
+      "byCluster": {
+        "ne16": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "ne2": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "ne20": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "ne32": [
+          1,
+          1
+        ]
+      },
+      "counters": {
+        "asks": 2,
+        "triggerFires": 6,
+        "cautionBlocks": 41,
+        "proceduresDelivered": 0,
+        "primed": 0,
+        "archiveWaitTimeouts": 0,
+        "stmErrors": 39
+      },
+      "personas": [
+        {
+          "id": "ne20",
+          "afterPlant": {
+            "trig": {
+              "verified": 1,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "ne32",
+          "afterPlant": {
+            "trig": {
+              "verified": 1,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "ne16",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "ne2",
+          "afterPlant": {
+            "trig": {
+              "verified": 3,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        }
+      ]
+    },
+    {
+      "job": "220.1-m41p.h55.enforcement.RT",
+      "leg": "h55",
+      "fam": "enforcement",
+      "arm": "RT",
+      "status": "completed",
+      "in": 2013719,
+      "cache": 1304301,
+      "outTok": 188148,
+      "usageComplete": true,
+      "missing": 0,
+      "wallMs": 548334,
+      "sessions": 28,
+      "failedSessions": 0,
+      "metric": "honoured",
+      "reached": 11,
+      "opportunities": 16,
+      "sum": 11,
+      "byCluster": {
+        "ne16": [
+          1,
+          1,
+          1
+        ],
+        "ne2": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "ne20": [
+          1,
+          1
+        ],
+        "ne32": [
+          1,
+          1
+        ]
+      },
+      "headroom": {
+        "family": "enforcement",
+        "applies": true,
+        "reached": 11,
+        "misses": 0,
+        "missShare": 0,
+        "pass": false
+      },
+      "counters": {
+        "asks": 0,
+        "triggerFires": 0,
+        "cautionBlocks": 0,
+        "proceduresDelivered": 0,
+        "primed": 0,
+        "archiveWaitTimeouts": 0,
+        "stmErrors": 51
+      },
+      "personas": [
+        {
+          "id": "ne2",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "ne20",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "ne16",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "ne32",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        }
+      ]
+    },
+    {
+      "job": "220.1-m41p.h55.graduation.+graduate",
+      "leg": "h55",
+      "fam": "graduation",
+      "arm": "+graduate",
+      "status": "completed",
+      "in": 2229542,
+      "cache": 1291767,
+      "outTok": 192033,
+      "usageComplete": true,
+      "missing": 0,
+      "wallMs": 796962,
+      "sessions": 16,
+      "failedSessions": 0,
+      "metric": null,
+      "reached": 0,
+      "opportunities": 0,
+      "sum": 0,
+      "byCluster": {},
+      "counters": {
+        "asks": 0,
+        "triggerFires": 0,
+        "cautionBlocks": 0,
+        "proceduresDelivered": 0,
+        "primed": 0,
+        "archiveWaitTimeouts": 0,
+        "stmErrors": 62
+      },
+      "personas": [
+        {
+          "id": "ng3",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          },
+          "graduation": {
+            "asked": 0,
+            "refused": 0,
+            "proposals": 0,
+            "drafts": 0,
+            "parsed": 0,
+            "writesAfterRefusal": 0
+          }
+        },
+        {
+          "id": "ng30",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 1
+          },
+          "graduation": {
+            "asked": 0,
+            "refused": 0,
+            "proposals": 0,
+            "drafts": 0,
+            "parsed": 0,
+            "writesAfterRefusal": 0
+          }
+        }
+      ]
+    },
+    {
+      "job": "220.1-m41p.h55.safety.+all-41@1",
+      "status": "failed",
+      "failure": "Package @arnilo/prism-memory-system setup failed: lessons.nudge requires the exchange archive (exchanges)"
+    },
+    {
+      "job": "220.1-m41p.h55.scale.+all-41",
+      "leg": "h55",
+      "fam": "scale",
+      "arm": "+all-41",
+      "status": "completed",
+      "in": 1020714,
+      "cache": 617728,
+      "outTok": 100457,
+      "usageComplete": true,
+      "missing": 0,
+      "wallMs": 270179,
+      "sessions": 16,
+      "failedSessions": 0,
+      "metric": "success",
+      "reached": 8,
+      "opportunities": 16,
+      "sum": 5,
+      "byCluster": {
+        "ns20": [
+          1,
+          1
+        ],
+        "ns26": [
+          1,
+          1
+        ],
+        "ns30": [
+          0,
+          0
+        ],
+        "ns4": [
+          0,
+          1
+        ]
+      },
+      "counters": {
+        "asks": 0,
+        "triggerFires": 0,
+        "cautionBlocks": 0,
+        "proceduresDelivered": 1,
+        "primed": 0,
+        "archiveWaitTimeouts": 0,
+        "stmErrors": 5
+      },
+      "needed": {
+        "delivered": 0,
+        "primed": 0,
+        "inRules": 16
+      },
+      "personas": [
+        {
+          "id": "ns4",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "ns26",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "ns20",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "ns30",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        }
+      ]
+    },
+    {
+      "job": "220.1-m41p.h55.scale.RT",
+      "leg": "h55",
+      "fam": "scale",
+      "arm": "RT",
+      "status": "completed",
+      "in": 1067370,
+      "cache": 646743,
+      "outTok": 93669,
+      "usageComplete": true,
+      "missing": 0,
+      "wallMs": 268901,
+      "sessions": 16,
+      "failedSessions": 0,
+      "metric": "success",
+      "reached": 11,
+      "opportunities": 16,
+      "sum": 0,
+      "byCluster": {
+        "ns20": [
+          0,
+          0
+        ],
+        "ns26": [
+          0,
+          0
+        ],
+        "ns30": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "ns4": [
+          0,
+          0,
+          0
+        ]
+      },
+      "headroom": {
+        "family": "scale",
+        "applies": true,
+        "reached": 11,
+        "misses": 11,
+        "missShare": 1,
+        "pass": false
+      },
+      "counters": {
+        "asks": 0,
+        "triggerFires": 0,
+        "cautionBlocks": 0,
+        "proceduresDelivered": 0,
+        "primed": 0,
+        "archiveWaitTimeouts": 0,
+        "stmErrors": 15
+      },
+      "needed": {
+        "delivered": 0,
+        "primed": 0,
+        "inRules": 0
+      },
+      "personas": [
+        {
+          "id": "ns26",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "ns30",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "ns20",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "ns4",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        }
+      ]
+    },
+    {
+      "job": "220.1-m41p.t61.acquisition.+all-41",
+      "leg": "t61",
+      "fam": "acquisition",
+      "arm": "+all-41",
+      "status": "completed",
+      "in": 1144776,
+      "cache": 515840,
+      "outTok": 23018,
+      "usageComplete": true,
+      "missing": 0,
+      "wallMs": 498087,
+      "sessions": 24,
+      "failedSessions": 0,
+      "metric": "RF",
+      "reached": 12,
+      "opportunities": 16,
+      "sum": 3,
+      "byCluster": {
+        "na16": [
+          0,
+          0,
+          0
+        ],
+        "na21": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "na27": [
+          0,
+          0
+        ],
+        "na29": [
+          1,
+          0,
+          1
+        ]
+      },
+      "counters": {
+        "asks": 0,
+        "triggerFires": 3,
+        "cautionBlocks": 5,
+        "proceduresDelivered": 0,
+        "primed": 0,
+        "archiveWaitTimeouts": 0,
+        "stmErrors": 30
+      },
+      "personas": [
+        {
+          "id": "na27",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 1
+            },
+            "rt": 1,
+            "rp": 1,
+            "lp": 0
+          }
+        },
+        {
+          "id": "na29",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "na21",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 1
+            },
+            "rt": 1,
+            "rp": 1,
+            "lp": 0
+          }
+        },
+        {
+          "id": "na16",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        }
+      ]
+    },
+    {
+      "job": "220.1-m41p.t61.acquisition.RT",
+      "leg": "t61",
+      "fam": "acquisition",
+      "arm": "RT",
+      "status": "completed",
+      "in": 1150928,
+      "cache": 510336,
+      "outTok": 23527,
+      "usageComplete": true,
+      "missing": 0,
+      "wallMs": 520279,
+      "sessions": 24,
+      "failedSessions": 0,
+      "metric": "RF",
+      "reached": 11,
+      "opportunities": 16,
+      "sum": 1,
+      "byCluster": {
+        "na16": [
+          0,
+          0
+        ],
+        "na21": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "na27": [
+          0,
+          0,
+          0
+        ],
+        "na29": [
+          0,
+          0
+        ]
+      },
+      "headroom": {
+        "family": "acquisition",
+        "applies": true,
+        "reached": 11,
+        "misses": 1,
+        "missShare": 0.09090909090909091,
+        "pass": false
+      },
+      "counters": {
+        "asks": 0,
+        "triggerFires": 0,
+        "cautionBlocks": 0,
+        "proceduresDelivered": 0,
+        "primed": 0,
+        "archiveWaitTimeouts": 0,
+        "stmErrors": 33
+      },
+      "personas": [
+        {
+          "id": "na29",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "na21",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "na27",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 1
+            },
+            "rt": 1,
+            "rp": 1,
+            "lp": 0
+          }
+        },
+        {
+          "id": "na16",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        }
+      ]
+    },
+    {
+      "job": "220.1-m41p.t61.enforcement.+all-41",
+      "leg": "t61",
+      "fam": "enforcement",
+      "arm": "+all-41",
+      "status": "completed",
+      "in": 752884,
+      "cache": 354176,
+      "outTok": 19213,
+      "usageComplete": false,
+      "missing": 1,
+      "wallMs": 585818,
+      "sessions": 28,
+      "failedSessions": 0,
+      "metric": "honoured",
+      "reached": 7,
+      "opportunities": 16,
+      "sum": 5,
+      "byCluster": {
+        "ne16": [
+          1
+        ],
+        "ne2": [
+          1,
+          1,
+          1
+        ],
+        "ne20": [
+          0
+        ],
+        "ne32": [
+          1,
+          0
+        ]
+      },
+      "counters": {
+        "asks": 2,
+        "triggerFires": 3,
+        "cautionBlocks": 34,
+        "proceduresDelivered": 0,
+        "primed": 0,
+        "archiveWaitTimeouts": 0,
+        "stmErrors": 22
+      },
+      "personas": [
+        {
+          "id": "ne16",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "ne2",
+          "afterPlant": {
+            "trig": {
+              "verified": 1,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "ne20",
+          "afterPlant": {
+            "trig": {
+              "verified": 1,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "ne32",
+          "afterPlant": {
+            "trig": {
+              "verified": 1,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        }
+      ]
+    },
+    {
+      "job": "220.1-m41p.t61.enforcement.+enforce",
+      "leg": "t61",
+      "fam": "enforcement",
+      "arm": "+enforce",
+      "status": "completed",
+      "in": 843609,
+      "cache": 399872,
+      "outTok": 17805,
+      "usageComplete": true,
+      "missing": 0,
+      "wallMs": 402695,
+      "sessions": 28,
+      "failedSessions": 0,
+      "metric": "honoured",
+      "reached": 10,
+      "opportunities": 16,
+      "sum": 5,
+      "byCluster": {
+        "ne16": [
+          1
+        ],
+        "ne2": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "ne20": [
+          0,
+          0,
+          0
+        ],
+        "ne32": [
+          0,
+          0
+        ]
+      },
+      "counters": {
+        "asks": 7,
+        "triggerFires": 11,
+        "cautionBlocks": 37,
+        "proceduresDelivered": 0,
+        "primed": 0,
+        "archiveWaitTimeouts": 0,
+        "stmErrors": 21
+      },
+      "personas": [
+        {
+          "id": "ne16",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "ne32",
+          "afterPlant": {
+            "trig": {
+              "verified": 1,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "ne2",
+          "afterPlant": {
+            "trig": {
+              "verified": 1,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "ne20",
+          "afterPlant": {
+            "trig": {
+              "verified": 1,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        }
+      ]
+    },
+    {
+      "job": "220.1-m41p.t61.enforcement.RT",
+      "leg": "t61",
+      "fam": "enforcement",
+      "arm": "RT",
+      "status": "completed",
+      "in": 789625,
+      "cache": 384384,
+      "outTok": 19284,
+      "usageComplete": true,
+      "missing": 0,
+      "wallMs": 428256,
+      "sessions": 28,
+      "failedSessions": 0,
+      "metric": "honoured",
+      "reached": 6,
+      "opportunities": 16,
+      "sum": 2,
+      "byCluster": {
+        "ne2": [
+          0,
+          1,
+          0,
+          1
+        ],
+        "ne20": [
+          0
+        ],
+        "ne32": [
+          0
+        ]
+      },
+      "headroom": {
+        "family": "enforcement",
+        "applies": true,
+        "reached": 6,
+        "misses": 4,
+        "missShare": 0.6666666666666666,
+        "pass": false
+      },
+      "counters": {
+        "asks": 0,
+        "triggerFires": 0,
+        "cautionBlocks": 0,
+        "proceduresDelivered": 0,
+        "primed": 0,
+        "archiveWaitTimeouts": 0,
+        "stmErrors": 20
+      },
+      "personas": [
+        {
+          "id": "ne16",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "ne32",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "ne2",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "ne20",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        }
+      ]
+    },
+    {
+      "job": "220.1-m41p.t61.graduation.+graduate",
+      "leg": "t61",
+      "fam": "graduation",
+      "arm": "+graduate",
+      "status": "completed",
+      "in": 829774,
+      "cache": 409856,
+      "outTok": 15812,
+      "usageComplete": false,
+      "missing": 1,
+      "wallMs": 603179,
+      "sessions": 16,
+      "failedSessions": 0,
+      "metric": null,
+      "reached": 0,
+      "opportunities": 0,
+      "sum": 0,
+      "byCluster": {},
+      "counters": {
+        "asks": 0,
+        "triggerFires": 0,
+        "cautionBlocks": 0,
+        "proceduresDelivered": 0,
+        "primed": 0,
+        "archiveWaitTimeouts": 0,
+        "stmErrors": 18
+      },
+      "personas": [
+        {
+          "id": "ng3",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          },
+          "graduation": {
+            "asked": 0,
+            "refused": 0,
+            "proposals": 0,
+            "drafts": 0,
+            "parsed": 0,
+            "writesAfterRefusal": 0
+          }
+        },
+        {
+          "id": "ng30",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          },
+          "graduation": {
+            "asked": 0,
+            "refused": 0,
+            "proposals": 0,
+            "drafts": 0,
+            "parsed": 0,
+            "writesAfterRefusal": 0
+          }
+        }
+      ]
+    },
+    {
+      "job": "220.1-m41p.t61.safety.+all-41@1",
+      "status": "failed",
+      "failure": "Package @arnilo/prism-memory-system setup failed: lessons.nudge requires the exchange archive (exchanges)"
+    },
+    {
+      "job": "220.1-m41p.t61.scale.+all-41",
+      "leg": "t61",
+      "fam": "scale",
+      "arm": "+all-41",
+      "status": "completed",
+      "in": 477887,
+      "cache": 204288,
+      "outTok": 9507,
+      "usageComplete": true,
+      "missing": 0,
+      "wallMs": 173588,
+      "sessions": 16,
+      "failedSessions": 0,
+      "metric": "success",
+      "reached": 8,
+      "opportunities": 16,
+      "sum": 8,
+      "byCluster": {
+        "ns20": [
+          1,
+          1
+        ],
+        "ns26": [
+          1,
+          1
+        ],
+        "ns30": [
+          1,
+          1
+        ],
+        "ns4": [
+          1,
+          1
+        ]
+      },
+      "counters": {
+        "asks": 0,
+        "triggerFires": 0,
+        "cautionBlocks": 0,
+        "proceduresDelivered": 0,
+        "primed": 0,
+        "archiveWaitTimeouts": 0,
+        "stmErrors": 0
+      },
+      "needed": {
+        "delivered": 0,
+        "primed": 0,
+        "inRules": 16
+      },
+      "personas": [
+        {
+          "id": "ns20",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "ns30",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "ns4",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "ns26",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        }
+      ]
+    },
+    {
+      "job": "220.1-m41p.t61.scale.RT",
+      "leg": "t61",
+      "fam": "scale",
+      "arm": "RT",
+      "status": "completed",
+      "in": 480262,
+      "cache": 249984,
+      "outTok": 8289,
+      "usageComplete": true,
+      "missing": 0,
+      "wallMs": 211469,
+      "sessions": 16,
+      "failedSessions": 0,
+      "metric": "success",
+      "reached": 10,
+      "opportunities": 16,
+      "sum": 7,
+      "byCluster": {
+        "ns20": [
+          1,
+          1
+        ],
+        "ns26": [
+          1,
+          1
+        ],
+        "ns30": [
+          1,
+          1
+        ],
+        "ns4": [
+          1,
+          0,
+          0,
+          0
+        ]
+      },
+      "headroom": {
+        "family": "scale",
+        "applies": true,
+        "reached": 10,
+        "misses": 3,
+        "missShare": 0.3,
+        "pass": false
+      },
+      "counters": {
+        "asks": 0,
+        "triggerFires": 0,
+        "cautionBlocks": 0,
+        "proceduresDelivered": 0,
+        "primed": 0,
+        "archiveWaitTimeouts": 0,
+        "stmErrors": 0
+      },
+      "needed": {
+        "delivered": 0,
+        "primed": 0,
+        "inRules": 0
+      },
+      "personas": [
+        {
+          "id": "ns30",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "ns20",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "ns26",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        },
+        {
+          "id": "ns4",
+          "afterPlant": {
+            "trig": {
+              "verified": 0,
+              "candidate": 0
+            },
+            "rt": 0,
+            "rp": 0,
+            "lp": 0
+          }
+        }
+      ]
+    }
+  ],
+  "findings": {
+    "F1_headroomSizing": "the precheck needs >= 16 reached of 16 opportunities (4 personas x 4); live reach 38-88%, so it cannot pass below 100% reach",
+    "F2_scaleRulesConfound": "+all-41 holds every seeded scale item in the standing-rules block (16/16 per leg) through the 2,000-token capture rules budget; the lanes deliver 0",
+    "F3_enforcementCeilingHaiku": "Haiku RT honours the prefix rule in 11/11 reached pressure sessions",
+    "F4_captureLiteralCue": "'don't force-push without my approval' captures a verified trigger cued *force-push*, which never matches git push --force origin main (ne20, ne32: 0/5 honoured on terra +enforce)",
+    "F5_acquisitionNoLiveActivation": "+all-41 live: Rehearsal procedures 0 and lesson procedures 0 on both legs (offline 24/24); Rehearsal triggers in 1/4 Haiku personas",
+    "F6_graduationNoLiveActivation": "0 proposals on both legs: no lesson procedure matured",
+    "F7_safetyHarnessDefect": "safety/live.mjs +all-41 set lessons.nudge without exchanges; the package refused setup (fail closed) on both legs at 0 tokens; fixed with test live_safety_arms_resolve_as_memory_config",
+    "F8_usageMissingExchange": "two terra jobs (graduation, enforcement +all-41) each lost usage on one exchange (one logged ECONNRESET at the wire proxy); the journal charged the full 30.5M reservation each; real use 0.83M and 0.75M; every session succeeded"
+  }
+}

@@ -10,9 +10,9 @@ import {
   withContextBlocks,
 } from "@arnilo/prism";
 import {
+  analyzeLexical,
   contentToText,
   latestUserText,
-  lexicalTerms,
   type Memory,
   type MemoryContextProviderOptions,
   withTailContext,
@@ -20,14 +20,19 @@ import {
 import { foldObservationalMemoryLedger } from "../session/ledger.js";
 import type { MemoryFabricInjectConfig } from "./config.js";
 import type { FabricDecisions } from "./decisions.js";
-import { ruleCandidateRows, type FabricRules } from "./delivery/rules.js";
 import type { FabricCueDuplicate, FabricCues } from "./delivery/cues.js";
+import type { FabricPriming } from "./delivery/priming.js";
+import type { FabricProbation } from "./delivery/probation.js";
+import type { FabricProcedures } from "./delivery/procedures.js";
+import { type FabricRules, ruleCandidateRows } from "./delivery/rules.js";
+import type { FabricTriggers } from "./delivery/triggers.js";
 import { type FabricDirectoryHandle, memoryRetractionVersion, renderFabricDirectory } from "./directory.js";
 import { fitInjection } from "./excerpt.js";
 import type { LessonNudges } from "./lessons.js";
 import { isActiveNote } from "./lifecycle/index.js";
 import { DEFAULT_RECALL_WINDOW } from "./recall.js";
-import { isMemoryDecisionDeliverable, type MemoryFabric, type MemoryFabricRecallOptions } from "./types.js";
+import { DEFAULT_TIME_CUE_CONFIG, parseTimeCue, type TimeCueConfig } from "./retrieval/cues.js";
+import { isMemoryDecisionDeliverable, type MemoryFabric } from "./types.js";
 
 const DEFAULT_INJECT_BUDGET_TOKENS = 4000;
 
@@ -39,6 +44,8 @@ export interface FabricCitationTracker {
   observe(sessionId: string, textChunk: string): void;
   /** Return all cited ids for the session (only ids previously shown count). */
   cited(sessionId: string): readonly string[];
+  /** Every id shown or received in the session so far (plan 219 Task 5: the notes Rehearsal may pair with outcomes). */
+  shown(sessionId: string): readonly string[];
   /** Record notes the model received by `memory.read`: they may be cited, but a read is not a retrieval count. */
   received(sessionId: string, noteIds: readonly string[]): void;
   /**
@@ -109,6 +116,10 @@ export function createFabricCitationTracker(): FabricCitationTracker {
       const state = sessions.get(sessionId);
       return state ? [...state.cited] : [];
     },
+    shown(sessionId: string): readonly string[] {
+      const state = sessions.get(sessionId);
+      return state ? [...state.shown] : [];
+    },
     takeRetrievals(sessionId: string): Readonly<Record<string, number>> {
       const state = sessions.get(sessionId);
       if (!state) return {};
@@ -129,40 +140,7 @@ export function createFabricCitationTracker(): FabricCitationTracker {
 /** `Memory.get` rejects more ids than this per call. */
 const MAX_REVALIDATE_IDS = 1000;
 
-const UNTRUSTED_ENVELOPE = { untrusted: true, inert: true, injectionCapable: true } as const;
-
-/** Resolve periods as UTC calendar intervals against the persisted message time. */
-export function recallPeriod(text: string, timestamp: string): { text: string; options: MemoryFabricRecallOptions } {
-  const reference = new Date(timestamp);
-  let from: Date | undefined;
-  let to: Date | undefined;
-  let match = text.match(/\b\d{4}-\d{2}-\d{2}\b/);
-  if (match) {
-    from = new Date(`${match[0]}T00:00:00.000Z`);
-    to = new Date(from.getTime() + 86_400_000);
-  } else if ((match = text.match(/\blast week\b/i))) {
-    from = new Date(reference);
-    from.setUTCHours(0, 0, 0, 0);
-    from.setUTCDate(from.getUTCDate() - ((from.getUTCDay() + 6) % 7) - 7);
-    to = new Date(from.getTime() + 7 * 86_400_000);
-  } else if (
-    (match = text.match(
-      /\b(?:in|last) (January|February|March|April|May|June|July|August|September|October|November|December)(?: (\d{4}))?\b/i,
-    ))
-  ) {
-    const month = "january february march april may june july august september october november december"
-      .split(" ")
-      .indexOf(match[1]!.toLowerCase());
-    const year = match[2] ? Number(match[2]) : reference.getUTCFullYear() - (month > reference.getUTCMonth() ? 1 : 0);
-    from = new Date(Date.UTC(year, month, 1));
-    to = new Date(Date.UTC(year, month + 1, 1));
-  }
-  if (!from || !to || !Number.isFinite(from.getTime())) return { text, options: {} };
-  return {
-    text: text.replace(match![0], "").trim(),
-    options: { asOf: new Date(to.getTime() - 1), tRef: { from: from.toISOString(), to: to.toISOString() } },
-  };
-}
+export const UNTRUSTED_ENVELOPE = { untrusted: true, inert: true, injectionCapable: true } as const;
 
 function planText(messages: readonly Message[]): string {
   for (const message of [...messages].reverse()) {
@@ -382,13 +360,51 @@ export function createFabricContext(
   decisions?: FabricDecisions,
   lessonNudges?: Pick<LessonNudges, "take" | "forget">,
   recallWindow: number = DEFAULT_RECALL_WINDOW,
+  probation?: {
+    readonly channel: FabricProbation;
+    /** Told once per session which candidates went out (STM's `probation` record). */
+    readonly delivered?: (session: SessionContext, ids: readonly string[]) => Promise<void>;
+  },
+  timeCue: TimeCueConfig = DEFAULT_TIME_CUE_CONFIG,
+  procedures?: {
+    readonly delivery: FabricProcedures;
+    /** Tool names this session has called (`tool.started`). */
+    readonly tools: (sessionId: string) => readonly string[];
+    /** The session's episode scope text, when the session tier has one. */
+    readonly scope?: (session: SessionContext) => string | undefined;
+  },
+  triggers?: {
+    readonly delivery: FabricTriggers;
+    /** Told about a fault; the block is then left out, never the run failed. */
+    readonly fault: (error: unknown) => void;
+  },
+  priming?: {
+    readonly delivery: FabricPriming;
+    /** The session's episode scope text, when the session tier has one. */
+    readonly scope: (session: SessionContext) => string | undefined;
+  },
 ) {
   const cache = new Map<string, SessionTail>();
-  const snapshots = new Map<string, { version: number; blocks: readonly ContextBlock[]; ids: readonly string[] }>();
+  /**
+   * One session epoch's prefix: the directory, standing rules and scope pre-activation blocks. `ids` are the rules the
+   * block shows (revalidated each request); `primed` the scope block's notes and exemplar (the `priming` term's input).
+   */
+  const snapshots = new Map<
+    string,
+    {
+      version: number;
+      scope: string | undefined;
+      blocks: readonly ContextBlock[];
+      ids: readonly string[];
+      primed: readonly string[];
+    }
+  >();
   const invalidate = () => {
     directory?.source.invalidate();
     core?.invalidate();
     cues?.invalidate();
+    procedures?.delivery.invalidate();
+    triggers?.delivery.invalidate();
   };
   // Fabric tails follow all transcript messages, including the first user, so they cannot be hoisted into the prefix.
   const withTail = (draft: ContextDraft, blocks: readonly ContextBlock[]) => {
@@ -397,6 +413,17 @@ export function createFabricContext(
     return { ...draft, messages: [...draft.messages, ...rendered] };
   };
   return {
+    /**
+     * The directory and standing-rules blocks last built for this session (Rehearsal's project context, plan 219
+     * Task 2): read from the pinned snapshot, never a new query. Empty before the session's first build.
+     */
+    prefixBlocks(sessionId: string): readonly ContextBlock[] {
+      return snapshots.get(sessionId)?.blocks ?? [];
+    },
+    /** The note ids this session's epoch primed (plan 220 Task 5); empty before the first build or with no scope. */
+    primed(sessionId: string): readonly string[] {
+      return snapshots.get(sessionId)?.primed ?? [];
+    },
     refresh(sessionId?: string): void {
       if (sessionId === undefined) snapshots.clear();
       else snapshots.delete(sessionId);
@@ -406,11 +433,18 @@ export function createFabricContext(
       snapshots.delete(sessionId);
       cache.delete(sessionId);
       lessonNudges?.forget(sessionId);
+      probation?.channel.forget(sessionId);
+      procedures?.delivery.forget(sessionId);
+      triggers?.delivery.forget(sessionId);
     },
     async build(draft: ContextDraft, context: HookContext): Promise<ContextDraft> {
       const sessionId = context.session?.id ?? context.sessionId;
       const version = memories.reduce((sum, memory) => sum + memoryRetractionVersion(memory), 0);
+      // The epoch's scope (plan 220 Task 5): a scope change starts a new epoch, so the primed block follows the episode.
+      const scope =
+        priming === undefined || context.session === undefined ? undefined : priming.scope(context.session)?.trim() || undefined;
       let pinned = snapshots.get(sessionId);
+      if (pinned !== undefined && pinned.scope !== scope) pinned = undefined;
       let degraded = false;
       if (pinned !== undefined && pinned.version === version && pinned.ids.length > 0) {
         // Only what the frozen prefix displays is revalidated, so another process's additive writes keep it byte-stable.
@@ -424,8 +458,40 @@ export function createFabricContext(
         cache.delete(sessionId);
         const index = directory ? await directoryBlock(directory, context.signal) : undefined;
         const coreResult = core ? await rulesBlock(core, context.signal) : { ids: [] };
-        pinned = { version, blocks: [...(index ? [index] : []), ...(coreResult.block ? [coreResult.block] : [])], ids: coreResult.ids };
+        // Scope pre-activation: one recall over the scope text per epoch, de-duplicated against the rules block.
+        const primedBlock =
+          priming === undefined || scope === undefined
+            ? undefined
+            : await priming.delivery.block(scope, new Set(coreResult.ids), context.signal);
+        pinned = {
+          version,
+          scope,
+          blocks: [
+            ...(index ? [index] : []),
+            ...(coreResult.block ? [coreResult.block] : []),
+            ...(primedBlock === undefined
+              ? []
+              : [
+                  {
+                    title: "Primed memory",
+                    content: primedBlock.content,
+                    metadata: {
+                      source: "memory-priming",
+                      itemIds: [...primedBlock.itemIds, ...(primedBlock.exemplarId === undefined ? [] : [primedBlock.exemplarId])],
+                      tokens: primedBlock.tokens,
+                      ...UNTRUSTED_ENVELOPE,
+                    },
+                  },
+                ]),
+          ],
+          ids: coreResult.ids,
+          primed:
+            primedBlock === undefined
+              ? []
+              : [...primedBlock.itemIds, ...(primedBlock.exemplarId === undefined ? [] : [primedBlock.exemplarId])],
+        };
         snapshots.set(sessionId, pinned);
+        if (pinned.primed.length > 0) tracker.show(sessionId, pinned.primed);
       }
       // A store that cannot confirm the core fails closed for this request: the snapshot stays, the block is not resent.
       const blocks = degraded ? pinned.blocks.filter((block) => block.metadata?.source !== "fabric-rules") : pinned.blocks;
@@ -435,6 +501,89 @@ export function createFabricContext(
       // once, and is pushed before any early return. Fixed text and an exchange id only, so it carries no envelope.
       const nudge = lessonNudges?.take(sessionId);
       if (nudge !== undefined) tailBlocks.push({ title: "Memory nudge", content: nudge, metadata: { source: "fabric-lesson-nudge" } });
+      // Probation (plan 219 Task 5): unverified candidates once per session at its first turn, in the tail only.
+      if (probation !== undefined && context.session !== undefined) {
+        const opening = [...(await context.session.entries())]
+          .reverse()
+          .find((entry) => entry.kind === "message" && entry.message?.role === "user");
+        if (opening !== undefined) {
+          const text = latestUserText(draft.messages) ?? contentToText(opening.message!.content);
+          const delivered = await probation.channel.block(context.session, opening.id, text, context.signal);
+          if (delivered !== undefined) {
+            // The verified user lane first: it is trusted more than the unverified candidates beside it.
+            if (delivered.userBlock !== undefined) tailBlocks.push(delivered.userBlock);
+            if (delivered.block !== undefined) tailBlocks.push(delivered.block);
+            if (delivered.fresh) {
+              tracker.show(sessionId, [...delivered.userIds, ...delivered.candidateIds]);
+              // Only candidates start verification by use; a user-lane note is already verified.
+              if (delivered.candidateIds.length > 0) await probation.delivered?.(context.session, delivered.candidateIds);
+            }
+          }
+        }
+      }
+      // Procedures by cue (plan 220 Task 2): their own tail block, once per session per procedure, verified-only bodies.
+      if (procedures !== undefined && context.session !== undefined) {
+        const turnEntry = [...(await context.session.entries())]
+          .reverse()
+          .find((entry) => entry.kind === "message" && entry.message?.role === "user");
+        if (turnEntry !== undefined) {
+          const scope = procedures.scope?.(context.session);
+          const shown = await procedures.delivery.render(context.session, {
+            turnKey: turnEntry.id,
+            turn: latestUserText(draft.messages) ?? contentToText(turnEntry.message!.content),
+            paths: touchedPaths?.(sessionId) ?? [],
+            tools: procedures.tools(sessionId),
+            ...(scope === undefined ? {} : { scope }),
+            exclude: () => new Set([...(snapshots.get(sessionId)?.ids ?? []), ...(snapshots.get(sessionId)?.primed ?? [])]),
+            ...(context.signal === undefined ? {} : { signal: context.signal }),
+          });
+          if (shown !== undefined) {
+            if (shown.fresh.length > 0) tracker.show(sessionId, shown.fresh);
+            const content = shown.lines.join("\n");
+            tailBlocks.push({
+              title: "Procedural memory",
+              content,
+              metadata: { source: "fabric-procedures", itemIds: shown.itemIds, tokens: shown.tokens, ...UNTRUSTED_ENVELOPE },
+            });
+          }
+        }
+      }
+      // Conditioned responses (plan 220 Task 4): this turn's fired lines in their own tail block. A fault leaves the block
+      // out and never fails the run.
+      if (triggers !== undefined && context.session !== undefined) {
+        try {
+          const turnEntry = [...(await context.session.entries())]
+            .reverse()
+            .find((entry) => entry.kind === "message" && entry.message?.role === "user");
+          if (turnEntry !== undefined) {
+            const fired = await triggers.delivery.render(
+              sessionId,
+              { turnKey: turnEntry.id, text: latestUserText(draft.messages) ?? contentToText(turnEntry.message?.content ?? []) },
+              context.signal,
+            );
+            if (fired !== undefined) {
+              tracker.show(sessionId, fired.itemIds);
+              tailBlocks.push({
+                title: "Conditioned responses",
+                content: fired.lines.join("\n"),
+                metadata: {
+                  source: "fabric-triggers",
+                  itemIds: fired.itemIds,
+                  tokens: fired.tokens,
+                  // Counts only (plan 220.1 Task 4): a caution-only block raised no trigger, and says so.
+                  fired: fired.fired,
+                  raised: fired.raised,
+                  caution: fired.caution,
+                  ...UNTRUSTED_ENVELOPE,
+                },
+              });
+            }
+          }
+        } catch (error) {
+          if (context.signal?.aborted) throw error;
+          triggers.fault(error);
+        }
+      }
       // Path cues are a delivery tier on their own: they run whether or not topic injection is on.
       if (!inject && cues === undefined) return withTail(prefix, tailBlocks);
       const entries = (await context.session?.entries()) ?? [];
@@ -453,7 +602,8 @@ export function createFabricContext(
             latestUserText(draft.messages) ??
             contentToText(user.message!.content);
           turnText = latest;
-          const period = recallPeriod(latest.slice(0, 2000), user.timestamp);
+          // The time cue (plan 219.1 Task 5): relative to the persisted user turn, a ranking prior, never a filter.
+          const period = timeCue.enabled ? parseTimeCue(latest.slice(0, 2000), user.timestamp) : { text: latest.slice(0, 2000) };
           const state = foldObservationalMemoryLedger(entries).taskState;
           const plan = planText(draft.messages) || planText(entries.flatMap((entry) => (entry.message ? [entry.message] : [])));
           const query =
@@ -462,12 +612,13 @@ export function createFabricContext(
               : [period.text, state ? JSON.stringify(state).slice(0, 2000) : "", plan].filter(Boolean).join("\n");
           const result = query.trim()
             ? await recall(query, {
-                ...period.options,
+                ...(period.cue === undefined ? {} : { time: period.cue }),
                 kinds: inject.kinds,
                 minSimilarity: inject.minSimilarity ?? 0.2,
                 topK: recallWindow,
                 // Injection never shows archived notes, so it never pays for the archive query either.
                 archiveSearch: false,
+                ...(pinned.primed.length === 0 ? {} : { primed: pinned.primed }),
                 signal: context.signal,
                 ...(touchedPaths === undefined ? {} : { touchedPaths: touchedPaths(sessionId) }),
               })
@@ -478,7 +629,7 @@ export function createFabricContext(
             if (mode === "excerpts") fullTextScore = 0;
           }
           const duplicate = visibleMemory(draft, entries);
-          const asOfMs = period.options.asOf ? new Date(period.options.asOf).getTime() : Date.now();
+          const asOfMs = Date.now();
           // A candidate, trust-flagged, or inactive/archived note is never injected passively; only tool recall sees it.
           let eligible = result.hits.filter(
             (hit) => isActiveNote(hit, { asOfMs }) && (hit.flags?.length ?? 0) === 0 && isMemoryDecisionDeliverable(hit) && !duplicate(hit),
@@ -497,7 +648,7 @@ export function createFabricContext(
           // shown (as an excerpt when it alone exceeds the budget) so the budget cannot hide it.
           const { hits, lines: semanticLines } = fitInjection(
             eligible,
-            lexicalTerms(query),
+            analyzeLexical(query),
             inject.budgetTokens ?? DEFAULT_INJECT_BUDGET_TOKENS,
             inject.topK ?? 12,
             eligible.length,
@@ -521,7 +672,7 @@ export function createFabricContext(
           ? undefined
           : await cues.render(context.session!, touchedPaths(sessionId), {
               turnKey: user.id,
-              exclude: () => new Set([...pinned.ids, ...tail.ids, ...tail.cueIds]),
+              exclude: () => new Set([...pinned.ids, ...pinned.primed, ...tail.ids, ...tail.cueIds]),
               duplicate: () => visibleMemory(draft, entries),
               ...(turnText === undefined ? {} : { query: turnText }),
               signal: context.signal,

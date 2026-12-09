@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "bun:test";
 import type { MemoryNoteMetadata, MemoryNoteUseEvent } from "../../types.js";
-import { DEFAULT_DECAY, DEFAULT_STRENGTH_WEIGHTS, noteImportance, retrievalStrength, storageStrength, strengthPrior } from "../index.js";
+import { DEFAULT_DECAY, noteImportance, retrievalStrength, storageStrength } from "../index.js";
 
 const AT = "2026-01-01T00:00:00.000Z";
 
@@ -97,23 +97,5 @@ describe("storage strength (plan 188.4 Task 3)", () => {
       assert.ok(value >= 0 && value < 1, `${value} in [0,1)`);
       assert.ok(value >= noteImportance(strength - 0.5), "importance is monotone in S");
     }
-  });
-});
-
-describe("the two priors (plan 188.4 Task 3)", () => {
-  it("priors_are_bounded_by_their_weights", () => {
-    const maxed = note({
-      useSessions: 500,
-      helpful: 500,
-      uses: Array.from({ length: 32 }, (_, index) => use(1000 - index)),
-      promotion: promotion({ explicit: 1, outcome: 1 }),
-    });
-    const prior = strengthPrior(maxed, 1000);
-    const bound = DEFAULT_STRENGTH_WEIGHTS.retrieval + DEFAULT_STRENGTH_WEIGHTS.storage;
-    assert.ok(prior > 0 && prior <= bound, `${prior} in (0,${bound}]`);
-    // Even a maximally used note stays under one scope prior, so relevance keeps the final word.
-    assert.ok(prior < 0.15);
-    // A neglected note still earns its share: both priors are positive, neither is a gate.
-    assert.ok(strengthPrior(note({}), 100) > 0);
   });
 });

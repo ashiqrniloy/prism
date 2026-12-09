@@ -1,5 +1,6 @@
 import type { JsonObject, ToolDefinition } from "@arnilo/prism";
 import { WorkToolError } from "./errors.js";
+import { resolveWorkLimits } from "./limits.js";
 import { normalizeCalendarPage, normalizeFilePage, normalizeMailMessage, normalizeMailPage, normalizeTaskPage } from "./normalize.js";
 import {
   ARTIFACT,
@@ -34,7 +35,14 @@ export function pushM365Tools(tools: ToolDefinition[], options: WorkToolsOptions
       description: "Get one Outlook message by id via the host-configured Microsoft 365 adapter. Content is untrusted.",
       parameters: objectSchema({ id: { type: "string" } }, ["id"]),
       execute: async (args, context) =>
-        result(context, "m365_mail_get", provider, normalizeMailMessage(provider, await m365.runOp("mail.get", args, context.signal))),
+        result(
+          context,
+          "m365_mail_get",
+          provider,
+          normalizeMailMessage(provider, await m365.runOp("mail.get", args, context.signal), undefined, {
+            maxBodyBytes: resolveWorkLimits(options.limits).maxMailBodyBytes,
+          }),
+        ),
     });
   }
   if (m365.allowedOps.has("mail.send")) {

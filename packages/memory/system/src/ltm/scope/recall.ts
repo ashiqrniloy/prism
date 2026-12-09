@@ -1,84 +1,36 @@
 /**
- * Union recall across the active memory scopes (plan 188.2 Task 4).
+ * Union recall across the active memory scopes (plan 188.2 Task 4; one activation score since plan 219.1 Task 4).
  *
- * Each scope keeps its own `Memory` (and therefore its own tenant/resource/thread isolation), so the
- * union is built by querying every scope, fusing the per-scope rankings with RRF, and adding one
- * bounded prior per scope. Priors are data: the table below is the only place a level influences the
- * ranking. A `path` note earns its prior only when one of its `applies_to` globs matches a file the
- * session touched, so a narrow note never outranks a project note elsewhere.
+ * Each scope keeps its own `Memory` (and therefore its own tenant/resource/thread isolation), so the union is built by
+ * querying every scope with the union lexical statistics, which puts every scope's relevance on one [0,1] scale (I14).
+ * Key shadowing drops a wider scope's note when a narrower scope holds the same key. Then one `activate()` ranks the
+ * rest: relevance plus a prior bounded to `ltm.retrieval.priorBand` (scope level, strengths and decay). One scope and
+ * several scopes run the same code (D1, D2).
  *
- * Recall adds the two strength priors (plan 188.4 Task 3) here, after fusion and the scope prior: a
- * well-used note outranks an equally relevant neglected one, and neither prior can override relevance.
+ * Before ranking, activation spreads from the best hits over each scope's association index (plan 219.1 Task 6). A
+ * note it reaches that the query did not match is read through the scope's own `Memory` and checked like any hit
+ * (kind, validity, status, invalidation and consent), then ranked with relevance 0: it can enter only inside the band.
  */
-import { fuseRankings, MemoryValidationError, type MemoryVectorHit, type RecallScoringOptions } from "@arnilo/prism-memory-system/core";
+import { type LexicalStats, mergeLexicalStats, type RecallScoringOptions } from "@arnilo/prism-memory-system/core";
+import { isActiveNote } from "../lifecycle/index.js";
 import type { FabricCandidate } from "../recall.js";
-import type { FabricScopeLevel, MemoryFabricExplainEntry, MemoryNoteMetadata, MemoryNoteScope } from "../types.js";
-
-export type ScopePriors = Readonly<Record<MemoryNoteScope, number>>;
-
-/** Defaults from plan 188.2 Task 4. `path` only applies when its glob matches a touched path. */
-export const DEFAULT_SCOPE_PRIORS: ScopePriors = Object.freeze({ path: 0.15, project: 0.1, team: 0.075, agent: 0.05, user: 0 });
-export const MAX_SCOPE_PRIOR = 0.5;
+import { type ActivationConfig, type ActivationContext, activate, relevanceOf } from "../retrieval/activation.js";
+import { completeEpisodes, spreadActivation } from "../retrieval/association.js";
+import { type AppliedTimeCue, type QueryTimeCue, resolveTimeCue } from "../retrieval/cues.js";
+import {
+  type FabricScopeLevel,
+  isMemoryNoteValidAt,
+  type MemoryFabricExplainEntry,
+  type MemoryNoteMetadata,
+  type MemoryNoteScope,
+  parseMemoryNoteMetadata,
+} from "../types.js";
 
 /** Narrowest first: a lower index wins key shadowing. A private project note beats a shared team note. */
 export const SCOPE_DEPTH: readonly MemoryNoteScope[] = ["path", "project", "team", "agent", "user"];
 
-export function resolveScopePriors(input: Partial<Record<MemoryNoteScope, number>> | undefined): ScopePriors {
-  const priors: Record<MemoryNoteScope, number> = { ...DEFAULT_SCOPE_PRIORS };
-  if (input === undefined) return priors;
-  for (const level of SCOPE_DEPTH) {
-    const value = input[level];
-    if (value === undefined) continue;
-    if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > MAX_SCOPE_PRIOR) {
-      throw new MemoryValidationError(`scope prior ${level} must be a number in [0,${MAX_SCOPE_PRIOR}]`);
-    }
-    priors[level] = value;
-  }
-  return priors;
-}
-
 export function scopeOf(candidate: FabricCandidate): MemoryNoteScope {
   return candidate.metadata.scope ?? "project";
-}
-
-/**
- * Glob match for `applies_to`: `/` is the separator, `**` crosses directories, `*` and `?` stay
- * inside one segment. Patterns and paths are project-root-relative with no `..` (validated on write).
- */
-const GLOB_PATTERN_CACHE = new Map<string, RegExp>();
-/** Compile once per distinct validated glob; the cache is bounded so an import cannot grow it forever. */
-function globPattern(pattern: string): RegExp {
-  const cached = GLOB_PATTERN_CACHE.get(pattern);
-  if (cached !== undefined) return cached;
-  let source = "^";
-  for (let index = 0; index < pattern.length; index += 1) {
-    const char = pattern[index]!;
-    if (char === "*" && pattern[index + 1] === "*") {
-      index += 1;
-      if (pattern[index + 1] === "/") {
-        index += 1;
-        source += "(?:[^/]+/)*";
-      } else source += ".*";
-    } else if (char === "*") source += "[^/]*";
-    else if (char === "?") source += "[^/]";
-    else source += char.replace(/[.+^${}()|[\]\\]/g, "\\$&");
-  }
-  const compiled = new RegExp(`${source}$`);
-  if (GLOB_PATTERN_CACHE.size >= 1_024) GLOB_PATTERN_CACHE.clear();
-  GLOB_PATTERN_CACHE.set(pattern, compiled);
-  return compiled;
-}
-
-export function globMatches(pattern: string, path: string): boolean {
-  return globPattern(pattern).test(path);
-}
-
-/** The prior this candidate earns: `path` only on a touched-path glob match, otherwise its level. */
-export function priorFor(metadata: MemoryNoteMetadata, priors: ScopePriors, touchedPaths: readonly string[]): number {
-  const level = metadata.scope ?? "project";
-  if (level !== "path") return priors[level];
-  const globs = metadata.appliesTo ?? [];
-  return globs.some((glob) => touchedPaths.some((path) => globMatches(glob, path))) ? priors.path : priors.project;
 }
 
 /** What shadows what: a note's `key`. */
@@ -95,6 +47,24 @@ export interface ShadowedCandidate {
 export interface ScopeRecallResult {
   readonly candidates: readonly FabricCandidate[];
   readonly shadowed: readonly ShadowedCandidate[];
+  /** The interval the time cue applied, when it resolved and `ltm.retrieval.time` is on. */
+  readonly time?: AppliedTimeCue;
+}
+
+/** The query cues one recall ranks with (plan 219.1 Task 5); each enters only as an activation term. */
+export interface RecallCues {
+  readonly time?: QueryTimeCue;
+  /** The session clock an anchor's "after" interval runs to (ms). */
+  readonly reference?: number;
+  readonly context?: readonly string[];
+  /** The note ids the session's episode primed (plan 220 Task 5), for the `priming` activation term. */
+  readonly primed?: readonly string[];
+}
+
+/** Lexical recall inputs the loader passes to every scope: union statistics and the caller's synonym groups. */
+export interface ScopeLexicalRecall {
+  readonly stats?: import("@arnilo/prism-memory-system/core").LexicalStats;
+  readonly groups?: readonly (readonly string[])[];
 }
 
 /** A scope loader: one `Memory` per active storage level. */
@@ -109,11 +79,21 @@ export type ScopeCandidateLoader = (
   touchedPaths?: readonly string[],
   allowArchived?: boolean,
   window?: { readonly from?: number; readonly to?: number },
+  preferSemantic?: boolean,
+  lexical?: ScopeLexicalRecall,
+  cues?: RecallCues,
 ) => Promise<ScopeRecallResult>;
 
 export interface ScopeRecallScope {
   readonly level: FabricScopeLevel;
   readonly memory: import("@arnilo/prism-memory-system/core").Memory;
+}
+
+/** A checked-in team note may carry no scope of its own: the store it lives in is the level. */
+function levelledCandidate(level: FabricScopeLevel, candidate: FabricCandidate): FabricCandidate {
+  return level === "team" && candidate.metadata.scope === undefined
+    ? { ...candidate, metadata: { ...candidate.metadata, scope: "team" as const } }
+    : candidate;
 }
 
 export function createScopeRecall(deps: {
@@ -129,12 +109,15 @@ export function createScopeRecall(deps: {
     source?: import("@arnilo/prism-memory-system/core").Memory,
     allowArchived?: boolean,
     window?: { readonly from?: number; readonly to?: number },
+    preferSemantic?: boolean,
+    lexical?: ScopeLexicalRecall,
   ) => Promise<FabricCandidate[]>;
-  readonly priors: ScopePriors;
-  /** `w_R·σ(R) + w_S·σ(S)` for one note; absent keeps the pre-188.4 ranking. */
-  readonly strengthPrior?: (metadata: MemoryNoteMetadata) => number;
+  /** `ltm.retrieval`'s band, term weights and scope level values. */
+  readonly activation: ActivationConfig;
+  /** The strength terms' inputs, read once per recall; absent (no lifecycle) leaves those terms inactive. */
+  readonly strength?: () => ActivationContext["strength"];
 }): ScopeCandidateLoader {
-  const { scopes, recallCandidates, priors, strengthPrior } = deps;
+  const { scopes, recallCandidates, activation, strength } = deps;
 
   return async function load(
     query,
@@ -147,30 +130,128 @@ export function createScopeRecall(deps: {
     touchedPaths = [],
     allowArchived = false,
     window,
+    preferSemantic,
+    lexical,
+    cues,
   ) {
+    // Several scopes score lexical hits with IDF over their union (I14), so a scope's scores share one scale.
+    const stats =
+      scopes.length > 1 && scopes.every((scope) => scope.memory.lexicalStats !== undefined)
+        ? await Promise.all(scopes.map((scope) => scope.memory.lexicalStats!(query, signal === undefined ? {} : { signal })))
+        : undefined;
+    const merged = stats?.every((one) => one !== undefined) ? mergeLexicalStats(stats as LexicalStats[]) : undefined;
+    const scopeLexical: ScopeLexicalRecall | undefined =
+      merged === undefined && lexical === undefined
+        ? undefined
+        : { ...(lexical ?? {}), ...(merged === undefined ? {} : { stats: merged }) };
     const perScope = await Promise.all(
       scopes.map(async (scope) => ({
         level: scope.level,
         memory: scope.memory,
         candidates: (
-          await recallCandidates(query, kinds, asOfMs, limit, signal, scoring, minSimilarity, scope.memory, allowArchived, window)
-        ).map((candidate) =>
-          // A checked-in team note may carry no scope of its own: the store it lives in is the level.
-          scope.level === "team" && candidate.metadata.scope === undefined
-            ? { ...candidate, metadata: { ...candidate.metadata, scope: "team" as const } }
-            : candidate,
-        ),
+          await recallCandidates(
+            query,
+            kinds,
+            asOfMs,
+            limit,
+            signal,
+            scoring,
+            minSimilarity,
+            scope.memory,
+            allowArchived,
+            window,
+            preferSemantic,
+            scopeLexical,
+          )
+        ).map((candidate) => levelledCandidate(scope.level, candidate)),
       })),
     );
-    // One active scope is the pre-188.2 path: no fusion and no prior, so scores stay the mode's own.
-    if (perScope.length === 1) return { candidates: perScope[0]!.candidates, shadowed: [] };
-
-    const all = perScope.flatMap((scope) => scope.candidates);
+    const all = perScope.flatMap((scope) =>
+      scope.candidates.map((candidate) => ({ candidate, retrieval: scope.memory.retrieval ?? "lexical" })),
+    );
+    // Spreading activation (plan 219.1 Task 6): the active recall only; an archive search ranks by its own match.
+    const association = new Map<string, number>();
+    if (activation.association.enabled && !allowArchived) {
+      const seeds = all
+        .map(({ candidate, retrieval }, index) => ({ candidate, relevance: relevanceOf(candidate.hit, retrieval), index }))
+        .sort((a, b) => b.relevance - a.relevance || a.index - b.index)
+        .slice(0, activation.association.seeds);
+      const known = new Set(all.map(({ candidate }) => candidate.hit.id));
+      let budget = activation.association.maxNodes;
+      for (const scope of perScope) {
+        const read = scope.memory.associations;
+        const own = seeds.filter(({ candidate }) => scope.candidates.includes(candidate));
+        if (read === undefined || own.length === 0 || budget <= 0) continue;
+        const spread = await spreadActivation(
+          own.map(({ candidate, relevance }) => ({ id: candidate.hit.id, relevance })),
+          async (nodes, perNode) => (await read.call(scope.memory, nodes, { perNode, ...(signal === undefined ? {} : { signal }) })) ?? [],
+          { hops: activation.association.hops, budget, perNode: activation.association.maxNodes },
+        );
+        budget -= spread.reads;
+        for (const [id, value] of spread.values) association.set(id, Math.min(1, (association.get(id) ?? 0) + value));
+        // Neighbours the query did not match: read through the scope's Memory and checked like any hit.
+        const missing = [...spread.values]
+          .filter(([id]) => !known.has(id))
+          .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
+          .slice(0, limit)
+          .map(([id]) => id);
+        if (missing.length === 0) continue;
+        for (const record of await scope.memory.get(missing, signal === undefined ? {} : { signal })) {
+          const metadata = parseMemoryNoteMetadata(record.metadata);
+          if (
+            metadata === undefined ||
+            known.has(record.id) ||
+            !kinds.has(metadata.kind) ||
+            !isMemoryNoteValidAt(metadata, asOfMs) ||
+            !isActiveNote(metadata, { asOfMs, allowCandidate: true })
+          )
+            continue;
+          known.add(record.id);
+          all.push({
+            candidate: levelledCandidate(scope.level, { hit: { ...record, score: 0 }, metadata, associated: true }),
+            retrieval: scope.memory.retrieval ?? "lexical",
+          });
+        }
+      }
+    }
+    const strengthTerms = strength?.();
+    // An episode anchor resolves against the episodes this recall already loaded: no store query (plan 219.1 Task 5).
+    const time =
+      cues?.time === undefined
+        ? undefined
+        : resolveTimeCue(
+            cues.time,
+            all.flatMap(({ candidate, retrieval }) =>
+              candidate.metadata.episode === undefined
+                ? []
+                : [
+                    {
+                      id: candidate.hit.id,
+                      title: candidate.metadata.episode.title,
+                      startedAt: candidate.metadata.episode.startedAt,
+                      endedAt: candidate.metadata.episode.endedAt,
+                      relevance: relevanceOf(candidate.hit, retrieval),
+                    },
+                  ],
+            ),
+            cues.reference ?? Date.now(),
+            activation.time,
+          );
+    const contextTerms = activation.context.enabled ? (cues?.context ?? []) : [];
+    const ranked = activate(all, {
+      config: activation,
+      touchedPaths,
+      ...(strengthTerms === undefined ? {} : { strength: strengthTerms }),
+      ...(time === undefined ? {} : { time }),
+      ...(contextTerms.length === 0 ? {} : { contextTerms }),
+      ...(association.size === 0 ? {} : { association }),
+      ...(cues?.primed === undefined || cues.primed.length === 0 ? {} : { primed: new Set(cues.primed) }),
+    });
     // Key shadowing: the narrowest scope wins, regardless of rank. A note without a key never shadows.
     const winners = new Map<string, FabricCandidate>();
     const shadowed: ShadowedCandidate[] = [];
     for (const level of SCOPE_DEPTH) {
-      for (const candidate of all.filter((item) => scopeOf(item) === level)) {
+      for (const candidate of ranked.filter((item) => scopeOf(item) === level)) {
         const key = shadowKey(candidate.metadata);
         if (key === undefined) continue;
         const winner = winners.get(key);
@@ -184,31 +265,18 @@ export function createScopeRecall(deps: {
         }
       }
     }
-    const dropped = new Set(shadowed.map(({ candidate }) => `${candidate.hit.resourceId}\u0000${candidate.hit.id}`));
-    const visible = all.filter((candidate) => !dropped.has(`${candidate.hit.resourceId}\u0000${candidate.hit.id}`));
-
-    const lists = perScope
-      .map((scope) => ({
-        hits: scope.candidates.filter((candidate) => visible.includes(candidate)).map((candidate) => candidate.hit),
-        leg: (scope.memory.retrieval === "hybrid" ? "vector" : "lexical") as "vector" | "lexical",
-      }))
-      .filter((list) => list.hits.length > 0);
-    const byKey = new Map(visible.map((candidate) => [`${candidate.hit.resourceId}\u0000${candidate.hit.id}`, candidate]));
-    const fused: FabricCandidate[] = [];
-    for (const entry of fuseRankings(lists)) {
-      const candidate = byKey.get(`${entry.hit.resourceId}\u0000${entry.hit.id}`);
-      if (candidate === undefined) continue;
-      fused.push({
-        metadata: candidate.metadata,
-        hit: {
-          ...candidate.hit,
-          score: entry.score + priorFor(candidate.metadata, priors, touchedPaths) + (strengthPrior?.(candidate.metadata) ?? 0),
-          retrieval: entry.retrieval,
-        },
-      });
-    }
-    fused.sort((a, b) => b.hit.score - a.hit.score || a.hit.id.localeCompare(b.hit.id));
-    return { candidates: fused, shadowed };
+    const dropped = new Set(shadowed.map(({ candidate }) => candidate));
+    const kept = ranked.filter((candidate) => !dropped.has(candidate));
+    // Episode completion over what this recall holds (plan 219.1 Task 6): no store query.
+    const completion = completeEpisodes(kept.map((candidate) => ({ id: candidate.hit.id, metadata: candidate.metadata })));
+    const candidates =
+      completion.size === 0
+        ? kept
+        : kept.map((candidate) => {
+            const found = completion.get(candidate.hit.id);
+            return found === undefined ? candidate : { ...candidate, completion: found };
+          });
+    return { candidates, shadowed, ...(time === undefined ? {} : { time }) };
   };
 }
 
@@ -253,21 +321,23 @@ export function selectWithScopeReserve<T>(
 }
 
 /** Explain rows for hits that lost to a narrower scope's key; kept for diagnosis, never returned as hits. */
-export function shadowedExplain(
-  shadowed: readonly ShadowedCandidate[],
-  priors: ScopePriors,
-  touchedPaths: readonly string[],
-): MemoryFabricExplainEntry[] {
+export function shadowedExplain(shadowed: readonly ShadowedCandidate[]): MemoryFabricExplainEntry[] {
   return shadowed.map(({ candidate, byId }) => ({
     id: candidate.hit.id,
-    score: candidate.hit.score + priorFor(candidate.metadata, priors, touchedPaths),
+    score: candidate.hit.score,
+    ...activationExplain(candidate),
     link: false,
     valid: true,
     shadowedBy: byId,
   }));
 }
 
-/** The hit's mode similarity before the scope prior, used by the floor and by explain. */
-export function baseScore(hit: MemoryVectorHit): number {
-  return hit.similarity ?? hit.coverage ?? hit.score;
+/** The explain fields of an activated candidate: relevance, confidence and each term's contribution to the prior. */
+export function activationExplain(
+  candidate: Pick<FabricCandidate, "hit" | "activation">,
+): Pick<MemoryFabricExplainEntry, "relevance" | "confidence" | "terms"> {
+  return {
+    ...(candidate.activation === undefined ? {} : { relevance: candidate.activation.relevance, terms: candidate.activation.terms }),
+    ...(candidate.hit.coverage === undefined ? {} : { confidence: candidate.hit.coverage }),
+  };
 }

@@ -1,0 +1,251 @@
+{
+  "schemaVersion": 1,
+  "kind": "memory-model-retrieval-paraphrase",
+  "plan": "219.1",
+  "task": 2,
+  "rule": "retrievalSets.rules.paraphrase: LoCoMo dev questions with fine gold (the four answerable strata, 48). Named entities (people, places, titles, dates) kept; every other content term replaced, so no analyzed non-entity term is shared with the gold rounds (paraphraseViolations). Written once by the assistant on 2026-12-03; the text keeps dataset entities, so it stays in the gitignored bench cache (<cache>/219.1/retrieval/paraphrase.json) and this index pins it.",
+  "textPath": "<PRISM_BENCH_CACHE or .cache/memory-bench>/219.1/retrieval/paraphrase.json",
+  "textSha256": "bf0b9ecffdff64b15d8e0e25e691b3e1a563d0d6c0bc72a4100dd613e7287c5f",
+  "items": [
+    {
+      "id": "conv-41:21",
+      "sha256": "1ae7d3d7a4044289a937e521ad3c8c5d8fb3f68cac96b8e6f1e4b2d1d2010835",
+      "entities": 2
+    },
+    {
+      "id": "conv-44:24",
+      "sha256": "07fcc0e35a5670c1a4a12a3502daf88a2f1e8532132f80fa8fd8e311f97d1f53",
+      "entities": 2
+    },
+    {
+      "id": "conv-49:21",
+      "sha256": "31d6a65cf2292e8d707dacbb6b6091a27d20892278cdb6d8d5d898881eb17601",
+      "entities": 2
+    },
+    {
+      "id": "conv-44:32",
+      "sha256": "45a9e890b0fc3f22ca76782401b392365580986527c5bdb3d049075a85309995",
+      "entities": 1
+    },
+    {
+      "id": "conv-49:78",
+      "sha256": "ea9784d7819cf374b74fc4f90b84ad40df084cd48beb354abb16c174f586782e",
+      "entities": 1
+    },
+    {
+      "id": "conv-26:38",
+      "sha256": "5634f395abbbbb6e930e1528210d7726bbe1e39db45ac047a8a3c87dba7345b4",
+      "entities": 1
+    },
+    {
+      "id": "conv-42:34",
+      "sha256": "fd7159f9b26a71e5be19fa528095ba52d290ff67827dd12962261df5fd8bdca7",
+      "entities": 2
+    },
+    {
+      "id": "conv-43:4",
+      "sha256": "3d8a4d1b16cc03cf08b9b3037f39cf2be8ee724345bb2e15dd502614ae77d224",
+      "entities": 1
+    },
+    {
+      "id": "conv-43:48",
+      "sha256": "4cf7691972b6609892a57ffd84c729769b7e28291bcc67ee2aa0618100a0f14d",
+      "entities": 2
+    },
+    {
+      "id": "conv-43:43",
+      "sha256": "fff983ceee0a806957bfa2c93c0c42459208a3877e4bca5cbed43cce28c00e17",
+      "entities": 2
+    },
+    {
+      "id": "conv-47:9",
+      "sha256": "d7b89b67cd82ee5d31c03ab15035b64f1a428fef550578a94181e34148839cbe",
+      "entities": 1
+    },
+    {
+      "id": "conv-42:42",
+      "sha256": "4941a6e31ae4494f8bcc9c48f5c6974a21dd894fa6373e44b726190d167629d3",
+      "entities": 2
+    },
+    {
+      "id": "conv-48:81",
+      "sha256": "0604c58fe37edb99eadcf16727aee191971672f7e9d3bfabbc4620753a0a21d1",
+      "entities": 2
+    },
+    {
+      "id": "conv-44:30",
+      "sha256": "039f142ddba5a2c513f7f3e02bd50aeb0acee199c7b0b714c834049545283603",
+      "entities": 1
+    },
+    {
+      "id": "conv-42:29",
+      "sha256": "49ebff42bf41a55e53c13b4ca24d6c98bd1154a99a42f573de302e1000c83254",
+      "entities": 2
+    },
+    {
+      "id": "conv-44:1",
+      "sha256": "8ef5212ca6f082046de2b5608f97f8d6c58995072908f76a845f1cdb07eb21d1",
+      "entities": 1
+    },
+    {
+      "id": "conv-49:52",
+      "sha256": "004177f4bd7ec4d1afd7f6770dad0653b83f97fc3657da630cfc3abe6285ec84",
+      "entities": 3
+    },
+    {
+      "id": "conv-42:32",
+      "sha256": "2722d7611f679c7e27c3ea1a6357056ba79c42b83ce080e459cf8dfaa783a013",
+      "entities": 2
+    },
+    {
+      "id": "conv-42:21",
+      "sha256": "25987f40cd1c407461b5732c3927994842cacf591ac5871508518ff16aacebfb",
+      "entities": 2
+    },
+    {
+      "id": "conv-41:4",
+      "sha256": "0019bf4ea101ce40fb1e9546f4e31f8d64d3e921fd8f0fdaa265aac1d256b67a",
+      "entities": 1
+    },
+    {
+      "id": "conv-26:57",
+      "sha256": "c360d469960929aaa6b1b2af9d8aa003226c84a856a603a775d86ca379c9f152",
+      "entities": 1
+    },
+    {
+      "id": "conv-41:16",
+      "sha256": "49b60f2b450cb48afbb4e782d3d9f2ebe8884dc71eecbe3d4e0a63b58a49030f",
+      "entities": 1
+    },
+    {
+      "id": "conv-50:65",
+      "sha256": "39727971732f56c0b352f0a52530ea7c80c926a7c5134b154f6e366005003fc7",
+      "entities": 2
+    },
+    {
+      "id": "conv-48:55",
+      "sha256": "9b1944838fa0a08bff54766f6281220a8737fbb8ded9362d1825e3dd003f4caa",
+      "entities": 3
+    },
+    {
+      "id": "conv-48:36",
+      "sha256": "492605ff39afe5ef4a65159ab50a4ab1ca31f7f32490821de992bb0ce9cfd73d",
+      "entities": 1
+    },
+    {
+      "id": "conv-26:50",
+      "sha256": "cb25a56c38e19f1caea540194c0d0ef6c00d58a5446ece017b873624b364c98f",
+      "entities": 1
+    },
+    {
+      "id": "conv-48:23",
+      "sha256": "9377f588d158d9dabaa6267db14c1adbf9c90bb66bd55651c8496741dfe31819",
+      "entities": 1
+    },
+    {
+      "id": "conv-43:5",
+      "sha256": "d0a2f888e7e90597f23826dca3591b9fa03e0b243a4bc8669894bc3604b5b602",
+      "entities": 2
+    },
+    {
+      "id": "conv-43:8",
+      "sha256": "ec2a94cea9b873dc4639ba21f71eee0df4f0f421e59a8d36daee041b9fc4b39b",
+      "entities": 1
+    },
+    {
+      "id": "conv-26:81",
+      "sha256": "cf3e3c51910f5eb9902d81d552603d0256f8b7aabff0ae796beccf66db624f0f",
+      "entities": 1
+    },
+    {
+      "id": "conv-48:11",
+      "sha256": "16d978f50a59af5a6768ea2715c4669af3bfca02d6daef1745d7b520277f3795",
+      "entities": 1
+    },
+    {
+      "id": "conv-26:14",
+      "sha256": "30f9ffefa5dbb44b12a6261c3d9de1ef264cd607e0db31232d601bab6656516e",
+      "entities": 1
+    },
+    {
+      "id": "conv-44:44",
+      "sha256": "fa8fade374d2b65eb1bbcd4e2f07797a5bd4ed1f86102ce6728ba107e0f56436",
+      "entities": 2
+    },
+    {
+      "id": "conv-47:44",
+      "sha256": "d866ede40fde50caff29f81dc745676d2632f8057d199c079c9567f05ed3167e",
+      "entities": 2
+    },
+    {
+      "id": "conv-50:21",
+      "sha256": "51c431fa0270f8f8ecb9a90f7e37919114b1edad60a6e0e9190ed3fc954555fa",
+      "entities": 1
+    },
+    {
+      "id": "conv-42:0",
+      "sha256": "6afcf6e5f307153a94a50d949f07d2a39b4d2a2ce315ffa9bdf651ec74be8e42",
+      "entities": 2
+    },
+    {
+      "id": "conv-26:82",
+      "sha256": "54078c2d59963ea159a1135290b6e98d0895eb60906d7dcb8d8895b0591252ac",
+      "entities": 0
+    },
+    {
+      "id": "conv-26:103",
+      "sha256": "8b52d2f6d785f6a1cafbbf160a71a9cfece8be866a267130409aef9760ca9843",
+      "entities": 1
+    },
+    {
+      "id": "conv-49:111",
+      "sha256": "b9381dd508b95d6ad854cab7d77c81d1d71cd181faed0dde6f60a19c99099af3",
+      "entities": 1
+    },
+    {
+      "id": "conv-49:121",
+      "sha256": "d25fe7d27b0abc3b2655e0a80f23d082c31d84babbf671be99b4a1d1b860729c",
+      "entities": 1
+    },
+    {
+      "id": "conv-47:128",
+      "sha256": "94be65b4e5d67f324c19361cd15a873dd3f34ad04a82366a6c7049a5d2c36560",
+      "entities": 1
+    },
+    {
+      "id": "conv-47:131",
+      "sha256": "899aaa6d5c8cfb8b840263d2a261002d8e8f7cc2318b296df69a428b1a2552b7",
+      "entities": 1
+    },
+    {
+      "id": "conv-43:123",
+      "sha256": "ea085de05e50b096fce4e07cb732db06a17f8403696780babab53cbedb786bf4",
+      "entities": 1
+    },
+    {
+      "id": "conv-42:185",
+      "sha256": "4a59937943233c1468a62d8bbf5d84d0d3432db5509c449feb6d371e336f9def",
+      "entities": 2
+    },
+    {
+      "id": "conv-42:175",
+      "sha256": "14f0f8db064a79144dfb50cf09e9f334b8ac340588fd69e2d93c937998d4120e",
+      "entities": 2
+    },
+    {
+      "id": "conv-48:159",
+      "sha256": "aebe2e3987485ffaec1cd82f974919f168ca56ad829cd6d843a54bee23830765",
+      "entities": 1
+    },
+    {
+      "id": "conv-47:98",
+      "sha256": "e6d25dac555861ffaa4a16cccba3213276cfaf62715c979290b030486009463f",
+      "entities": 2
+    },
+    {
+      "id": "conv-50:91",
+      "sha256": "ad53a060e42a0ba6c6ab5c0f18f8529a11d1ac78d7a73c1123c21790a7561d74",
+      "entities": 1
+    }
+  ]
+}

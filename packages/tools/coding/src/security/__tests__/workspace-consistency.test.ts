@@ -16,6 +16,7 @@ import {
   type SandboxExecFileRequest,
   type SandboxExecRequest,
 } from "../index.js";
+import { emulateReadScript } from "./memory-fs-scripts.js";
 
 const ROOT = "/workspace";
 
@@ -58,28 +59,24 @@ function createMemorySandbox(_workspaceRoot = ROOT): DisposableSandbox & { reado
     if (script === SANDBOX_FS_SCRIPTS.access) {
       return { exitCode: files.has(positional[0]!) ? 0 : 1 };
     }
-    if (script === SANDBOX_FS_SCRIPTS.stat) {
-      const buf = files.get(positional[0]!);
-      if (!buf) return { exitCode: 1 };
-      emit(Buffer.from(String(buf.byteLength)));
-      return { exitCode: 0 };
-    }
-    if (script === SANDBOX_FS_SCRIPTS.read) {
-      const buf = files.get(positional[0]!);
-      if (!buf) return { exitCode: 1 };
-      emit(buf.subarray(0, Number(positional[1])));
-      return { exitCode: 0 };
-    }
-    if (script === SANDBOX_FS_SCRIPTS.truncate) {
-      files.set(positional[0]!, Buffer.alloc(0));
-      return { exitCode: 0 };
-    }
+    const emulated = emulateReadScript(files, script, positional, emit);
+    if (emulated !== undefined) return emulated;
     if (script === SANDBOX_FS_SCRIPTS.mkdir) return { exitCode: 0 };
-    if (script === SANDBOX_FS_SCRIPTS.write || script === SANDBOX_FS_SCRIPTS.append) {
+    if (script === SANDBOX_FS_SCRIPTS.appendTemp) {
       const chunk = Buffer.from(positional[0]!, "base64");
       const path = positional[1]!;
-      if (script === SANDBOX_FS_SCRIPTS.write) files.set(path, chunk);
-      else files.set(path, Buffer.concat([files.get(path) ?? Buffer.alloc(0), chunk]));
+      files.set(path, Buffer.concat([files.get(path) ?? Buffer.alloc(0), chunk]));
+      return { exitCode: 0 };
+    }
+    if (script === SANDBOX_FS_SCRIPTS.commit) {
+      const tmp = files.get(positional[0]!);
+      if (!tmp) return { exitCode: 1 };
+      files.delete(positional[0]!);
+      files.set(positional[1]!, tmp);
+      return { exitCode: 0 };
+    }
+    if (script === SANDBOX_FS_SCRIPTS.remove) {
+      files.delete(positional[0]!);
       return { exitCode: 0 };
     }
     if (script === SANDBOX_FS_SCRIPTS.find) {

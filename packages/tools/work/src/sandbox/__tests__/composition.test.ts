@@ -97,3 +97,106 @@ describe("WORK_SANDBOX_IMAGE", () => {
     assert.match(WORK_SANDBOX_IMAGE, /^[a-z0-9._/-]+@sha256:[a-f0-9]{64}$/);
   });
 });
+
+describe("work_exec output, abort and timeout (plan 251 Task 6)", () => {
+  function execTool(sandbox: WorkSandbox, exec?: { maxOutputBytes?: number; timeoutMs?: number }) {
+    const { tools } = createWorkComposition({ sandbox, ...(exec ? { exec } : {}) });
+    return tools.find((tool) => tool.name === "work_exec")!;
+  }
+  const text = (result: { content?: readonly unknown[] }) => (result.content?.[0] as { text: string } | undefined)?.text;
+
+  it("work_exec_returns_output", async () => {
+    const sandbox = fakeSandbox({
+      async execFile(request) {
+        request.onData?.(new TextEncoder().encode('{"sheets":1}'));
+        return { exitCode: 0 };
+      },
+    });
+    const result = await execTool(sandbox).execute({ file: "python3", args: ["read.py"] }, context);
+    assert.equal(result.error, undefined);
+    assert.equal(text(result), '{"sheets":1}');
+    assert.deepEqual(result.value, { exitCode: 0, truncated: false });
+    assert.equal(result.metadata?.trust, "untrusted_external");
+  });
+
+  it("non_zero_exit_is_a_normal_result", async () => {
+    const sandbox = fakeSandbox({
+      async execFile(request) {
+        request.onData?.(new TextEncoder().encode("Traceback: boom"));
+        return { exitCode: 2 };
+      },
+    });
+    const result = await execTool(sandbox).execute({ file: "python3", args: [] }, context);
+    assert.equal(result.error, undefined);
+    assert.deepEqual(result.value, { exitCode: 2, truncated: false });
+    assert.equal(text(result), "Traceback: boom");
+  });
+
+  it("output_is_capped_and_flagged", async () => {
+    const sandbox = fakeSandbox({
+      async execFile(request) {
+        for (let i = 0; i < 100; i += 1) request.onData?.(new Uint8Array(1024).fill(0x61));
+        return { exitCode: 0 };
+      },
+    });
+    const result = await execTool(sandbox, { maxOutputBytes: 1024 }).execute({ file: "python3", args: [] }, context);
+    assert.equal(new TextEncoder().encode(text(result)).byteLength, 1024);
+    assert.deepEqual(result.value, { exitCode: 0, truncated: true });
+  });
+
+  it("invalid_utf8_is_replaced", async () => {
+    const sandbox = fakeSandbox({
+      async execFile(request) {
+        request.onData?.(new Uint8Array([0x6f, 0x6b, 0xff]));
+        return { exitCode: 0 };
+      },
+    });
+    const result = await execTool(sandbox).execute({ file: "python3", args: [] }, context);
+    assert.equal(text(result), "ok�");
+  });
+
+  it("abort_reaches_the_sandbox", async () => {
+    const run = new AbortController();
+    let seen: AbortSignal | undefined;
+    const sandbox = fakeSandbox({
+      execFile(request) {
+        seen = request.signal;
+        return new Promise((_resolve, reject) => {
+          request.signal?.addEventListener("abort", () => reject(new Error("sandbox operation aborted")), { once: true });
+          queueMicrotask(() => run.abort());
+        });
+      },
+    });
+    const result = await execTool(sandbox).execute({ file: "python3", args: [] }, { ...context, signal: run.signal });
+    assert.equal(seen?.aborted, true);
+    assert.match(result.error?.message ?? "", /^work_exec aborted/);
+  });
+
+  it("timeout_is_passed_and_reported", async () => {
+    const seen: WorkSandboxExecFileRequest[] = [];
+    const sandbox = fakeSandbox({
+      async execFile(request) {
+        seen.push(request);
+        throw new Error("Docker CLI timed out after 120000ms");
+      },
+    });
+    const result = await execTool(sandbox).execute({ file: "python3", args: [] }, context);
+    assert.equal(seen[0]?.timeout, 120_000);
+    assert.match(result.error?.message ?? "", /^work_exec timed out after 120000ms/);
+  });
+
+  it("tool_enforces_the_timeout_when_the_sandbox_ignores_it", async () => {
+    const sandbox = fakeSandbox({
+      execFile(request) {
+        return new Promise((resolve) => request.signal?.addEventListener("abort", () => resolve({ exitCode: null }), { once: true }));
+      },
+    });
+    const result = await execTool(sandbox, { timeoutMs: 20 }).execute({ file: "python3", args: [] }, context);
+    assert.equal(result.error?.message, "work_exec timed out after 20ms");
+  });
+
+  it("refuses_non_integer_bounds", () => {
+    assert.throws(() => createWorkComposition({ sandbox: fakeSandbox(), exec: { maxOutputBytes: 0 } }), WorkSandboxError);
+    assert.throws(() => createWorkComposition({ sandbox: fakeSandbox(), exec: { timeoutMs: 1.5 } }), WorkSandboxError);
+  });
+});

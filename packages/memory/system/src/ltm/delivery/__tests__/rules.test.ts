@@ -7,18 +7,19 @@ import assert from "node:assert/strict";
 import type { SessionEntry } from "@arnilo/prism";
 import { createScriptedHostUi } from "@arnilo/prism/testing";
 import { createMemoryVectorStore, type VectorStore } from "@arnilo/prism-memory-system/core";
+import { createLongTermMemory, createMemory } from "../../../index.js";
 import { resolveMemoryFabricConfig } from "../../config.js";
-import { createMemory, createLongTermMemory } from "../../../index.js";
 import { createFabricLifecycle } from "../../lifecycle/index.js";
 import { parseMemoryNoteMetadata } from "../../types.js";
-import { createFabricRules, resolveFabricRulesOptions } from "../rules.js";
 import { createFabricCues, type FabricCueSessionState, resolveFabricCuesOptions } from "../cues.js";
 import {
   captureAndConfirmRule,
   captureRule,
   confirmRuleProposals,
+  createFabricRules,
   findCorrectedRule,
   isDecisionDeliverable,
+  resolveFabricRulesOptions,
   ruleNoteId,
 } from "../rules.js";
 
@@ -206,17 +207,16 @@ describe("coding decisions (plan 202 Task 11)", () => {
   it("coding_preset_contract_no_generative_write_call", () => {
     const config = resolveMemoryFabricConfig({ preset: "coding" });
     assert.equal(config.preset?.name, "coding");
-    assert.equal(config.preset?.revision, 2);
-    assert.equal(config.promote.enabled, false);
-    assert.deepEqual(config.rules, {
+    assert.equal(config.preset?.revision, 3);
+    assert.deepEqual(config.delivery.priming.rules, {
       maxTokens: 2_000,
       scopes: ["user", "project"],
       kinds: ["decision", "preference", "procedure"],
       capture: "confirm",
     });
-    assert.deepEqual(config.cues, { budgetTokens: 300, maxPerTurn: 3 });
+    assert.deepEqual(config.delivery.priming.cues, { budgetTokens: 300, maxPerTurn: 3 });
     assert.equal(config.exchanges.enabled, true);
-    assert.equal(config.inject === false || config.inject.query, "task");
+    assert.equal(config.delivery.priming.inject === false || config.delivery.priming.inject.query, "task");
   });
 
   it("core_delivers_only_active_decisions_with_the_why_line", async () => {
@@ -253,14 +253,14 @@ describe("coding decisions (plan 202 Task 11)", () => {
   });
 
   it("rules_capture_off_by_default_outside_coding", () => {
-    assert.equal((resolveMemoryFabricConfig({}).rules as { capture: string }).capture, "off");
-    assert.equal((resolveMemoryFabricConfig({ preset: "conversational" }).rules as { capture: string }).capture, "off");
-    assert.equal((resolveMemoryFabricConfig({ preset: "coding" }).rules as { capture: string }).capture, "confirm");
-    const opted = resolveMemoryFabricConfig({ preset: "conversational", rules: { capture: "confirm" } });
-    assert.equal((opted.rules as { capture: string }).capture, "confirm", "any preset can opt in");
-    assert.ok(opted.rules);
-    assert.equal(opted.rules.maxTokens, 2_000);
-    assert.equal(resolveMemoryFabricConfig({ rules: false }).rules, false);
+    assert.equal((resolveMemoryFabricConfig({}).delivery.priming.rules as { capture: string }).capture, "off");
+    assert.equal((resolveMemoryFabricConfig({ preset: "conversational" }).delivery.priming.rules as { capture: string }).capture, "off");
+    assert.equal((resolveMemoryFabricConfig({ preset: "coding" }).delivery.priming.rules as { capture: string }).capture, "confirm");
+    const opted = resolveMemoryFabricConfig({ preset: "conversational", delivery: { priming: { rules: { capture: "confirm" } } } });
+    assert.equal((opted.delivery.priming.rules as { capture: string }).capture, "confirm", "any preset can opt in");
+    assert.ok(opted.delivery.priming.rules);
+    assert.equal(opted.delivery.priming.rules.maxTokens, 2_000);
+    assert.equal(resolveMemoryFabricConfig({ delivery: { priming: { rules: false } } }).delivery.priming.rules, false);
   });
 
   it("capture_emits_preference_procedure_and_decision_kinds", () => {

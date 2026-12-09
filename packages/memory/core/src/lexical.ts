@@ -1,10 +1,12 @@
+import { createHash } from "node:crypto";
 import type { JsonObject } from "@arnilo/prism";
+import { MemoryValidationError } from "./errors.js";
 import type { MemoryVectorRecord } from "./types.js";
 
 /**
- * Shared lexical analysis for every lexical leg: the index, the query, and the coverage score use the
- * same terms, so a store hit and its coverage always agree (the SQLite index stores these terms
- * pre-stemmed instead of letting FTS5 tokenize raw text).
+ * Shared lexical analysis for every lexical leg (I14): the index, the query and the scorer use the same terms, so
+ * every store matches the same notes and `scoreLexical` ranks them identically. Stores keep pre-analyzed field
+ * strings instead of letting FTS5 or PostgreSQL tokenize raw text.
  */
 
 // Function words that carry no recall signal. Kept short: over-pruning hurts short notes more than a
@@ -39,14 +41,46 @@ function undouble(stem: string): string {
   return /([b-df-hj-km-np-rtv-z])\1$/.test(stem) && !/(?:ll|ss|zz)$/.test(stem) ? stem.slice(0, -1) : stem;
 }
 
-/** Lowercase Unicode letter/number tokens of 2+ characters, stopwords dropped, stemmed. */
-export function lexicalTerms(text: string): Set<string> {
-  const terms = new Set<string>();
-  for (const raw of text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []) {
-    if (raw.length < 2 || STOPWORDS.has(raw)) continue;
-    terms.add(stemLexical(raw));
+// Word segmentation: Chinese, Japanese and Thai text has no spaces, so a letter-run regex makes a sentence one token.
+const WORD_SEGMENTER: Intl.Segmenter | undefined =
+  typeof Intl.Segmenter === "function" ? new Intl.Segmenter("und", { granularity: "word" }) : undefined;
+const TOKEN = /[\p{L}\p{M}\p{N}]+/gu;
+// Latin letters, digits and marks only: these tokens take the length floor, the stopwords and the stemmer.
+const LATIN_TOKEN = /^[\p{Script=Latin}\p{N}\p{M}]+$/u;
+
+// ASCII text: Unicode word segmentation never splits a run of ASCII letters and digits (UAX #29 WB5–WB10), so the
+// regex alone yields the same tokens, without the segmenter's per-segment cost (gate M-T: recall rendering).
+const ASCII = /^[\x00-\x7f]*$/;
+
+function* wordsOf(text: string): Generator<string> {
+  if (WORD_SEGMENTER === undefined || ASCII.test(text)) {
+    yield* text.match(TOKEN) ?? [];
+    return;
   }
-  return terms;
+  for (const segment of WORD_SEGMENTER.segment(text)) if (segment.isWordLike) yield* segment.segment.match(TOKEN) ?? [];
+}
+
+/**
+ * The analyzed token stream of a text, in order and with repeats (term frequency reads it). Text is NFKC-normalised
+ * and lowercased, then split into words (`Intl.Segmenter`, else the Unicode letter/number regex). A Latin-script token
+ * needs 2+ characters, drops stopwords and is stemmed; any other script's word is kept whole, single characters too.
+ */
+export function analyzeLexicalTokens(text: string): string[] {
+  const out: string[] = [];
+  for (const raw of wordsOf(text.normalize("NFKC").toLowerCase())) {
+    if (!LATIN_TOKEN.test(raw)) {
+      out.push(raw);
+      continue;
+    }
+    if (raw.length < 2 || STOPWORDS.has(raw)) continue;
+    out.push(stemLexical(raw));
+  }
+  return out;
+}
+
+/** The distinct analyzed terms of a text: the one analyzer behind every index, query and coverage. */
+export function analyzeLexical(text: string): Set<string> {
+  return new Set(analyzeLexicalTokens(text));
 }
 
 /** Share of the query's terms the document contains, in [0,1]; 0 for an empty query. */
@@ -84,18 +118,68 @@ export function lexicalKeys(record: Pick<MemoryVectorRecord, "metadata">): strin
     const value = fields[key];
     if (Array.isArray(value)) for (const item of value) if (typeof item === "string") parts.push(item);
   }
-  for (const key of ["context", "path"] as const) if (typeof fields[key] === "string") parts.push(fields[key] as string);
+  for (const key of ["context", "path", "key"] as const) if (typeof fields[key] === "string") parts.push(fields[key] as string);
+  // The identifier term also works for short and stopword keys (e.g. "a" and "in").
+  if (typeof fields.key === "string") parts.push(`prismnotekey${createHash("md5").update(fields.key).digest("hex")}`);
+  // An episode is found by its title and the files it changed (plan 219 Task 1).
+  const episode = fields.episode;
+  if (episode !== null && typeof episode === "object" && !Array.isArray(episode)) {
+    if (typeof episode.title === "string") parts.push(episode.title);
+    if (Array.isArray(episode.files)) for (const file of episode.files) if (typeof file === "string") parts.push(file);
+  }
   return parts.join("\n");
 }
 
-/** Body and key terms of one record, for stores that score in TypeScript. */
-export function recordLexicalTerms(record: Pick<MemoryVectorRecord, "text" | "metadata">): Set<string> {
-  const terms = lexicalTerms(record.text);
-  for (const term of lexicalTerms(lexicalKeys(record))) terms.add(term);
+/** The record's retrieval cues (plan 219 Task 2): the entities, participants and questions its writer named. */
+export function lexicalCues(record: Pick<MemoryVectorRecord, "metadata">): string {
+  const note = record.metadata?.fabric;
+  if (note === null || typeof note !== "object" || Array.isArray(note)) return "";
+  const cues = (note as JsonObject).cues;
+  const parts: string[] = [];
+  if (cues !== null && typeof cues === "object" && !Array.isArray(cues)) {
+    for (const key of ["entities", "participants", "questions"] as const) {
+      const value = cues[key];
+      if (Array.isArray(value)) for (const item of value) if (typeof item === "string") parts.push(item);
+    }
+  }
+  return parts.join("\n");
+}
+
+/** The three BM25F fields of a note: each an analyzed token stream, space-joined (repeats kept for term frequency). */
+export interface LexicalFields {
+  readonly body: string;
+  readonly keys: string;
+  readonly cues: string;
+}
+
+export const LEXICAL_FIELD_NAMES = ["body", "keys", "cues"] as const;
+
+/** Analyzed fields of one record: what every adapter stores or computes, and the scorer reads. */
+export function lexicalFields(record: Pick<MemoryVectorRecord, "text" | "metadata">): LexicalFields {
+  return {
+    body: analyzeLexicalTokens(record.text).join(" "),
+    keys: analyzeLexicalTokens(lexicalKeys(record)).join(" "),
+    cues: analyzeLexicalTokens(lexicalCues(record)).join(" "),
+  };
+}
+
+/** Distinct terms over all three fields of one record. */
+export function lexicalFieldTerms(fields: LexicalFields): Set<string> {
+  const terms = new Set<string>();
+  for (const name of LEXICAL_FIELD_NAMES) for (const term of fields[name].split(" ")) if (term) terms.add(term);
   return terms;
 }
 
-/** Space-joined terms, the form the SQLite FTS index stores and matches. */
-export function lexicalTermString(text: string): string {
-  return [...lexicalTerms(text)].join(" ");
+/** Number of analyzed tokens in one stored field string. */
+export function lexicalFieldLength(field: string): number {
+  return field === "" ? 0 : field.split(" ").length;
+}
+
+/** Distinct analyzed query terms; a caller that sends raw text or a malformed term fails here, at the trust boundary. */
+export function lexicalQueryTerms(terms: readonly string[]): string[] {
+  if (!Array.isArray(terms)) throw new MemoryValidationError("lexical terms must be an array of analyzed terms");
+  for (const term of terms)
+    if (typeof term !== "string" || !/^[\p{L}\p{M}\p{N}]+$/u.test(term))
+      throw new MemoryValidationError("lexical terms must be analyzed terms (letters, marks and digits only)");
+  return [...new Set(terms)];
 }

@@ -19,14 +19,71 @@ const agent = await createAgent({
 | Office documents | `office_parse`, `office_import`, `office_diff`, `office_preview` | `read` | `office.enabled` (default `true`) |
 | Office documents | `office_generate`, `office_patch` | `write` | `office.enabled` (default `true`) |
 | Sandbox exec | `work_exec` | `execute` | `work.enabled` (default `true`) plus a host `work.sandbox` service |
-| Connectors | `m365_*` / `gws_*` | `network` (reads) or `network` + `external` (drafts/writes) | a resolvable `connectors.*.credential` ref |
+| Connectors (reads) | `m365_*` / `gws_*` list and get tools | `network` | a resolvable `connectors.*.credential` ref |
+| Connectors (writes) | `*_draft_*` | `network` + `external` | a resolvable credential plus the host services below |
 
 `office_parse` / `office_import` return results tagged `trust: "untrusted_external"`, which the kernel
-wraps in its envelope (`docs/tools.md`). `work_exec` runs an argv command inside the host-injected `WorkSandbox`; without that service the package notes why and registers the rest.
+wraps in its envelope (`docs/tools.md`).
+
+The mail read tools return the shared `WorkMailMessage` shape for both providers: `subject`, `from`, `to`, `cc`,
+`receivedAt` and `preview`. `m365_mail_get` and `gws_mail_get` also return `body`, plain text: an HTML body
+(Graph `body.contentType: "html"`, or a Gmail message with only a `text/html` part) is converted to text, with
+`<script>`, `<style>`, `<head>`, `<title>` and `<template>` content and comments dropped. Gmail fields come from
+`payload.headers`, and the body from the first `text/plain` part (depth first), else the first `text/html` part.
+The body is cut at `limits.maxMailBodyBytes` (default 65,536 UTF-8 bytes) on a character boundary, with
+`bodyTruncated: true`. List tools return no body. The Graph HTTP adapter asks Graph for text bodies
+(`Prefer: outlook.body-content-type="text"`). Mail content is untrusted and stays inside the kernel envelope.
+
+The package entry builds the CLI connector adapters; `m365_file_get` needs a host-built
+`createMicrosoft365HttpAdapter`. Graph answers `/drive/items/{id}/content` with a 302 to a pre-authenticated
+download URL, so that adapter's `file.get` follows one redirect: the location must be `https:`, carry no userinfo,
+and name a host that equals or ends with `.` + an entry of `downloadHosts` (default `["sharepoint.com", "1drv.com"]`).
+The hop is sent without the `Authorization` header, SSRF-checked and pinned like the first request (a `resolver`
+option replaces system DNS for it), and bounded by the same `maxFileBytes`. A second redirect, a non-`https:`
+location or an unlisted host fails with `ERR_PRISM_WORK_HTTP` "Connector download redirect refused (<reason>)".
+Every other op still refuses redirects; with the default fetch a refused redirect, SSRF denial or timeout reads
+"Connector request failed (redirect | ssrf_denied | fetch_timeout)".
+
+`work_exec` runs an argv command inside the host-injected `WorkSandbox`; without that service the package notes why and registers the rest.
+It returns `value: { exitCode, truncated }` and, as text, the first `work.maxOutputBytes` (default 65,536) bytes of
+combined stdout/stderr, UTF-8 decoded with invalid bytes replaced; later output is counted and dropped, and
+`truncated: true` says so. The result is tagged `trust: "untrusted_external"` (sandbox processes read workspace
+files), so the kernel wraps it in its envelope. A non-zero exit is a normal result. The run's abort signal and a
+`work.timeoutMs` wall timeout (default 120,000) reach the sandbox; the tool also enforces the timeout itself, and a
+timeout or abort is an error result reading `work_exec timed out after <n>ms` or `work_exec aborted`.
+
+### Host services for connector writes
+
+A connector write tool drafts, waits for the host to approve, then runs once. The package registers it only when the host provides what that takes, as services from a host package listed before `toolsWork`:
+
+| Service | Type | Needed by |
+| --- | --- | --- |
+| `work.idempotency` | `IdempotencyStore` (`createMemoryIdempotencyStore()` or a durable store) | every write tool |
+| `work.approval` | `WorkApprovalGate` (`isApproved(draft)`) | every write tool, unless `work.drafts` is given |
+| `work.drafts` | `WorkDraftStore`, passed to both CLI adapters as `draftStore`; the host approves a draft by marking it `approved` | every write tool, unless `work.approval` is given |
+| `work.recipients` | `ExternalRecipientPolicy` (`allow(address)`; with none, every recipient is denied) | `m365_mail_draft_send`, `gws_mail_draft_send`, `m365_file_draft_share`, `gws_file_draft_share` |
+
+A write tool whose services are missing is not registered, and setup writes one `info` note naming the missing services and the number of tools dropped; the read tools register as before. Write tools declare `effect: { kind: "external_mutation", idempotency: "tool_managed" }`, so they also need agent `ownership`: the kernel derives each call's idempotency key from it and refuses the call without it. `createWorkTools`, the library function, is unchanged: a host that builds its own tool list passes `approval`, `idempotencyStore` and `externalRecipients` itself.
+
+```ts
+const hostServices = definePackage({
+  name: "my-host-work-services",
+  version: "1.0.0",
+  requires: { api: 2 },
+  setup: (prism) => {
+    prism.services.provide("work.idempotency", createMemoryIdempotencyStore());
+    prism.services.provide("work.approval", { isApproved: (draft) => approvals.has(draft.draftId) });
+    prism.services.provide("work.recipients", { allow: (address) => address.endsWith("@corp.example") });
+  },
+});
+const agent = await createAgent({ model, ownership: { tenantId }, packages: [hostServices(), toolsWork({ root, connectors })] });
+```
 
 The bounded document reader is **not** a tool: it is provided as the `work.reader` service so `@arnilo/prism-tools/coding`'s `read` tool can consume it.
 
-The vendored Hermes MIT skills (`docx`, `xlsx`, `powerpoint`, `pdf`) are registered by `loadWorkSkills()` from `vendor/hermes-agent/skills/productivity`, each declaring `requiresTools: work_exec` (`WORK_SKILL_REQUIRES_TOOLS`). They teach `python`, `openpyxl`, `python-docx`, `pypdf` and `soffice` run through the sandbox and never name an `office_*` tool, so a request without `work_exec` (no `work.sandbox` service) hides them. The vendored bytes are unchanged and pinned by `vendor-lock.json`; their 9.6-12.5 KB bodies are the one recorded size exception to the package-skill body cap.
+The vendored Hermes MIT skills (`docx`, `xlsx`, `powerpoint`, `pdf`) are registered by `loadWorkSkills()` from `vendor/hermes-agent/skills/productivity`, each declaring `requiresTools: work_exec` (`WORK_SKILL_REQUIRES_TOOLS`). They teach `python`, `openpyxl`, `python-docx`, `pypdf` and `soffice` run through the sandbox and never name an `office_*` tool, so a request without `work_exec` (no `work.sandbox` service) hides them. The vendored bytes are unchanged and pinned by `vendor-lock.json`; their 9.6-12.5 KB bodies are the one recorded size exception to the package-skill body cap. The vendored bodies name their scripts by relative path, so `loadWorkSkills` prepends one line to each skill's instructions: "Scripts for this skill are in `<skillsRoot>/skills/productivity/<name>/scripts`; run them with work_exec, …". `skillsRoot` defaults to `/opt/prism-work/skills`, where `sandbox/Dockerfile` copies the skills; a host with its own image sets `work.skillsRoot`.
+
+The sandbox image (`sandbox/Dockerfile`) installs the pdf skill's libraries at pinned versions: `pypdf`, `reportlab`, `pdfplumber` and `pypdfium2`. PyMuPDF is not installed (AGPL-3.0), so the pdf skill's OCR fast path (`extract_pymupdf.py`) is unavailable in that image.
 
 ## Config
 
@@ -36,6 +93,9 @@ The vendored Hermes MIT skills (`docx`, `xlsx`, `powerpoint`, `pdf`) are registe
 | `office.enabled` | `true` | `false` registers no `office_*` tool. |
 | `office.maxBytes` | document cap default | OOXML byte cap. |
 | `work.enabled` | `true` | `false` drops `work_exec`. |
+| `work.maxOutputBytes` | `65536` | Bytes of combined output `work_exec` returns (positive integer; the host value is the cap). |
+| `work.timeoutMs` | `120000` | Wall timeout of one `work_exec` call. |
+| `work.skillsRoot` | `/opt/prism-work/skills` | Absolute path of the vendored skills inside the sandbox; named in each skill's script-root line. |
 | `reader.formats` | all four | `["pdf", "docx", "xlsx", "pptx"]` subset. A format whose optional peer is missing is dropped with one warn note. |
 | `reader.maxBytes` / `maxPages` / `maxTextBytes` | reader defaults | Hard caps. |
 | `reader.ocr` | off | `{ provider: "mistral", apiKey: "env:MISTRAL_API_KEY" }`; **one external call per page**. |
@@ -70,8 +130,9 @@ bun add @arnilo/prism @arnilo/prism-tools
 - File tools stay inside `root`; paths are resolved and contained before any read or write.
 - Connector credentials and the OCR key are ref-only and redacted everywhere after resolution.
 - The worker pool starts lazily and is closed in `onDispose`.
+- OOXML is bounded before it is inflated. Every Office parse (`office_*` tools, the reader's DOCX/XLSX/PPTX parsers, `parseDocument`/`importDocument`) first reads the ZIP central directory and refuses ZIP64, more than 8,192 entries, declared uncompressed sizes over `maxUncompressedBytes` (default 64 MiB, in total and per part), and a part over 1 MiB whose compression ratio exceeds `maxCompressionRatio` (default 200). It then inflates each XML part the parser reads under its declared size, one part at a time (a part that inflates past it is refused), and counts worksheet cells against `maxCells`, `word/document.xml` paragraphs against `maxBlocks + maxCells`, and slide parts against `maxSlides`, before the library builds anything. Each refusal is a `DocumentsCapError` naming the limit and the part. Both caps are `DocumentCaps` fields (`resolveDocumentCaps`); the host's value is the cap. The check costs one extra inflate of the read parts: about 12% of the parse time on a 500,000-cell sheet.
 - OCR is off by default and costs one external Mistral call per page when enabled.
 
 ## Optional Office peers
 
-Install `@office-open/docx@0.14.5`, `@office-open/pptx@0.14.5`, `@office-open/xlsx@0.14.5`, `@office-open/xml@0.14.5`, `ajv` and `fast-xml-parser@5.11.1` for Office tools and OOXML reading. Missing peers produce a status note and disable Office tools; connectors and skills still register. Direct documents, sheets and diagrams library imports require their peers. See the [bundle footprint](../README.md#dependencies-and-footprint).
+Install `@office-open/docx@0.14.5`, `@office-open/pptx@0.14.5`, `@office-open/xlsx@0.14.5`, `@office-open/xml@0.14.5`, `ajv` and `fast-xml-parser@5.12.1` for Office tools and OOXML reading. Missing peers produce a status note and disable Office tools; connectors and skills still register. Direct documents, sheets and diagrams library imports require their peers. See the [bundle footprint](../README.md#dependencies-and-footprint).

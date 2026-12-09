@@ -136,7 +136,8 @@ test("no_harm_pw_arm_resolves_to_the_work_outcome_settings", () => {
   const { fabric } = memoryConfigs({ config: "fabric-x-tools", suite: "locomo", ablate: [...SCREEN209_PW_ABLATE] });
   assert.equal(fabric.preset, "conversational");
   assert.deepEqual(fabric.exchanges, { steps: true });
-  assert.deepEqual(fabric.rules, { capture: "confirm" });
+  // The bench path `fabric.rules.capture` is the product's `delivery.priming.rules.capture` (plan 220 Task 5).
+  assert.deepEqual(fabric.delivery.priming.rules, { capture: "confirm" });
   assert.deepEqual(fabric.lessons, { nudge: true });
 });
 
@@ -250,9 +251,8 @@ test("action_tool_records_test_commands_only", async () => {
 test("work_job_names_the_paid_simulator_and_paid_answers", () => {
   const large = screen209Jobs().find((item) => item.id === "209-screen.work.large.P");
   const argv = screen209WorkArgv(large, { output: "/x.json", maxInput: 1 });
-  assert.ok(argv.includes("--simulator-paid"), "the gate names Qwen Flash as the paid simulator");
+  assert.ok(argv.includes(large.simulator));
   assert.ok(!argv.includes("--free-only"), "the large answer model is a named paid model (amendment 7)");
   assert.equal(large.simulator, "commandcode/Qwen/Qwen3.7-Flash");
-  assert.ok(!screen209WorkArgv({ ...large, simulatorPaid: false }, { output: "/x.json", maxInput: 1 }).includes("--simulator-paid"));
-  assert.equal(parseLiveArgs([...liveArgs(), "--simulator-paid"]).simulatorPaid, true);
+  assert.deepEqual(screen209WorkArgv({ ...large, simulatorPaid: false }, { output: "/x.json", maxInput: 1 }), argv);
 });

@@ -16,12 +16,12 @@ import type {
   AttentionCompiler,
   AttentionCompilerContext,
   AttentionCompilerOptions,
+  AttentionInputCapOptions,
   AttentionReport,
   AttentionTrigger,
   AttentionTriggerDecision,
   AttentionTriggerFunction,
   AttentionTriggerState,
-  AttentionInputCapOptions,
 } from "./attention-types.js";
 import {
   capToolResultSummary,
@@ -564,7 +564,7 @@ function toolResultTargets(options: {
     const fold = options.fold;
     if (!fold) return true;
     if (options.turn - target.rowTurn < fold.minAgeTurns) return false;
-    return estimateTextBytes(toolResultFoldText(block.result, block.error, message.content)) >= fold.minBytes;
+    return estimateTextBytes(toolResultFoldText(block.result, block.error, message.content, message.metadata)) >= fold.minBytes;
   });
 }
 
@@ -578,7 +578,7 @@ async function foldedBody(
   const cached = options.attentionFold?.bodies.get(target.toolCallId);
   if (cached !== undefined) return { body: cached, cached: true };
   const { block, message } = target;
-  const text = toolResultFoldText(block.result, block.error, message.content);
+  const text = toolResultFoldText(block.result, block.error, message.content, message.metadata);
   const fold = options.fold;
   const body = fold
     ? capToolResultSummary(

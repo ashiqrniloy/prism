@@ -136,11 +136,11 @@ Plan 210 measured or tested every optional fabric feature. The 14 below are remo
 | `similar` links written by consolidation | a link from a near-duplicate insert to its neighbour | none; pass explicit `links` |
 | config `recall.supersessionHint` | `"all"` (default) or `"keyed-only"` marker for older group members | none: the `"all"` behaviour is the only one |
 | exchange archive keywords (`exchangeKeywords` is no longer written to exchange notes) | deterministic entities, dates and category terms added to each archived exchange | none; the exchange text is indexed as written |
-| exchange `dates` resolution (`resolveDates`) and the `memory.recall` tool parameters `from`, `to` and `order` | resolved event dates and a time window / time order on recall | none; `gather` still lists oldest first |
+| exchange `dates` resolution (`resolveDates`) and the `memory.recall` tool parameters `from`, `to` and `order` | resolved event dates and a time window / time order on recall | none; `mode: "chronology"` lists oldest first (plan 219.1 Task 7) |
 
 Measured behaviour changes (plan 210 wave 1, each negative for the feature in the leave-one-out arm): exchange keyword enrichment, the timeline (`dates`, `from`, `to`, `order`) and the `keyed-only` supersession marker. `memory.recall` results for exchange notes no longer carry enrichment keywords or resolved dates, and the `memory.recall` tool schema lost `from`, `to` and `order`. Read-time grouping of archived exchanges by shared subject terms read those keywords, so it no longer groups them; keyed notes and `supersedes` edges still group. The `similar` link and the widening wording also change what the model sees in a `memory.insert` result and the `key` parameter description.
 
-Five features are held in the experimental tier (they may change in a minor version): `recall.multiQuery`, `recall.unmatchedTerms`, `recall.stateGrouping`, `delivery.directory` and `navigation.agenticLexical`; see the fabric README's `## Compatibility`.
+Five features were held in the experimental tier (they may change in a minor version): `recall.multiQuery`, `recall.unmatchedTerms`, `recall.stateGrouping`, `delivery.directory` and `navigation.agenticLexical`; see the fabric README's `## Compatibility`. Plan 219.1 Task 7 replaced `recall.stateGrouping` with the `history` recall mode (above).
 
 ## Wiki → knowledge outside memory
 
@@ -160,16 +160,145 @@ Plan 216 Task 3 (owner decision 2026-11-08) moved the ontology out of memory. Th
 | `resolveMemoryWorkerLimits`, `measureWorkerJson`, `truncateWorkerText`, `runMemoryWorkerLoop` (and their types) from `@arnilo/prism-memory-observational`; `ObservationalMemoryError`/`ObservationalMemoryLimitError` from the worker loop | `@arnilo/prism-memory-system/core`, with `MemoryWorkerError`/`MemoryWorkerLimitError` |
 | `scanScopedMemoryContent` inside the fabric | `@arnilo/prism-memory-system/core` (the wiki runs the same trust scan) |
 
+## Long-term memory: session consolidation retired (plan 219 Task 3)
+
+Rehearsal is the only door from a session into long-term memory (`@arnilo/prism-memory-system`, README `## Rehearsal`). The session-consolidation pass and the observational promotion path it replaces are removed with no alias. A host config that still sets `ltm.promote` (any value, `false` included) fails when the package loads with `promote_retired` and a hint to Rehearsal.
+
+| Removed | Was | Migration |
+| --- | --- | --- |
+| config `ltm.promote` and every `promote.*` field (`model`, `minScore`, `weights.*`, `maxCandidates`, `minTurnsBetween`, `derivableFrom`, `maxOutputTokens`, `thinkingLevel`) | the opt-in extractor pass over the session tail | delete it; Rehearsal is on when `stm` and `ltm` are both on (`rehearsal.model` picks its worker) |
+| command `memory:consolidate`; `MemoryFabric.consolidate(session)` | one consolidation pass now | `memory:episode:end` / `memory.system.endEpisode(session)`, or `memory:rehearse` / `memory.system.rehearse(session)` |
+| the `turn.completed` and `session.opened` consolidation triggers | a background pass every `minTurnsBetween` turns with new STM task-state decisions, and a catch-up on restore | Rehearsal's triggers: episode end, the 80,000-token STM backstop, the command, the API, and one bounded pass on dispose |
+| `memory:status` fields `refused` and `last` (the last pass's counts) | consolidation counts and trust-scan refusals | Rehearsal's report in `memory:session:status` (`rehearsal.last`): written by kind, rejected by reason |
+| type exports `MemoryFabricPromoteConfig`, `ResolvedPromoteConfig`, `FabricConsolidationReport`, `ConsolidationExtractionReason`, `PromotionWeights`, `MemoryFabricConsolidateOptions`, `MemoryFabricConsolidateResult`, `MemoryFabricConsolidateSource` | the pass's config, report and API types | none |
+| `CreateMemoryFabricOptions.promote`, `.promoteRoot`, `.repositoryRules`, `.exchanges`, `.resolveModelClient` | the extractor's inputs on the direct `createLongTermMemory` API | none: long-term memory makes no model call |
+
+Kept, through Rehearsal's write gate: the rejection reasons and the trust, secret, ephemeral and derivable checks, and narrowing by contradiction (`write_note { overrides }` writes the narrower exception). A stored note that carries a `promotion` score stamp, `generated.by: "promotion"` or an exchange's `consolidatedAt` still reads; nothing writes them now.
+
+## Session recall tool retired: one recall surface (plan 219 Task 4)
+
+`memory.recall` is the one recall surface across tiers (`@arnilo/prism-memory-system`, README `### Recall`). The session `recall` tool and its `recall` config switch were stable in 0.14 and are retired with no alias (an owner exception to the session tier's stability promise). A host config that sets `recall` (any value) fails when the package loads with `option_retired`.
+
+| Removed | Was | Migration |
+| --- | --- | --- |
+| tool `recall { id, detail? }` | one STM record by its 12-character id | `memory.recall { ids: [id], detail? }`; the same call also resolves long-term note ids, and `memory.read { ids }` accepts STM ids too |
+| tool `recall { query, limit? }` | a lexical query over this session's STM records | `memory.recall { query, tier: "session", limit? }`; without `tier`, a query shows long-term hits, then at most 3 STM lines in their own section |
+| tool `recall { cursor, … }` and `recall { entry, offset?, limit? }` | branch paging and one original entry by byte offset | `memory.recall { cursor, … }` and `memory.recall { entry, offset?, limit? }`, unchanged |
+| config `recall` (default `true`) | expose the `recall` tool while the session toggle is on | delete it; `memory.recall` reaches the session tier whenever `stm` is on, and `recallLimits` still bounds it |
+| an approval or policy rule naming the tool `recall` | the session tool | name `memory.recall` (its effect is `read`) |
+
+With `ltm: false`, the session tier registers a read-only `memory.recall` of its own, so the `stm` profile keeps recall. A record's result value moves under `sessionRecords` (and long-term notes under `notes`, unknown ids under `unknown`).
+
+## One lexical analyzer and scorer across stores (plan 219.1 Task 3)
+
+Every store now matches analyzed terms and one BM25F scorer in `@arnilo/prism-memory-system/core` ranks them
+(core README `## Lexical retrieval and embedding-less records`). No alias is kept.
+
+| Removed or changed | Was | Migration |
+| --- | --- | --- |
+| `lexicalTerms(text)` | the analyzer's name | `analyzeLexical(text)`: the same `Set<string>`; it now segments CJK and Thai into words and stems Latin-script tokens only |
+| `tokenizeLexical(text)` | the in-memory store's tokenizer | `analyzeLexical(text)` |
+| `VectorStore.lexicalQuery({ ...scope, text, topK })` returning ranked hits | each store ranked its own way (FTS5 `bm25()`, `ts_rank`, coverage) | `lexicalQuery({ ...scope, terms })` takes analyzed terms and returns unranked candidates with their `fields`; call `queryLexical(store, { ...scope, terms: [...analyzeLexical(query)], topK })` for ranked hits. A custom store also implements `lexicalStats(scope, terms)` |
+| lexical hit `coverage` = the share of query terms matched; `score` = coverage or a store score | coverage ignored term rarity | `coverage` is IDF-weighted confidence and `score` is BM25F relevance, both in [0,1]. Re-check a host floor set on the old scale |
+| Postgres columns `text_tsv`, `note_subject_tsv` and their indexes | an english `tsvector` of the raw text and the key/entity subject | dropped on open; `lex_body`, `lex_keys`, `lex_cues`, `lex_terms` are backfilled in batches. Lexical reads fail with `MemoryLexicalIndexRebuildingError` (`lexical_index_rebuilding`) until it finishes; a store opened with `skipMigrations` needs `backfillPostgresLexicalIndex` |
+| SQLite schema version 4 (one FTS5 text plus keys) | `bm25(…, 1.0, 3.0)` over the raw text | version 5, migrated on open: three analyzed fields. A version 5 file does not open in an older release |
+| config `ltm.retrieval` | removed by plan 210 as the `"hybrid"` mode string | now an object: `ltm.retrieval.fields` (`body`, `keys`, `cues` BM25F weights; experimental). The old string still fails, on its type |
+
+## One bounded activation score (plan 219.1 Task 4)
+
+Long-term recall ranks by `relevance + min(priorBand, …)` (system README `### Retrieval`). The old additive priors
+are replaced with no alias.
+
+| Removed or changed | Was | Migration |
+| --- | --- | --- |
+| config `ltm.scopes.priors` | additive scope priors after RRF (path 0.15, project 0.1, team 0.075, agent 0.05, user 0; each up to 0.5) | `ltm.retrieval.levels`: the scope term's value per level in [0,1] (the old priors ÷ 0.15: path 1, project 2/3, team 1/2, agent 1/3, user 0), weighted by `ltm.retrieval.terms.scope`. The old key fails with `recall_priors_moved` |
+| config `ltm.lifecycle.recall` (`retrieval`, `storage`) | strength priors `w_R·σ(R) + w_S·σ(S)`, 0.05 each | `ltm.retrieval.terms.storage`, `.retrieval` and `.decay` (default 0.5 each): relative shares of the band, not absolute priors. The old key fails with `recall_priors_moved` |
+| a prior's size | up to 0.5 per scope plus 1.0 from strengths | at most `ltm.retrieval.priorBand` in total (default 0.1, capped at 0.25) |
+| one active scope | no prior applied | the same activation as several scopes |
+| `createLongTermMemory({ scopePriors })` | per-level priors | `activation: { priorBand, terms, levels }` |
+| type exports `ScopePriors`, `StrengthWeights` | — | `ScopeLevelValues`, `ActivationWeights` (and `Activation`, `ActivationConfig`, `ActivationConfigInput`, `ActivationTerm`) |
+| a recall hit's `score` | the scope-fused RRF score plus priors, or the store's relevance with one scope | the activation (relevance in [0,1] plus the prior); `explain` adds `relevance`, `confidence` and `terms` |
+
+## Query cues: time and context (plan 219.1 Task 5)
+
+A time expression in the query and the session's context now rank long-term recall instead of filtering it (system
+README `### Retrieval`). Both are activation terms inside `ltm.retrieval.priorBand`.
+
+| Removed or changed | Was | Migration |
+| --- | --- | --- |
+| `MemoryFabricRecallOptions.tRef` (`{ from, to }`) | a hard filter on the note's `tRef` (else write time) | `time: { from, to }` (or a parsed cue): a proximity prior over the note's own time, never a filter. The result's `time` names the interval applied. For a hard window on episodes use `from`/`to` with `kinds: ["episode"]` |
+| passive recall of "last week", "in March" | a reference-window filter plus `asOf` set to the window's end | the `time` prior; `asOf` is no longer moved. More forms parse ("two weeks ago", "last spring", "in 2025", "before the <episode title>") |
+| `memory.recall` with a time expression | no time handling | parsed relative to the latest user turn, removed from the query text, and named in the output (`time≈…`) |
+| — | — | new config `ltm.retrieval.time` and `ltm.retrieval.context` (each a boolean or an object, default on) and the term weight `ltm.retrieval.terms.context` (0.3); new type exports `AppliedTimeCue`, `QueryTimeCue`, `TimeInterval`, `TimeCueConfig`, `TimeCueConfigInput`, `ContextCueConfig`, `ContextCueConfigInput` |
+
+## The association index (plan 219.1 Task 6)
+
+Linked and related notes now reach recall through spreading activation over a derived association index instead of a
+one-hop link expansion (system README `### Retrieval`).
+
+| Removed or changed | Was | Migration |
+| --- | --- | --- |
+| one-hop link expansion | linked notes of the hits fetched and appended after the ranking | spreading activation (≤ 2 hops, fan-weighted) feeds the `association` term; a neighbour is ranked inside `priorBand` and eligibility-checked like any hit. Raise `ltm.retrieval.terms.association` to weigh it more, or set `ltm.retrieval.association: false` to turn it off |
+| `explain` row `link: true` | the note came from link expansion | the note entered through the association index (relevance 0) |
+| SQLite / markdown index schema v5 | — | v6, migrated on open: `memory_config.association_version` and the `semantic_memory_assoc` table, built from the stored notes on first open |
+| Postgres | — | new tables `<table>_assoc` and `<table>_assoc_state`, created and filled on open (`migrate` on) |
+| custom `VectorStore` | link expansion read `getByIds` | optional `associations(query)` and `rebuildAssociations()`; a store without them gets no spreading, and recall ranks as before |
+| — | — | new config `ltm.retrieval.association` (`{ enabled, seeds, hops, maxNodes }`); hit fields `episodeOf`, `episodeMembers`; type exports `AssociationConfig`, `AssociationConfigInput` (system) and `AssociationQuery`, `AssociationNeighbours`, `noteAssociationNode`, `associationNoteId` (`./core`) |
+
+## Recall modes (plan 219.1 Task 7)
+
+`memory.recall` takes `mode: lookup | gather | chronology | history` and infers one from the query wording when it is
+absent (system README `### Retrieval`). The first output line names the mode, for example `mode=lookup (inferred)`.
+The modes replace the gather flag, the time order and read-time state grouping, with no alias.
+
+| Removed or changed | Was | Migration |
+| --- | --- | --- |
+| config `ltm.recall.gather` and the `memory.recall` parameter `gather` | opt-in: one call returned the whole matching history, oldest first, in 3,000 tokens | `mode: "gather"` (MMR selection, up to 64 compact lines) or `mode: "chronology"` (the same, oldest first); always available. The config key fails closed with `unknown key "gather"` |
+| `MemoryFabricRecallOptions.order` (`"relevance"` / `"time"`) | time order on a library `recall()` | `mode: "chronology"` (or `"lookup"` for relevance) |
+| read-time state grouping (`groupRecallHits`, `DEFAULT_SUBJECT_DICE`): same-key notes, `supersedes` edges and exchanges with shared keywords grouped newest first, older members marked `superseded by <id> on <date>?` on every recall and in passive delivery | a hint on every recall, from text similarity too | `mode: "history"`: chains from `supersedes`, `corrects`, keys and `supersedes`/`corrects`/`contradicts` links only, the older side marked `superseded by <id> on <date>` (no question mark) or `conflicts with <ids>`. A lookup and passive delivery carry no marker. History reads the retired predecessor of a correction by id |
+| `memory.recall` output | began with the summary or the abstention line | begins with `mode=<mode>`, and ` (inferred)` when inferred. A page link repeats an explicit mode |
+| — | — | new config `ltm.retrieval.modes` (`false`, or `{ enabled, gather: { window, hits, budget, lambda } }`); hit field `conflictsWith`; `MemoryFabricRecallOptions.mode`; exports `RecallMode`, `RecallModesConfig`, `RecallModesConfigInput` |
+
+## Metamemory (plan 219.1 Task 8)
+
+Each recall states its confidence: `answer`, `partial` or `none` (system README `### Retrieval`). `memory.recall`
+prints it on the line after the mode. The fitted thresholds replace the 0.34 floors, with no alias.
+
+| Removed or changed | Was | Migration |
+| --- | --- | --- |
+| the 0.34 no-match floor (`RECALL_NO_MATCH_CONFIDENCE`) | a best shown confidence below 0.34 abstained | `none` below `ltm.retrieval.metamemory.partial` (0.0006): only a recall with no match abstains. A weak match is shown as `partial` |
+| the 0.34 archive trigger (`ARCHIVE_SEARCH_COVERAGE`) | archives searched when the first active hit's confidence was below 0.34 | archives searched when the active outcome is `partial` or `none` |
+| the `Unmatched terms in returned notes: …. Try another phrasing.` line | after the hits | the confidence line's `matched=[…] missing=[…]`, plus `try=[…]` on a partial result; the value keeps `unmatchedTerms` |
+| the abstention line `no matching memory for: <queries>; scopes: <levels>` | — | adds `; archive: searched` or `; archive: not searched`, after a `confidence=none` line |
+| probation's floor (0.34) | — | `ltm.retrieval.metamemory.answer` (0.2779) |
+| — | — | new config `ltm.retrieval.metamemory` (`false`, or `{ enabled, answer, partial }`); `MemoryFabricRecallResult.confidence` and `.archiveSearched`; tool value `confidence`, `confidenceScore`, `routesAgree`, `matchedTerms`, `suggestedTerms`; exports `ConfidenceReading`, `MetamemoryConfig`, `MetamemoryConfigInput`, `RecallConfidence`, `RouteAgreement` |
+
+## Priming config (plan 220 Task 5)
+
+Every mechanism that brings long-term memory to the agent before it asks now sits under one section,
+`ltm.delivery.priming` (system README `## Priming`). The fields moved unchanged, with no alias.
+
+| Removed or changed | Was | Migration |
+| --- | --- | --- |
+| config `ltm.directory` | the long-term memory index in the prefix | `ltm.delivery.priming.directory`. The old key fails with `priming_fields_moved` |
+| config `ltm.rules` | standing rules and rule capture | `ltm.delivery.priming.rules`. The old key fails with `priming_fields_moved` |
+| config `ltm.cues` | path cues | `ltm.delivery.priming.cues`. The old key fails with `priming_fields_moved` |
+| config `ltm.inject` | the passive tail | `ltm.delivery.priming.inject`. The old key fails with `priming_fields_moved` |
+| `ResolvedMemoryFabricConfig.directory`, `.rules`, `.cues`, `.inject` | resolved at the top level | `resolved.delivery.priming.*`, plus `enabled`, `scope` and `exemplar` |
+| a preset's `inject`, `rules`, `cues` | top-level fields a host field replaced whole | `delivery.priming.<field>`: a host's `delivery.priming.<field>` replaces that one field; `delivery.priming: false` replaces them all; `preset.overridden` names `delivery.priming.<field>` |
+| — | — | new: `ltm.delivery.priming.scope` (the scope pre-activation block, default on, `maxTokens` 400), `ltm.delivery.priming.exemplar` (default `false`), `ltm.delivery.priming: false` (every mechanism off and the `priming` activation term 0), recall option `primed`, error code `priming_fields_moved` |
+
 ## Observational memory → `@arnilo/prism-memory-system`
 
-Plan 216 Task 4 (owner decision 2026-11-08) moved the session tiers into the memory system, under the component names of the memory model (STM → WM → rehearsal → LTM). There is no alias: a manifest or host config that still names `@arnilo/prism-memory-observational` fails closed with the loader's own `package_missing` or `import_failed` error, which names the package. The old name was never published.
+Plan 216 Task 4 (owner decision 2026-11-08) moved the session tiers into the memory system, under the component names of the memory model (STM → WM → rehearsal → LTM). WM was later removed (plan 218.4): the `wm` key, `wm.*`, `stm`/`wm` `.instruction` for WM, `memory:session:model { wm }` and the `wmModel` state field below are retired, and a `wm` key fails closed ([migration.md](migration.md)). There is no alias: a manifest or host config that still names `@arnilo/prism-memory-observational` fails closed with the loader's own `package_missing` or `import_failed` error, which names the package. The old name was never published.
 
 | Before | Now |
 | --- | --- |
 | `@arnilo/prism-memory-observational` (`packages/memory/observational`), `memoryObservational(config)` | `@arnilo/prism-memory-system` (`packages/memory/system`), `memorySystem(config)` |
 | `memoryObservationalConfigSchema`, `resolveMemoryObservationalConfig`, `MemoryObservationalConfig` and the `MemoryObservational*` config types | `memorySystemConfigSchema`, `resolveMemorySystemConfig`, `MemorySystemConfig`, `MemorySystem*` |
 | config `observer.*` (`observer.messageTokens`) | `stm.*` (`stm.triggerTokens`); config validation rejects the old key and `resolveMemorySystemConfig` names the successor |
-| config `reflector.*`, `dropper.*` | `wm.*`, `rehearsal.*`; they run today's reflector and dropper until plans 218–219 |
+| config `reflector.*`, `dropper.*` | `wm.*` (later removed, plan 218.4), `rehearsal.*`. Rehearsal replaced the dropper (plan 219 Task 2): `rehearsal.targetTokens` fails naming `rehearsal.triggerTokens` (the 80,000-token backstop) and `rehearsal.targetRatio` (0.2) |
+| the dropper's `drop_observations` worker tool | Rehearsal's `write_note`, `write_episode`, `skip` and `judge { retain, release }`; a release is a `memory.session.observations.dropped` record with `by: "rehearsal"` and a reason |
 | no way to pass a worker prompt or reasoning level from package config | `stm`/`wm`/`rehearsal` `.instruction` (appended to the default prompt) and `.thinkingLevel` |
 | commands `om`, `om:model { observer?, reflector? }`, `om:status`, `om:view` | `memory:session`, `memory:session:model { stm?, wm? }`, `memory:session:status`, `memory:session:view` |
 | event `om.status`; background task `om.observe` | `memory.session.status`; `memory.session.observe` |
@@ -197,16 +326,16 @@ Plan 216 Task 5 (owner decision 2026-11-08) moved the fabric into the memory sys
 
 ### Long-term working memory, the episode view and episode merge (removed)
 
-Plan 216 Task 7 (owner decision 2026-11-08) removed three long-term memory features; the working-memory name now belongs to the memory system's WM component. A retired config field fails closed when the package loads (`/ltm/<path> unknown key "<field>"`, or an enum error for a list value); a retired write or store fails with a named `MemoryValidationError` code.
+Plan 216 Task 7 (owner decision 2026-11-08) removed three long-term memory features; the working-memory name then belonged to the memory system's WM component (itself removed by plan 218.4). A retired config field fails closed when the package loads (`/ltm/<path> unknown key "<field>"`, or an enum error for a list value); a retired write or store fails with a named `MemoryValidationError` code.
 
 | Removed | Was | Migration |
 | --- | --- | --- |
 | `kind: "working"`, labeled blocks, `MEMORY_FABRIC_WORKING_KEY`, `FABRIC_BLOCK_LABEL`, `readFabricBlock` | per-thread working memory in long-term memory, sent as the `fabric-working` tail block | write a durable kind (`fact`, `preference`, `procedure`, `decision`) or use the WM component; `remember({ kind: "working" })` fails with `working_memory_retired` |
 | the `block` parameter of `memory.insert`, `memory.replace` and `memory.forget`; `working` in `memory.recall` `kinds`; `MemoryFabricForgetInput.block` | edits to a labeled working block | `memory.insert { kind \| path }`, `memory.replace { path \| id }`, `memory.forget { id }`. With `semantic: false` only file paths remain writable |
-| config `ltm.workingMemoryTemplate`, `ltm.limits.maxWorkingMemoryBytes`, `"working"` in `ltm.inject.kinds` | the working block's template and byte cap | remove them |
+| config `ltm.workingMemoryTemplate`, `ltm.limits.maxWorkingMemoryBytes`, `"working"` in `ltm.delivery.priming.inject.kinds` | the working block's template and byte cap | remove them |
 | `Memory.getWorking`, `updateWorking`, `deleteWorking`, `renderWorking`, `createWorkingMemoryProcessor`; `CreateMemoryOptions.workingStore`, `.schema`, `.validateWorkingMemory`, `.workingMemoryTemplate`; `MemoryContextProviderOptions.includeWorking`; `MemoryLimits.maxWorkingMemoryBytes` | the library working-memory API | none in long-term memory; drop the calls and options |
 | `WorkingMemoryStore`, `WorkingMemoryRecord`, `WorkingMemoryKey`, `WorkingMemoryUpdateMode`, `WorkingMemoryUpdateOptions`, `WorkingMemoryProcessorOptions`, `renderTemplate` (`@arnilo/prism-memory-system/core`); `createMemoryWorkingStore`, `MemoryWorkingStoreOptions` (`@arnilo/prism-memory-system`); the `workingStore` member of the SQLite, Postgres, markdown and conformance store sets and of `MemoryOkfStores`; `ExportMemoryOkfResult.working` | the working store contract and its drivers | pass only `vectorStore`. A markdown store (or OKF bundle) that still holds `<resource>/working/<thread>.md` fails to open with `working_memory_retired`: export what you need from the file (one fenced JSON block), then move the `working/` directory out of the root. An SQL `working_memory` table is left in place and never read |
-| the episode view: `remember({ kind: "episode", id })` over an observational-memory id | a note read from the session ledger without writing a row | none yet: the `episode` kind is reserved for the stored episode (plan 219) and writing it fails with `episode_kind_not_available`. `observational` stays for `reflectionId` promotion and `searchConversation` |
+| the episode view: `remember({ kind: "episode", id })` over an observational-memory id | a note read from the session ledger without writing a row | a stored, immutable episode (plan 219 Task 1): `remember({ kind: "episode", content, episode: { title, startedAt, endedAt, outcome } })`; the old call fails with `requires the episode fields`. `observational` stays for `searchConversation` |
 | config `ltm.lifecycle.merge.episodes` (`minCluster`, `model`); `EPISODE_MERGE_TOOL`, `EPISODE_MERGE_SYSTEM`, `episodeClusters`, `summarizeEpisodeCluster`, `MAX_EPISODE_CLUSTER`, `DEFAULT_EPISODE_MIN_CLUSTER`, `EpisodeCluster`, `EpisodeSummary`; `memory:maintain` / `maintain()` report field `episodesMerged` | one model call per episode cluster during maintenance | remove the field; maintenance makes no model call |
 
 The presets' context blocks are unchanged. Their tool schemas changed (the `block` parameters, the `working` kind and the descriptions that named them), so the tool catalogue the model sees changed with them.

@@ -44,14 +44,14 @@ describe("time-scoped recall", () => {
       topK: 10,
       from: "2026-02-01",
       to: "2026-02-28",
-      order: "time",
+      mode: "chronology",
     });
     assert.deepEqual(
       window.hits.map((hit) => hit.id),
       [february.id],
     );
 
-    const ordered = await fabric.recall("checkup booking", { kinds: ["fact"], topK: 10, order: "time" });
+    const ordered = await fabric.recall("checkup booking", { kinds: ["fact"], topK: 10, mode: "chronology" });
     assert.deepEqual(
       ordered.hits.map((hit) => hit.id),
       [january.id, february.id, march.id],
@@ -59,7 +59,7 @@ describe("time-scoped recall", () => {
     assert.equal(ordered.hits[1]?.dates?.[0]?.text, "last month");
 
     await assert.rejects(() => fabric.recall("checkup", { from: "2026-03-01", to: "2026-02-01" }), MemoryValidationError);
-    await assert.rejects(() => fabric.recall("checkup", { order: "newest" as "time" }), MemoryValidationError);
+    await assert.rejects(() => fabric.recall("checkup", { mode: "newest" as "lookup" }), MemoryValidationError);
   });
 
   it("time_window_finds_archived_note_beyond_the_relevance_preload", async () => {

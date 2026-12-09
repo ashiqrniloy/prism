@@ -1,5 +1,106 @@
 # Migration guide
 
+## 0.14.x → 0.15.0: hooks-json trust moves to host code
+
+`@arnilo/prism-extensions/hooks-json` config is the hooks file and defines hooks only (plan 241 Task 5).
+
+| 0.14.x | 0.15.0 |
+| --- | --- |
+| `allowCommands` in package config | `hooksJson({ allowCommands })` factory option; in config it fails with `config_unknown_key` |
+| `env` in package config | `hooksJson({ env })` factory option (refs only, else `secret_literal`) |
+| `hookCommandHash(handler)` hashes the argv | `hookCommandHash(handler, { cwd })` also hashes workspace scripts the argv names; 0.14.x pins fail the load: re-pin |
+| Reference host passes `.prism/hooks.json` whole | Pins and refs come from the host config's `hooks` field; a workspace file with `allowCommands`/`env` stops the coding worker |
+
+```ts
+// before
+hooksJson({ config: { ...file, allowCommands: { "./lint.sh": pin }, env: { T: "env:T" } } });
+// after
+hooksJson({ cwd, config: file, allowCommands: { "./lint.sh": hookCommandHash(handler, { cwd }) }, env: { T: "env:T" } });
+```
+
+## 0.14.x → 0.15.0: session owner columns are backfilled
+
+Plan 246 Task 2. Applies to the SQLite and Postgres stores.
+
+- **Migration `015_session_owner_columns`** (`PERSISTENCE_SCHEMA_VERSION` 15) runs when the store first
+  opens. Like 013, it reads every `prism_session_entries` row once: it sets the `prism_sessions`
+  `tenant_id`/`account_id`/`user_id` of each session that has entries to the value all its entries carry
+  in `metadata` (a non-null value already on the row counts as one more), else `NULL`. Scoped
+  `searchSessions`, `listSessions` and tenant retention then see sessions written before 0.15.0. A session
+  whose entries are unstamped or disagree leaves every named scope for that key, including one that
+  `appendSession` had owned.
+- The previous values of every changed row are kept in `prism_session_owner_backup`, and a new index
+  `prism_sessions_owner_updated_idx` serves scoped pages.
+- **Rollback to 0.14.x:** run `ROLLBACK_015_SESSION_OWNER_COLUMNS` (SQLite) or the text of
+  `buildRollback015Ddl(schema)` (Postgres) with every store closed. It restores the backed-up values, drops
+  the index and the backup table, and deletes the 015 history row. Once a rollback is no longer wanted,
+  `DROP TABLE prism_session_owner_backup` frees the space. See the store READMEs.
+
+## 0.14.x → 0.15.0: session deletion respects scope and every legal hold
+
+Plan 241 Task 8. Applies to the SQLite and Postgres stores.
+
+- **Migration `014_legal_hold_resource_index`** adds the index `prism_legal_holds_resource_idx
+  (resource_kind, resource_id)`. It rewrites no rows and runs when the store opens.
+- **`deleteSession` on a held session throws.** A legal hold placed under any scope now blocks the delete:
+  `PersistenceLifecycleError` with code `ERR_PRISM_SESSION_HELD`, and nothing is deleted (it used to
+  delete). `agent.sessions.delete` passes the error through; an absent or out-of-scope session still rejects
+  with `SessionNotFoundError`.
+- **`applyRetention({ candidates })` is scoped.** A caller-named candidate is deleted only when its entries
+  are inside the caller's scope, the rule `deleteSession` uses. An out-of-scope, absent or entry-less
+  candidate is neither deleted nor reported. A host that named entry-less sessions should let discovery
+  (`policy.maxAgeDays`, no `candidates`) expire them. A held candidate is listed in `skippedHeld` whichever
+  scope placed the hold.
+
+## 0.14.x → 0.15.0: one approval is one execution, one suspension resumes once
+
+Plan 241 Task 9. Applies to the kernel's `session.resume`.
+
+- **A resumed `allow_once` answers its call once.** After the approved call is dispatched, a call with the
+  same tool-call id and arguments asks again (or suspends). A test provider that re-emits the first turn's
+  call after a resume (a fresh mock per agent, say) now sees the run suspend again: share the provider
+  across the suspending and the resuming agent, or answer with `allow_for_run`.
+- **`resume` appends a claim.** The branch gains one `run_checkpoint` entry (status `running`, the
+  suspended run's id) between the `suspended_run` entry and the resumed run's messages. Code that reads
+  the entry after the suspension, or counts entries, sees it. It never reaches `messages()` or provider
+  input.
+- **A second resumer fails stale.** Two resumes of one suspension, on any handle or process over a store
+  with `tipCheck`, admit one; the other rejects with `ERR_PRISM_DECISION_STALE` before any event (it used
+  to run the approved tool, then fail with `session_conflict`). A host that retries approval webhooks can
+  treat that error as "already handled".
+
+## 0.14.x → next memory release: working memory removed
+
+`@arnilo/prism-memory-system` no longer has working memory (WM). Session memory is STM → Rehearsal → LTM, and no
+alias is kept. WM was experimental and off by default since 0.14.0, so a host that never set `wm` changes nothing.
+- **Config.** A `wm` key (or `components.wm`) fails closed: the package schema refuses it as an unknown key, and
+  `resolveMemorySystemConfig` throws `"wm" was retired (plan 218.4); session memory is STM-only`. Delete `wm` and
+  every `wm.*` setting. The retired `reflector` key now names `stm` as its successor.
+- **Rehearsal (plan 219 Task 2).** An omitted `rehearsal` is on when `stm` and `ltm` are both on. It no longer trims
+  the pool to a token target: it runs at `memory:episode:end` / `memory.system.endEpisode(session)`, on
+  `memory:rehearse` / `rehearse(session)`, once on dispose, and mid-episode only when the active STM surface reaches
+  `rehearsal.triggerTokens` (80,000). It writes LTM candidates (`generated.by: "rehearsal"`) and releases what it judged
+  done toward `rehearsal.targetRatio` (0.2). `rehearsal.targetTokens` fails naming `rehearsal.triggerTokens` and
+  `rehearsal.targetRatio`; `memory:session:status`'s `thresholds.targetTokens` is now `rehearsalTriggerTokens` and
+  `rehearsalTargetRatio`. Set `rehearsal: false` to keep STM + LTM with no Rehearsal call.
+- **Commands and status.** `memory:session:model` takes `{ stm? }`; `memory:session:status` and `memory:session:view`
+  drop every `wm*` field; `memory:scope` takes `{ text }`, `{ path }` or `{ clear: true }` (no `finished`).
+  `memory.system.rehearse` and `endEpisode` take the session and answer Rehearsal's report (plan 219 Task 2).
+- **Long-term memory.** `remember({ reflectionId })` fails with `MemoryValidationError`.
+- **Session consolidation retired (plan 219 Task 3).** `ltm.promote` (any value) fails with `promote_retired`;
+  `memory:consolidate` and `fabric.consolidate` are gone, and so are the `turn.completed` / `session.opened`
+  consolidation triggers and `memory:status`'s `refused` / `last` fields. Rehearsal writes from sessions instead:
+  end episodes with `memory:episode:end` or `memory.system.endEpisode(session)`. The rows are in
+  [migrate-to-0.13.md](migrate-to-0.13.md#long-term-memory-session-consolidation-retired-plan-219-task-3).
+- **Session `recall` tool retired (plan 219 Task 4).** `memory.recall` is the one recall surface: `{ ids }` replaces
+  `recall { id }`, and `query`, `cursor` and `entry` carry over (`tier: "session"` for the session tier alone). A config
+  that sets `recall` fails with `option_retired`. The rows are in
+  [migrate-to-0.13.md](migrate-to-0.13.md#session-recall-tool-retired-one-recall-surface-plan-219-task-4).
+- **Removed exports.** `WM_RECORDED`, `OBSERVATIONS_TOMBSTONED`, `SCOPE_STEP`, `activeWmItems`, `MemoryWmItem` and
+  the other WM, tombstone and scope-step types; the full list is in the package changelog.
+- **Old sessions.** A ledger's WM, tombstone and scope-step records are ignored, so a record WM had tombstoned is
+  back on the STM surface.
+
 ## 0.13.x → 0.14.0: a breaking release
 
 0.14.0 is a breaking release. Before 1.0.0, Prism follows semver for 0.x: a `0.Y.0` release may break, and a
@@ -11,14 +112,13 @@
 - The kernel's API level is now 2. A package declaring `requires: { api: 1 }` fails to load with `kernel_api`, so
   set `requires: { api: 2 }` in your own packages after checking the removals below.
 
-**Session memory is the compaction system; working memory is off.** `@arnilo/prism-memory-system` left the
+**Session memory is the compaction system.** `@arnilo/prism-memory-system` left the
 experimental line: install it from `latest` (`bun add @arnilo/prism-memory-system`).
 - **It still installs off.** Set `enabled: true` to make STM the agent's compaction, or let a session run
   `memory:session`.
-- **WM is off unless configured.** An omitted `wm` component is now off (it followed `stm`). Set `wm: {}` to keep
-  working memory; it still runs only under a host scope.
-- **WM's default policy is deterministic.** `wm.policy` defaults to `"deterministic"`; set `"model"` for model verdicts.
-- **Experimental config.** `wm.*`, `rehearsal.*`, `scope.*`, `ltm.*` and `sleep.*` are marked experimental in the
+- **WM is off unless configured.** An omitted `wm` component is now off (it followed `stm`). WM was later removed
+  (see the section above).
+- **Experimental config.** `rehearsal.*`, `scope.*`, `ltm.*` and `sleep.*` are marked experimental in the
   package's config stability table.
 - **Verbatim user messages.** STM keeps each user message of up to `stm.verbatimUserChars` characters (2,000)
   word for word, as one `request` record marked `verbatim`. Set `stm.verbatimUserChars: 0` for the old behaviour.

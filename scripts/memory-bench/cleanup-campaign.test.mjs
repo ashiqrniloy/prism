@@ -229,10 +229,9 @@ describe("plan 210 Task 5 (gate C-1)", () => {
     const specs = [
       "fabric.unmatchedTerms=off",
       "fabric.navigation=off",
-      "fabric.grouping=off",
+      // `fabric.grouping=off` is retired: plan 219.1 Task 7 removed read-time grouping from the current sources.
       "fabric.aggregation=off",
       "ontology.pointer=off",
-      "om.reflector=off",
       "lifecycle.exchangeExempt=on",
     ];
     for (const spec of specs)

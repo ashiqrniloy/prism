@@ -1,0 +1,25 @@
+{
+  "method": "POST",
+  "path": "/openai/v1/chat/completions",
+  "requestBody": {
+    "model": "openai.gpt-oss-120b-1:0",
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Hello"
+          }
+        ]
+      }
+    ],
+    "stream": true
+  },
+  "status": 429,
+  "contentType": "application/json",
+  "headers": {
+    "x-amzn-errortype": "ThrottlingException:http://internal.amazon.com/coral/com.amazon.bedrock/"
+  },
+  "responseBody": "{\"message\":\"Too many requests, please wait before trying again.\"}"
+}

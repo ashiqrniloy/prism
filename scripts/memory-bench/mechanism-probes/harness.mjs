@@ -16,6 +16,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { summarizeRequests } from "../prefix-probe.mjs";
+import { withPrimingFields } from "../priming-config.mjs";
 
 export const VERDICTS = ["works", "never-fires", "no-effect", "wrong-effect"];
 export const PROBE_EPOCH = "2026-01-01T00:00:00.000Z";
@@ -232,7 +233,7 @@ export async function fabricAgent(
   };
   const agent = await prism.createAgent({
     model: "mock/main",
-    packages: [main, workers, ...extraPackages, fabric.default({ ltm: fabricConfig }), ...afterPackages],
+    packages: [main, workers, ...extraPackages, fabric.default({ ltm: withPrimingFields(fabricConfig) }), ...afterPackages],
     ...agentOptions,
   });
   const stream = agent.subscribe();
@@ -458,7 +459,7 @@ export function tailText(request) {
     .join("\n");
 }
 
-/** Text of the tail messages that carry a context block of `source` (working memory, lesson nudges). */
+/** Text of the tail messages that carry a context block of `source` (lesson nudges). */
 export function tailSourceText(request, source) {
   return (request.messages ?? [])
     .filter((message) => message.metadata?.contextBlocks?.some((block) => block.source === source))

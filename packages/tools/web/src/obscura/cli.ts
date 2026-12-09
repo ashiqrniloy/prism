@@ -67,6 +67,14 @@ function kill(child: ChildProcess): void {
   }
 }
 
+const STDERR_TAIL_CHARS = 512;
+// CSI and OSC escapes, then any stray ESC.
+const ANSI = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b/gu;
+
+function stripAnsi(text: string): string {
+  return text.replace(ANSI, "");
+}
+
 /** Run one bounded Obscura CLI operation; rejects with redacted diagnostics on any failure. */
 export async function runObscuraCli(options: ObscuraCliRunOptions): Promise<ObscuraCliRunResult> {
   const limits = resolveObscuraProcessLimits(options.limits);
@@ -118,9 +126,8 @@ export async function runObscuraCli(options: ObscuraCliRunOptions): Promise<Obsc
       options.signal?.removeEventListener("abort", onAbort);
       const stderrText = stderr.text();
       if (code !== 0) {
-        reject(
-          new ObscuraError("ERR_OBSCURA_CLI", `obscura cli exited with code ${code}${stderrText ? `: ${stderrText.slice(0, 512)}` : ""}`),
-        );
+        const stderrTail = stripAnsi(stderrText).slice(-STDERR_TAIL_CHARS);
+        reject(new ObscuraError("ERR_OBSCURA_CLI", `obscura cli exited with code ${code}`, stderrTail ? { stderrTail } : undefined));
         return;
       }
       resolve({ stdout: stdout.text(), stderr: stderrText, truncated: stdout.truncated() || stderr.truncated(), exitCode: code });

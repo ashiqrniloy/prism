@@ -54,17 +54,17 @@ A driver loop reports vendor activity through `run.observe`. Tool activity emits
 
 | Event | Payload | Fires when |
 | --- | --- | --- |
-| `session.opened` | `{ sessionId, restored }` | `agent.session()` resolved. `restored` is true when the session was resumed with `{ id }` or is a `fork`. Reaches hooks and `agent.subscribe()`. |
-| `session.closed` | `{ sessionId, reason? }` | `session.close()` finished settling background tasks. |
+| `session.opened` | `{ sessionId, restored }` | `agent.session()` resolved the first open handle of this session id. `restored` is true when the session was resumed with `{ id }` or is a `fork`. A second handle of an id that is already open emits nothing. Reaches hooks and `agent.subscribe()`. |
+| `session.closed` | `{ sessionId, reason? }` | `session.close()` of the last open handle of this session id finished settling background tasks. Closing a handle while another handle of the id is open emits nothing. |
 | `run.started` | `{ resumed?, continued?, restore? }` | A run begins. `resumed: true` marks a durable resume of a suspended run; `continued: true` marks a `session.continue()` run, which takes no new input; `restore` is the audit of the external-state restore hooks that ran before the claim. |
 | `run.completed` | `{ status, usage?, stopReason?, stopDetail?, output?, outputError? }` | The run ended cleanly. `status` is `"completed"` for a natural end and `"stopped"` when `stopReason` names a ceiling, a `turn.before` stop, or a continuation cap. `output` / `outputError` match `RunResult` when the run asked for structured output. |
 | `run.failed` | `{ error, limit?, attribution? }` | The run failed. A configured ceiling adds `limit` (which axis, `scope?: "run" | "session"` — present as `"session"` for session-wide limits and absent for run limits, maximum, observed) and `attribution` (counters at exhaustion, closest other axes, hashes of recent tool calls). |
 | `run.suspended` | `{ interruption, version }` | The run is staged for suspension on an unresolved `ask`. `interruption.pendingDecisions` holds the redacted requests. |
 | `turn.started` | `{ turn, metadata, attempt?, retry? }` | A provider attempt began, once per attempt. `metadata` carries `providerId`, `model`, and `attempt`. A retry re-opens the same `turn` with `attempt` and `retry: { delayMs, error }` on that attempt's own `turn.started`. |
 | `turn.completed` | `{ turn, metadata, usage?, error? }` | The attempt settled. `metadata` carries `latencyMs`, `stopReason`, `budgets`, and cache counts; `error` is redacted. With `error`, the attempt's deltas are void (see [Failed attempts](#failed-attempts)). |
-| `message.delta` | `{ content }` | One streamed content block. Opens the message; there is no separate message-start event. |
+| `message.delta` | `{ content }` | One streamed content block. Opens the message; there is no separate message-start event. A `tool_call` or `tool_call_delta` block carries the session-unique `id` (every delta of one call, an OpenAI Chat continuation chunk included, carries the same one) and `providerId` when the provider's id differs (see [Tool-call ids](tools.md#tool-call-ids)). |
 | `message.completed` | `{ message }` | The assistant message was appended to history. |
-| `tool.started` | `{ call }` | A tool call is about to run. |
+| `tool.started` | `{ call }` | A tool call is about to run. `call.id` is the session-unique id; `call.providerId` is set when the provider's id differs. |
 | `tool.progress` | `{ toolCallId, name, progress?, metadata? }` | A tool reported progress. |
 | `tool.completed` | `{ toolCallId?, name?, result, metadata, status, error?, reason? }` | The call settled. `status` is `finished`, `error`, or `blocked`; `reason` is present when blocked, `error` when it threw. |
 | `decision.pending` | `{ decisions }` | An `ask` was staged for suspension. Carries redacted `PendingDecision` records — hashes and scopes, never raw arguments. |

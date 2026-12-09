@@ -91,6 +91,26 @@ describe("tools-coding hard denies", () => {
     assert.match(denyReason(decision), /read/);
   });
 
+  it("symlink_to_outside_root_is_denied_before_the_tool_runs", async () => {
+    // Plan 242 Task 1: atomic writes follow symlinks, so the hook's realpath check must deny first.
+    const parent = await tempRoot();
+    const root = join(parent, "ws");
+    await mkdir(root);
+    await writeFile(join(parent, "outside.txt"), "secret");
+    await symlink("../outside.txt", join(root, "out.txt"));
+    const deny = createHardDenyHook({ targets: createCodingTargets(root, []), readOnly: false });
+    const decision = await deny({
+      name: "write",
+      args: { path: "out.txt", content: "x" },
+      effects: ["write"],
+      callId: "c",
+      sessionId: "s",
+      runId: "r",
+    });
+    assert.match(denyReason(decision), /outside coding roots/);
+    assert.match(denyReason(decision), /write/);
+  });
+
   it("hard_deny_grep_path_outside_roots", async () => {
     const root = await tempRoot();
     const targets = createCodingTargets(root, []);
@@ -388,5 +408,92 @@ describe("tools-coding hard denies", () => {
     } finally {
       await agent.dispose();
     }
+  });
+
+  it("writes_under_any_git_dir_are_denied", async () => {
+    const root = await tempRoot();
+    await mkdir(join(root, ".git"), { recursive: true });
+    await writeFile(join(root, ".git", "HEAD"), "ref: refs/heads/main\n");
+    await mkdir(join(root, "sub", ".git"), { recursive: true });
+    await mkdir(join(root, "wt"), { recursive: true });
+    await writeFile(join(root, "wt", ".git"), "gitdir: /elsewhere\n"); // a linked worktree's `.git` file
+    await writeFile(join(root, "a.txt"), "a");
+    const deny = createHardDenyHook({ targets: createCodingTargets(root, []), readOnly: false });
+    const call = (name: string, args: Record<string, string | unknown[]>) =>
+      deny({ name, args: args as never, effects: ["write"], callId: "c", sessionId: "s", runId: "r" });
+    const reason = /denied: path is inside a git directory/;
+    assert.match(denyReason(await call("write", { path: ".git/config", content: "x" })), reason);
+    assert.match(denyReason(await call("write", { path: ".GIT/hooks/x", content: "x" })), reason);
+    assert.match(denyReason(await call("write", { path: "sub/.git/config", content: "x" })), reason);
+    assert.match(denyReason(await call("write", { path: "wt/.git", content: "x" })), reason);
+    assert.match(denyReason(await call("edit", { path: ".git/config", edits: [] })), reason);
+    assert.match(denyReason(await call("delete", { path: ".git/HEAD" })), reason);
+    assert.match(denyReason(await call("move", { from: "a.txt", to: ".git/config" })), reason);
+    assert.match(denyReason(await call("move", { from: ".git/HEAD", to: "b.txt" })), reason);
+    assert.equal(await call("read", { path: ".git/HEAD" }), undefined, "reads under .git stay allowed");
+    assert.equal(await call("write", { path: "gitignore.git/x", content: "x" }), undefined, "only a whole .git segment counts");
+    assert.equal(await call("write", { path: ".github/x.yml", content: "x" }), undefined);
+  });
+
+  describe("container containment (plan 242 Task 5)", () => {
+    const sandboxHook = (root = "/workspace", roots: readonly string[] = []) => {
+      const deny = createHardDenyHook({
+        targets: createCodingTargets(root, roots, undefined, undefined, { containment: "sandbox" }),
+        readOnly: false,
+        containment: "sandbox",
+      });
+      return (name: string, args: Record<string, string>) =>
+        deny({ name, args: args as never, effects: ["read"], callId: "c", sessionId: "s", runId: "r" });
+    };
+
+    it("container_root_relative_path_is_allowed_without_host_workspace", async () => {
+      // A root that does not exist on the host: a host realpath check denies everything under it.
+      const root = `/prism-absent-${process.pid}-${Date.now()}/workspace`;
+      assert.equal(existsSync(root), false);
+      const call = sandboxHook(root);
+      assert.equal(await call("read", { path: "src/a.ts" }), undefined);
+      assert.equal(await call("write", { path: `${root}/src/b.ts`, content: "x" }), undefined);
+      assert.equal(await call("grep", { path: ".", pattern: "x" }), undefined);
+    });
+
+    it("container_root_escape_is_denied_lexically", async () => {
+      const call = sandboxHook();
+      assert.match(denyReason(await call("read", { path: "../etc/passwd" })), /outside coding roots \(\/workspace\)/);
+      assert.match(denyReason(await call("read", { path: "/etc/passwd" })), /outside coding roots/);
+      assert.match(denyReason(await call("read", { path: "/workspace-other/a" })), /outside coding roots/, "a sibling prefix is outside");
+      assert.match(denyReason(await call("write", { path: "a/../../x", content: "x" })), /outside coding roots/);
+    });
+
+    it("container_mode_does_not_touch_the_host_tree", async () => {
+      // A host symlink under the root pointing outside: the host check denies it, the lexical check
+      // never reads it (the container has its own tree at that path).
+      const root = await tempRoot();
+      await symlink("/etc", join(root, "link"));
+      const host = createHardDenyHook({ targets: createCodingTargets(root, []), readOnly: false });
+      const args = { path: "link/hostname" };
+      assert.match(
+        denyReason(await host({ name: "read", args, effects: ["read"], callId: "c", sessionId: "s", runId: "r" })),
+        /outside coding roots/,
+      );
+      assert.equal(await sandboxHook(root)("read", args), undefined);
+    });
+
+    it("container_protected_paths_match_the_lexical_path", async () => {
+      const call = sandboxHook();
+      assert.match(denyReason(await call("write", { path: ".git/config", content: "x" })), /path is inside a git directory/);
+      const decision = await call("read", { path: ".env" });
+      assert.ok(typeof decision === "object" && decision !== null && "ask" in decision, `expected an ask, got ${JSON.stringify(decision)}`);
+    });
+
+    it("native_backend_keeps_host_containment", async () => {
+      const root = await tempRoot();
+      const outside = join(root, "..", `outside-native-${Date.now()}.txt`);
+      await writeFile(outside, "secret");
+      await symlink(outside, join(root, "link.txt"));
+      // Default containment is "host": the symlink escape is still caught by realpath.
+      const deny = createHardDenyHook({ targets: createCodingTargets(root, []), readOnly: false, containment: "host" });
+      const decision = await deny({ name: "read", args: { path: "link.txt" }, effects: ["read"], callId: "c", sessionId: "s", runId: "r" });
+      assert.match(denyReason(decision), /outside coding roots/);
+    });
   });
 });

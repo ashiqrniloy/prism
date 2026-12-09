@@ -40,10 +40,21 @@ test("campaign_preflights_each_actual_arm_and_reserves_unknown_usage", async () 
     jobs.filter((job) => job.suite === "locomo").map((job) => job.config),
     ["full"],
   );
+  // Plan 218.4 Task 5: the plan 202 campaign's three coupled reflector arms name working memory's retired path. The
+  // manifest keeps them as run; they no longer build.
+  const retired = (job) => job.ablate.some((spec) => spec.startsWith("om.reflector."));
+  assert.equal(jobs.filter(retired).length, 3);
+  // Plan 219 Task 3: its session-consolidation arms (`fabric.promote=off`, `promote.signal.<name>=off`) are kept as run
+  // and no longer build either.
+  const consolidation = (job) => job.ablate.some((spec) => spec.startsWith("fabric.promote") || spec.startsWith("promote.signal."));
+  assert.ok(jobs.filter(consolidation).length > 0);
   for (const job of jobs) {
     const variants = historicalVariants(job.ablate);
     await variantProvenance(variants);
-    memoryConfigs({ ...job, ablate: job.ablate.filter((spec) => !variants.includes(spec)) }, { lifecycle: job.suite === "lifecycle" });
+    const build = () =>
+      memoryConfigs({ ...job, ablate: job.ablate.filter((spec) => !variants.includes(spec)) }, { lifecycle: job.suite === "lifecycle" });
+    if (retired(job) || consolidation(job)) assert.throws(build, /unsupported or conflicting setting/, job.id);
+    else build();
   }
   assert.equal(reservation({ inputTokens: 5, maxInputTokens: 100, usageComplete: false }), 100);
   assert.equal(reservation({ inputTokens: 120, maxInputTokens: 100, usageComplete: false }), 120);

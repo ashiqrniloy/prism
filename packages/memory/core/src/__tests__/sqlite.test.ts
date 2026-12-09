@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runMemoryConformance } from "../../../system/src/ltm/conformance.js";
-import { createHashEmbedder, MemoryValidationError } from "../index.js";
+import { analyzeLexical, createHashEmbedder, MemoryValidationError, queryLexical } from "../index.js";
 import { createSqliteMemoryStores } from "../sqlite/index.js";
 
 const dirs: string[] = [];
@@ -59,11 +59,11 @@ test("sqlite_store_survives_reopen", async () => {
 test("sqlite_lexical_query_ranks_bm25_and_updates_index", async () => {
   const { vectorStore: v } = await open();
   await v.upsert([record("short", "coffee"), record("long", "coffee tea water milk juice bread fruit")]);
-  expect((await v.lexicalQuery({ ...scope, text: "coffee", topK: 2 })).map((x) => x.id)).toEqual(["short", "long"]);
+  expect((await queryLexical(v, { ...scope, terms: [...analyzeLexical("coffee")], topK: 2 })).map((x) => x.id)).toEqual(["short", "long"]);
   await v.upsert([record("short", "almonds")]);
-  expect((await v.lexicalQuery({ ...scope, text: 'coffee " OR *', topK: 2 })).map((x) => x.id)).toEqual(["long"]);
+  expect((await queryLexical(v, { ...scope, terms: [...analyzeLexical('coffee " OR *')], topK: 2 })).map((x) => x.id)).toEqual(["long"]);
   await v.delete({ ...scope, ids: ["long"] });
-  expect(await v.lexicalQuery({ ...scope, text: "coffee", topK: 2 })).toEqual([]);
+  expect(await queryLexical(v, { ...scope, terms: [...analyzeLexical("coffee")], topK: 2 })).toEqual([]);
 });
 test("sqlite_generation_fallback_cache_invalidates_on_write", async () => {
   const { vectorStore: v } = await open(undefined, 2);
@@ -89,7 +89,9 @@ test("sqlite_isolates_scope_and_filters_before_ranking", async () => {
   await v.setSourceAccess(scope, [{ sourceId: "s", principalIds: ["p"], accessVersion: 1 }]);
   const authorization = { tenantId: "t", principalId: "p", accessVersion: 1 };
   expect((await v.query({ ...scope, embedding: [1, 0], topK: 1, authorization })).map((x) => x.id)).toEqual(["allowed"]);
-  expect((await v.lexicalQuery({ ...scope, text: "coffee", topK: 1, authorization })).map((x) => x.id)).toEqual(["allowed"]);
+  expect((await queryLexical(v, { ...scope, terms: [...analyzeLexical("coffee")], topK: 1, authorization })).map((x) => x.id)).toEqual([
+    "allowed",
+  ]);
   expect(await v.query({ ...scope, embedding: [1, 0], topK: 5, ids: [] })).toEqual([]);
 });
 test("sqlite_batches_roll_back_atomically", async () => {
@@ -145,7 +147,10 @@ test("sqlite_pagination_generations_holds_and_aborts", async () => {
   await v.upsert([record("legacy"), { ...record("old"), generation: 1n }, { ...record("new"), generation: 2n }]);
   expect((await v.query({ ...scope, embedding: [1, 0], topK: 5 })).map((x) => x.id).sort()).toEqual(["legacy", "new"]);
   await v.setCurrentGeneration(scope, 1n);
-  expect((await v.lexicalQuery({ ...scope, text: "coffee", topK: 5 })).map((x) => x.id).sort()).toEqual(["legacy", "old"]);
+  expect((await queryLexical(v, { ...scope, terms: [...analyzeLexical("coffee")], topK: 5 })).map((x) => x.id).sort()).toEqual([
+    "legacy",
+    "old",
+  ]);
   const first = await v.listByThread({ ...scope, limit: 1 });
   const second = await v.listByThread({ ...scope, limit: 1, cursor: first.nextCursor });
   expect(first.records[0]?.id).not.toBe(second.records[0]?.id);
@@ -177,9 +182,9 @@ test("sqlite_reports_acl_denials", async () => {
   await v.setSourceAccess(scope, [{ sourceId: "source", principalIds: ["p"], accessVersion: 1 }]);
   const denials: unknown[] = [];
   expect(
-    await v.lexicalQuery({
+    await queryLexical(v, {
       ...scope,
-      text: "coffee",
+      terms: [...analyzeLexical("coffee")],
       topK: 1,
       authorization: { tenantId: "t", principalId: "p", accessVersion: 2 },
       onDeniedSources: (items) => denials.push(items),
@@ -196,7 +201,7 @@ test("sqlite_bm25_weights_keys_above_body", async () => {
     { ...record("body", "rollout notes mention kubernetes once", []), sequence: 1 },
     { ...record("keys", "rollout notes", []), sequence: 2, metadata: { fabric: { v: 1, kind: "fact", keywords: ["kubernetes"] } } },
   ]);
-  const hits = await vectorStore.lexicalQuery({ ...scope, text: "kubernetes", topK: 5 });
+  const hits = await queryLexical(vectorStore, { ...scope, terms: [...analyzeLexical("kubernetes")], topK: 5 });
   expect(hits.map((hit) => hit.id)).toEqual(["keys", "body"]);
   expect(hits.every((hit) => hit.coverage === 1)).toBe(true);
 });
@@ -204,7 +209,7 @@ test("sqlite_bm25_weights_keys_above_body", async () => {
 test("sqlite_lexical_matches_stemmed_variants", async () => {
   const { vectorStore } = await open();
   await vectorStore.upsert([record("n", "We deployed the servers", [])]);
-  const hits = await vectorStore.lexicalQuery({ ...scope, text: "deploying a server", topK: 5 });
+  const hits = await queryLexical(vectorStore, { ...scope, terms: [...analyzeLexical("deploying a server")], topK: 5 });
   expect(hits.map((hit) => [hit.id, hit.coverage])).toEqual([["n", 1]]);
   expect(await vectorStore.query({ ...scope, embedding: [], topK: 5 })).toEqual([]);
 });
@@ -213,18 +218,21 @@ test("sqlite_lexical_treats_fts_operators_as_text", async () => {
   const { vectorStore } = await open();
   await vectorStore.upsert([record("n", "near column match", [])]);
   for (const text of ['"near" NEAR(a b) AND OR NOT *', "lex_keys: near", "^near -column"]) {
-    const hits = await vectorStore.lexicalQuery({ ...scope, text, topK: 5 });
+    const hits = await queryLexical(vectorStore, { ...scope, terms: [...analyzeLexical(text)], topK: 5 });
     expect(hits.map((hit) => hit.id)).toEqual(["n"]);
   }
 });
 
-test("sqlite_v3_migrates_v2_index_and_refuses_unknown", async () => {
+test("sqlite_migrates_v2_index_and_refuses_unknown", async () => {
   const file = path();
   const first = await open(file);
   await first.vectorStore.upsert([
     {
       ...record("migrated"),
-      metadata: { status: "candidate", fabric: { v: 1, kind: "fact", uses: [{ s: 7, at: "2026-10-19T00:00:00Z" }] } },
+      metadata: {
+        status: "candidate",
+        fabric: { v: 1, kind: "fact", key: "routing-policy", uses: [{ s: 7, at: "2026-10-19T00:00:00Z" }] },
+      },
       consent: { source: "user", scope: "thread", visible: true },
       importance: 0.25,
     },
@@ -235,7 +243,8 @@ test("sqlite_v3_migrates_v2_index_and_refuses_unknown", async () => {
 
   // Downgrade to the v2 index, keeping the row so the backfill has something to fill.
   const old = new Database(file);
-  old.exec(`DROP TABLE memory_scope_counter;
+  old.exec(`UPDATE semantic_memory SET lex_keys='';
+    DROP TABLE memory_scope_counter;
     ALTER TABLE semantic_memory DROP COLUMN status;
     ALTER TABLE semantic_memory DROP COLUMN storage;
     ALTER TABLE semantic_memory DROP COLUMN last_use_ordinal;
@@ -251,7 +260,10 @@ test("sqlite_v3_migrates_v2_index_and_refuses_unknown", async () => {
   expect((await migrated.vectorStore.scanMetadata({ scope, limit: 5 })).rows.map((row) => row.id)).toEqual(["migrated"]);
   expect(await migrated.vectorStore.scopeCounter.increment({ tenantId: "t", resourceId: "r", name: "sessions" })).toBe(1);
   const version = new Database(file).query("PRAGMA user_version").get() as { user_version: number };
-  expect(version.user_version).toBe(3);
+  expect(version.user_version).toBe(6);
+  expect(
+    (await queryLexical(migrated.vectorStore, { ...scope, terms: [...analyzeLexical("routing-policy")], topK: 5 })).map((hit) => hit.id),
+  ).toEqual(["migrated"]);
 
   migrated.close();
   opened.splice(opened.indexOf(migrated), 1);

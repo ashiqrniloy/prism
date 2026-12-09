@@ -22,7 +22,7 @@ import memorySystem, {
   parseMemoryNoteMetadata,
   resolveMemoryFabricConfig,
 } from "@arnilo/prism-memory-system";
-import { createHashEmbedder, lexicalTerms } from "@arnilo/prism-memory-system/core";
+import { analyzeLexical, createHashEmbedder } from "@arnilo/prism-memory-system/core";
 import { createMarkdownMemoryStores } from "@arnilo/prism-memory-system/core/fabric";
 import { parseNoteFile } from "../../packages/memory/core/src/fabric/okf.ts";
 import { scanScopedMemoryContent } from "../../packages/memory/core/src/trust.ts";
@@ -32,8 +32,9 @@ import {
   exchangePairs,
   splitExchange,
 } from "../../packages/memory/system/src/ltm/exchanges.ts";
-import { isToolsConfig, memoryConfigs } from "./ablations.mjs";
+import { fullRWorker, isFullRConfig, isToolsConfig, memoryConfigs } from "./ablations.mjs";
 import { BENCH_SCOPE } from "./bench-scope.mjs";
+import { sharedEntityCounts } from "./entity-overlap.mjs";
 import { injectionLogger, textOf, tokens } from "./injection-log.mjs";
 import {
   conceptCites,
@@ -45,6 +46,7 @@ import {
   ontologyCounts,
 } from "./ontology-arm.mjs";
 import { refOf } from "./run.mjs";
+import { createBaselineRuntime, mem0Settings } from "./work-outcome/baseline-arms.mjs";
 
 /** Bounded, explicit protocol knobs. Changing either value is a new arm, not a comparable old one. */
 export const BENCH_PROTOCOL_VERSION = 2;
@@ -140,7 +142,8 @@ export function finalTurnRequest(request, maxTurns) {
 }
 /**
  * Plan 188.9 Task 9: the product write path. `fabric-x*` arms ingest one product session per
- * haystack session through the shipped `memory:archive` (and `memory:consolidate`) commands, the way
+ * haystack session through the shipped `memory:archive` command (the `xc` consolidation leg was retired by plan
+ * 219 Task 3), the way
  * a host imports past conversations. `fabric` and every pre-188.9 arm keep the 188.8 direct
  * upsert, reported as `legacy-direct-ingest`.
  */
@@ -186,7 +189,56 @@ const INGEST_REPORT_FILE = "ingest-report.json";
 export const EXCHANGE_MAX_CHARS = 16_384;
 
 export function isProductIngest(config) {
-  return typeof config === "string" && config.startsWith("fabric-x");
+  return typeof config === "string" && (config.startsWith("fabric-x") || isFullRConfig(config));
+}
+/** Plan 219 Task 7: the `full-r` producer's note id → round ids map, beside the exchange index in a snapshot. */
+export const REHEARSAL_ROUNDS_FILE = "rehearsal-rounds.json";
+
+/** An empty per-question Rehearsal tally (`full-r` only): passes, writes and rejections by kind, failures by phase. */
+export function emptyRehearsalTally() {
+  return { episodesEnded: 0, passes: 0, failures: 0, failureMessages: [], judged: 0, retained: 0, released: 0, written: {}, rejected: {} };
+}
+
+/** Fold one `memory:episode:end` report into the tally (counts only, never text). */
+export function addRehearsalReport(tally, report) {
+  if (!report || typeof report !== "object") return tally;
+  tally.passes += 1;
+  for (const key of ["judged", "retained", "released"]) tally[key] += Number(report[key] ?? 0);
+  for (const field of ["written", "rejected"])
+    for (const [kind, count] of Object.entries(report[field] ?? {})) tally[field][kind] = (tally[field][kind] ?? 0) + Number(count ?? 0);
+  return tally;
+}
+
+/**
+ * Rehearsal-written note id → the rounds its sources cite. A Rehearsal note cites STM record ids and the session entries
+ * those records rest on (`sourceIdsOf`); on the replay those entries are `source:<message id>`, so a note maps to every
+ * round one of its cited messages belongs to. This is source-cited coverage: the note is Rehearsal's words, not the
+ * round's, so a credited round is reported apart from the verbatim exchange credit (`rehearsalEvidence`).
+ */
+export async function rehearsalNoteRounds(root, rounds, exchangeIndex) {
+  const roundByMessage = new Map();
+  for (const round of rounds) for (const id of round.messageIds) roundByMessage.set(id, round.id);
+  const stores = await createMarkdownMemoryStores({ root: join(root, "notes") });
+  const index = new Map();
+  let cursor;
+  try {
+    do {
+      const page = await stores.vectorStore.listByThread({ ...BENCH_SCOPE, cursor, limit: 500 });
+      for (const record of page.records) {
+        if (exchangeIndex?.has(record.id)) continue;
+        const note = parseMemoryNoteMetadata(record.metadata);
+        if (!note || note.kind === "exchange") continue;
+        const cited = [
+          ...new Set((note.sourceEntryIds ?? []).map((id) => roundByMessage.get(rawMessageId(id))).filter((id) => id !== undefined)),
+        ];
+        if (cited.length) index.set(record.id, cited);
+      }
+      cursor = page.nextCursor;
+    } while (cursor);
+  } finally {
+    await stores.close();
+  }
+  return index;
 }
 
 /** Ascending session date, stable: the product imports history in the order it happened. */
@@ -327,14 +379,14 @@ export function selectLexicalRounds(
   rounds,
   { topK = LEXICAL_COMPARATOR.topK, budgetTokens = LEXICAL_COMPARATOR.budgetTokens } = {},
 ) {
-  const queryTerms = lexicalTerms(question.question);
+  const queryTerms = analyzeLexical(question.question);
   if (!queryTerms.size || !rounds.length) return [];
   const documentFrequency = new Map();
   for (const round of rounds)
-    for (const term of new Set(lexicalTerms(round.text))) documentFrequency.set(term, (documentFrequency.get(term) ?? 0) + 1);
+    for (const term of new Set(analyzeLexical(round.text))) documentFrequency.set(term, (documentFrequency.get(term) ?? 0) + 1);
   const scored = rounds
     .map((round, index) => {
-      const terms = lexicalTerms(round.text);
+      const terms = analyzeLexical(round.text);
       let score = 0;
       for (const term of queryTerms) if (terms.has(term)) score += Math.log(1 + rounds.length / (1 + (documentFrequency.get(term) ?? 0)));
       return { round, index, score };
@@ -372,6 +424,33 @@ export function causalSessions(question) {
     .filter((session) => !Number.isFinite(cutoff) || !session.date || Date.parse(session.date) <= cutoff)
     .filter((session) => (session.messages ?? []).length > 0);
 }
+
+/** The content hash of a question's causal history (ids, dates, roles and text): the write-side proof's `sourceHash`. */
+export function causalSourceHash(question) {
+  return createHash("sha256")
+    .update(
+      JSON.stringify(
+        causalSessions(question).map((s) => ({
+          id: s.id,
+          date: s.date,
+          messages: s.messages.map((m) => ({ id: m.id, role: m.role, text: m.text })),
+        })),
+      ),
+    )
+    .digest("hex");
+}
+
+/**
+ * Plan 219.2 Task 23: where a question's write-side snapshot lives under `--write-snapshot` / `--seed-snapshot`. A worker
+ * arm (`full-r`) keys it by its causal history, so every question on one conversation with the same cutoff answers from
+ * one ingest; a question whose cutoff hides a later session gets its own key. Other arms keep the per-question key.
+ */
+export function writeSideSnapshotKey(question, config) {
+  return isFullRConfig(config) ? `conversation-${causalSourceHash(question)}` : encodeURIComponent(question.id);
+}
+
+/** In-flight shared ingests in this process, by snapshot path: a second question on the conversation waits for the first. */
+const sharedIngests = new Map();
 
 export function sessionRounds(session, sessionIndex = 0) {
   const sessionId = session.id ?? `session-${sessionIndex}`;
@@ -604,6 +683,9 @@ export async function ingestHaystackRounds(rounds, store, embedder, signal) {
         fabric: {
           v: 1,
           kind: "episode",
+          // A stored episode carries its own fields (plan 219 Task 1). The title is the round id, so the title's lexical
+          // key never matches a question's words and the round ranks on its text as before.
+          episode: { title: String(round.id), startedAt: round.date, endedAt: round.date, outcome: "done" },
           tRef: round.date,
           sessionId: round.sessionId,
           roundId: round.id,
@@ -730,13 +812,35 @@ export function wmItemCount(call) {
   const args = call.arguments ?? {};
   return ["keep", "summaries", "facts"].reduce((sum, key) => sum + (Array.isArray(args[key]) ? args[key].length : 0), 0);
 }
+/**
+ * Plan 219.2 Task 22: the worker counters (`calls`, `workerUsage`, `timing.roles`) before it named the retired workers.
+ * Old reports are read through this mapping (`currentWorkerNames`); `wm` counts only a pinned pre-218 source's worker.
+ */
+export const RETIRED_WORKER_NAMES = Object.freeze({ observer: "stm", dropper: "rehearsal", reflector: "wm" });
+const renameWorkers = (counters) =>
+  counters && Object.fromEntries(Object.entries(counters).map(([name, value]) => [RETIRED_WORKER_NAMES[name] ?? name, value]));
+/** A report's worker counters under the current names, whichever names it was written with. */
+export function currentWorkerNames(report) {
+  return {
+    ...report,
+    calls: renameWorkers(report?.calls),
+    workerUsage: renameWorkers(report?.workerUsage),
+    ...(report?.timing?.roles ? { timing: { ...report.timing, roles: renameWorkers(report.timing.roles) } } : {}),
+  };
+}
+export const newWorkerUsage = () => ({
+  stm: { calls: 0, inputTokens: 0, outputTokens: 0 },
+  rehearsal: { calls: 0, inputTokens: 0, outputTokens: 0 },
+});
 function workerKind(request) {
   const names = request.tools?.map((tool) => tool.name) ?? [];
   // `record_observation` is the pinned OM-before baseline's STM tool (plan 217 Task 6 runs it from the pre-216 source).
-  if (names.includes("record_event") || names.includes("record_observation")) return "observer";
-  // `judge` is WM's verdict tool (plan 218.2 Task 5); `record_reflection` is the pre-218 reflector's.
-  if (names.includes("judge") || names.includes("record_reflection")) return "reflector";
-  if (names.includes("drop_observations")) return "dropper";
+  if (names.includes("record_event") || names.includes("record_observation")) return "stm";
+  // Rehearsal (plan 219 Task 2) offers `write_note` beside its `judge`; `drop_observations` is the dropper it replaced.
+  if (names.includes("write_note") || names.includes("drop_observations")) return "rehearsal";
+  // A bare `judge` is WM's verdict tool (plan 218.2 Task 5); `record_reflection` is the pre-218 reflector's. Both are
+  // retired and reach here only from a pinned old source.
+  if (names.includes("judge") || names.includes("record_reflection")) return "wm";
 }
 /** The consolidation extractor: the one model call the product write side makes (`xc`). */
 export function isExtractorRequest(request) {
@@ -776,12 +880,9 @@ export function measuredProvider(provider, state) {
           throw new Error("MemoryBenchTokenCeiling");
         }
         if (kind) {
-          state.calls[kind]++;
-          state.workerUsage ??= {
-            observer: { calls: 0, inputTokens: 0, outputTokens: 0 },
-            reflector: { calls: 0, inputTokens: 0, outputTokens: 0 },
-            dropper: { calls: 0, inputTokens: 0, outputTokens: 0 },
-          };
+          state.calls[kind] = (state.calls[kind] ?? 0) + 1;
+          state.workerUsage ??= newWorkerUsage();
+          state.workerUsage[kind] ??= { calls: 0, inputTokens: 0, outputTokens: 0 };
           state.workerUsage[kind].calls++;
         }
         if (extractor) {
@@ -796,7 +897,7 @@ export function measuredProvider(provider, state) {
         const handle = state.timing?.begin();
         // Plan 218 Task 6 (gate M-2): each WM call's stop reason and the items it wrote, so a pass that ends at the
         // output cap with no item is counted. Created on first use, so no other report changes shape.
-        const wm = kind === "reflector" && (request.tools ?? []).some((tool) => tool.name === "judge") ? { items: 0 } : null;
+        const wm = kind === "wm" && (request.tools ?? []).some((tool) => tool.name === "judge") ? { items: 0 } : null;
         try {
           for await (const chunk of provider.generate({
             ...request,
@@ -951,10 +1052,10 @@ export function retryAfterMs(...texts) {
 
 /**
  * Import one haystack the way a host does: append a session's messages with their timestamps, run the
- * package's own archive (and consolidation for `xc`), close. No answer runs in these sessions.
+ * package's own archive, close. No answer runs in these sessions.
  * A failed extraction is counted, not fatal: one lost fact must not abort a paid arm.
  */
-async function ingestProductSessions({ agent, store, benchSessionId, sessions, consolidate, state }) {
+async function ingestProductSessions({ agent, store, benchSessionId, sessions, state, rehearse = false }) {
   const counts = {
     policy: PRODUCT_INGEST,
     sourceMessages: sessions.reduce((n, s) => n + s.messages.length, 0),
@@ -992,20 +1093,15 @@ async function ingestProductSessions({ agent, store, benchSessionId, sessions, c
       if (Number(archived.archived ?? 0) + Number(archived.refused?.trust ?? 0) + Number(archived.refused?.secret ?? 0) < pairs.length)
         throw new Error("MemoryBenchArchive:unexplained-empty-or-partial-import");
       if (Number(archived.archived ?? 0) === pairs.length) counts.coveredSourceMessages += paired.size;
-      if (consolidate) {
-        const consolidated = await agent.commands.run("memory:consolidate", {}, { session });
-        if (consolidated?.ok !== true && consolidated?.reason !== "empty") {
-          counts.consolidationFailures += 1;
-          const code = typeof consolidated?.reasonCode === "string" ? consolidated.reasonCode : "model_call_failed";
-          counts.consolidationFailuresByReason[code] = (counts.consolidationFailuresByReason[code] ?? 0) + 1;
-        }
-      }
       const after = extractorStats(state);
       counts.extractorCalls += after.calls - before.calls;
       counts.extractorCallsAtMaxOutput += after.atMaxOutput - before.atMaxOutput;
       counts.extractorInputTokens += after.inputTokens - before.inputTokens;
       counts.sessions += 1;
       counts.entries += entries.length;
+      // Plan 219 Task 7 (`full-r`): each haystack session is one episode. Ending it runs STM over the whole session,
+      // then one Rehearsal pass that writes into long-term memory, before the next session is imported.
+      if (rehearse) await endEpisode({ agent, session, counts });
     } finally {
       await session.close();
     }
@@ -1016,6 +1112,65 @@ async function ingestProductSessions({ agent, store, benchSessionId, sessions, c
   state.ingest ??= [];
   state.ingest.push(counts);
   return counts;
+}
+
+/**
+ * Plan 219.2 Task 16: import the haystack into an external baseline (`work-outcome/baseline-arms.mjs`), session by
+ * session in date order, from the same exchange pairs `P` archives. `mem0` and `full-history` take the pairs straight
+ * (Mem0's documented `add` per exchange); `memory-file` is the agent's own note-taking, so the agent reads each session
+ * once and decides what its file keeps. Counts only.
+ */
+async function ingestBaselineSessions({ runtime, agent, sessions, benchSessionId }) {
+  const counts = { policy: "baseline-v1", arm: runtime.arm, sessions: 0, exchanges: 0 };
+  for (const { sessionId, date, entries } of historicalSessionEntries(sessions, benchSessionId)) {
+    const pairs = exchangePairs(entries).map((pair) => ({
+      user: entryMessageText(pair.user.message),
+      assistant: entryMessageText(pair.assistant.message),
+    }));
+    counts.sessions += 1;
+    counts.exchanges += pairs.length;
+    if (runtime.arm === "memory-file") {
+      if (!pairs.length) continue;
+      const session = await agent.session({ id: sessionId, create: true });
+      try {
+        const transcript = pairs.map((pair) => `User: ${pair.user}\nAssistant: ${pair.assistant}`).join("\n\n");
+        const result = await session.run(
+          `Conversation from ${date}. Questions about it will come later, in conversations that cannot see this one: keep what you will need in your memory file, then reply "Noted."\n\n${transcript}`,
+        );
+        if (!["completed", "stopped"].includes(result?.status) && result?.error?.code !== "ERR_PRISM_RUN_LIMIT")
+          throw new Error(`MemoryBenchBaselineIngest:${result?.error?.code ?? result?.status}`);
+      } finally {
+        await session.close();
+      }
+    } else await runtime.ingest(pairs);
+  }
+  return counts;
+}
+
+/**
+ * End one imported session's episode (`full-r`) and settle its background work. The command awaits STM's cover-through
+ * pass and the Rehearsal pass; a failed pass is counted, not fatal (as a failed extraction was), except a spent budget.
+ */
+async function endEpisode({ agent, session, counts }) {
+  const tally = (counts.rehearsal ??= emptyRehearsalTally());
+  try {
+    const ended = await agent.commands.run("memory:episode:end", {}, { session });
+    if (ended?.ok !== true) throw new Error(`MemoryBenchEpisodeEnd:${String(ended?.reason ?? "failed")}`);
+    tally.episodesEnded += 1;
+    addRehearsalReport(tally, ended.report);
+  } catch (error) {
+    const message = String(error?.message ?? error);
+    if (/TokenCeiling/.test(message)) throw new Error("MemoryBenchTokenCeiling");
+    tally.failures += 1;
+    if (tally.failureMessages.length < 8) tally.failureMessages.push(message.slice(0, 200));
+  }
+  const deadline = Date.now() + 600_000;
+  while (true) {
+    const status = await agent.commands.run("memory:session:status", {}, { session });
+    if (!status?.inFlight) break;
+    if (Date.now() > deadline) throw new Error("MemoryBenchWorkerTimeout");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
 }
 
 /** Raw fact-list corpora use the shipped typed-note writer, never invented dialogue or gold. */
@@ -1242,6 +1397,25 @@ function ontologyResult({ arm, passes, report, snapshot, curator, recalledIds, e
   };
 }
 
+/**
+ * What a `full-r` row adds: Rehearsal's per-question tally, its notes and how many were delivered, and which gold rounds
+ * only a Rehearsal note's cited sources credit (no verbatim exchange of that round was recalled).
+ */
+function fullRResult({ ingest, noteRounds, evidence, metrics }) {
+  const viaRehearsal = new Set([...metrics.rehearsalRecalledIds].flatMap((id) => noteRounds?.get(id) ?? []));
+  const gold = [...evidence.messageEvidenceRounds].filter((id) => viaRehearsal.has(id));
+  return {
+    rehearsal: ingest?.rehearsal ?? emptyRehearsalTally(),
+    rehearsalEvidence: {
+      coverage: "source-cited",
+      notes: noteRounds?.size ?? 0,
+      notesRecalled: metrics.rehearsalRecalledIds.size,
+      goldRoundsViaRehearsal: gold.length,
+      goldRoundsViaRehearsalOnly: gold.filter((id) => !metrics.otherRecalledRounds.has(id)).length,
+    },
+  };
+}
+
 export async function replay(question, options, providers, state) {
   const store = createMemorySessionStore();
   const append = store.append.bind(store);
@@ -1251,8 +1425,14 @@ export async function replay(question, options, providers, state) {
   const sessionId = `memory-bench-${randomUUID()}`;
   const config = options.memoryConfigs ?? memoryConfigs(options);
   const useOm = options.config.includes("om");
+  // Plan 219 Task 7: `full-r` runs `P`'s ingest and answer path with STM and Rehearsal installed, one episode per session.
+  const fullR = isFullRConfig(options.config);
   const isAgentic = options.config.includes("agentic");
   const isHybrid = options.config === "fabric-hybrid";
+  // Plan 219.2 Task 16: `mem0` and `memory-file` (`full-history` is the `full-truncated` comparator).
+  const baselineArm = options.config === "mem0" || options.config === "memory-file";
+  if (baselineArm && (options.seedSnapshot || options.writeSnapshot || options.writeOnly || options.ontology))
+    throw new Error("MemoryBenchArguments: the mem0 and memory-file baselines have no write-side snapshot; they ingest per question");
   state.questionId = question.id;
   state.truncated = false;
   state.contextEligibility = undefined;
@@ -1260,22 +1440,24 @@ export async function replay(question, options, providers, state) {
   const stopIngestion = state.timing?.startPhase(state.phaseTiming, options.seedSnapshot ? "restore" : "ingestion");
 
   const causal = causalSessions(question);
-  const sourceHash = createHash("sha256")
-    .update(
-      JSON.stringify(
-        causal.map((s) => ({ id: s.id, date: s.date, messages: s.messages.map((m) => ({ id: m.id, role: m.role, text: m.text })) })),
-      ),
-    )
-    .digest("hex");
+  const sourceHash = causalSourceHash(question);
   const allRounds = causal.flatMap((s, idx) => sessionRounds(s, idx));
   const evidence = extractEvidence(question, allRounds);
   const sessions = ["lexical-topk", "oracle", "none"].includes(options.config)
     ? comparatorSessions(options.config, causal, allRounds, evidence, question)
     : causal;
 
-  // Exchange note ids carry a per-run session id, so evidence grading maps them back to rounds.
-  const roundOf = (id) => exchangeRounds?.get(id) ?? id;
-  const recordRecalled = (ids) => metrics.recalledIds.push(...ids.map(roundOf));
+  // Exchange note ids carry a per-run session id, so evidence grading maps them back to rounds. A `full-r` Rehearsal
+  // note maps to every round its sources cite (`rehearsalNoteRounds`); no other arm has such notes.
+  const roundsOf = (id) => noteRounds?.get(id) ?? [exchangeRounds?.get(id) ?? id];
+  const knownNotes = { has: (id) => exchangeRounds?.has(id) === true || noteRounds?.has(id) === true };
+  const recordRecalled = (ids) => {
+    for (const id of ids) {
+      metrics.recalledIds.push(...roundsOf(id));
+      if (noteRounds?.has(id)) metrics.rehearsalRecalledIds.add(id);
+      else metrics.otherRecalledRounds.add(roundsOf(id)[0]);
+    }
+  };
   const metrics = {
     agentSteps: 0,
     toolCalls: 0,
@@ -1291,6 +1473,8 @@ export async function replay(question, options, providers, state) {
     toolResultIds: new Set(),
     explicitRecallCalls: 0,
     automaticRecallCalls: 0,
+    rehearsalRecalledIds: new Set(),
+    otherRecalledRounds: new Set(),
   };
   const trace = { version: 1, sourceHash, tools: [], recalls: [], requests: [] };
   state.privateTrace = trace;
@@ -1310,7 +1494,7 @@ export async function replay(question, options, providers, state) {
     }
   }
 
-  const usesFabric = options.config.includes("fabric");
+  const usesFabric = options.config.includes("fabric") || fullR;
   const passiveFabric = usesFabric && !isAgentic;
   // Plan 188.10 Task 4: `-tools` arms keep `memory.*` visible next to passive injection, so the
   // agent can widen a cut selection; agentic arms never had them stripped.
@@ -1326,6 +1510,7 @@ export async function replay(question, options, providers, state) {
   const ontologySettleMs = options.ontologySettleMs ?? ONTOLOGY_SETTLE_MS;
   const ontologyArm = options.ontology ? createOntologyArm({ config: config.wiki, settleMs: ontologySettleMs }) : null;
   let exchangeRounds;
+  let noteRounds;
   let ingest = null;
   const ontologyCache =
     ontologyArm && !useOm && !question.warmup?.length && !options.seedSnapshot && ontologyCacheRoot(options)
@@ -1341,7 +1526,50 @@ export async function replay(question, options, providers, state) {
         )
       : null;
   let ontologyReused = null;
+  let baseline = null;
+  const snapshotKey = writeSideSnapshotKey(question, options.config);
+  // Plan 219.2 Task 23: a `full-r` producer ingests each conversation once. The first question on it ingests and
+  // snapshots; every later one (in this run, or a relaunch) restores that snapshot instead of re-encoding the history.
+  const sharedTarget = fullR && options.writeSnapshot && !options.seedSnapshot ? join(options.writeSnapshot, snapshotKey) : null;
+  let releaseShared = () => {};
+  if (sharedTarget) {
+    while (sharedIngests.has(sharedTarget)) await sharedIngests.get(sharedTarget);
+    if (!existsSync(sharedTarget)) {
+      let release;
+      const pending = new Promise((resolve) => {
+        release = resolve;
+      });
+      sharedIngests.set(sharedTarget, pending);
+      releaseShared = () => {
+        if (sharedIngests.get(sharedTarget) === pending) sharedIngests.delete(sharedTarget);
+        release();
+      };
+    }
+  }
+  const seeded = options.seedSnapshot
+    ? join(options.seedSnapshot, snapshotKey)
+    : sharedTarget && existsSync(sharedTarget)
+      ? sharedTarget
+      : null;
   try {
+    if (baselineArm) {
+      tempRoot = await mkdtemp(join(tmpdir(), "prism-bench-baseline-"));
+      baseline = await createBaselineRuntime(options.config, {
+        dir: join(tempRoot, "baseline"),
+        windowTokens: options.inputCap,
+        ...(options.config === "mem0"
+          ? {
+              mem0: await mem0Settings({
+                offline: options.offline === true,
+                providers: providers.map((provider) => measuredProvider(provider, state)),
+                route: fullRWorker(options),
+                spec: options.workerModelConfig ?? options.modelConfig,
+                userId: question.id,
+              }),
+            }
+          : {}),
+      });
+    }
     if (usesFabric) {
       tempRoot = await mkdtemp(join(tmpdir(), "prism-bench-fabric-"));
       // The wiki's store sits beside the notes, so a cached history restores both (plan 216 Task 3).
@@ -1357,14 +1585,19 @@ export async function replay(question, options, providers, state) {
       }
       // Write-side cache (plan 188.9 Task 4): a read-side arm restores the ingester's store instead of
       // re-ingesting, and refuses to run without it. The producer snapshots the store it just built.
-      const seeded = options.seedSnapshot ? join(options.seedSnapshot, encodeURIComponent(question.id)) : null;
       if (seeded) {
         if (!existsSync(seeded)) throw new Error(`MemoryBenchWriteSideMissing: no snapshot for ${question.id}`);
         await cp(seeded, tempRoot, { recursive: true, force: true });
+        // The bench's sidecars are read from the snapshot below; in the restored store they would be indexed as `file`
+        // notes the producer never had (found by plan 219.1 Task 3: IDF counts every note, so they moved rankings).
+        for (const sidecar of [EXCHANGE_ROUNDS_FILE, REHEARSAL_ROUNDS_FILE, INGEST_REPORT_FILE])
+          await rm(join(tempRoot, sidecar), { force: true });
         // The producer records note id → round id: exchange note ids carry a per-run session id, so a
         // read-side arm cannot recompute them, and evidence grading needs the mapping.
         const indexFile = join(seeded, EXCHANGE_ROUNDS_FILE);
         if (existsSync(indexFile)) exchangeRounds = new Map(Object.entries(JSON.parse(await readFile(indexFile, "utf8"))));
+        const rehearsalFile = join(seeded, REHEARSAL_ROUNDS_FILE);
+        if (fullR && existsSync(rehearsalFile)) noteRounds = new Map(Object.entries(JSON.parse(await readFile(rehearsalFile, "utf8"))));
         if (productIngest) {
           const manifest = join(seeded, INGEST_REPORT_FILE);
           if (!existsSync(manifest)) throw new Error("MemoryBenchWriteSideMissing: snapshot lacks ingestion proof");
@@ -1375,7 +1608,7 @@ export async function replay(question, options, providers, state) {
             (causal.length && !exchangeRounds?.size)
           )
             throw new Error("MemoryBenchWriteSideMismatch: snapshot source or ingestion policy differs");
-          ingest = { ...proof.counts, restored: true };
+          ingest = { ...proof.counts, restored: true, ...(seeded === sharedTarget ? { sharedIngest: true } : {}) };
         }
       } else if (ontologyReused) {
         // Restored with its concepts: nothing to ingest.
@@ -1394,6 +1627,8 @@ export async function replay(question, options, providers, state) {
       }
     }
   } catch (error) {
+    releaseShared();
+    await baseline?.close();
     if (tempRoot) await rm(tempRoot, { recursive: true, force: true });
     throw error;
   }
@@ -1415,7 +1650,7 @@ export async function replay(question, options, providers, state) {
             turn: metrics.agentSteps + 1,
             attempt: metrics.answerRetries,
           });
-          for (const candidate of event.candidates) metrics.candidateIds.add(roundOf(candidate.id));
+          for (const candidate of event.candidates) for (const round of roundsOf(candidate.id)) metrics.candidateIds.add(round);
           if (!trace.tools.some((tool) => tool.name === "memory.recall" && tool.pending)) metrics.automaticRecallCalls++;
         });
       },
@@ -1440,10 +1675,22 @@ export async function replay(question, options, providers, state) {
       }),
     );
   }
+  // `full-r`'s STM and Rehearsal run on the worker route: the answer model unless `--worker` named another
+  // (`options.workerModelConfig`). The config records the route string; the agent gets the resolved model.
+  const sessionTiers =
+    fullR && config.observational
+      ? {
+          ...config.observational,
+          stm: { ...config.observational.stm, model: options.workerModelConfig ?? options.modelConfig },
+          rehearsal: { ...config.observational.rehearsal, model: options.workerModelConfig ?? options.modelConfig },
+        }
+      : useOm
+        ? config.observational
+        : {};
   if (usesFabric) {
     packages.push(
       memorySystem({
-        ...(useOm ? config.observational : {}),
+        ...sessionTiers,
         ltm: {
           ...(tempRoot ? { tools: { root: tempRoot } } : {}),
           ...config.fabric,
@@ -1452,6 +1699,7 @@ export async function replay(question, options, providers, state) {
     );
   }
   if (ontologyArm) packages.push(...ontologyArm.packages);
+  if (baseline) packages.push(...baseline.packages({ project: question.id }));
   if (options.stripSupersessionHints) {
     packages.push(
       definePackage({
@@ -1552,15 +1800,16 @@ export async function replay(question, options, providers, state) {
             if (!result.error) {
               const returned =
                 result.name === "memory.read" ? result.value?.notes : result.name === "memory.recall" ? result.value?.hits : [];
-              for (const note of returned ?? []) if (typeof note.id === "string") metrics.toolResultIds.add(roundOf(note.id));
+              for (const note of returned ?? [])
+                if (typeof note.id === "string") for (const round of roundsOf(note.id)) metrics.toolResultIds.add(round);
             }
             for (const note of result.name === "memory.read" ? (result.value?.notes ?? []) : [])
-              if (typeof note.id === "string") metrics.candidateIds.add(roundOf(note.id));
+              if (typeof note.id === "string") for (const round of roundsOf(note.id)) metrics.candidateIds.add(round);
             if (result.name === "memory.read" && typeof result.value?.text === "string") {
-              const id = readNoteId(result.value, exchangeRounds);
-              if (id && exchangeRounds?.has(id)) {
-                metrics.candidateIds.add(roundOf(id));
-                if (!result.error) metrics.toolResultIds.add(roundOf(id));
+              const id = readNoteId(result.value, knownNotes);
+              if (id && knownNotes.has(id)) {
+                for (const round of roundsOf(id)) metrics.candidateIds.add(round);
+                if (!result.error) for (const round of roundsOf(id)) metrics.toolResultIds.add(round);
               }
             }
             const text = result.content?.map((c) => (c.type === "text" ? c.text : "")).join("\n") ?? "";
@@ -1587,12 +1836,12 @@ export async function replay(question, options, providers, state) {
                 if (typeof note.id === "string") recordRecalled([note.id]);
               }
               if (block.name === "memory.read" && typeof block.result?.text === "string") {
-                const id = readNoteId(block.result, exchangeRounds);
-                if (id && exchangeRounds?.has(id)) recordRecalled([id]);
+                const id = readNoteId(block.result, knownNotes);
+                if (id && knownNotes.has(id)) recordRecalled([id]);
               }
             }
           if (passiveFabric) {
-            if (config.fabric.inject !== false && !passiveRecallCounted) {
+            if (config.fabric.delivery?.priming?.inject !== false && !passiveRecallCounted) {
               metrics.recallCalls++;
               passiveRecallCounted = true;
             }
@@ -1677,6 +1926,8 @@ export async function replay(question, options, providers, state) {
       : (suiteAnswerInstruction(options.suite)?.text ??
         `Answer the final question using the conversation history and source-backed memories. If information is missing, say ${options.suite === "locomo" ? "no information available" : "unknown"}. Keep the answer concise.`),
   }).catch(async (error) => {
+    releaseShared();
+    await baseline?.close();
     if (tempRoot) await rm(tempRoot, { recursive: true, force: true });
     throw error;
   });
@@ -1694,29 +1945,43 @@ export async function replay(question, options, providers, state) {
         store,
         benchSessionId: sessionId,
         sessions: ordered,
-        consolidate: config.fabric?.promote !== undefined,
         state,
+        rehearse: fullR,
       });
       exchangeRounds = exchangeRoundIndex(ordered, sessionId, allRounds);
+      if (fullR) noteRounds = await rehearsalNoteRounds(tempRoot, allRounds, exchangeRounds);
+    }
+    if (baseline) {
+      state.phase = "ingest";
+      ingest = await ingestBaselineSessions({
+        runtime: baseline,
+        agent,
+        sessions: chronologicalSessions(sessions),
+        benchSessionId: sessionId,
+      });
     }
     if (productIngest && ingest !== null) {
-      const expectedCoverage = options.seedSnapshot ? ingest.coveredSourceMessages : undefined;
+      const expectedCoverage = seeded ? ingest.coveredSourceMessages : undefined;
       await verifyImportedSources(tempRoot, sessions, exchangeRounds, ingest);
       if (expectedCoverage !== undefined && ingest.coveredSourceMessages !== expectedCoverage)
         throw new Error("MemoryBenchWriteSideMismatch: persisted source coverage changed");
     }
-    if (usesFabric && tempRoot !== null && options.writeSnapshot) {
-      const target = join(options.writeSnapshot, encodeURIComponent(question.id));
+    // A question that restored its conversation's shared snapshot leaves it as the first question wrote it.
+    if (usesFabric && tempRoot !== null && options.writeSnapshot && !(seeded && seeded === sharedTarget)) {
+      const target = join(options.writeSnapshot, snapshotKey);
       const staging = `${target}.tmp-${randomUUID()}`;
       await mkdir(dirname(target), { recursive: true });
       await cp(tempRoot, staging, { recursive: true });
       if (exchangeRounds !== undefined)
         await writeFile(join(staging, EXCHANGE_ROUNDS_FILE), `${JSON.stringify(Object.fromEntries(exchangeRounds))}\n`);
+      if (noteRounds !== undefined)
+        await writeFile(join(staging, REHEARSAL_ROUNDS_FILE), `${JSON.stringify(Object.fromEntries(noteRounds))}\n`);
       if (ingest !== null)
         await writeFile(join(staging, INGEST_REPORT_FILE), `${JSON.stringify({ sourceHash, policy: ingest.policy, counts: ingest })}\n`);
       await rm(target, { recursive: true, force: true });
       await rename(staging, target);
     }
+    releaseShared();
     // A write-side job builds the store and stops: no answer, no judge, no read.
     if (options.writeOnly) {
       stopIngestion?.();
@@ -1838,7 +2103,7 @@ export async function replay(question, options, providers, state) {
       await session.close();
       chunkTokens = 0;
     };
-    if ((!usesFabric || useOm) && !productIngest) {
+    if ((!usesFabric || useOm) && !productIngest && !baseline) {
       for (const group of sessions) {
         for (const message of group.messages) {
           const entry = createSessionEntry({
@@ -1913,6 +2178,8 @@ export async function replay(question, options, providers, state) {
       if (clean.leafId) parentId = clean.leafId;
       // Failed attempts remain in the private trace, but cannot credit the final answer's evidence.
       metrics.recalledIds = [];
+      metrics.rehearsalRecalledIds.clear();
+      metrics.otherRecalledRounds.clear();
       metrics.candidateIds.clear();
       metrics.toolResultIds.clear();
       seenBlocks.clear();
@@ -1938,7 +2205,7 @@ export async function replay(question, options, providers, state) {
       throw error;
     }
     // Settle the final background observation before accounting and disposing the agent.
-    if (useOm) {
+    if (useOm || fullR) {
       await new Promise((resolve) => setTimeout(resolve, 0));
       const deadline = Date.now() + 600_000;
       while ((await agent.commands.run("memory:session:status", {}, { session })).inFlight) {
@@ -1975,6 +2242,8 @@ export async function replay(question, options, providers, state) {
       ],
       storage: { fabric: tempRoot ? "disposable" : "none", sessions: "ephemeral" },
       ...(ingest === null ? {} : { ingest }),
+      ...(baseline ? { baseline: { arm: baseline.arm, ...baseline.stats } } : {}),
+      ...(fullR ? fullRResult({ ingest, noteRounds, evidence, metrics }) : {}),
       ...(ontologyArm
         ? ontologyResult({
             arm: ontologyArm,
@@ -2001,11 +2270,20 @@ export async function replay(question, options, providers, state) {
         selectedGold: [...evidence.allRoundIds].filter((id) => metrics.recalledIds.includes(id)).length,
         fineRounds: evidence.fineGoldIds.size,
         fineSelected: [...evidence.fineGoldIds].filter((id) => metrics.recalledIds.includes(id)).length,
+        // Plan 219.2 Task 17: plan 202 Task 13's shared-entity / not-in-query residual, counts only.
+        sharedEntity: sharedEntityCounts({
+          query: question.question,
+          rounds: allRounds,
+          goldIds: evidence.allRoundIds,
+          hitIds: metrics.recalledIds,
+        }),
       },
     };
   } finally {
+    releaseShared();
     await ontologyArm?.unwatch().catch(() => {});
     await agent.dispose();
+    await baseline?.close();
     if (tempRoot) {
       await rm(tempRoot, { recursive: true, force: true });
     }

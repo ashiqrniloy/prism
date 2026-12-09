@@ -7,6 +7,7 @@ import {
 } from "@arnilo/prism-memory-system";
 import { presetFields } from "../../packages/memory/system/src/ltm/config.ts";
 import { BENCH_SCOPES } from "./bench-scope.mjs";
+import { presetField, withPrimingFields } from "./priming-config.mjs";
 import { parseVariantSpecs, VARIANT_PATHS } from "./variants.mjs";
 
 export function historicalVariants(specs = []) {
@@ -17,19 +18,15 @@ export function historicalVariants(specs = []) {
 
 /**
  * Plan 216 Task 4: the session tiers moved into `@arnilo/prism-memory-system` with renamed config
- * (`observer` → `stm`, `messageTokens` → `triggerTokens`, `reflector` → `wm`, `dropper` → `rehearsal`).
+ * (`observer` → `stm`, `messageTokens` → `triggerTokens`, `dropper` → `rehearsal`; `reflector` became `wm`, which plan
+ * 218.4 removed with working memory, so its `om.reflector.*` and `session.wm.*` paths are no ablation any more).
  * `session` is the arm's current name; `om` stays the arm id of finished plan 202/210 evidence and the
  * frozen OM-before row, and its `om.*` ablation paths translate onto the renamed fields.
  */
-/**
- * Historical `om.*` keys → session-tier keys. `observationTokens` (the reflector's trigger) maps to `wm.triggerTokens`:
- * plan 218 Task 2 retired the key with the whole-log reflector, and the STM surface is what WM's trigger now counts.
- */
+/** Historical `om.*` keys → session-tier keys. */
 export const SESSION_ARM_KEYS = {
   observer: "stm",
   messageTokens: "triggerTokens",
-  reflector: "wm",
-  observationTokens: "triggerTokens",
   dropper: "rehearsal",
 };
 
@@ -45,10 +42,9 @@ export const ARM_ALIASES = Object.freeze({
   ltm: "fabric",
   "ltm-agentic": "fabric-agentic",
   "ltm-x": "fabric-x",
-  "ltm-xc": "fabric-xc",
-  "ltm-xc-agentic": "fabric-xc-agentic",
   "ltm-x-tools": "fabric-x-tools",
-  "ltm-xc-tools": "fabric-xc-tools",
+  // Plan 219.2 Task 16: the external `full-history` baseline is the existing comparator (one implementation).
+  "full-history": "full-truncated",
 });
 
 /** The historical arm id for a component-named arm; any other id is returned unchanged. */
@@ -63,16 +59,12 @@ export function isSessionConfig(config) {
 
 const paths = new Set([
   "om.observer.messageTokens",
-  "om.reflector.observationTokens",
-  "om.dropper.targetTokens",
   "session.stm.triggerTokens",
-  "session.wm.triggerTokens",
-  "session.wm.batchTokens",
-  "session.wm.targetRatio",
-  "session.wm.rejudgeTokens",
-  "session.wm.protectRequestTasks",
-  "session.wm.policy",
-  "session.rehearsal.targetTokens",
+  // Plan 219 Task 2: Rehearsal's backstop trigger and compression ratio replace its token target
+  // (`om.dropper.targetTokens` / `session.rehearsal.targetTokens`, retired with no alias).
+  "session.rehearsal.triggerTokens",
+  "session.rehearsal.targetRatio",
+  "session.rehearsal.episodes",
   "session.rehearsal.policy",
   "fabric.inject",
   "fabric.inject.query",
@@ -82,8 +74,6 @@ const paths = new Set([
   "fabric.directory",
   "fabric.consolidate",
   "fabric.consolidate.threshold",
-  "fabric.promote",
-  "fabric.promote.minScore",
   "fabric.exchanges",
   "fabric.lifecycle.verifyAfterSessions",
   "fabric.lifecycle.archive.retrievalBelow",
@@ -98,9 +88,40 @@ const paths = new Set([
   "fabric.lessons.nudge",
   "fabric.cues",
   // Plan 210 Task 5 (gate C-1): the tuning-tier fields its arms set. Each is an existing product field.
-  "fabric.lifecycle.recall.retrieval",
+  // Plan 219.1 Task 4: the activation score's band and term weights (gate M-T's leave-one-out arms).
+  "fabric.retrieval.priorBand",
+  "fabric.retrieval.terms.scope",
+  // Plan 219.1 Task 9: `RT-cues` drops the Rehearsal-written cue field from the lexical match (field weight 0).
+  "fabric.retrieval.fields.cues",
+  "fabric.retrieval.terms.storage",
+  "fabric.retrieval.terms.retrieval",
+  "fabric.retrieval.terms.decay",
+  // Plan 219.1 Task 5: the query cues' leave-one-out arms (`RT-time`: terms.time=0; `RT-context`: retrieval.context=false).
+  "fabric.retrieval.terms.time",
+  "fabric.retrieval.terms.context",
+  "fabric.retrieval.time",
+  "fabric.retrieval.context",
+  // Plan 219.1 Task 6: spreading activation's leave-one-out (`RT-association`: terms.association=0, or association=false,
+  // which also keeps no index) and its bounds.
+  "fabric.retrieval.terms.association",
+  "fabric.retrieval.association",
+  "fabric.retrieval.association.seeds",
+  "fabric.retrieval.association.hops",
+  "fabric.retrieval.association.maxNodes",
+  // Plan 219.1 Task 7: the recall modes' leave-one-out (`RT-modes`: retrieval.modes=false) and the gather bounds.
+  // `fabric.recall.gather` left with the plan 210 flag (`mode: "gather"` replaces it).
+  "fabric.retrieval.modes",
+  "fabric.retrieval.modes.enabled",
+  "fabric.retrieval.modes.gather.window",
+  "fabric.retrieval.modes.gather.hits",
+  "fabric.retrieval.modes.gather.budget",
+  "fabric.retrieval.modes.gather.lambda",
+  // Plan 219.1 Task 8: metamemory's leave-one-out (`RT-meta`: retrieval.metamemory=false) and its fitted thresholds.
+  "fabric.retrieval.metamemory",
+  "fabric.retrieval.metamemory.enabled",
+  "fabric.retrieval.metamemory.answer",
+  "fabric.retrieval.metamemory.partial",
   "fabric.recall.expansion",
-  "fabric.recall.gather",
   "fabric.inject.cardExcerpt",
   "fabric.inject.minScore",
   "fabric.decisions",
@@ -114,9 +135,6 @@ const paths = new Set([
   "wiki.consolidate.maxSubjectsPerPass",
   "wiki.consolidate.maxClaimsPerConcept",
   "wiki.consolidate.model",
-  ...["explicit", "correction", "outcome", "recurrence", "generality", "ephemerality", "derivability", "duplicate"].map(
-    (k) => `fabric.promote.weights.${k}`,
-  ),
   ...["episode", "fact", "preference", "procedure", "exchange"].map((k) => `fabric.lifecycle.decay.${k}`),
   ...["user", "agent", "project"].flatMap((scope) => ["notes", "tokens"].map((k) => `fabric.lifecycle.capacity.${scope}.${k}`)),
 ]);
@@ -126,44 +144,76 @@ const paths = new Set([
  * tools with injection off; `-tools` means the product's shape, both on.
  */
 export function isToolsConfig(config) {
-  return typeof config === "string" && (config.includes("agentic") || config.endsWith("-tools"));
+  return typeof config === "string" && (config.includes("agentic") || config.endsWith("-tools") || isFullRConfig(config));
 }
 
 /**
- * Plan 188.10 Task 5: the extractor's budget and reasoning level belong to the write side, so they go
- * into `promote` (answer and judge generation stay 4,096). Only an arm that promotes takes them.
+ * Plan 219 Task 7 (gate M-3, row R6): `full-r` is the plan 219 product on the QA replay: STM and Rehearsal (episodes
+ * on) on the worker route, and `P`'s long-term memory (`fabric-x-tools`, the conversational preset with the tools on)
+ * with exchange step traces. The replay ends one episode per haystack session (`replay.mjs`).
  */
-export function extractorSettings(options = {}) {
-  return {
-    ...(options.writeOutputTokens === undefined ? {} : { maxOutputTokens: options.writeOutputTokens }),
-    ...(options.writeThinking === undefined ? {} : { thinkingLevel: options.writeThinking }),
-  };
+export const FULL_R_CONFIG = "full-r";
+/**
+ * The replay semantics of `full-r` (one episode per session, settled before the next); a change is a new protocol.
+ * 2 (plan 219.2 Task 23): a producer ingests each conversation once and its questions answer from a copy.
+ */
+export const FULL_R_REPLAY_VERSION = 2;
+/** Rehearsal's dispose budget on a live arm (the work-outcome arms' `M3_DISPOSE_TIMEOUT_MS`). */
+export const FULL_R_DISPOSE_TIMEOUT_MS = 300_000;
+export function isFullRConfig(config) {
+  return config === FULL_R_CONFIG;
+}
+/** The STM/Rehearsal route of a `full-r` arm: `--worker`, else the answer model's route. */
+export function fullRWorker(options = {}) {
+  if (options.worker !== undefined) {
+    if (typeof options.worker !== "string" || !/^[^/\s]+\/[^\s]+$/.test(options.worker))
+      throw new Error("MemoryBenchArguments: --worker is provider/model");
+    return options.worker;
+  }
+  return options.offline || !options.provider || !options.model ? "mock/synthetic" : `${options.provider}/${options.model}`;
 }
 
-/** The manifest's write-side generation, recorded separately from `generation`. */
+/**
+ * The manifest's write-side generation, recorded separately from `generation`. Plan 219 Task 3 retired the extractor
+ * whose budget (`--write-output-tokens`, `--write-thinking`) it carried, so a live write side records the default.
+ */
 export function writeGeneration(options = {}) {
   if (options.offline) return null;
-  return {
-    temperature: 0,
-    maxTokens: options.writeOutputTokens ?? 4096,
-    ...(options.writeThinking === undefined ? {} : { thinkingLevel: options.writeThinking }),
-  };
+  return { temperature: 0, maxTokens: 4096 };
 }
+
+/** Plan 219 Task 3: the `fabric-xc` arms ran session consolidation (`ltm.promote`), retired with no alias. */
+export const RETIRED_XC_ARMS = Object.freeze(["fabric-xc", "fabric-xc-agentic", "fabric-xc-tools"]);
+export const XC_RETIRED =
+  "the fabric-xc arms ran session consolidation, retired by plan 219 Task 3; Rehearsal is the one door into long-term memory";
 
 /** Only shipped settings: unsupported historical mechanisms fail before any paid call. */
 export function memoryConfigs(options, { lifecycle = false, policy = {} } = {}) {
   // Plan 210 Task 7 removed `retrieval: "hybrid"`: the fabric package is lexical and has no embeddings arm.
   if (options.config === "fabric-hybrid")
     throw new Error("MemoryBenchAblation: fabric-hybrid was removed with retrieval hybrid (plan 210 Task 7)");
-  const observational = isSessionConfig(options.config)
+  if (RETIRED_XC_ARMS.includes(options.config)) throw new Error(`MemoryBenchAblation: ${XC_RETIRED}`);
+  const fullR = isFullRConfig(options.config);
+  const baselineArm = options.config === "mem0" || options.config === "memory-file";
+  if (options.worker !== undefined && !fullR && !baselineArm)
+    throw new Error("MemoryBenchArguments: --worker sets the full-r arm's STM/Rehearsal route (or the mem0 baseline's model)");
+  // `full-r`'s long-term memory is `P`'s: it takes the `fabric-x-tools` shape below, then adds exchange step traces.
+  const shape = fullR ? "fabric-x-tools" : options.config;
+  const worker = fullR ? fullRWorker(options) : undefined;
+  const observational = fullR
     ? {
         enabled: true,
-        ...(options.offline || lifecycle ? { stm: { triggerTokens: options.offline ? 1 : 1000 } } : {}),
+        stm: { model: worker },
+        rehearsal: { model: worker, episodes: true, disposeTimeoutMs: FULL_R_DISPOSE_TIMEOUT_MS },
       }
-    : null;
-  const fabric = options.config?.includes("fabric")
+    : isSessionConfig(options.config)
+      ? {
+          enabled: true,
+          ...(options.offline || lifecycle ? { stm: { triggerTokens: options.offline ? 1 : 1000 } } : {}),
+        }
+      : null;
+  const fabric = shape?.includes("fabric")
     ? {
-        ...(lifecycle ? { promote: {} } : {}),
         ...structuredClone(policy),
         inject:
           options.config === "fabric-agentic"
@@ -176,34 +226,20 @@ export function memoryConfigs(options, { lifecycle = false, policy = {} } = {}) 
       }
     : null;
   // Plan 188.9 Task 9: the product-ingestion arms. `fabric-x` archives exchanges and delivers them
-  // with Task 5's evidence-sized renderer, LLM-free write side (no promote). `fabric-xc` also
-  // promotes, so consolidation links dated facts to their exchanges; `fabric-xc-agentic` is the
-  // same store with tools and passive injection off. Kinds are explicit: an x store holds
-  // exchanges, an xc store holds exchanges plus the facts extracted from them.
-  // Plan 188.10 Task 4: the `-tools` arms are the product's shipping shape — passive injection with
-  // the same kinds and defaults, and the memory tools left on — over the x or xc store.
-  if (options.config?.startsWith("fabric-x") && fabric) {
-    const agentic = options.config === "fabric-xc-agentic";
-    const exchangesOnly = options.config.startsWith("fabric-x") && !options.config.startsWith("fabric-xc");
-    if (exchangesOnly) {
-      // Plan 188.11 Task 3: the x and x-tools arms are the conversational preset. Only what the arm
-      // adds to it is explicit; `inject` stays the preset's unless a policy replaces it.
-      fabric.preset = "conversational";
-      delete fabric.inject;
-      if (policy.inject !== undefined) fabric.inject = structuredClone(policy.inject);
-    } else {
-      fabric.exchanges = {};
-      fabric.inject = agentic ? false : (structuredClone(policy.inject) ?? { query: "task", kinds: ["fact", "exchange"] });
-      // The write side builds balances of fact+exchange only for xc; x has no extractor to call.
-      fabric.promote = {};
-    }
+  // with Task 5's evidence-sized renderer, LLM-free write side. Plan 188.10 Task 4: `fabric-x-tools` is the
+  // product's shipping shape — passive injection with the same kinds and defaults, and the memory tools left on.
+  // Plan 188.11 Task 3: both are the conversational preset. Only what the arm adds to it is explicit; `inject`
+  // stays the preset's unless a policy replaces it. (The `fabric-xc` arms, which also consolidated facts, are retired.)
+  if (shape?.startsWith("fabric-x") && fabric) {
+    fabric.preset = "conversational";
+    delete fabric.inject;
+    if (policy.inject !== undefined) fabric.inject = structuredClone(policy.inject);
   }
-  // The extractor budget reaches only an arm that promotes: adding `promote` to `fabric-x` would
-  // give an LLM-free write side a model call.
-  if (fabric && typeof fabric.promote === "object") fabric.promote = { ...fabric.promote, ...extractorSettings(options) };
+  // The preset's `exchanges` is `{}`; an explicit field replaces it whole, so this is the preset's value with steps on.
+  if (fullR && fabric) fabric.exchanges = { ...structuredClone(presetFields(fabric.preset).exchanges ?? {}), steps: true };
   // MAB supplies raw fact lists, not conversations. Record this explicit corpus adapter override.
   if (fabric && options.suite === "memoryagentbench-cr" && fabric.inject !== false) {
-    fabric.inject = { ...(fabric.inject ?? presetFields(fabric.preset)?.inject), kinds: ["fact"] };
+    fabric.inject = { ...(fabric.inject ?? presetField(fabric.preset, "inject")), kinds: ["fact"] };
   }
   // Plan 208 Task 3: `--ontology` installs `@arnilo/prism-knowledge/wiki` next to the fabric. The key exists only on
   // an ontology arm, so every other arm's resolved config (and its protocol hash) is unchanged.
@@ -242,7 +278,7 @@ export function memoryConfigs(options, { lifecycle = false, policy = {} } = {}) 
     if (!target) throw new Error("MemoryBenchAblation: setting does not belong to selected arm");
     // An explicit field replaces the preset's whole value, so an ablation of one nested key starts from the preset's field.
     if (arm === "fabric" && fabric.preset !== undefined && fabric[keys[0]] === undefined) {
-      const inherited = presetFields(fabric.preset)[keys[0]];
+      const inherited = presetField(fabric.preset, keys[0]);
       if (inherited !== undefined) fabric[keys[0]] = inherited;
     }
     if (options.config === "fabric-agentic" && path.startsWith("fabric.inject"))
@@ -255,7 +291,7 @@ export function memoryConfigs(options, { lifecycle = false, policy = {} } = {}) 
     }
     if (raw === "on") value = true;
     if (raw === "off") value = false;
-    if (["fabric.inject", "fabric.promote"].includes(path) && value === true) value = {};
+    if (path === "fabric.inject" && value === true) value = {};
     for (const key of keys.slice(0, -1)) {
       if (!target[key] || typeof target[key] !== "object") target[key] = {};
       target = target[key];
@@ -267,11 +303,13 @@ export function memoryConfigs(options, { lifecycle = false, policy = {} } = {}) 
       throw new Error("MemoryBenchAblation: invalid session-memory settings");
     resolveMemorySystemConfig(observational);
   }
-  if (fabric) {
-    if (!validateJsonSchema(memoryFabricConfigSchema, fabric).ok) throw new Error("MemoryBenchAblation: invalid fabric settings");
-    resolveMemoryFabricConfig(fabric);
+  // The arm is written in the bench's vocabulary; the product reads the priming fields under `delivery.priming`.
+  const product = withPrimingFields(fabric);
+  if (product) {
+    if (!validateJsonSchema(memoryFabricConfigSchema, product).ok) throw new Error("MemoryBenchAblation: invalid fabric settings");
+    resolveMemoryFabricConfig(product);
   }
-  return { observational, fabric, ...(wiki ? { wiki } : {}) };
+  return { observational, fabric: product, ...(wiki ? { wiki } : {}) };
 }
 
 export function resolvedMemoryConfigs(configs) {

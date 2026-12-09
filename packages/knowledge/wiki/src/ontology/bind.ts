@@ -2,14 +2,14 @@
  * Deterministic subject binding (plan 207 Task 3): which one subject, if any, a T1 note's text and keys name.
  *
  * A token map, not a scan, and no model call. Names (a subject's slug, title and aliases) and the note are
- * both reduced by the lexical index's own normalizer (`lexicalTerms`: lowercase, stopwords dropped, stemmed),
+ * both reduced by the lexical index's own normalizer (`analyzeLexical`: lowercase, stopwords dropped, stemmed),
  * so a binding agrees with what recall would match. Matching is whole-token and case-folded.
  *
  * A subject qualifies when one of its names has at least `threshold` distinct tokens in the note, or when every
  * token of a multi-token name does (an exact alias). Exactly one qualifying subject binds the note. Zero, or
  * several, leave it unbound for the concept pass to decide: guessing here would fragment the ontology.
  */
-import { lexicalTerms, MemoryValidationError } from "@arnilo/prism-memory-system/core";
+import { analyzeLexical, MemoryValidationError } from "@arnilo/prism-memory-system/core";
 
 /** Two matched tokens of one name, or one whole multi-token name. Tuning (`ontology.bindThreshold`). */
 export const DEFAULT_BIND_THRESHOLD = 2;
@@ -48,7 +48,7 @@ export function createSubjectMatcher(subjects: readonly SubjectNames[], threshol
   for (const entry of subjects) {
     // The slug is a name too: `deploy-pipeline` answers to "deploy pipeline".
     for (const name of [entry.subject.replace(/[.-]+/g, " "), entry.title, ...entry.aliases]) {
-      const tokens = lexicalTerms(name);
+      const tokens = analyzeLexical(name);
       if (tokens.size === 0) continue;
       const index = names.length;
       names.push({ subject: entry.subject, tokens: tokens.size });
@@ -63,7 +63,7 @@ export function createSubjectMatcher(subjects: readonly SubjectNames[], threshol
     size: subjects.length,
     match(text, keys = []) {
       if (names.length === 0) return undefined;
-      const terms = lexicalTerms(`${text.slice(0, MAX_BIND_TEXT_CHARS)}\n${keys.join("\n")}`);
+      const terms = analyzeLexical(`${text.slice(0, MAX_BIND_TEXT_CHARS)}\n${keys.join("\n")}`);
       const hits = new Map<number, number>();
       for (const term of terms) {
         for (const index of postings.get(term) ?? []) hits.set(index, (hits.get(index) ?? 0) + 1);

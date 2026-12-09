@@ -1,7 +1,14 @@
 export * from "./caps.js";
 export * from "./diff.js";
 export * from "./errors.js";
-export * from "./fidelity.js";
+export {
+  HARD_FIDELITY_ISSUES,
+  type ImportFidelityIssue,
+  type ImportFidelityLost,
+  type ImportFidelityReport,
+  listZipEntryNames,
+  reportImportFidelity,
+} from "./fidelity.js";
 export * from "./generate.js";
 export * from "./hash.js";
 export * from "./model-schema.js";
