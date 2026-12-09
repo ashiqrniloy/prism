@@ -37,7 +37,7 @@ Sizes are the Task 1 installed-package measurements; transitive dependencies and
 To enable the work Office libraries and OOXML reader:
 
 ```sh
-bun add @office-open/docx@0.14.5 @office-open/pptx@0.14.5 @office-open/xlsx@0.14.5 @office-open/xml@0.14.5 ajv fast-xml-parser@5.11.1
+bun add @office-open/docx@0.14.5 @office-open/pptx@0.14.5 @office-open/xlsx@0.14.5 @office-open/xml@0.14.5 ajv fast-xml-parser@5.12.1
 ```
 
 When any of those peers is absent, the work package reports the missing names and registers no Office tools. Connectors, productivity skills and supported PDF/DOCX readers remain available. Direct document, sheets and diagram library imports need their corresponding peers; validation is never bypassed.

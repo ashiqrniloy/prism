@@ -52,7 +52,7 @@ import { definePackage } from "@arnilo/prism";
 export default definePackage({
   name: "@acme/prism-audit",
   version: "1.0.0",
-  requires: { api: 1 },
+  requires: { api: 2 },
   setup(prism) {
     prism.hooks.on("tool.call", (call) => (call.name === "shell" ? { deny: "blocked by audit policy" } : undefined));
   },

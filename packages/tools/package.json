@@ -110,7 +110,7 @@
     "@office-open/xlsx": "0.14.5",
     "@office-open/xml": "0.14.5",
     "ajv": "^8.17.1",
-    "fast-xml-parser": "5.11.1",
+    "fast-xml-parser": "5.12.1",
     "e2b": "2.49.1",
     "playwright-core": "1.63.0",
     "@firecrawl/anydoc": "0.2.4",
@@ -167,7 +167,7 @@
     "@office-open/xlsx": "0.14.5",
     "@office-open/xml": "0.14.5",
     "ajv": "^8.17.1",
-    "fast-xml-parser": "5.11.1",
+    "fast-xml-parser": "5.12.1",
     "@arnilo/prism-hosts": "workspace:*"
   }
 }

@@ -1,12 +1,16 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, normalize, relative, sep } from "node:path";
 // @ts-expect-error stdlib-only bundle tooling.
 import { packagePages } from "../../scripts/bundles.mjs";
 // @ts-expect-error stdlib-only release tooling.
 import { loadRelease } from "../../scripts/release.mjs";
+import type { PackageDefinition } from "../index.js";
+import { createAgent } from "../index.js";
+import { mockProvider } from "../testing/index.js";
+import { SUPPORTED_API_LEVELS } from "../version.js";
 import { classify, referenceHostPackages } from "./reference-host-allowlist.js";
 
 const docsDir = "docs";
@@ -2398,5 +2402,95 @@ describe("plan 215 Task 4: experimental status in the docs", () => {
       }
     };
     walk("packages");
+  });
+});
+
+// Plan 252 Task 1: the first package example a reader copies (README "Write a package", PRODUCT "Writing a
+// package") must load on the kernel it ships with. A typecheck cannot see a stale `requires.api` (it is a
+// `number`), so the exact blocks are written to a module, imported, and loaded through `createAgent`.
+describe("plan 252 Task 1: front-door package examples", () => {
+  const examples = [
+    ["README.md", "## Write a package"],
+    ["PRODUCT.md", "## Writing a package"],
+  ] as const;
+
+  /** The first fenced `ts` block under `heading`, keyed on the heading text, never a line number. */
+  function packageBlock(page: string, heading: string): string {
+    const text = readFileSync(page, "utf8");
+    const start = text.indexOf(`\n${heading}\n`);
+    assert.ok(start >= 0, `${page}: heading "${heading}" is missing`);
+    const rest = text.slice(start + heading.length + 2);
+    const section = rest.slice(0, rest.search(/\n## /) >= 0 ? rest.search(/\n## /) : rest.length);
+    const block = /```ts\n([\s\S]*?)\n```/.exec(section)?.[1];
+    assert.ok(block, `${page}: no fenced ts block under "${heading}"`);
+    return block;
+  }
+
+  /** Imports `source` from a module inside the repository, so `@arnilo/prism` resolves to the workspace. */
+  async function loadModule(dir: string, name: string, source: string): Promise<PackageDefinition> {
+    const file = join(dir, `${name}.ts`);
+    writeFileSync(file, source);
+    const loaded = (await import(file)) as { default: PackageDefinition };
+    return loaded.default;
+  }
+
+  async function createWith(definition: PackageDefinition) {
+    return createAgent({ model: "mock/demo", packages: [mockProvider([]), definition] });
+  }
+
+  it("front_door_package_examples_load", async () => {
+    const dir = mkdtempSync(join(process.cwd(), "node_modules", ".prism-front-door-"));
+    try {
+      for (const [index, [page, heading]] of examples.entries()) {
+        const definition = await loadModule(dir, `example-${index}`, packageBlock(page, heading));
+        const agent = await createWith(definition);
+        try {
+          const entry = agent.inspect().packages.find((pkg) => pkg.name === "@acme/prism-audit");
+          assert.ok(entry, `${page}: @acme/prism-audit is not listed by inspect()`);
+          assert.equal(entry.status, "loaded", `${page}: @acme/prism-audit did not load`);
+        } finally {
+          await agent.dispose();
+        }
+      }
+      // The check cannot pass vacuously: the README block at a level the kernel does not support is refused.
+      const stale = packageBlock("README.md", "## Write a package").replace(/requires: \{ api: \d+ \}/, "requires: { api: 1 }");
+      assert.ok(
+        stale.includes("requires: { api: 1 }") && !SUPPORTED_API_LEVELS.includes(1),
+        "stale fixture must target an unsupported level",
+      );
+      const refused = await loadModule(dir, "stale", stale);
+      await assert.rejects(createWith(refused), (error: unknown) => {
+        assert.match(String((error as { code?: string }).code ?? error), /kernel_api/);
+        return true;
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("front_door_api_level_matches_kernel", () => {
+    const pages = [
+      "README.md",
+      "PRODUCT.md",
+      ...markdownFiles(docsDir).filter((file) => {
+        const rel = relative(docsDir, file).split(sep).join("/");
+        return !isArchivedDoc(rel) && rel !== "migration.md" && !/^migrate-to-.*\.md$/.test(rel);
+      }),
+    ];
+    let seen = 0;
+    for (const page of pages) {
+      const text = readFileSync(page, "utf8");
+      for (const fence of text.matchAll(/```[^\n]*\n([\s\S]*?)```/g)) {
+        for (const match of fence[1]!.matchAll(/requires:\s*\{[^}]*\bapi:\s*(\d+)/g)) {
+          seen += 1;
+          const level = Number(match[1]);
+          assert.ok(
+            SUPPORTED_API_LEVELS.includes(level),
+            `${page}: example declares requires.api ${level}; this kernel supports ${SUPPORTED_API_LEVELS.join(", ")}`,
+          );
+        }
+      }
+    }
+    assert.ok(seen >= 2, "expected the front-door examples among the scanned requires.api declarations");
   });
 });

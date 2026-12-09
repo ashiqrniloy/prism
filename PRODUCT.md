@@ -83,13 +83,19 @@ To load the installed packages from the manifest instead, use `packages: await l
 ```ts
 import { definePackage } from "@arnilo/prism";
 
+const audit: unknown[] = [];
+const isDangerous = (args: Record<string, unknown>) =>
+  typeof args.command === "string" && /\brm\s+-rf\b|\bsudo\b/.test(args.command);
+
 export default definePackage({
   name: "@acme/prism-audit",
   version: "1.0.0",
-  requires: { api: 1 },
+  requires: { api: 2 },
   setup(prism) {
     prism.hooks.on("tool.call", (call) => (call.name === "shell" && isDangerous(call.args) ? { deny: "blocked by audit policy" } : undefined));
-    prism.hooks.on("tool.completed", (event) => audit.write(event));
+    prism.hooks.on("tool.completed", (event) => {
+      audit.push(event);
+    });
   },
 });
 ```

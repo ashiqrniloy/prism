@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- **Security:** the optional `fast-xml-parser` peer is now `5.12.1` (was `5.11.1`), which fixes a quadratic-time `XMLValidator` path reachable from model-supplied diagram XML (GHSA-7cfw-w2rf-f3jc) and GHSA-474x-hrwr-fgx4. Install `fast-xml-parser@5.12.1` alongside the Office peers.
+
 ## [0.14.0] - 2026-11-23
 
 Requires `@arnilo/prism` `^0.14.0` (kernel API level 2). The 0.14.0 changes to this bundle are listed in the root

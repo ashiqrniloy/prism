@@ -61,8 +61,9 @@ status note instead of failing the load. `requires` is:
 | `packages` | `{ name: range }`. Those packages must be loaded and are set up first. |
 | `services` | Service names some loaded package must `provide` during its `setup`. |
 
-A package admits any kernel that supports its API level, so `requires.api: 1` loads on kernel 0.14 as
-well as 0.13. The stability promise, the additive-vs-breaking rule, and the rules a package follows to stay
+A package loads on any kernel whose supported API levels include its `requires.api`. A `0.Y.0` release may
+raise the level, and a package that targets a level the kernel no longer supports fails to load with
+`kernel_api`. The stability promise, the additive-vs-breaking rule, and the rules a package follows to stay
 compatible with later minors live in [compatibility.md](compatibility.md).
 
 Ranges support `^`, `~`, exact, `>=`, `>`, `<=`, `<`, space-joined comparators (AND), `||`, and
