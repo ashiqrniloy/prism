@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
-  HookError,
   type HookContext,
+  HookError,
   type ModelConfig,
   type PackageAPI,
   type ProviderEvent,
@@ -150,17 +150,22 @@ export function createModelCallAroundHandler(
           settled = true;
           const durationMs = Math.max(0, Date.now() - start);
 
-          try {
-            await router.recordOutcome({
-              identity,
-              provider: selectedModel.provider,
-              model: selectedModel.model,
-              success: outcome === "success",
-              ...(selection.circuitProbeToken ? { circuitProbeToken: selection.circuitProbeToken } : {}),
-              latencyMs: durationMs,
-            });
-          } catch {
-            // best-effort outcome recording
+          // A caller's abort and an early close say nothing about the provider: no circuit outcome, no
+          // latency sample. A half-open probe token left unsettled expires after `cooldownMs`.
+          const circuitOutcome = { success: true, error: false, abort: undefined, early_close: undefined }[outcome];
+          if (circuitOutcome !== undefined) {
+            try {
+              await router.recordOutcome({
+                identity,
+                provider: selectedModel.provider,
+                model: selectedModel.model,
+                success: circuitOutcome,
+                ...(selection.circuitProbeToken ? { circuitProbeToken: selection.circuitProbeToken } : {}),
+                latencyMs: durationMs,
+              });
+            } catch {
+              // best-effort outcome recording
+            }
           }
 
           if (selection.budgetReservation) {
@@ -245,6 +250,10 @@ export function createModelCallAroundHandler(
           }
         } catch (callErr) {
           invocationError = callErr;
+          if (request.signal?.aborted) {
+            await settle("abort", callErr);
+            throw callErr;
+          }
           await settle("error", callErr);
           context.emit("router.decision", {
             candidate: { provider: selectedModel.provider, model: selectedModel.model },
@@ -275,6 +284,11 @@ export function createModelCallAroundHandler(
               nextResult = await iterator.next();
             } catch (nextErr) {
               invocationError = nextErr;
+              // The caller's signal fired: a provider surfacing that abort as an error is not a failure.
+              if (request.signal?.aborted) {
+                streamAborted = true;
+                throw nextErr;
+              }
               if (!hasEmittedOutput && attemptIndex < candidateList.length) {
                 shouldFallback = true;
                 break;

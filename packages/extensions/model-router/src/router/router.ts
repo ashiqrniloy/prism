@@ -1,6 +1,6 @@
-import { type ModelProvider, type ModelConfig, type ProviderRequest } from "@arnilo/prism";
+import { type ModelConfig, type ModelProvider, type ProviderRequest } from "@arnilo/prism";
+import { type AgentIdentity, assertIdentityActive } from "@arnilo/prism-extensions/governance";
 import { ModelRouterError } from "./errors.js";
-import type { ModelRouterRequestTransform } from "./types.js";
 import { DEFAULT_CIRCUIT_COOLDOWN_MS, DEFAULT_CIRCUIT_FAILURE_THRESHOLD, resolveModelRouterLimits } from "./limits.js";
 import { createMemoryModelRouterStateStore } from "./state.js";
 import type {
@@ -8,6 +8,7 @@ import type {
   ModelRouter,
   ModelRouterAttempt,
   ModelRouterDiagnostics,
+  ModelRouterRequestTransform,
   ModelRouterResolveRequest,
   ModelRouterResolveResult,
   ModelRouterSelectionPolicy,
@@ -15,7 +16,7 @@ import type {
   ModelRouterStateOwner,
   PaidWorkKind,
 } from "./types.js";
-import { type AgentIdentity, assertIdentityActive } from "@arnilo/prism-extensions/governance";
+
 const DEFAULT_BUDGET_WINDOW_MS = 24 * 60 * 60_000;
 const DEFAULT_RESERVATION_TTL_MS = 60_000;
 const HARD_BUDGET_WINDOW_MS = 31 * 24 * 60 * 60_000;
@@ -238,11 +239,14 @@ export function createModelRouter(options: CreateModelRouterOptions): ModelRoute
   }
 
   /**
-   * Budget admission. When the request carries a per-request cap, the full cap is
-   * reserved atomically against remaining capacity (fail-closed; a reservation
-   * pins its capacity until commit, release, or TTL expiry). Cap-less requests
-   * keep the 0.2.1 read-then-compare admission (no amount to reserve) and are
-   * documented as outside the reservation guarantee.
+   * Budget admission. Only a configured window budget (`budgets.maxTokens`,
+   * `budgets.maxCostUsd`) is a budget; a per-request cap is never a capacity.
+   * When a window budget is configured and the request carries a cap for that
+   * dimension, the full cap is reserved atomically against the window's remaining
+   * capacity (fail-closed; a reservation pins its capacity until commit, release,
+   * or TTL expiry). A window dimension without a request cap uses read-then-compare
+   * admission (no amount to reserve), outside the reservation guarantee. A request
+   * cap with no window budget reserves nothing.
    */
   async function assertBudget(
     key: ModelRouterStateKey,
@@ -294,37 +298,39 @@ export function createModelRouter(options: CreateModelRouterOptions): ModelRoute
     if (requestMaxCost !== undefined && !(Number.isFinite(requestMaxCost) && requestMaxCost >= 0)) {
       throw new ModelRouterError("maxCostUsd must be finite non-negative", "ERR_PRISM_MODEL_ROUTER_BUDGET");
     }
-    // 0.2.1 semantics: a zero per-request cap always denies (used >= 0).
+    // A zero per-request cap always denies, with or without a window budget.
     if (requestMaxTokens === 0) throw new ModelRouterError("token budget exhausted", "ERR_PRISM_MODEL_ROUTER_BUDGET");
     if (requestMaxCost === 0) throw new ModelRouterError("cost budget exhausted", "ERR_PRISM_MODEL_ROUTER_BUDGET");
-    if (requestMaxTokens !== undefined || requestMaxCost !== undefined) {
-      const result = await state(() =>
-        stateStore.reserveBudget({
-          key,
-          // The window budget is the capacity bound; the request cap is the amount
-          // reserved (falling back to the request cap itself when no window budget
-          // is configured, matching the 0.2.1 used >= cap denial).
-          ...(requestMaxTokens === undefined ? {} : { maxTokens: windowMaxTokens ?? requestMaxTokens, tokens: requestMaxTokens }),
-          ...(requestMaxCost === undefined ? {} : { maxCostUsd: windowMaxCost ?? requestMaxCost, costUsd: requestMaxCost }),
-          windowMs: budgetWindowMs,
-          reservationTtlMs: budgetReservationTtlMs,
-          maxBudgetKeys: limits.maxBudgetKeys,
-          now: t,
-        }),
-      );
-      if (!result.admitted) {
-        throw new ModelRouterError("model budget exhausted; retry after capacity frees", "ERR_PRISM_MODEL_ROUTER_BUDGET", undefined, {
-          retryAfterMs: result.retryAfterMs ?? 1,
-        });
-      }
-      return { key, reservationId: result.reservationId!, fencingToken: result.fencingToken! };
+    const reserveTokens = windowMaxTokens !== undefined && requestMaxTokens !== undefined;
+    const reserveCost = windowMaxCost !== undefined && requestMaxCost !== undefined;
+    const compareTokens = windowMaxTokens !== undefined && !reserveTokens;
+    const compareCost = windowMaxCost !== undefined && !reserveCost;
+    if (compareTokens || compareCost) {
+      const used = await state(() => stateStore.readBudget({ key, windowMs: budgetWindowMs, maxBudgetKeys: limits.maxBudgetKeys, now: t }));
+      if (compareTokens && used.tokens >= windowMaxTokens)
+        throw new ModelRouterError("token budget exhausted", "ERR_PRISM_MODEL_ROUTER_BUDGET");
+      if (compareCost && used.costUsd >= windowMaxCost)
+        throw new ModelRouterError("cost budget exhausted", "ERR_PRISM_MODEL_ROUTER_BUDGET");
     }
-    const used = await state(() => stateStore.readBudget({ key, windowMs: budgetWindowMs, maxBudgetKeys: limits.maxBudgetKeys, now: t }));
-    if (windowMaxTokens !== undefined && used.tokens >= windowMaxTokens)
-      throw new ModelRouterError("token budget exhausted", "ERR_PRISM_MODEL_ROUTER_BUDGET");
-    if (windowMaxCost !== undefined && used.costUsd >= windowMaxCost)
-      throw new ModelRouterError("cost budget exhausted", "ERR_PRISM_MODEL_ROUTER_BUDGET");
-    return undefined;
+    if (!reserveTokens && !reserveCost) return undefined;
+    // The window budget is the capacity; the request cap is the amount reserved.
+    const result = await state(() =>
+      stateStore.reserveBudget({
+        key,
+        ...(reserveTokens ? { maxTokens: windowMaxTokens, tokens: requestMaxTokens } : {}),
+        ...(reserveCost ? { maxCostUsd: windowMaxCost, costUsd: requestMaxCost } : {}),
+        windowMs: budgetWindowMs,
+        reservationTtlMs: budgetReservationTtlMs,
+        maxBudgetKeys: limits.maxBudgetKeys,
+        now: t,
+      }),
+    );
+    if (!result.admitted) {
+      throw new ModelRouterError("model budget exhausted; retry after capacity frees", "ERR_PRISM_MODEL_ROUTER_BUDGET", undefined, {
+        retryAfterMs: result.retryAfterMs ?? 1,
+      });
+    }
+    return { key, reservationId: result.reservationId!, fencingToken: result.fencingToken! };
   }
 
   async function assertRate(key: ModelRouterStateKey, t: number): Promise<void> {

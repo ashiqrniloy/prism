@@ -34,7 +34,7 @@ const agent = await createAgent({
 | `candidates` | `ModelRef[]` | (required) | Ordered candidate models to route turns between (at least 1). |
 | `select` | `"ordered" \| "cost-latency"` | `"ordered"` | Selection policy to rank candidates. `cost-latency` computes cost unit pricing and exponential moving average (EMA) latencies. |
 | `allow` | `ModelRef[]` | `undefined` | Allow-list of models and providers. Candidates not listed are denied. |
-| `budgets` | `ModelRouterBudgets` | `undefined` | Token and cost budgets (`maxTokens`, `maxCostUsd`, `windowMs`, `reservationTtlMs`, `strict`). |
+| `budgets` | `ModelRouterBudgets` | `undefined` | Token and cost window budgets (`maxTokens`, `maxCostUsd`, `windowMs`, `reservationTtlMs`, `strict`). Only a configured `maxTokens` or `maxCostUsd` is a budget; without one, nothing accumulates across calls. |
 | `rateLimit` | `ModelRouterRateLimit` | `undefined` | Rate limit (`maxRequests`, `windowMs`). |
 | `circuit` | `ModelRouterCircuitConfig` | `undefined` | Circuit breaker (`failureThreshold`, `cooldownMs`). |
 | `residency` | `string` | `undefined` | Required residency tag for model candidates. |
@@ -47,7 +47,9 @@ The router registers an `around` handler on the catalog hook `model.call`:
 - If the resolved candidate belongs to the run's active provider, execution calls `next({ ...request, model })`.
 - If the resolved candidate is on a different provider, execution skips `next` and routes through `context.call(request)`, the unhooked and unmetered onward call a `model.call` handler gets, so routing never re-enters `model.call`.
 - If a candidate errors before emitting any output event (`message_start`, `content_delta`, `tool_call_delta`), the router records the failure, updates circuit state, releases the reservation, and falls through to the next eligible candidate. An error occurring after output has begun is treated as the turn's error and does not trigger fallback.
+- Only a provider error counts against a candidate's circuit: an error the call or stream raises, including the provider's own timeout. A turn the caller aborts (its request signal fired) and a stream the consumer stops reading early record no circuit outcome and no latency sample, and an aborted turn never falls through to another candidate. A half-open probe whose call is aborted keeps its probe token until it expires after `cooldownMs`; the next call after that is admitted as a new probe.
 - Budgets reserve capacity atomically at admission and commit on turn completion based on actual usage. Aborted runs release their reservations.
+- A per-request cap (`extra.maxTokens`, else the candidate's `limits.maxOutputTokens`; `extra.maxCostUsd`) is checked per request and is never a budget. With a window budget configured for that dimension, the cap is the amount each call reserves against the window. With no window budget it reserves nothing: a model whose `limits.maxOutputTokens` is 1,000 serves any number of 500-token turns. A window budget with no request cap falls back to read-then-compare admission, which lets concurrent calls overshoot. A cap of 0 always denies; a negative or non-finite cap fails with `ERR_PRISM_MODEL_ROUTER_BUDGET`.
 - A package's own model call (`request.origin.kind === "package"`, a compactor's or advisor's summary) is metered like a turn (budgets, rate limits, circuit state) but never rerouted: its only candidate is the model the package asked for, with no fallbacks.
 - Every candidate decision emits a `package.event` named `router.decision` recording the candidate, outcome, and attempt index.
 

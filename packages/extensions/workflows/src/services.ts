@@ -46,3 +46,14 @@ export function createWorkflowRuntime(prism: PackageAPI): WorkflowRuntime {
     },
   };
 }
+
+/**
+ * The store-provided checkpoint adapter, or `undefined` when no package provides `checkpoints`. A fresh
+ * `runWorkflow` uses it so a run started with `prism` (a `workflowCommand`, `startWorkflow`) is durable when
+ * a store is loaded; unlike `createWorkflowRuntime` it never falls back to memory, which a later resume
+ * could not find.
+ */
+export function storeCheckpoints(prism: PackageAPI | undefined): WorkflowCheckpointAdapter | undefined {
+  const store = prism?.services.consume<CheckpointStore>(CHECKPOINTS_SERVICE);
+  return store ? createWorkflowCheckpoints({ store }) : undefined;
+}

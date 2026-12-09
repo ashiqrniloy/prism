@@ -118,6 +118,18 @@ export function workflowLoopIterationId(workflowId: string, runId: string, nodeI
     .join("/");
 }
 
+/**
+ * The run id of a nested workflow node's child run on one visit (plan 249 Task 2, ext-orchestration W3).
+ * `visit` counts the node's runs in a cyclic workflow (its superstep `iteration`), so a revisit starts its own
+ * child run instead of loading the first visit's finished one. Visit 0
+ * keeps the pre-0.15 id `<runId>~<nodeId>`, so a checkpoint written before resumes its child unchanged; later
+ * visits append `@<visit>` (`@` is always percent-encoded in a node id, so the ids cannot collide).
+ */
+export function childRunId(runId: string, nodeId: string, visit: number): string {
+  const base = `${runId}~${encodeURIComponent(nodeId)}`;
+  return visit > 0 ? `${base}@${visit}` : base;
+}
+
 export function createRunId(): string {
   return `wfr_${randomUUID()}`;
 }

@@ -2,8 +2,9 @@ import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { defineWorkflow } from "../define.js";
 import { WorkflowDefinitionError } from "../errors.js";
-import { functionNode, routeNode } from "../nodes.js";
-import { runWorkflow } from "../run.js";
+import { createMemoryWorkflowCheckpoints, suspend } from "../index.js";
+import { functionNode, routeNode, workflowNode } from "../nodes.js";
+import { resumeWorkflow, runWorkflow } from "../run.js";
 import { createScopedState, type ScopedWorkflowNodeContext, scopedSubgraphNode, validateScopeKey, withNodeScope } from "../scoped.js";
 
 describe("Workflow Scoped State", () => {
@@ -290,5 +291,161 @@ describe("Workflow Scoped State", () => {
         scopedOriginal: 21,
       });
     });
+  });
+});
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Plan 249 Task 3 (ext-orchestration W4): a finished nested workflow merges its changes into the parent state. */
+describe("nested workflow state delta", () => {
+  function parallelParent(
+    child: ReturnType<typeof defineWorkflow>,
+    initial: Record<string, unknown>,
+    sibling: () => Record<string, unknown>,
+  ) {
+    return defineWorkflow({
+      id: "delta-parent",
+      revision: "1",
+      state: { initial: initial as never },
+      nodes: {
+        sub: workflowNode({ workflow: child }),
+        sibling: functionNode({
+          execute: async (ctx) => {
+            await wait(10);
+            await ctx.updateState(sibling() as never);
+            return "ok";
+          },
+        }),
+      },
+    });
+  }
+
+  it("nested_workflow_keeps_sibling_state_updates", async () => {
+    const child = defineWorkflow({
+      id: "delta-child",
+      revision: "1",
+      nodes: {
+        work: functionNode({
+          execute: async (ctx) => {
+            await wait(50);
+            await ctx.updateState({ child: 1 });
+            return "done";
+          },
+        }),
+      },
+    });
+    const result = await runWorkflow(
+      parallelParent(child, {}, () => ({ sibling: "important" })),
+      {},
+    );
+    assert.equal(result.status, "succeeded");
+    assert.deepEqual(result.state, { child: 1, sibling: "important" });
+  });
+
+  it("nested_workflow_removed_key_is_removed", async () => {
+    const child = defineWorkflow({
+      id: "delta-remove",
+      revision: "1",
+      nodes: {
+        work: functionNode({
+          execute: async (ctx) => {
+            await wait(50);
+            await ctx.updateState({ keep: 1 }, { mode: "replace" });
+            return "done";
+          },
+        }),
+      },
+    });
+    const result = await runWorkflow(
+      parallelParent(child, { gone: 1, keep: 1 }, () => ({ sibling: true })),
+      {},
+    );
+    assert.equal(result.status, "succeeded");
+    assert.deepEqual(result.state, { keep: 1, sibling: true });
+  });
+
+  it("nested_workflow_conflicting_key_child_wins", async () => {
+    const child = defineWorkflow({
+      id: "delta-conflict",
+      revision: "1",
+      nodes: {
+        work: functionNode({
+          execute: async (ctx) => {
+            await wait(50);
+            await ctx.updateState({ k: "child", nested: { a: 1 } });
+            return "done";
+          },
+        }),
+      },
+    });
+    const result = await runWorkflow(
+      parallelParent(child, { k: "start", nested: { a: 1 }, other: 0 }, () => ({ k: "sibling", other: 2 })),
+      {},
+    );
+    assert.equal(result.status, "succeeded");
+    // `nested` is unchanged in the child (canonical JSON), so it is not rewritten; `other` is the sibling's.
+    assert.deepEqual(result.state, { k: "child", nested: { a: 1 }, other: 2 });
+  });
+
+  it("resumed_nested_workflow_delta_uses_child_initial_state", async () => {
+    const checkpoints = createMemoryWorkflowCheckpoints();
+    const child = defineWorkflow({
+      id: "delta-resume",
+      revision: "1",
+      nodes: {
+        work: functionNode({
+          execute: async (ctx) => {
+            if (!ctx.resume) return suspend({ reason: "approve" });
+            await ctx.updateState({ child: 1, base: "child" });
+            return "done";
+          },
+        }),
+      },
+    });
+    const parent = parallelParent(child, { base: "start" }, () => ({ sibling: "important" }));
+    const first = await runWorkflow(parent, {}, { checkpoints, runId: "run1" });
+    assert.equal(first.status, "suspended");
+    assert.deepEqual(first.state, { base: "start", sibling: "important" });
+    const resumed = await resumeWorkflow(parent, "run1", {
+      checkpoints,
+      resume: { decision: "approve", expectedVersion: first.version },
+    });
+    assert.equal(resumed.status, "succeeded");
+    // The child's base is its own version 0 ({ base: "start" }), so `sibling` (absent from the child) survives.
+    assert.deepEqual(resumed.state, { base: "child", sibling: "important", child: 1 });
+  });
+
+  it("scoped_nested_workflow_unchanged", async () => {
+    const child = defineWorkflow({
+      id: "delta-scoped",
+      revision: "1",
+      nodes: {
+        work: functionNode({
+          execute: async (ctx) => {
+            await wait(50);
+            await ctx.updateState({ child: 1 });
+            return "done";
+          },
+        }),
+      },
+    });
+    const parent = defineWorkflow({
+      id: "delta-scoped-parent",
+      revision: "1",
+      state: { initial: { top: 1, s: { seed: true } } },
+      nodes: {
+        sub: workflowNode({ workflow: child, scope: "s" }),
+        sibling: functionNode({
+          execute: async (ctx) => {
+            await wait(10);
+            await ctx.updateState({ sibling: "important" });
+            return "ok";
+          },
+        }),
+      },
+    });
+    const result = await runWorkflow(parent, {});
+    assert.equal(result.status, "succeeded");
+    assert.deepEqual(result.state, { top: 1, s: { seed: true, child: 1 }, sibling: "important" });
   });
 });

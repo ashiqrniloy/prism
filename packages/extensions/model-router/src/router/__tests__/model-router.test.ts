@@ -1,8 +1,9 @@
-import assert from "node:assert/strict";
 import { describe, it } from "bun:test";
-import { ModelProvider, ModelConfig, ProviderRequest } from "@arnilo/prism";
-import { createMemoryModelRouterStateStore, createModelRouter, ModelRouterError, resolveModelRouterLimits } from "../index.js";
+import assert from "node:assert/strict";
+import { ModelConfig, ModelProvider, ProviderRequest } from "@arnilo/prism";
 import { AgentIdentity } from "@arnilo/prism-extensions/governance";
+import { createMemoryModelRouterStateStore, createModelRouter, ModelRouterError, resolveModelRouterLimits } from "../index.js";
+
 function provider(id: string): ModelProvider {
   return {
     id,
@@ -598,5 +599,44 @@ describe("../index.js", () => {
       windowMs: 24 * 60 * 60_000,
       now: clock.t,
     });
+  });
+});
+
+describe("model router request caps (plan 249 Task 6)", () => {
+  const isBudget = (error: unknown) => error instanceof ModelRouterError && error.code === "ERR_PRISM_MODEL_ROUTER_BUDGET";
+
+  it("router_request_cap_is_not_a_window_budget", async () => {
+    const router = createModelRouter({ resolver: () => provider("openai") });
+    for (let turn = 1; turn <= 3; turn++) {
+      const selection = await router.resolve({ model: model("openai", "gpt"), identity, maxTokens: 1_000 });
+      assert.equal(selection.budgetReservation, undefined, `turn ${turn} reserved nothing`);
+      await router.recordUsage({ identity, provider: "openai", model: "gpt", tokens: 500 });
+    }
+  });
+
+  it("router_window_budget_reserves_request_cap", async () => {
+    const router = createModelRouter({ resolver: () => provider("openai"), budgets: { maxTokens: 1_000 } });
+    const first = await router.resolve({ model: model("openai", "gpt"), identity, maxTokens: 600 });
+    assert.ok(first.budgetReservation, "a configured window reserves the request cap");
+    await assert.rejects(() => router.resolve({ model: model("openai", "gpt"), identity, maxTokens: 600 }), isBudget);
+    await router.releaseBudget({ identity, provider: "openai", model: "gpt", budgetReservation: first.budgetReservation });
+    const second = await router.resolve({ model: model("openai", "gpt"), identity, maxTokens: 600 });
+    assert.ok(second.budgetReservation);
+  });
+
+  it("router_zero_request_cap_still_denies", async () => {
+    const router = createModelRouter({ resolver: () => provider("openai") });
+    await assert.rejects(() => router.resolve({ model: model("openai", "gpt"), identity, maxTokens: 0 }), isBudget);
+    await assert.rejects(() => router.resolve({ model: model("openai", "gpt"), identity, maxCostUsd: 0 }), isBudget);
+    await assert.rejects(() => router.resolve({ model: model("openai", "gpt"), identity, maxTokens: -1 }), isBudget);
+    await assert.rejects(() => router.resolve({ model: model("openai", "gpt"), identity, maxTokens: Number.POSITIVE_INFINITY }), isBudget);
+  });
+
+  it("router_strict_mode_unchanged", async () => {
+    const router = createModelRouter({ resolver: () => provider("openai"), budgets: { strict: true } });
+    await assert.rejects(() => router.resolve({ model: model("openai", "gpt"), identity }), isBudget);
+    await assert.rejects(() => router.resolve({ model: model("openai", "gpt"), identity, maxCostUsd: 1 }), isBudget);
+    const capped = await router.resolve({ model: model("openai", "gpt"), identity, maxTokens: 100 });
+    assert.equal(capped.budgetReservation, undefined, "a request cap with no window reserves nothing, strict or not");
   });
 });

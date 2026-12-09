@@ -76,12 +76,12 @@ export async function executeSuperstepScheduler(state: SchedulerState, options: 
     runId: state.runId,
     timestamp: nowIso(),
   });
-  if (state.resume) {
+  if (state.resumed) {
     await emit({
       type: "workflow_resumed",
       workflowId: state.workflow.id,
       runId: state.runId,
-      resume: state.resume,
+      resume: state.resumed,
       ...(state.restore ? { restore: state.restore } : {}),
       timestamp: nowIso(),
     });
@@ -319,7 +319,7 @@ function formatResult(state: SchedulerState): WorkflowRunResult {
     outputs,
     suspension: firstSuspension(state.suspensions),
     suspensions: suspensionsRecord(state.suspensions),
-    resume: state.resume,
+    resume: state.resumed,
     state: cloneState(state.state),
     lineage: state.lineage,
   };

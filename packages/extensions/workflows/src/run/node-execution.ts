@@ -27,6 +27,7 @@ import type {
 } from "../types.js";
 import {
   boundNodeOutput,
+  childRunId as childRunIdFor,
   combineSignals,
   errorCode,
   errorMessage,
@@ -41,7 +42,7 @@ import type { SchedulerState } from "./main.js";
 import { resolveMaxFanOut, resumeWorkflow, runWorkflow, suspend } from "./main.js";
 import { applyConditionalSkip, applyRouteSkip, releaseSuccessors } from "./skip.js";
 import { clearOwnedSuspensions, readSuspensions, SUSPENSION_PATH_SEPARATOR, suspensionOwner } from "./suspensions.js";
-import { updateWorkflowState } from "./validation.js";
+import { applyWorkflowStateDelta, updateWorkflowState } from "./validation.js";
 
 export async function runNode(
   state: SchedulerState,
@@ -184,6 +185,7 @@ export async function runNode(
       nodeState.status = "failed";
       nodeState.error = { message: errorMessage(error), code: errorCode(error) };
       state.completed.add(nodeId);
+      consumeResume(state, nodeId);
       await emit({
         type: "node_failed",
         workflowId: state.workflow.id,
@@ -228,6 +230,7 @@ export async function runNode(
       nodeState.status = "suspended";
       nodeState.error = undefined;
       clearOwnedSuspensions(state.workflow, state.suspensions, nodeId);
+      consumeResume(state, nodeId);
       for (const descriptor of descriptors) state.suspensions.set(descriptor.nodeId, descriptor);
       await persistCheckpoint(state, options, emit);
       for (const descriptor of descriptors) {
@@ -267,6 +270,7 @@ export async function onNodeSucceeded(
   const iteration = nodeState.iteration ?? 0;
 
   nodeState.status = "succeeded";
+  consumeResume(state, nodeId);
   nodeState.output = output;
   nodeState.lastOutput = undefined;
   nodeState.error = undefined;
@@ -339,6 +343,29 @@ function postSuperstepActivations(state: SchedulerState, nodeId: string, node: W
     }
     pending.from.add(nodeId);
   }
+}
+
+/**
+ * The node a resume released has settled (succeeded, failed, or suspended again): its approval is used. Clearing
+ * it here keeps it out of later checkpoints and contexts, so a revisit of the node asks again; retries inside the
+ * same visit still see it, since they settle only once.
+ */
+function consumeResume(state: SchedulerState, nodeId: string): void {
+  if (!state.resume || suspensionOwner(state.workflow, state.resume.nodeId)?.nodeId !== nodeId) return;
+  state.resume = undefined;
+  state.resumeInput = undefined;
+}
+
+/** Visit of the fan-out node an item context belongs to; an item id is not a node id. */
+const fanOutItemVisits = new WeakMap<WorkflowNodeContext, number>();
+
+/**
+ * Which run of its node a context belongs to, for nested child run ids: the node's superstep `iteration`, which
+ * `onNodeSucceeded` advances per visit and a suspension or abort leaves as is, or a fan-out item's parent visit.
+ * DAG runs stay at visit 0. A loop body is a function sub-step by type, so it never runs a nested workflow.
+ */
+function nodeVisit(state: SchedulerState, ctx: WorkflowNodeContext): number {
+  return fanOutItemVisits.get(ctx) ?? state.nodes.get(ctx.nodeId)?.iteration ?? 0;
 }
 
 function createContext(state: SchedulerState, nodeId: string, options: RunWorkflowOptions, signal?: AbortSignal): WorkflowNodeContext {
@@ -496,6 +523,7 @@ async function executeNode(
         items.length,
         async (index) => {
           const itemCtx: WorkflowNodeContext = { ...ctx, nodeId: `${ctx.nodeId}[${index}]` };
+          fanOutItemVisits.set(itemCtx, nodeVisit(state, ctx));
           const result = await executeNode(routed[index]!, itemCtx, state, options, bus, activeSessions);
           if (isWorkflowSuspension(result.output)) {
             throw new WorkflowRuntimeError(
@@ -564,7 +592,7 @@ async function executeNode(
       throw new WorkflowLoopLimitError(ctx.nodeId, maxIterations, previousOutput);
     }
     case "workflow": {
-      const childRunId = `${ctx.runId}~${encodeURIComponent(ctx.nodeId)}`;
+      const childRunId = childRunIdFor(ctx.runId, ctx.nodeId, nodeVisit(state, ctx));
       const childInput = node.input ? await node.input(ctx) : ctx.workflowInput;
       const childOptions: RunWorkflowOptions = {
         ...options,
@@ -638,7 +666,9 @@ async function executeNode(
       if (node.scope) {
         await ctx.updateState({ [node.scope]: result.state }, { mode: "merge" });
       } else {
-        await ctx.updateState(result.state, { mode: "replace" });
+        // A fresh child starts from initialState; a resumed one from its own saved version 0.
+        const childBase = existing ? (existing.value.stateHistory?.["0"] ?? childOptions.initialState) : childOptions.initialState;
+        await applyWorkflowStateDelta(state, childBase ?? {}, result.state, options);
       }
       return { output: node.output ? await node.output(result, ctx) : result.outputs, runId: result.runId };
     }
