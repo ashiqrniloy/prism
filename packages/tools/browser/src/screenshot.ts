@@ -2,7 +2,7 @@
  * Bounded screenshot capture returning Prism ImageContent.
  */
 import type { ImageContent } from "@arnilo/prism";
-import { BrowserError } from "./errors.js";
+import { BrowserError, foreignErrorText } from "./errors.js";
 import type { ResolvedBrowserLimits } from "./limits.js";
 import type { PlaywrightPage } from "./types.js";
 
@@ -72,7 +72,7 @@ export async function captureBoundedScreenshot(options: CaptureScreenshotOptions
     buffer = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
   } catch (error) {
     if (error instanceof BrowserError) throw error;
-    throw new BrowserError("ERR_PRISM_BROWSER_ARTIFACT", `screenshot failed: ${error instanceof Error ? error.message : String(error)}`);
+    throw new BrowserError("ERR_PRISM_BROWSER_ARTIFACT", "screenshot failed", foreignErrorText(error));
   }
 
   if (buffer.byteLength > limits.maxScreenshotBytes) {

@@ -19,6 +19,9 @@ export const DEFAULT_WEB_LIMITS: ResolvedWebLimits = {
   maxPollingAttempts: 20,
   pollingDelayMs: 1_000,
   timeoutMs: 60_000,
+  maxHtmlDepth: 256,
+  maxHtmlElements: 20_000,
+  convertTimeoutMs: 10_000,
 };
 export function resolveWebLimits(input: WebLimits = {}): ResolvedWebLimits {
   const out = {} as Record<keyof ResolvedWebLimits, number>;

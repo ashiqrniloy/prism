@@ -11,6 +11,9 @@ import { createObservationRing, installCdpObservation } from "../observe.js";
 import type { CdpNetworkEntry } from "../types.js";
 import { FakeBrowser, FakeCdpSession } from "./fake-playwright.js";
 
+/** One id for both: each test case is one session with one run. */
+const own = (id: string) => ({ sessionId: id, runId: id });
+
 const testNetwork = { requireContainedProxy: false as const };
 
 describe("createObservationRing", () => {
@@ -150,8 +153,8 @@ describe("manager.observe", () => {
   it("enables Runtime+Network once per page and drains on read", async () => {
     const browser = new FakeBrowser();
     const manager = createBrowserManager({ browser, limits: { closeGraceMs: 1 }, networkPolicy: testNetwork });
-    await manager.open("run-1");
-    const first = await manager.observe("run-1");
+    await manager.open(own("run-1"));
+    const first = await manager.observe(own("run-1"));
     assert.deepEqual(first.console, []);
     assert.deepEqual(first.network, []);
     const context = browser.contexts[0]!;
@@ -161,34 +164,34 @@ describe("manager.observe", () => {
     assert.deepEqual(methods, ["Runtime.enable", "Network.enable"]);
     session.emit("Runtime.consoleAPICalled", { type: "log", args: [{ type: "string", value: "hi" }] });
     session.emit("Network.responseReceived", { requestId: "r1", response: { url: "https://a.test/", status: 200 } });
-    const batch = await manager.observe("run-1");
+    const batch = await manager.observe(own("run-1"));
     assert.equal(batch.console.length, 1);
     assert.equal(batch.console[0]!.args[0], '"hi"');
     assert.equal(batch.network.length, 1);
-    const empty = await manager.observe("run-1");
+    const empty = await manager.observe(own("run-1"));
     assert.equal(empty.console.length, 0);
     assert.equal(empty.network.length, 0);
     // Domains are not re-enabled on subsequent calls.
     assert.equal(session.sent.filter((s) => s.method === "Runtime.enable").length, 1);
-    await manager.closeRun("run-1");
+    await manager.closeSession("run-1");
     await manager.close();
   });
 
   it("applies the maxConsoleEntries cap through the manager", async () => {
     const browser = new FakeBrowser();
     const manager = createBrowserManager({ browser, limits: { closeGraceMs: 1, maxConsoleEntries: 3 }, networkPolicy: testNetwork });
-    await manager.open("run-1");
-    await manager.observe("run-1");
+    await manager.open(own("run-1"));
+    await manager.observe(own("run-1"));
     const context = browser.contexts[0]!;
     const session = context.cdpSessions.get(context.pages()[0] as never)!;
     for (let i = 0; i < 5; i += 1) session.emit("Runtime.consoleAPICalled", { type: "log", args: [{ type: "string", value: `c${i}` }] });
-    const batch = await manager.observe("run-1");
+    const batch = await manager.observe(own("run-1"));
     assert.equal(batch.truncated, true);
     assert.deepEqual(
       batch.console.map((e) => e.args[0]),
       ['"c2"', '"c3"', '"c4"'],
     );
-    await manager.closeRun("run-1");
+    await manager.closeSession("run-1");
     await manager.close();
   });
 
@@ -200,12 +203,12 @@ describe("manager.observe", () => {
       limits: { closeGraceMs: 1 },
       networkPolicy: testNetwork,
     });
-    await manager.open("run-1");
+    await manager.open(own("run-1"));
     await assert.rejects(
-      () => manager.observe("run-1"),
+      () => manager.observe(own("run-1")),
       (error: unknown) => error instanceof BrowserError && error.code === "ERR_PRISM_BROWSER_CDP_UNAVAILABLE",
     );
-    await manager.closeRun("run-1");
+    await manager.closeSession("run-1");
     await manager.close();
   });
 
@@ -220,10 +223,10 @@ describe("manager.observe", () => {
         hooks.push(info.action);
       },
     });
-    await manager.open("run-1");
-    await manager.observe("run-1");
+    await manager.open(own("run-1"));
+    await manager.observe(own("run-1"));
     assert.deepEqual(hooks, []);
-    await manager.closeRun("run-1");
+    await manager.closeSession("run-1");
     await manager.close();
   });
 });

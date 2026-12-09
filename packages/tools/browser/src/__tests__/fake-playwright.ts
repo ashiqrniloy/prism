@@ -12,6 +12,7 @@ import type {
   PlaywrightPage,
   PlaywrightRequest,
   PlaywrightRoute,
+  PlaywrightWebSocketRoute,
 } from "../types.js";
 
 type Handler = (...args: never[]) => void;
@@ -50,6 +51,7 @@ export class FakeLocator implements PlaywrightLocator {
     private readonly resolve: () => FakeElement[],
   ) {}
   async count(): Promise<number> {
+    await this.page.countHook?.();
     return this.resolve().length;
   }
   first(): PlaywrightLocator {
@@ -127,6 +129,12 @@ export class FakePage {
   private currentTitle = "";
   private generation = 1;
   readonly actions: string[] = [];
+  /** When set, goto lands here instead of the requested URL (a server-side redirect). */
+  redirectTo: string | undefined;
+  /** Runs inside goto before it settles (emit request events, close the page). */
+  gotoHook: ((url: string) => Promise<void> | void) | undefined;
+  /** Runs before every `locator.count()`; a never-settling promise models a page that blocks it. */
+  countHook: (() => Promise<void> | void) | undefined;
   screenshotBuffer: Buffer = ONE_PX_PNG;
   elements: FakeElement[] = [
     { ref: "e1", role: "banner", name: "" },
@@ -150,7 +158,9 @@ export class FakePage {
     return this.currentTitle;
   }
   async goto(url: string): Promise<unknown> {
-    this.currentUrl = url;
+    await this.gotoHook?.(url);
+    if (this.closedFlag) throw new Error("page.goto: Target page, context or browser has been closed");
+    this.currentUrl = this.redirectTo ?? url;
     this.currentTitle = `Title for ${url}`;
     this.bumpGeneration();
     this.record(`goto:${url}`);
@@ -252,6 +262,10 @@ export class FakePage {
   async emitDialog(dialog: FakeDialog): Promise<void> {
     this.emitter.emit("dialog", dialog as never);
   }
+  /** Emit a Playwright `websocket` event (a routed socket that connected, or a worker's socket). */
+  emitWebSocket(url: string): void {
+    this.emitter.emit("websocket", { url: () => url } as never);
+  }
 }
 
 export class FakeDialog implements PlaywrightDialog {
@@ -313,8 +327,12 @@ export class FakeCdpSession implements PlaywrightCdpSession {
     this.responses.set(method, list);
   }
 
+  /** Methods whose sends never settle (a promise the page never resolves). */
+  readonly hang = new Set<string>();
+
   async send<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T> {
     this.sent.push({ method, params });
+    if (this.hang.has(method)) return new Promise<T>(() => undefined);
     if (method === "Runtime.evaluate" && params && typeof params.expression === "string" && !this.responses.has("Runtime.evaluate")) {
       // Default: evaluate the expression's own JSON text when no scripted response exists.
       let value: unknown;
@@ -351,6 +369,9 @@ export class FakeContext {
   private readonly emitter = new Emitter();
   private readonly pageList: FakePage[] = [];
   private readonly routes: Array<{ pattern: string; handler: RouteHandler }> = [];
+  private readonly webSocketRoutes: Array<(webSocket: PlaywrightWebSocketRoute) => unknown> = [];
+  /** Set to false to model a host context without `routeWebSocket`. */
+  hasRouteWebSocket = true;
   closed = false;
   defaultTimeout = 0;
   defaultNavigationTimeout = 0;
@@ -395,6 +416,33 @@ export class FakeContext {
   async route(url: string, handler: RouteHandler): Promise<void> {
     this.routes.push({ pattern: url, handler });
   }
+  get routeWebSocket(): ((url: string | RegExp, handler: (webSocket: PlaywrightWebSocketRoute) => unknown) => Promise<void>) | undefined {
+    if (!this.hasRouteWebSocket) return undefined;
+    return async (_url, handler) => {
+      this.webSocketRoutes.push(handler);
+    };
+  }
+  /** Simulate a page WebSocket through the installed WebSocket route. */
+  async simulateWebSocket(
+    url: string,
+  ): Promise<{ readonly outcome: "connected" | "closed" | "unsettled"; readonly code?: number; readonly reason?: string }> {
+    let settled: { outcome: "connected" | "closed"; code?: number; reason?: string } | undefined;
+    const webSocket: PlaywrightWebSocketRoute = {
+      url: () => url,
+      close: async (options) => {
+        settled = { outcome: "closed", code: options?.code, reason: options?.reason };
+      },
+      connectToServer: () => {
+        settled = { outcome: "connected" };
+        return webSocket;
+      },
+    };
+    for (const handler of this.webSocketRoutes) {
+      await handler(webSocket);
+      if (settled) return settled;
+    }
+    return settled ?? { outcome: "unsettled" };
+  }
   async unroute(url: string, handler?: RouteHandler): Promise<void> {
     for (let i = this.routes.length - 1; i >= 0; i -= 1) {
       const entry = this.routes[i]!;
@@ -408,6 +456,10 @@ export class FakeContext {
     this.pageList.push(page);
     this.emitter.emit("page", page as never);
     return page;
+  }
+  /** Emit a Playwright `request` event (the redirect-hop fallback listens for these). */
+  emitRequest(request: PlaywrightRequest): void {
+    this.emitter.emit("request", request as never);
   }
   async emitDownload(download: FakeDownload): Promise<void> {
     this.emitter.emit("download", download as never);

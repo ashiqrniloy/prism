@@ -1,3 +1,4 @@
+import { withDeadline } from "./deadline.js";
 import { BrowserError } from "./errors.js";
 import type { BrowserTarget, PlaywrightLocator, PlaywrightPage, SnapshotRefInfo } from "./types.js";
 
@@ -149,9 +150,16 @@ export async function resolveTargetLocator(
   return page.getByText(target.text, { exact: target.exact === true });
 }
 
-/** Enforce strict single-match semantics before acting. */
-export async function requireUniqueLocator(locator: PlaywrightLocator): Promise<PlaywrightLocator> {
-  const count = await locator.count();
+/** Enforce strict single-match semantics before acting. `count()` is bounded by the action timeout and the signal. */
+export async function requireUniqueLocator(
+  locator: PlaywrightLocator,
+  bounds: { readonly timeoutMs: number; readonly signal?: AbortSignal },
+): Promise<PlaywrightLocator> {
+  const count = await withDeadline(locator.count(), bounds.timeoutMs, bounds.signal, (reason) =>
+    reason === "abort"
+      ? new BrowserError("ERR_PRISM_BROWSER", "Operation aborted")
+      : new BrowserError("ERR_PRISM_BROWSER_TIMEOUT", `locator count did not settle within ${bounds.timeoutMs} ms`),
+  );
   if (count === 0) {
     throw new BrowserError("ERR_PRISM_BROWSER_TARGET", "No element matched the target");
   }

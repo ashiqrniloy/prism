@@ -4,20 +4,27 @@
  * The default export registers the six exclusive model-facing tools from `createBrowserTools`
  * (`browser_open`, `browser_snapshot`, `browser_act`, `browser_close`, `browser_evaluate`,
  * `browser_observe`), each declaring its `effects` for the host approval hook. `playwright-core`
- * is imported dynamically in `setup` and used to launch the run-owned browser; when it is missing
+ * is imported dynamically in `setup` and used to launch the package's browser; each agent session gets one context, closed on `session.closed`; when it is missing
  * (or the launch fails) the package registers nothing and writes a `warn` status note. The
  * manager and the launched browser are closed in `onDispose`.
  *
  * Egress is fail-closed: without a `containedProxy` attestation every external request is denied,
- * and `allowOrigins` narrows navigation to an explicit origin allowlist. Blocked schemes, loopback,
- * private, link-local, and ULA destinations are denied inside the manager, so they hold under any
- * approval mode.
+ * unless the host opts out with `directEgress: true` (local development; setup writes a `warn` note).
+ * `allowOrigins` narrows navigation to an explicit origin allowlist. Blocked schemes, loopback,
+ * private, link-local, and ULA destinations are denied inside the manager in both modes, so they
+ * hold under any approval mode.
  *
  * ```ts
  * import toolsBrowser from "@arnilo/prism-tools/browser";
  * import { createAgent } from "@arnilo/prism";
  *
- * const agent = await createAgent({ model, packages: [toolsBrowser({ headless: true, allowOrigins: ["https://example.com"] })] });
+ * // Production: egress forced through the host's contained proxy.
+ * const agent = await createAgent({
+ *   model,
+ *   packages: [toolsBrowser({ containedProxy: { proxyEndpoint: "http://egress:3128", denyDirectEgress: true } })],
+ * });
+ * // Local development: no proxy, narrowed to an origin allowlist.
+ * const dev = await createAgent({ model, packages: [toolsBrowser({ directEgress: true, allowOrigins: ["https://example.com"] })] });
  * ```
  */
 import { fileURLToPath } from "node:url";
@@ -61,6 +68,7 @@ function originPolicy(allowOrigins: readonly string[]): BrowserNetworkPolicy["va
 function networkPolicyOf(config: ToolsBrowserConfig): BrowserNetworkPolicy {
   const policy: BrowserNetworkPolicy = {
     ...(config.containedProxy !== undefined ? { containedProxyAttestation: config.containedProxy } : {}),
+    ...(config.directEgress === true ? { requireContainedProxy: false } : {}),
     ...(config.allowLoopback === true ? { allowLoopback: true } : {}),
     ...(config.allowPrivateHosts === true ? { allowPrivateHosts: true } : {}),
   };
@@ -101,6 +109,12 @@ const definition = definePackage<ToolsBrowserConfig>({
       return;
     }
 
+    if (prism.config.directEgress === true) {
+      prism.status.note(
+        "warn",
+        "browser: directEgress is on; requests leave this host without a proxy, and private addresses reached through DNS are not blocked",
+      );
+    }
     const uploadRoots = prism.config.uploadRoots;
     const quarantine = prism.config.quarantine;
     const manager = createBrowserManager({
@@ -113,6 +127,8 @@ const definition = definePackage<ToolsBrowserConfig>({
     });
     const tools: readonly ToolDefinition[] = createBrowserTools({ manager });
     for (const tool of tools) prism.tools.register(tool);
+    // A context lasts for the session: it closes with the session (and after idleSessionTtlMs idle).
+    prism.hooks.on("session.closed", (event) => manager.closeSession(event.sessionId), { id: "browser-session" });
 
     prism.onDispose(async () => {
       await manager.close();

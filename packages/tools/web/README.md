@@ -41,7 +41,7 @@ prism add @arnilo/prism-tools/web
 | `obscura.nativeTools` | `boolean` | `true` | Registers the native `obscura_fetch`/`obscura_scrape` tools alongside `web_search`/`web_fetch`. |
 | `obscura.limits` | `object` | tool defaults | `ObscuraWebLimits` keys (`maxQueryBytes`, `maxResults`, `maxUrls`, `maxConcurrency`, `maxOutputBytes`, `maxStderrBytes`, `timeoutMs`, `maxEvalBytes`). A non-positive value fails setup naming the key; the host's values are the caps. |
 | `extract.schema` | `object` | none | Registers `web_extract` over this JSON Schema. Needs a Firecrawl key (`apiKey` for `backend: "firecrawl"`, `fetch.apiKey` otherwise); without one a warn note skips only `web_extract`. The schema is compiled at setup by the kernel's `validateJsonSchema`, so an unsupported subset or a remote `$ref` fails setup naming `extract.schema`. |
-| `limits` | `object` | tool defaults | Byte, retry, concurrency, and timeout bounds for the HTTP adapters. The host's values are the caps. |
+| `limits` | `object` | tool defaults | Byte, retry, concurrency, and timeout bounds for the HTTP adapters, plus the native backend's HTML conversion bounds: `maxHtmlDepth` (256), `maxHtmlElements` (20 000) and `convertTimeoutMs` (10 000). A page over a conversion bound comes back as plain text. The host's values are the caps. |
 | `cache` | `{ ttlSeconds: number, maxEntries?: number, maxBytes?: number }` | none (off) | Per-session page cache for `web_fetch` and the `web.fetch` service. `ttlSeconds` ≥ 1; `maxEntries` default 64; `maxBytes` default 16 MiB of Markdown per agent process. A repeat fetch of the same canonical URL in the same session within the TTL makes no request, returns `cached: true`, and says so in the text; `web_fetch` also gains a `refresh` argument to bypass it. Entries are LRU-evicted by count and bytes and dropped when the session closes; nothing is persisted. |
 | `domains` | `{ allow?: string[], block?: string[] }` | none (everything public) | Host-enforced permission, not a model preference. Bare hostnames; a leading `*.` matches subdomains (`*.example.com` does not match `example.com`); at most 256 entries each; `block` wins over `allow`; when `allow` is present only its matches are permitted (an empty list permits none). Entries are normalized (case, trailing dot, IDN→punycode) and a malformed entry fails setup with `invalid domains config`. |
 
@@ -163,8 +163,14 @@ With the `native` backend (the default) the page is read directly by this packag
 Readability and converted to Markdown (headings, fenced code, absolute links); `text/*`,
 `application/json`, and XML pass through, JSON pretty-printed. Anything else fails with
 `ERR_PRISM_WEB_CONTENT_TYPE`. The citation URL is the final URL and `value.redirects` lists the
-hops. `linkedom`, `@mozilla/readability`, and `turndown` are loaded on the first HTML conversion
-only, so a JSON-only host pays nothing for them.
+hops. Conversion runs in a worker thread (at most two per agent, started on the first HTML page and
+stopped after 30 s idle), so `linkedom`, `@mozilla/readability`, and `turndown` never load on the
+caller's thread and a JSON-only host pays nothing for them. A page nested deeper than
+`limits.maxHtmlDepth` or holding more than `limits.maxHtmlElements` tags skips the parser, and one
+that runs past `limits.convertTimeoutMs` has its worker stopped: either way the page comes back as
+plain text (tags removed, block tags as line breaks, entities decoded) with `value.conversion:
+"text"` and `value.conversionReason` (`"depth"`, `"elements"`, `"timeout"` or `"worker_error"`).
+Every converted page carries `conversion: "markdown"` or `"text"`.
 
 The Obscura backend's `web_fetch` reads one `markdown` dump through the configured binary: the
 pre-check resolves and validates the requested URL, then Obscura fetches it, and **the citation is the
@@ -228,6 +234,13 @@ the package makes none.
   into a private network. Plaintext `http:` is refused (there is no loopback opt-in), response
   bodies are bounded by `maxResponseBytes`, and scripts never run. Fetched HTML is never written to
   disk.
+- **A hostile page cannot stall the process.** HTML-to-Markdown conversion is superlinear in
+  nesting (Readability) and slow on long flat pages (turndown): 1,000 nested `<div>`s once took 37 s
+  on the event loop. A linear pre-scan sends deep or huge pages straight to the plain-text fallback,
+  and every other page converts in a worker with a `convertTimeoutMs` deadline, so a page costs at
+  most that much of one worker thread. The caller's abort stops the worker and rejects. The fallback
+  runs no scripts, drops `<script>`/`<style>` bodies, and keeps no link targets. Workers get an empty
+  environment, and no page text crosses back in an error.
 - Obscura search rows are untrusted: the decoded `uddg` target is re-validated host-side, so a link
   to `javascript:` or another scheme is dropped rather than rendered or fetched.
 - Obscura fetches and scrapes pre-resolve the target hostname through the kernel's `defaultResolver`

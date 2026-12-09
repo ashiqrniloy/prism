@@ -43,6 +43,8 @@ export type {
   PlaywrightPage,
   PlaywrightRequest,
   PlaywrightRoute,
+  PlaywrightWebSocket,
+  PlaywrightWebSocketRoute,
 } from "./playwright.js";
 export { resolveObscuraCommand, spawnObscuraProcess, validateObscuraCommand } from "./process.js";
 export { DEFAULT_OBSCURA_SEARCH_PROFILE, type ObscuraSearchProfile, resolveObscuraSearchProfile } from "./search-profile.js";

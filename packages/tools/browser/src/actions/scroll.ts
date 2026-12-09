@@ -1,16 +1,21 @@
 import { BrowserError } from "../errors.js";
 import { normalizeTarget, requireUniqueLocator } from "../targets.js";
 import type { BrowserActRequest, BrowserActResult } from "../types.js";
-import type { ActionContext, RunSession } from "./types.js";
+import type { ActionContext, BrowserSession } from "./types.js";
 
-export async function scroll(ctx: ActionContext, session: RunSession, request: BrowserActRequest): Promise<BrowserActResult> {
+export async function scroll(
+  ctx: ActionContext,
+  session: BrowserSession,
+  request: BrowserActRequest,
+  signal: AbortSignal | undefined,
+): Promise<BrowserActResult> {
   const page = ctx.resolvePage(session, request.pageId);
   ctx.chargeAction(session);
   await ctx.maybeSideEffect(session, "scroll", { pageId: page.pageId });
   if (request.target) {
     const target = normalizeTarget(request.target);
     const locator = await ctx.resolveTargetForAction(session, page.page, target, request.snapshotId);
-    const unique = await requireUniqueLocator(locator);
+    const unique = await requireUniqueLocator(locator, { timeoutMs: ctx.limits.actionTimeoutMs, signal });
     await unique.scrollIntoViewIfNeeded?.({ timeout: ctx.limits.actionTimeoutMs });
   } else if (page.page.mouse?.wheel) {
     const amount = Number.isSafeInteger(request.amount) ? Number(request.amount) : 600;

@@ -1,10 +1,10 @@
 import { captureBoundedScreenshot } from "../screenshot.js";
 import type { BrowserActRequest, BrowserActResult } from "../types.js";
-import type { ActionContext, RunSession } from "./types.js";
+import type { ActionContext, BrowserSession } from "./types.js";
 
 export async function screenshot(
   ctx: ActionContext,
-  session: RunSession,
+  session: BrowserSession,
   request: BrowserActRequest,
   signal: AbortSignal | undefined,
 ): Promise<BrowserActResult> {

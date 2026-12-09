@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ToolExecutionContext } from "@arnilo/prism";
+import { WORKER_WEBSOCKET_SHIM, withWorkerShim } from "../cdp.js";
 import {
   approveUploadPaths,
   assertBrowserUrlAllowed,
@@ -11,7 +12,6 @@ import {
   classifyBrowserOperation,
   classifyBrowserToolEffect,
   classifyBrowserUrl,
-  classifyHost,
   createBrowserManager,
   createBrowserTools,
   createDownloadBudget,
@@ -23,8 +23,11 @@ import {
   resolveBrowserLimits,
   sanitizeDownloadName,
 } from "../index.js";
-import { FakeBrowser, FakeDownload, ONE_PX_PNG } from "./fake-playwright.js";
+import { FakeBrowser, FakeDownload, type FakePage, ONE_PX_PNG } from "./fake-playwright.js";
 import { waitFor } from "./wait-for.js";
+
+/** One id for both: each test case is one session with one run. */
+const own = (id: string) => ({ sessionId: id, runId: id });
 
 const openNetwork = {
   requireContainedProxy: false as const,
@@ -34,6 +37,67 @@ const openNetwork = {
 function ctx(runId = "run-1"): ToolExecutionContext {
   return { sessionId: "s", runId, toolCallId: `c-${runId}` };
 }
+
+const noProxy = { requireContainedProxy: false as const };
+const attested = {
+  containedProxyAttestation: { proxyEndpoint: "http://proxy.internal:3128", denyDirectEgress: true as const },
+};
+
+describe("browser egress uses the kernel SSRF classifier (plan 250 Task 2)", () => {
+  it("kernel_denied_hosts_are_denied_by_the_browser", () => {
+    const hosts = [
+      "[::ffff:127.0.0.1]",
+      "[::ffff:169.254.169.254]",
+      "[::ffff:10.0.0.5]",
+      "localhost.",
+      "foo.localhost.",
+      "metadata.google.internal",
+      "printer.local",
+      "0.0.0.1",
+      "192.0.0.1",
+      "198.18.0.1",
+      "[fec0::1]",
+    ];
+    for (const host of hosts) {
+      const decision = classifyBrowserUrl(`http://${host}/`, noProxy);
+      assert.equal(decision.allowed, false, host);
+    }
+    const metadata = classifyBrowserUrl("http://[::ffff:169.254.169.254]/", noProxy);
+    assert.ok(!metadata.allowed && metadata.reason.startsWith("destination ::ffff:a9fe:a9fe is not allowed ("));
+    assert.equal(classifyBrowserUrl("https://example.com/", noProxy).allowed, true);
+  });
+
+  it("allow_loopback_allows_127_0_0_1_and_localhost_only", () => {
+    const policy = { ...noProxy, allowLoopback: true };
+    for (const host of ["127.0.0.1", "[::1]", "localhost", "localhost.", "foo.localhost"]) {
+      assert.equal(classifyBrowserUrl(`http://${host}:8080/`, policy).allowed, true, host);
+    }
+    for (const host of ["10.0.0.5", "[::ffff:127.0.0.1]", "169.254.169.254"]) {
+      assert.equal(classifyBrowserUrl(`http://${host}/`, policy).allowed, false, host);
+    }
+  });
+
+  it("allow_private_hosts_allows_private_ranges", () => {
+    const policy = { ...noProxy, allowPrivateHosts: true };
+    assert.equal(classifyBrowserUrl("http://10.0.0.5/", policy).allowed, true);
+    assert.equal(classifyBrowserUrl("http://169.254.169.254/", policy).allowed, true);
+    // Loopback still needs allowLoopback.
+    assert.equal(classifyBrowserUrl("http://127.0.0.1/", policy).allowed, false);
+  });
+
+  it("websocket_urls_use_the_same_classifier", () => {
+    assert.equal(classifyBrowserUrl("ws://[::ffff:10.0.0.5]/", noProxy).allowed, false);
+    assert.equal(classifyBrowserUrl("wss://metadata.google.internal/", noProxy).allowed, false);
+    const ok = classifyBrowserUrl("wss://example.com/socket", attested);
+    assert.equal(ok.allowed, true);
+    assert.equal(ok.allowed && ok.kind, "wss");
+  });
+
+  it("classify_host_is_not_exported", async () => {
+    const browserEntry = await import("../index.js");
+    assert.equal("classifyHost" in browserEntry, false);
+  });
+});
 
 describe("browser Task 6 policy", () => {
   it("resolves network/upload/download/screenshot limits", () => {
@@ -45,12 +109,6 @@ describe("browser Task 6 policy", () => {
   });
 
   it("classifies hosts and blocks private/loopback/file/data/devtools by default", () => {
-    assert.equal(classifyHost("127.0.0.1"), "loopback");
-    assert.equal(classifyHost("10.0.0.5"), "private");
-    assert.equal(classifyHost("192.168.1.1"), "private");
-    assert.equal(classifyHost("169.254.1.1"), "link-local");
-    assert.equal(classifyHost("example.com"), "public");
-
     assert.equal(classifyBrowserUrl("file:///etc/passwd").allowed, false);
     assert.equal(classifyBrowserUrl("data:text/html,hi").allowed, false);
     assert.equal(classifyBrowserUrl("blob:https://x/1").allowed, false);
@@ -85,7 +143,7 @@ describe("browser Task 6 policy", () => {
         },
       },
     });
-    await manager.open("run-1");
+    await manager.open(own("run-1"));
     const context = browser.contexts[0]!;
     assert.equal(context.createdWith.serviceWorkers, "block");
     assert.deepEqual(context.createdWith.proxy, { server: "http://proxy.internal:8080" });
@@ -93,7 +151,8 @@ describe("browser Task 6 policy", () => {
     assert.equal(await context.simulateRequest("https://example.com/ok"), "continued");
     assert.equal(await context.simulateRequest("file:///etc/passwd"), "aborted");
     assert.equal(await context.simulateRequest("http://169.254.1.1/"), "aborted");
-    assert.equal(await context.simulateRequest("ws://10.0.0.2/socket"), "aborted");
+    assert.equal((await context.simulateWebSocket("ws://10.0.0.2/socket")).outcome, "closed");
+    assert.equal((await context.simulateWebSocket("wss://example.com/socket")).outcome, "connected");
     await manager.close();
   });
 
@@ -101,7 +160,7 @@ describe("browser Task 6 policy", () => {
     const browser = new FakeBrowser();
     const manager = createBrowserManager({ browser, limits: { closeGraceMs: 1 } });
     await assert.rejects(
-      () => manager.open("run-1", { url: "https://example.com/" }),
+      () => manager.open(own("run-1"), { url: "https://example.com/" }),
       (error: unknown) =>
         error instanceof BrowserError && error.code === "ERR_PRISM_BROWSER_NETWORK" && /contained proxy/.test(error.message),
     );
@@ -223,10 +282,10 @@ describe("browser Task 6 policy", () => {
       networkPolicy: openNetwork,
       limits: { closeGraceMs: 1, maxScreenshotMegapixels: 1, maxScreenshotBytes: 1024 * 1024 },
     });
-    await manager.open("run-1");
+    await manager.open(own("run-1"));
     const page = browser.contexts[0]?.pages()[0] as unknown as import("./fake-playwright.js").FakePage;
     page.screenshotBuffer = ONE_PX_PNG;
-    const result = await manager.act("run-1", { action: "screenshot" });
+    const result = await manager.act(own("run-1"), { action: "screenshot" });
     assert.equal(result.screenshotBytes, ONE_PX_PNG.byteLength);
     assert.equal(result.image?.type, "image");
     assert.equal(result.image?.mimeType, "image/png");
@@ -234,7 +293,7 @@ describe("browser Task 6 policy", () => {
 
     await assert.rejects(
       () =>
-        manager.act("run-1", {
+        manager.act(own("run-1"), {
           action: "screenshot",
           clip: { x: 0, y: 0, width: 4000, height: 4000 },
         }),
@@ -255,8 +314,8 @@ describe("browser Task 6 policy", () => {
         limits: { closeGraceMs: 1 },
         uploads: { roots: [root] },
       });
-      await manager.open("run-1");
-      const result = await manager.act("run-1", {
+      await manager.open(own("run-1"));
+      const result = await manager.act(own("run-1"), {
         action: "upload",
         target: { role: "button", name: "Upload" },
         paths: [file],
@@ -287,12 +346,12 @@ describe("browser Task 6 policy", () => {
           },
         },
       });
-      await manager.open("run-1");
+      await manager.open(own("run-1"));
       assert.equal(browser.contexts[0]?.createdWith.acceptDownloads, true);
       const download = new FakeDownload("https://example.com/r.bin", "report.bin", Buffer.from("report"));
       await browser.contexts[0]?.emitDownload(download);
       // Queue still works while download settles.
-      await manager.act("run-1", { action: "click", target: { role: "button", name: "Go" } });
+      await manager.act(own("run-1"), { action: "click", target: { role: "button", name: "Go" } });
       const listed = await waitFor(
         () => manager.listDownloads("run-1"),
         (items) => items.length >= 1,
@@ -301,7 +360,7 @@ describe("browser Task 6 policy", () => {
       assert.equal(listed.length, 1);
       const [first] = listed;
       assert.ok(first, "expected a quarantined download");
-      const out = await manager.act("run-1", {
+      const out = await manager.act(own("run-1"), {
         action: "download_release",
         downloadId: first.downloadId,
       });
@@ -337,5 +396,285 @@ describe("browser Task 6 policy", () => {
         }),
       /validateUrl denied/,
     );
+  });
+});
+
+describe("redirect hops and the final URL follow the egress policy (plan 250 Task 3)", () => {
+  const onlyA = {
+    requireContainedProxy: false as const,
+    validateUrl: (url: URL) => url.hostname === "a.example.com",
+  };
+
+  function paused(requestId: string, networkId: string, url: string, status: number, location?: string): Record<string, unknown> {
+    return {
+      requestId,
+      networkId,
+      request: { url },
+      responseStatusCode: status,
+      responseHeaders: location ? [{ name: "Location", value: location }] : [],
+    };
+  }
+
+  it("cdp_hop_guard_refuses_a_denied_hop_and_counts_real_hops", async () => {
+    const browser = new FakeBrowser();
+    const manager = createBrowserManager({
+      browser,
+      limits: { closeGraceMs: 1, maxRedirectsPerRequest: 2 },
+      networkPolicy: onlyA,
+      cdp: { mode: "off" },
+    });
+    try {
+      await manager.open(own("run-hop"));
+      const cdp = browser.cdpSessions[0];
+      assert.ok(cdp, "a browser-level CDP session is opened even with cdp mode off");
+      const enable = cdp.sent.find((entry) => entry.method === "Fetch.enable");
+      assert.deepEqual(enable?.params, { patterns: [{ urlPattern: "*", requestStage: "Response" }] });
+
+      const verdict = async (requestId: string) => {
+        return waitFor(
+          () => cdp.sent.find((e) => e.params?.requestId === requestId),
+          (entry) => entry !== undefined,
+          `verdict for ${requestId}`,
+        );
+      };
+
+      cdp.emit("Fetch.requestPaused", paused("p1", "n1", "https://a.example.com/r", 302, "https://b.example.com/secret"));
+      const denied = await verdict("p1");
+      assert.equal(denied?.method, "Fetch.failRequest");
+      assert.equal(denied?.params?.errorReason, "BlockedByClient");
+
+      cdp.emit("Fetch.requestPaused", paused("p2", "n2", "https://a.example.com/r", 302, "/next"));
+      assert.equal((await verdict("p2"))?.method, "Fetch.continueResponse");
+      cdp.emit("Fetch.requestPaused", paused("p3", "n2", "https://a.example.com/next", 301, "/again"));
+      assert.equal((await verdict("p3"))?.method, "Fetch.continueResponse");
+      cdp.emit("Fetch.requestPaused", paused("p4", "n2", "https://a.example.com/again", 307, "/more"));
+      assert.equal((await verdict("p4"))?.method, "Fetch.failRequest", "the third hop is over maxRedirectsPerRequest 2");
+
+      cdp.emit("Fetch.requestPaused", paused("p5", "n3", "https://a.example.com/page", 200));
+      assert.equal((await verdict("p5"))?.method, "Fetch.continueResponse");
+      cdp.emit("Fetch.requestPaused", paused("p6", "n4", "https://a.example.com/r", 302, "file:///etc/passwd"));
+      assert.equal((await verdict("p6"))?.method, "Fetch.failRequest");
+    } finally {
+      await manager.close();
+    }
+    assert.ok(browser.cdpSessions[0]?.detached, "manager close detaches the hop session");
+  });
+
+  it("final_url_check_closes_the_page", async () => {
+    const browser = new FakeBrowser();
+    const manager = createBrowserManager({ browser, limits: { closeGraceMs: 1 }, networkPolicy: onlyA });
+    try {
+      await manager.open(own("run-final"));
+      const context = browser.contexts[0]!;
+      const page = context.pages()[0] as unknown as FakePage;
+      page.redirectTo = "https://b.example.com/secret";
+      await assert.rejects(
+        () => manager.open(own("run-final"), { url: "https://a.example.com/r" }),
+        (error: unknown) =>
+          error instanceof BrowserError &&
+          error.code === "ERR_PRISM_BROWSER_POLICY" &&
+          error.message === "navigation reached a denied destination",
+      );
+      assert.ok(page.isClosed(), "the page that reached the denied URL is closed");
+      const reopened = await manager.open(own("run-final"));
+      assert.notEqual(reopened.url, "https://b.example.com/secret");
+      assert.equal(reopened.pages.length, 1, "a fresh blank page replaces the closed one");
+      const moved = await manager.act(own("run-final"), { action: "navigate", url: "https://a.example.com/ok", pageId: reopened.pageId });
+      assert.equal(moved.url, "https://a.example.com/ok", "an allowed final URL passes");
+    } finally {
+      await manager.close();
+    }
+  });
+
+  it("fallback_without_cdp_closes_the_page", async () => {
+    const browser = new FakeBrowser();
+    // A host browser with no browser-level CDP session (Firefox, WebKit).
+    const noCdp = { newContext: (options?: Record<string, unknown>) => browser.newContext(options), version: () => "firefox-fake" };
+    const manager = createBrowserManager({ browser: noCdp, limits: { closeGraceMs: 1 }, networkPolicy: onlyA });
+    try {
+      await manager.open(own("run-fallback"));
+      const context = browser.contexts[0]!;
+      const page = context.pages()[0] as unknown as FakePage;
+      page.gotoHook = () => {
+        const first = { url: () => "https://a.example.com/r", redirectedFrom: () => null };
+        context.emitRequest({
+          url: () => "https://b.example.com/secret",
+          redirectedFrom: () => first,
+          frame: () => ({ page: () => page as never }),
+        });
+      };
+      await assert.rejects(
+        () => manager.open(own("run-fallback"), { url: "https://a.example.com/r" }),
+        (error: unknown) => error instanceof BrowserError && error.code === "ERR_PRISM_BROWSER_POLICY",
+      );
+      assert.ok(page.isClosed(), "the issuing page is closed");
+      const next = await manager.open(own("run-fallback"));
+      assert.equal(next.pages.length, 1, "the session stays usable");
+    } finally {
+      await manager.close();
+    }
+  });
+});
+
+describe("WebSockets follow the egress policy (plan 250 Task 4)", () => {
+  const onlyA = {
+    requireContainedProxy: false as const,
+    validateUrl: (url: URL) => url.hostname === "a.example.com",
+  };
+
+  it("max_websockets_is_enforced", async () => {
+    const browser = new FakeBrowser();
+    const manager = createBrowserManager({ browser, limits: { closeGraceMs: 1, maxWebSockets: 2 }, networkPolicy: onlyA });
+    try {
+      await manager.open(own("run-ws"));
+      const context = browser.contexts[0]!;
+      const denied = await context.simulateWebSocket("wss://b.example.com/socket");
+      assert.deepEqual(denied, { outcome: "closed", code: 1008, reason: "blocked by browser policy" });
+      assert.equal((await context.simulateWebSocket("wss://a.example.com/1")).outcome, "connected");
+      assert.equal((await context.simulateWebSocket("wss://a.example.com/2")).outcome, "connected", "a denied socket is not charged");
+      const over = await context.simulateWebSocket("wss://a.example.com/3");
+      assert.deepEqual(over, { outcome: "closed", code: 1008, reason: "blocked by browser policy" });
+    } finally {
+      await manager.close();
+    }
+  });
+
+  it("a_throwing_validate_url_closes_the_socket", async () => {
+    const browser = new FakeBrowser();
+    const throwing = {
+      requireContainedProxy: false as const,
+      validateUrl: () => {
+        throw new Error("host check failed");
+      },
+    };
+    const manager = createBrowserManager({ browser, limits: { closeGraceMs: 1 }, networkPolicy: throwing });
+    try {
+      await manager.open(own("run-ws-throw"));
+      assert.equal((await browser.contexts[0]!.simulateWebSocket("wss://a.example.com/")).outcome, "closed");
+    } finally {
+      await manager.close();
+    }
+  });
+
+  it("context_without_route_websocket_fails_closed", async () => {
+    const browser = new FakeBrowser();
+    const plain = {
+      newContext: async (options?: Record<string, unknown>) => {
+        const context = await browser.newContext(options);
+        (context as unknown as { hasRouteWebSocket: boolean }).hasRouteWebSocket = false;
+        return context;
+      },
+      version: () => "1.63.0-fake",
+    };
+    const manager = createBrowserManager({ browser: plain, limits: { closeGraceMs: 1 }, networkPolicy: onlyA });
+    try {
+      await assert.rejects(
+        () => manager.open(own("run-ws-missing")),
+        (error: unknown) =>
+          error instanceof BrowserError &&
+          error.code === "ERR_PRISM_BROWSER" &&
+          error.message === "BrowserContext.routeWebSocket is required for network policy enforcement",
+      );
+      assert.ok(browser.contexts[0]?.closed, "the context is closed");
+    } finally {
+      await manager.close();
+    }
+  });
+
+  it("an_unrouted_socket_closes_the_page_and_fails_the_action", async () => {
+    const browser = new FakeBrowser();
+    const manager = createBrowserManager({ browser, limits: { closeGraceMs: 1 }, networkPolicy: onlyA });
+    try {
+      await manager.open(own("run-ws-detect"));
+      const context = browser.contexts[0]!;
+      const page = context.pages()[0] as unknown as FakePage;
+      // A socket the route admitted shows up once at page.on("websocket") and is consumed.
+      assert.equal((await context.simulateWebSocket("wss://a.example.com/live")).outcome, "connected");
+      page.emitWebSocket("wss://a.example.com/live");
+      assert.equal(page.isClosed(), false, "an admitted socket keeps the page");
+      // A second socket on the same URL was not admitted again: a worker opened it.
+      page.gotoHook = () => page.emitWebSocket("wss://a.example.com/live");
+      await assert.rejects(
+        () => manager.open(own("run-ws-detect"), { url: "https://a.example.com/worker" }),
+        (error: unknown) =>
+          error instanceof BrowserError &&
+          error.code === "ERR_PRISM_BROWSER_POLICY" &&
+          error.message === "a WebSocket bypassed the browser policy route",
+      );
+      assert.ok(page.isClosed(), "the page whose worker opened the socket is closed");
+      const next = await manager.open(own("run-ws-detect"));
+      assert.equal(next.pages.length, 1, "a fresh blank page keeps the session usable");
+    } finally {
+      await manager.close();
+    }
+  });
+
+  it("worker_scripts_get_the_shim_and_page_scripts_do_not", async () => {
+    const browser = new FakeBrowser();
+    const manager = createBrowserManager({ browser, limits: { closeGraceMs: 1 }, networkPolicy: onlyA });
+    try {
+      await manager.open(own("run-shim"));
+      const cdp = browser.cdpSessions[0]!;
+      const verdict = (requestId: string) =>
+        waitFor(
+          () => cdp.sent.find((e) => e.params?.requestId === requestId && e.method !== "Fetch.getResponseBody"),
+          (entry) => entry !== undefined,
+          `verdict for ${requestId}`,
+        );
+      const response = (requestId: string, resourceType: string, contentType: string, status = 200) => ({
+        requestId,
+        networkId: requestId,
+        resourceType,
+        request: { url: "https://a.example.com/w.js" },
+        responseStatusCode: status,
+        responseHeaders: [
+          { name: "Content-Type", value: contentType },
+          { name: "Content-Encoding", value: "gzip" },
+          { name: "Content-Length", value: "11" },
+        ],
+      });
+
+      cdp.script("Fetch.getResponseBody", { body: Buffer.from("postMessage(1)").toString("base64"), base64Encoded: true });
+      cdp.emit("Fetch.requestPaused", response("w1", "Other", "text/javascript"));
+      const fulfilled = await verdict("w1");
+      assert.equal(fulfilled?.method, "Fetch.fulfillRequest");
+      assert.equal(fulfilled?.params?.responseCode, 200);
+      assert.equal(Buffer.from(String(fulfilled?.params?.body), "base64").toString("utf8"), `${WORKER_WEBSOCKET_SHIM}postMessage(1)`);
+      assert.deepEqual(fulfilled?.params?.responseHeaders, [{ name: "Content-Type", value: "text/javascript" }]);
+
+      cdp.emit("Fetch.requestPaused", response("s1", "Script", "text/javascript"));
+      assert.equal((await verdict("s1"))?.method, "Fetch.continueResponse", "page scripts are untouched");
+      cdp.emit("Fetch.requestPaused", response("i1", "Other", "image/png"));
+      assert.equal((await verdict("i1"))?.method, "Fetch.continueResponse", "Chromium never runs an image as a worker");
+      cdp.emit("Fetch.requestPaused", response("j1", "Other", "application/json; charset=utf-8"));
+      assert.equal((await verdict("j1"))?.method, "Fetch.continueResponse", "a JSON preload (as=fetch, also Other) is untouched");
+      cdp.script("Fetch.getResponseBody", { body: "x()", base64Encoded: false });
+      cdp.emit("Fetch.requestPaused", response("w4", "Other", "application/javascript; charset=utf-8"));
+      assert.equal((await verdict("w4"))?.method, "Fetch.fulfillRequest");
+      cdp.emit("Fetch.requestPaused", response("e1", "Other", "text/javascript", 404));
+      assert.equal((await verdict("e1"))?.method, "Fetch.continueResponse", "only 2xx scripts run");
+
+      cdp.script("Fetch.getResponseBody", {});
+      cdp.emit("Fetch.requestPaused", response("w2", "Other", "text/javascript"));
+      const failed = await verdict("w2");
+      assert.equal(failed?.method, "Fetch.failRequest", "an unreadable worker body fails closed");
+
+      const big = response("w3", "Other", "text/javascript");
+      big.responseHeaders[2] = { name: "Content-Length", value: String(64 * 1024 * 1024) };
+      cdp.emit("Fetch.requestPaused", big);
+      assert.equal((await verdict("w3"))?.method, "Fetch.failRequest", "an oversized worker script is refused");
+    } finally {
+      await manager.close();
+    }
+  });
+
+  it("the_shim_goes_after_a_byte_order_mark", () => {
+    const utf8 = withWorkerShim(Buffer.from([0xef, 0xbb, 0xbf, 0x61]));
+    assert.deepEqual([...utf8.subarray(0, 3)], [0xef, 0xbb, 0xbf]);
+    assert.equal(utf8.subarray(3).toString("utf8"), `${WORKER_WEBSOCKET_SHIM}a`);
+    const le = withWorkerShim(Buffer.from([0xff, 0xfe, 0x61, 0x00]));
+    assert.equal(le.subarray(2).toString("utf16le"), `${WORKER_WEBSOCKET_SHIM}a`);
+    const be = withWorkerShim(Buffer.from([0xfe, 0xff, 0x00, 0x61]));
+    assert.equal(Buffer.from(be.subarray(2)).swap16().toString("utf16le"), `${WORKER_WEBSOCKET_SHIM}a`);
   });
 });

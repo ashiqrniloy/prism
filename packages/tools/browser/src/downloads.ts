@@ -7,7 +7,7 @@ import { mkdir, open, rm } from "node:fs/promises";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { BrowserError } from "./errors.js";
+import { BrowserError, foreignErrorText } from "./errors.js";
 import type { ResolvedBrowserLimits } from "./limits.js";
 import type { PlaywrightDownload } from "./types.js";
 
@@ -197,10 +197,7 @@ export async function quarantineDownload(
       /* ignore */
     }
     if (error instanceof BrowserError) throw error;
-    throw new BrowserError(
-      "ERR_PRISM_BROWSER_ARTIFACT",
-      `download quarantine failed: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    throw new BrowserError("ERR_PRISM_BROWSER_ARTIFACT", "download quarantine failed", foreignErrorText(error));
   }
 
   const meta: DownloadMetadata = {

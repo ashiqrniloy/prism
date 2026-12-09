@@ -8,6 +8,7 @@ import type {
   BrowserActionName,
   BrowserActRequest,
   BrowserActResult,
+  BrowserDialogInfo,
   BrowserDownloadInfo,
   BrowserTarget,
   PlaywrightBrowserContext,
@@ -36,10 +37,21 @@ export interface PageCdpState {
   emulated: boolean;
 }
 
-export interface RunSession {
+/** Who calls the manager: the kernel-assigned session that owns the context, and the run inside it. */
+export interface BrowserOwner {
+  readonly sessionId: string;
   readonly runId: string;
+}
+
+/** One browser context per agent session; the run fields and budgets reset when a new run arrives. */
+export interface BrowserSession {
+  readonly sessionId: string;
+  /** The run the per-run budgets currently count for. */
+  runId: string;
   readonly context: PlaywrightBrowserContext;
   readonly createdAt: number;
+  /** When the current run first used the context; `runWallTimeMs` counts from here. */
+  runStartedAt: number;
   readonly pages: Map<string, ManagedPage>;
   activePageId: string | undefined;
   actionCount: number;
@@ -48,11 +60,18 @@ export interface RunSession {
   listenerCount: number;
   snapshot: LiveSnapshot | undefined;
   pendingDialog: PlaywrightDialog | undefined;
+  /** The open dialog (or one auto-dismissed and not yet reported); every result and error carries it. */
+  dialogNotice: BrowserDialogInfo | undefined;
+  /** Dismisses `pendingDialog` after `dialogTimeoutMs`. */
+  dialogTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Host `beforeSideEffect` calls in flight, and their total time; the queue deadline leaves it out. */
+  hostWaits: number;
+  hostWaitMs: number;
   closed: boolean;
   crashed: boolean;
   queue: Promise<unknown>;
   queued: number;
-  /** Last activity timestamp — read by the idle-run reaper (`idleRunTtlMs`). */
+  /** Last activity timestamp — read by the idle-session reaper (`idleSessionTtlMs`). */
   lastUsedAt: number;
   readonly cleanup: Array<() => void>;
   readonly networkBudget: NetworkBudget;
@@ -61,6 +80,14 @@ export interface RunSession {
   readonly screenshotBudget: ScreenshotBudget;
   lastDownloadId: string | undefined;
   readonly cdpPages: Map<string, PageCdpState>;
+  /** Set by the redirect-hop fallback or the worker-socket detector when a page broke the egress policy; fails the running action. */
+  policyViolation: string | undefined;
+  /** WebSockets the route admitted and has not yet seen at `page.on("websocket")`, by URL (plan 250 Task 4). */
+  readonly admittedSockets: Map<string, number>;
+  /** Pages the manager is opening itself (newPage() pending); the context "page" listener skips them. */
+  openingOwnPages: number;
+  /** A page close a policy listener started; the action queue waits on it. */
+  policyClose: Promise<void> | undefined;
 }
 
 export interface ActionContext {
@@ -68,9 +95,9 @@ export interface ActionContext {
   readonly networkPolicy: BrowserNetworkPolicy;
   readonly downloads: BrowserDownloadOptions | undefined;
   readonly uploads: BrowserUploadOptions | undefined;
-  chargeAction(session: RunSession): void;
+  chargeAction(session: BrowserSession): void;
   maybeSideEffect(
-    session: RunSession,
+    session: BrowserSession,
     action: BrowserActionName | "evaluate" | "observe",
     meta: {
       url?: string;
@@ -81,19 +108,19 @@ export interface ActionContext {
       pageKind?: "main" | "popup";
     },
   ): Promise<void>;
-  resultFor(session: RunSession, action: BrowserActionName, page: ManagedPage): BrowserActResult;
-  resolvePage(session: RunSession, pageId?: string): ManagedPage;
+  resultFor(session: BrowserSession, action: BrowserActionName, page: ManagedPage): BrowserActResult;
+  resolvePage(session: BrowserSession, pageId?: string): ManagedPage;
   assertInputBytes(value: string): void;
-  invalidateSnapshot(session: RunSession): void;
+  invalidateSnapshot(session: BrowserSession): void;
   safeUrl(page: PlaywrightPage): string;
   resolveTargetForAction(
-    session: RunSession,
+    session: BrowserSession,
     page: PlaywrightPage,
     target: BrowserTarget,
     snapshotId: string | undefined,
   ): Promise<PlaywrightLocator>;
-  navigateActive(session: RunSession, url: string, signal: AbortSignal | undefined, pageId?: string): Promise<void>;
-  ensurePageCdp(session: RunSession, page: ManagedPage): Promise<PageCdpState>;
+  navigateActive(session: BrowserSession, url: string, signal: AbortSignal | undefined, pageId?: string): Promise<void>;
+  ensurePageCdp(session: BrowserSession, page: ManagedPage): Promise<PageCdpState>;
   toDownloadInfo(meta: {
     downloadId: string;
     suggestedName: string;
@@ -108,7 +135,7 @@ export interface ActionContext {
 
 export type ActionHandler = (
   ctx: ActionContext,
-  session: RunSession,
+  session: BrowserSession,
   request: BrowserActRequest,
   signal: AbortSignal | undefined,
 ) => Promise<BrowserActResult>;

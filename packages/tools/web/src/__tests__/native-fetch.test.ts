@@ -14,7 +14,10 @@ function html(body: string): Response {
 function redirect(location: string): Response {
   return new Response(null, { status: 302, headers: { location } });
 }
-function adapter(request: NativeFetchRequest, extra: { maxRedirects?: number; limits?: { maxResponseBytes?: number } } = {}) {
+function adapter(
+  request: NativeFetchRequest,
+  extra: { maxRedirects?: number; limits?: { maxResponseBytes?: number; maxHtmlDepth?: number } } = {},
+) {
   return createNativeFetch({ userAgent: "Prism-Web-Fetch/test", request, ...extra });
 }
 
@@ -33,6 +36,26 @@ describe("native fetch", () => {
     assert.match(page.markdown, /^## Bun 1\.4 release notes/mu);
     assert.equal(page.markdown.includes("Pricing"), false, "navigation is absent from the Markdown");
     assert.equal(page.markdown.includes("Prism footer text"), false, "the footer is absent from the Markdown");
+    assert.equal(page.conversion, "markdown");
+    assert.equal(page.conversionReason, undefined);
+  });
+
+  it("native_fetch_marks_a_deep_page_as_text", async () => {
+    const fetch = adapter(async () => html(`<html><body>${"<div>".repeat(40)}deep${"</div>".repeat(40)}</body></html>`), {
+      limits: { maxHtmlDepth: 32 },
+    });
+    const page = await fetch.fetch(ARTICLE_URL);
+    assert.equal(page.markdown, "deep");
+    assert.equal(page.conversion, "text");
+    assert.equal(page.conversionReason, "depth");
+  });
+
+  it("native_fetch_leaves_text_pages_unmarked", async () => {
+    const fetch = createNativeFetch({
+      userAgent: "Prism-Web-Fetch/test",
+      request: async () => new Response("plain", { status: 200, headers: { "content-type": "text/plain" } }),
+    });
+    assert.equal((await fetch.fetch(ARTICLE_URL)).conversion, undefined);
   });
 
   it("native_fetch_follows_redirect_and_cites_final_url", async () => {

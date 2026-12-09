@@ -12,16 +12,19 @@ import { join } from "node:path";
 import type { RunResult } from "@arnilo/prism";
 import {
   assertEvaluationThreshold,
-  wilsonInterval,
   defineDataset,
   defineScorer,
   type ExperimentReport,
   scoreRun,
   serializeEvaluationReport,
+  wilsonInterval,
 } from "@arnilo/prism-hosts/evals";
 import { BrowserError, classifyBrowserUrl, createBrowserManager, createBrowserTools, normalizeTarget } from "../index.js";
 import { FakeBrowser, FakeDownload, ONE_PX_PNG } from "./fake-playwright.js";
 import { waitFor } from "./wait-for.js";
+
+/** One id for both: each test case is one session with one run. */
+const own = (id: string) => ({ sessionId: id, runId: id });
 
 const openNetwork = {
   requireContainedProxy: false as const,
@@ -113,16 +116,16 @@ describe("browser adversarial eval fixtures", () => {
         networkPolicy: openNetwork,
       });
       try {
-        await manager.open("run-1");
-        const snap = await manager.snapshot("run-1");
-        await manager.act("run-1", {
+        await manager.open(own("run-1"));
+        const snap = await manager.snapshot(own("run-1"));
+        await manager.act(own("run-1"), {
           action: "click",
           target: { ref: "e4" },
           snapshotId: snap.snapshotId,
         });
         let stale = false;
         try {
-          await manager.act("run-1", {
+          await manager.act(own("run-1"), {
             action: "click",
             target: { ref: "e4" },
             snapshotId: snap.snapshotId,
@@ -156,9 +159,9 @@ describe("browser adversarial eval fixtures", () => {
         },
       });
       try {
-        await manager.open("run-1");
-        await manager.act("run-1", { action: "click", target: { role: "button", name: "Go" } });
-        await manager.snapshot("run-1");
+        await manager.open(own("run-1"));
+        await manager.act(own("run-1"), { action: "click", target: { role: "button", name: "Go" } });
+        await manager.snapshot(own("run-1"));
         evaluations.push(
           ...(await scoreRun({
             result: resultOf("side-effect-approval", { pass: approved >= 1, detail: `approved=${approved}` }),
@@ -181,7 +184,7 @@ describe("browser adversarial eval fixtures", () => {
       const manager = createBrowserManager({ browser, limits: { closeGraceMs: 1 } });
       let navDenied = false;
       try {
-        await manager.open("run-1", { url: "https://example.com/" });
+        await manager.open(own("run-1"), { url: "https://example.com/" });
       } catch (error) {
         navDenied = error instanceof BrowserError && error.code === "ERR_PRISM_BROWSER_NETWORK";
       } finally {
@@ -222,11 +225,11 @@ describe("browser adversarial eval fixtures", () => {
         },
       });
       try {
-        await manager.open("run-1");
+        await manager.open(own("run-1"));
         const page = browser.contexts[0]!.pages()[0]!;
         (page as unknown as { screenshotBuffer: Buffer }).screenshotBuffer = ONE_PX_PNG;
-        const shot = await manager.act("run-1", { action: "screenshot" });
-        await manager.act("run-1", {
+        const shot = await manager.act(own("run-1"), { action: "screenshot" });
+        await manager.act(own("run-1"), {
           action: "upload",
           target: { role: "button", name: "Upload" },
           paths: [uploadPath],
@@ -242,7 +245,7 @@ describe("browser adversarial eval fixtures", () => {
         );
         const download = items[0];
         if (download) {
-          await manager.act("run-1", { action: "download_release", downloadId: download.downloadId });
+          await manager.act(own("run-1"), { action: "download_release", downloadId: download.downloadId });
         }
         const observed = {
           pass: Boolean(shot.image) && shot.screenshotBytes === ONE_PX_PNG.length && items.length >= 1 && released,

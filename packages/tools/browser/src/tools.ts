@@ -3,16 +3,17 @@
  * All tools are statically exclusive; the manager also serializes per-run.
  */
 import {
-  UNTRUSTED_EXTERNAL_TRUST,
   type ContentBlock,
   type JsonObject,
   type ToolCapabilityKind,
   type ToolDefinition,
   type ToolExecutionContext,
   type ToolResult,
+  UNTRUSTED_EXTERNAL_TRUST,
 } from "@arnilo/prism";
+import type { BrowserOwner } from "./actions/types.js";
 import type { BrowserDownloadOptions } from "./downloads.js";
-import { BrowserError } from "./errors.js";
+import { BrowserError, dialogLine, sanitizeBrowserError } from "./errors.js";
 import type { BrowserLimitOptions } from "./limits.js";
 import { type BrowserManager, type CreateBrowserManagerOptions, createBrowserManager } from "./manager.js";
 import type { BrowserNetworkPolicy } from "./network.js";
@@ -21,6 +22,7 @@ import type {
   BrowserActionName,
   BrowserActRequest,
   BrowserCdpOptions,
+  BrowserDialogInfo,
   BrowserEvaluateRequest,
   BrowserObserveResult,
   PlaywrightBrowser,
@@ -60,19 +62,36 @@ const ACTION_NAMES = new Set<BrowserActionName>([
   "emulate",
 ]);
 
-function errorResult(toolName: string, toolCallId: string, message: string): ToolResult {
+/** A failed tool call. A string is the package's own text; a caught error goes through
+ *  `sanitizeBrowserError`, so page and Playwright text reaches the model only as untrusted content. */
+/** The kernel-assigned owner of the browser context; never taken from model arguments. */
+function ownerOf(context: ToolExecutionContext): BrowserOwner {
+  return { sessionId: context.sessionId, runId: context.runId };
+}
+
+/** A page dialog the result carries goes in its (untrusted) text too, so the model sees it. */
+function reportDialog(result: ToolResult): ToolResult {
+  const dialog = (result.value as { dialog?: BrowserDialogInfo } | undefined)?.dialog;
+  if (dialog === undefined) return result;
+  return { ...result, content: [...(result.content ?? []), { type: "text", text: dialogLine(dialog) }] };
+}
+
+function errorResult(toolName: string, toolCallId: string, error: unknown, action?: string): ToolResult {
+  if (typeof error === "string") {
+    return { toolCallId, name: toolName, content: [{ type: "text", text: error }], error: { message: error } };
+  }
+  const sanitized = sanitizeBrowserError(toolName, action, error);
+  if (sanitized.detail === undefined) {
+    return { toolCallId, name: toolName, content: [{ type: "text", text: sanitized.message }], error: { message: sanitized.message } };
+  }
   return {
     toolCallId,
     name: toolName,
-    content: [{ type: "text", text: message }],
-    error: { message },
+    content: [{ type: "text", text: sanitized.detail }],
+    error: { message: sanitized.message },
+    ...(sanitized.dialog !== undefined ? { value: { dialog: sanitized.dialog } } : {}),
+    metadata: { trust: UNTRUSTED_EXTERNAL_TRUST, ...(sanitized.source !== undefined ? { source: sanitized.source } : {}) },
   };
-}
-
-function messageOf(error: unknown): string {
-  if (error instanceof BrowserError) return error.message;
-  if (error instanceof Error) return error.message;
-  return String(error);
 }
 
 function resolveManager(options: BrowserToolsOptions = {}): BrowserManager {
@@ -152,7 +171,7 @@ export function createBrowserTools(options: BrowserToolsOptions = {}): ToolDefin
     effects: NETWORK,
     effect: (args) => classifyBrowserToolEffect("open", { hasUrl: typeof args.url === "string" }),
     description:
-      "Open or reuse the run-owned non-persistent browser context. Optionally navigate to an absolute http(s) URL. Host supplies the Playwright browser; Prism never launches or downloads browsers. External egress requires host contained-proxy attestation.",
+      "Open or reuse this session's non-persistent browser context (it keeps pages and cookies across turns). Optionally navigate to an absolute http(s) URL. The package launches the host-installed Chromium; it never downloads a browser. External egress requires a host contained proxy, unless the host turned on direct egress.",
     exclusive: true,
     parameters: {
       type: "object",
@@ -166,21 +185,21 @@ export function createBrowserTools(options: BrowserToolsOptions = {}): ToolDefin
       if (context.signal?.aborted) return errorResult("browser_open", toolCallId, "Operation aborted");
       const url = typeof args.url === "string" ? args.url : undefined;
       try {
-        const result = await manager.open(context.runId, { url, signal: context.signal });
-        return {
+        const result = await manager.open(ownerOf(context), { url, signal: context.signal });
+        return reportDialog({
           toolCallId,
           name: "browser_open",
           content: [
             {
               type: "text",
-              text: `Opened browser run=${result.runId} page=${result.pageId} url=${result.url || "(blank)"}`,
+              text: `Opened browser session=${result.sessionId} page=${result.pageId} url=${result.url || "(blank)"}`,
             },
           ],
           value: result,
           metadata: { trust: UNTRUSTED_EXTERNAL_TRUST, pageId: result.pageId },
-        };
+        });
       } catch (error) {
-        return errorResult("browser_open", toolCallId, messageOf(error));
+        return errorResult("browser_open", toolCallId, error);
       }
     },
   };
@@ -204,7 +223,7 @@ export function createBrowserTools(options: BrowserToolsOptions = {}): ToolDefin
       if (context.signal?.aborted) return errorResult("browser_snapshot", toolCallId, "Operation aborted");
       const pageId = typeof args.pageId === "string" ? args.pageId : undefined;
       try {
-        const result = await manager.snapshot(context.runId, { pageId, signal: context.signal });
+        const result = await manager.snapshot(ownerOf(context), { pageId, signal: context.signal });
         const header = [
           `snapshotId=${result.snapshotId}`,
           `pageId=${result.pageId}`,
@@ -215,7 +234,7 @@ export function createBrowserTools(options: BrowserToolsOptions = {}): ToolDefin
           "",
           result.ariaSnapshot,
         ].join("\n");
-        return {
+        return reportDialog({
           toolCallId,
           name: "browser_snapshot",
           content: [{ type: "text", text: header }],
@@ -226,9 +245,9 @@ export function createBrowserTools(options: BrowserToolsOptions = {}): ToolDefin
             pageId: result.pageId,
             truncated: result.truncated,
           },
-        };
+        });
       } catch (error) {
-        return errorResult("browser_snapshot", toolCallId, messageOf(error));
+        return errorResult("browser_snapshot", toolCallId, error);
       }
     },
   };
@@ -241,7 +260,7 @@ export function createBrowserTools(options: BrowserToolsOptions = {}): ToolDefin
         dialogResponse: args.dialogResponse === "accept" || args.dialogResponse === "dismiss" ? args.dialogResponse : undefined,
       }),
     description:
-      "Perform one ordered browser action (navigate/click/type/fill/select/check/uncheck/scroll/wait/dialog/select_page/upload/screenshot/download_release, plus CDP block_urls/unblock_urls/throttle/emulate on Chromium hosts). Prefer { role, name } or { label } targets: they need no snapshotId and stay valid across actions, so one form takes one call per field. A { ref } target needs the snapshotId of the latest browser_snapshot and any action makes that snapshot stale. Also supported: testId, text, and raw { css } / { xpath }. Mutations are gated by the host approval hook over the declared effects.",
+      "Perform one ordered browser action (navigate/click/type/fill/select/check/uncheck/scroll/wait/dialog/select_page/upload/screenshot/download_release, plus CDP block_urls/unblock_urls/throttle/emulate on Chromium hosts). Prefer { role, name } or { label } targets: they need no snapshotId and stay valid across actions, so one form takes one call per field. A { ref } target needs the snapshotId of the latest browser_snapshot and any action makes that snapshot stale. Also supported: testId, text, and raw { css } / { xpath }. A page dialog blocks the page: results report it until action dialog (dialogResponse accept/dismiss) answers it, which runs at once; an unanswered dialog is dismissed after a deadline. Mutations are gated by the host approval hook over the declared effects.",
     exclusive: true,
     parameters: {
       type: "object",
@@ -300,14 +319,14 @@ export function createBrowserTools(options: BrowserToolsOptions = {}): ToolDefin
       try {
         request = parseActRequest(args);
       } catch (error) {
-        return errorResult("browser_act", toolCallId, messageOf(error));
+        return errorResult("browser_act", toolCallId, error);
       }
       const classified = classifyBrowserOperation(request.action, {
         dialogResponse: request.dialogResponse,
         hasUrl: Boolean(request.url),
       });
       try {
-        const result = await manager.act(context.runId, request, { signal: context.signal });
+        const result = await manager.act(ownerOf(context), request, { signal: context.signal });
         const content: ContentBlock[] = [
           {
             type: "text",
@@ -315,7 +334,7 @@ export function createBrowserTools(options: BrowserToolsOptions = {}): ToolDefin
           },
         ];
         if (result.image) content.push(result.image);
-        return {
+        return reportDialog({
           toolCallId,
           name: "browser_act",
           content,
@@ -328,9 +347,9 @@ export function createBrowserTools(options: BrowserToolsOptions = {}): ToolDefin
             ...(result.download ? { downloadId: result.download.downloadId, released: result.download.released } : {}),
             ...(result.screenshotBytes !== undefined ? { screenshotBytes: result.screenshotBytes } : {}),
           },
-        };
+        });
       } catch (error) {
-        return errorResult("browser_act", toolCallId, messageOf(error));
+        return errorResult("browser_act", toolCallId, error, request.action);
       }
     },
   };
@@ -340,7 +359,7 @@ export function createBrowserTools(options: BrowserToolsOptions = {}): ToolDefin
     effects: NONE,
     effect: { kind: "none", idempotency: "none" },
     description:
-      "Close the run-owned browser context, pages, listeners, quarantined downloads, and snapshot state. Idempotent. Does not close the host Playwright Browser process.",
+      "Close this session's browser context, pages, listeners, quarantined downloads, and snapshot state. Idempotent. Does not close the host Playwright Browser process.",
     exclusive: true,
     parameters: {
       type: "object",
@@ -350,15 +369,15 @@ export function createBrowserTools(options: BrowserToolsOptions = {}): ToolDefin
     async execute(_args, context: ToolExecutionContext): Promise<ToolResult> {
       const toolCallId = context.toolCallId;
       try {
-        await manager.closeRun(context.runId);
+        await manager.closeSession(context.sessionId);
         return {
           toolCallId,
           name: "browser_close",
-          content: [{ type: "text", text: `Closed browser context for run ${context.runId}` }],
-          value: { runId: context.runId, closed: true },
+          content: [{ type: "text", text: `Closed browser context for session ${context.sessionId}` }],
+          value: { sessionId: context.sessionId, closed: true },
         };
       } catch (error) {
-        return errorResult("browser_close", toolCallId, messageOf(error));
+        return errorResult("browser_close", toolCallId, error);
       }
     },
   };
@@ -376,7 +395,10 @@ export function createBrowserTools(options: BrowserToolsOptions = {}): ToolDefin
         pageId: { type: "string", description: "Optional page id; defaults to the active page" },
         expression: { type: "string", description: "JavaScript expression to evaluate in the page context" },
         awaitPromise: { type: "boolean", description: "Await promise resolution before returning" },
-        timeoutMs: { type: "number", description: "Per-action timeout, clamped to actionTimeoutMs" },
+        timeoutMs: {
+          type: "number",
+          description: "Per-action timeout, clamped to actionTimeoutMs; a promise still pending then is terminated and the call fails",
+        },
       },
       required: ["expression"],
       additionalProperties: false,
@@ -393,7 +415,7 @@ export function createBrowserTools(options: BrowserToolsOptions = {}): ToolDefin
         ...(typeof args.timeoutMs === "number" ? { timeoutMs: args.timeoutMs } : {}),
       };
       try {
-        const result = await manager.evaluate(context.runId, request, { signal: context.signal });
+        const result = await manager.evaluate(ownerOf(context), request, { signal: context.signal });
         const valueText =
           result.value !== undefined
             ? `value=${typeof result.value === "string" ? result.value : JSON.stringify(result.value)}`
@@ -403,7 +425,7 @@ export function createBrowserTools(options: BrowserToolsOptions = {}): ToolDefin
           result.truncated ? `${valueText} (truncated)` : valueText,
         ];
         if (result.exception) lines.push(`exception=${result.exception}`);
-        return {
+        return reportDialog({
           toolCallId,
           name: "browser_evaluate",
           content: [{ type: "text", text: lines.join("\n") }],
@@ -414,9 +436,9 @@ export function createBrowserTools(options: BrowserToolsOptions = {}): ToolDefin
             ...(result.truncated ? { truncated: true } : {}),
             ...(result.exception !== undefined ? { exception: true } : {}),
           },
-        };
+        });
       } catch (error) {
-        return errorResult("browser_evaluate", toolCallId, messageOf(error));
+        return errorResult("browser_evaluate", toolCallId, error);
       }
     },
   };
@@ -440,7 +462,7 @@ export function createBrowserTools(options: BrowserToolsOptions = {}): ToolDefin
       if (context.signal?.aborted) return errorResult("browser_observe", toolCallId, "Operation aborted");
       const pageId = typeof args.pageId === "string" ? args.pageId : undefined;
       try {
-        const result: BrowserObserveResult = await manager.observe(context.runId, { pageId, signal: context.signal });
+        const result: BrowserObserveResult = await manager.observe(ownerOf(context), { pageId, signal: context.signal });
         const lines = [
           `observe page=${result.pageId} url=${result.url || "(blank)"} console=${result.console.length} network=${result.network.length}`,
         ];
@@ -459,15 +481,15 @@ export function createBrowserTools(options: BrowserToolsOptions = {}): ToolDefin
         const remaining = Math.max(0, result.console.length - 50) + Math.max(0, result.network.length - 50);
         if (remaining > 0) lines.push(`(${remaining} more entries in value)`);
         if (result.truncated) lines.push("(ring truncated: earliest entries evicted)");
-        return {
+        return reportDialog({
           toolCallId,
           name: "browser_observe",
           content: [{ type: "text", text: lines.join("\n") }],
           value: result,
           metadata: { trust: UNTRUSTED_EXTERNAL_TRUST, pageId: result.pageId, truncated: result.truncated },
-        };
+        });
       } catch (error) {
-        return errorResult("browser_observe", toolCallId, messageOf(error));
+        return errorResult("browser_observe", toolCallId, error);
       }
     },
   };

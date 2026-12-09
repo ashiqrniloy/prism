@@ -14,11 +14,11 @@ import {
   HARD_MAX_THROTTLE_LATENCY_MS,
 } from "../limits.js";
 import type { BrowserActionName, BrowserActRequest, BrowserActResult } from "../types.js";
-import type { ActionContext, ActionHandler, PageCdpState, RunSession } from "./types.js";
+import type { ActionContext, ActionHandler, BrowserSession, PageCdpState } from "./types.js";
 
 async function withCdp(
   ctx: ActionContext,
-  session: RunSession,
+  session: BrowserSession,
   request: BrowserActRequest,
   action: BrowserActionName,
   run: (state: PageCdpState) => Promise<void>,

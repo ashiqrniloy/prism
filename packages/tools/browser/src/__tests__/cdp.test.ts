@@ -31,6 +31,9 @@ import { normalizeTarget } from "../targets.js";
 import type { PlaywrightBrowser, PlaywrightBrowserContext, PlaywrightPage } from "../types.js";
 import { FakeBrowser, FakeCdpSession, type FakeContext, type FakePage } from "./fake-playwright.js";
 
+/** One id for both: each test case is one session with one run. */
+const own = (id: string) => ({ sessionId: id, runId: id });
+
 const testNetwork = { requireContainedProxy: false as const };
 
 function mgr(browser: FakeBrowser, extra: Partial<Omit<CreateBrowserManagerOptions, "browser">> = {}) {
@@ -136,133 +139,140 @@ describe("cdp act actions", () => {
   it("block_urls/unblock_urls send Network.setBlockedURLs with bounded patterns", async () => {
     const browser = new FakeBrowser();
     const manager = mgr(browser);
-    await manager.open("run-1");
-    await manager.act("run-1", { action: "block_urls", patterns: ["*://a.test/*", "*://b.test/*"] });
+    await manager.open(own("run-1"));
+    await manager.act(own("run-1"), { action: "block_urls", patterns: ["*://a.test/*", "*://b.test/*"] });
     const session = await cdpSessionOf(browser);
     const block = session.sent.filter((s) => s.method === "Network.setBlockedURLs");
     assert.equal(block.length, 1);
     assert.deepEqual(block[0]?.params, { urls: ["*://a.test/*", "*://b.test/*"] });
 
-    await manager.act("run-1", { action: "unblock_urls" });
+    await manager.act(own("run-1"), { action: "unblock_urls" });
     const unblock = session.sent.filter((s) => s.method === "Network.setBlockedURLs").at(-1)!;
     assert.deepEqual(unblock.params, { urls: [] });
-    await manager.closeRun("run-1");
+    await manager.closeSession("run-1");
     await manager.close();
   });
 
   it("block_urls validates empty patterns and the maxBlockedUrlPatterns cap", async () => {
     const browser = new FakeBrowser();
     const manager = mgr(browser);
-    await manager.open("run-1");
-    await assert.rejects(() => manager.act("run-1", { action: "block_urls", patterns: [] }), /patterns/);
+    await manager.open(own("run-1"));
+    await assert.rejects(() => manager.act(own("run-1"), { action: "block_urls", patterns: [] }), /patterns/);
     await assert.rejects(
-      () => manager.act("run-1", { action: "block_urls", patterns: Array.from({ length: 33 }, (_, i) => `*://${i}.test/*`) }),
+      () => manager.act(own("run-1"), { action: "block_urls", patterns: Array.from({ length: 33 }, (_, i) => `*://${i}.test/*`) }),
       (error: unknown) => error instanceof BrowserError && error.code === "ERR_PRISM_BROWSER_LIMIT",
     );
-    await manager.closeRun("run-1");
+    await manager.closeSession("run-1");
     await manager.close();
   });
 
   it("throttle validates caps and reset sends CDP -1 throughput", async () => {
     const browser = new FakeBrowser();
     const manager = mgr(browser);
-    await manager.open("run-1");
-    await manager.act("run-1", { action: "throttle", latencyMs: 500, downloadKbps: 1_000, uploadKbps: 500 });
+    await manager.open(own("run-1"));
+    await manager.act(own("run-1"), { action: "throttle", latencyMs: 500, downloadKbps: 1_000, uploadKbps: 500 });
     const session = await cdpSessionOf(browser);
     const sent = session.sent.filter((s) => s.method === "Network.emulateNetworkConditions");
     assert.deepEqual(sent[0]?.params, { offline: false, latency: 500, downloadThroughput: 125_000, uploadThroughput: 62_500 });
-    await manager.act("run-1", { action: "throttle", reset: true });
+    await manager.act(own("run-1"), { action: "throttle", reset: true });
     const reset = session.sent.filter((s) => s.method === "Network.emulateNetworkConditions").at(-1)!;
     assert.deepEqual(reset.params, { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
-    await manager.closeRun("run-1");
+    await manager.closeSession("run-1");
     await manager.close();
   });
 
   it("throttle rejects out-of-range latency and kbps", async () => {
     const browser = new FakeBrowser();
     const manager = mgr(browser);
-    await manager.open("run-1");
+    await manager.open(own("run-1"));
     await assert.rejects(
-      () => manager.act("run-1", { action: "throttle", latencyMs: HARD_MAX_THROTTLE_LATENCY_MS + 1 }),
+      () => manager.act(own("run-1"), { action: "throttle", latencyMs: HARD_MAX_THROTTLE_LATENCY_MS + 1 }),
       (error: unknown) => error instanceof BrowserError && error.code === "ERR_PRISM_BROWSER_LIMIT",
     );
     await assert.rejects(
-      () => manager.act("run-1", { action: "throttle", downloadKbps: -1 }),
+      () => manager.act(own("run-1"), { action: "throttle", downloadKbps: -1 }),
       (error: unknown) => error instanceof BrowserError && error.code === "ERR_PRISM_BROWSER_LIMIT",
     );
-    await manager.closeRun("run-1");
+    await manager.closeSession("run-1");
     await manager.close();
   });
 
   it("emulate sends device metrics + optional user agent; reset clears", async () => {
     const browser = new FakeBrowser();
     const manager = mgr(browser);
-    await manager.open("run-1");
-    await manager.act("run-1", { action: "emulate", width: 390, height: 844, mobile: true, deviceScaleFactor: 3, userAgent: "FakeUA" });
+    await manager.open(own("run-1"));
+    await manager.act(own("run-1"), {
+      action: "emulate",
+      width: 390,
+      height: 844,
+      mobile: true,
+      deviceScaleFactor: 3,
+      userAgent: "FakeUA",
+    });
     const session = await cdpSessionOf(browser);
     const metrics = session.sent.filter((s) => s.method === "Emulation.setDeviceMetricsOverride");
     assert.deepEqual(metrics[0]?.params, { width: 390, height: 844, mobile: true, deviceScaleFactor: 3 });
     const ua = session.sent.filter((s) => s.method === "Emulation.setUserAgentOverride");
     assert.equal(ua.length, 1);
-    await manager.act("run-1", { action: "emulate", reset: true });
+    await manager.act(own("run-1"), { action: "emulate", reset: true });
     assert.equal(session.sent.filter((s) => s.method === "Emulation.clearDeviceMetricsOverride").length, 1);
     // userAgent is only sent when explicitly supplied.
-    await manager.act("run-1", { action: "emulate", width: 800, height: 600 });
+    await manager.act(own("run-1"), { action: "emulate", width: 800, height: 600 });
     assert.equal(session.sent.filter((s) => s.method === "Emulation.setUserAgentOverride").length, 1);
-    await manager.closeRun("run-1");
+    await manager.closeSession("run-1");
     await manager.close();
   });
 
   it("emulate rejects out-of-range dimensions/scale/ua and oversized user agents", async () => {
     const browser = new FakeBrowser();
     const manager = mgr(browser);
-    await manager.open("run-1");
+    await manager.open(own("run-1"));
     await assert.rejects(
-      () => manager.act("run-1", { action: "emulate", width: 0 }),
+      () => manager.act(own("run-1"), { action: "emulate", width: 0 }),
       (error: unknown) => error instanceof BrowserError && error.code === "ERR_PRISM_BROWSER_LIMIT",
     );
     await assert.rejects(
-      () => manager.act("run-1", { action: "emulate", width: HARD_MAX_EMULATE_DIMENSION + 1, height: 100 }),
+      () => manager.act(own("run-1"), { action: "emulate", width: HARD_MAX_EMULATE_DIMENSION + 1, height: 100 }),
       (error: unknown) => error instanceof BrowserError && error.code === "ERR_PRISM_BROWSER_LIMIT",
     );
     await assert.rejects(
-      () => manager.act("run-1", { action: "emulate", width: 100, height: 100, deviceScaleFactor: HARD_MAX_DEVICE_SCALE_FACTOR + 1 }),
+      () => manager.act(own("run-1"), { action: "emulate", width: 100, height: 100, deviceScaleFactor: HARD_MAX_DEVICE_SCALE_FACTOR + 1 }),
       (error: unknown) => error instanceof BrowserError && error.code === "ERR_PRISM_BROWSER_LIMIT",
     );
     await assert.rejects(
-      () => manager.act("run-1", { action: "emulate", width: 100, height: 100, userAgent: "x".repeat(HARD_MAX_EMULATE_UA_BYTES + 1) }),
+      () => manager.act(own("run-1"), { action: "emulate", width: 100, height: 100, userAgent: "x".repeat(HARD_MAX_EMULATE_UA_BYTES + 1) }),
       (error: unknown) => error instanceof BrowserError && error.code === "ERR_PRISM_BROWSER_LIMIT",
     );
-    await manager.closeRun("run-1");
+    await manager.closeSession("run-1");
     await manager.close();
   });
 
   it("css/xpath targets resolve against act actions; selector/evaluate keys stay denied", async () => {
     const browser = new FakeBrowser();
     const manager = mgr(browser);
-    await manager.open("run-1");
-    await manager.act("run-1", { action: "click", target: { css: "#e4" } });
-    await manager.act("run-1", { action: "click", target: { xpath: "//button[@ref='e4']" } });
+    await manager.open(own("run-1"));
+    await manager.act(own("run-1"), { action: "click", target: { css: "#e4" } });
+    await manager.act(own("run-1"), { action: "click", target: { xpath: "//button[@ref='e4']" } });
     const page = browser.contexts[0]?.pages()[0] as FakePage;
     assert.ok(page.actions.some((a) => a.startsWith("click:e4")));
     assert.throws(() => normalizeTarget({ selector: ".x" }), /selector/);
     assert.throws(() => normalizeTarget({ evaluate: "1" }), /selector/);
-    await manager.closeRun("run-1");
+    await manager.closeSession("run-1");
     await manager.close();
   });
 
-  it("CDP sessions are run-scoped: detached on closeRun and on close", async () => {
+  it("CDP sessions are session-scoped: detached on closeSession and on close", async () => {
     const browser = new FakeBrowser();
     const manager = mgr(browser);
-    await manager.open("run-1");
-    await manager.act("run-1", { action: "block_urls", patterns: ["*://x.test/*"] });
+    await manager.open(own("run-1"));
+    await manager.act(own("run-1"), { action: "block_urls", patterns: ["*://x.test/*"] });
     const session = await cdpSessionOf(browser);
     assert.equal(session.detached, false);
-    await manager.closeRun("run-1");
+    await manager.closeSession("run-1");
     assert.equal(session.detached, true);
 
-    await manager.open("run-2");
-    await manager.act("run-2", { action: "throttle", latencyMs: 10 });
+    await manager.open(own("run-2"));
+    await manager.act(own("run-2"), { action: "throttle", latencyMs: 10 });
     const session2 = await cdpSessionOf(browser);
     await manager.close();
     assert.equal(session2.detached, true);
@@ -271,19 +281,19 @@ describe("cdp act actions", () => {
   it("CDP unavailable (mode off) leaves Playwright-only tools working", async () => {
     const browser = new FakeBrowser();
     const manager = mgr(browser, { cdp: { mode: "off" } });
-    await manager.open("run-1", { url: "https://example.com/" });
-    const snap = await manager.snapshot("run-1");
+    await manager.open(own("run-1"), { url: "https://example.com/" });
+    const snap = await manager.snapshot(own("run-1"));
     assert.ok(snap.ariaSnapshot.length > 0);
-    await manager.act("run-1", { action: "click", target: { role: "button", name: "Go" } });
+    await manager.act(own("run-1"), { action: "click", target: { role: "button", name: "Go" } });
     await assert.rejects(
-      () => manager.act("run-1", { action: "throttle", latencyMs: 10 }),
+      () => manager.act(own("run-1"), { action: "throttle", latencyMs: 10 }),
       (error: unknown) => error instanceof BrowserError && error.code === "ERR_PRISM_BROWSER_CDP_UNAVAILABLE",
     );
     await assert.rejects(
-      () => manager.act("run-1", { action: "block_urls", patterns: ["*://x.test/*"] }),
+      () => manager.act(own("run-1"), { action: "block_urls", patterns: ["*://x.test/*"] }),
       (error: unknown) => error instanceof BrowserError && error.code === "ERR_PRISM_BROWSER_CDP_UNAVAILABLE",
     );
-    await manager.closeRun("run-1");
+    await manager.closeSession("run-1");
     await manager.close();
   });
 });

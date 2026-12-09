@@ -4,6 +4,7 @@
  * construction (returnByValue) or surfaced as a bounded exception description.
  */
 import { cdpRuntimeEvaluate } from "./cdp.js";
+import { withDeadline } from "./deadline.js";
 import { BrowserError } from "./errors.js";
 import type { PlaywrightCdpSession } from "./types.js";
 
@@ -28,6 +29,7 @@ export async function evaluateInPage(
   session: PlaywrightCdpSession,
   input: { expression: string; awaitPromise?: boolean; timeoutMs?: number },
   bounds: EvaluateBounds,
+  signal?: AbortSignal,
 ): Promise<EvaluateOutcome> {
   if (typeof input.expression !== "string" || !input.expression) {
     throw new BrowserError("ERR_PRISM_BROWSER_INPUT", "evaluate requires a non-empty expression");
@@ -37,13 +39,25 @@ export async function evaluateInPage(
   }
   const timeout = clampTimeout(input.timeoutMs, bounds.actionTimeoutMs);
 
-  const response = await cdpRuntimeEvaluate(session, {
-    expression: input.expression,
-    awaitPromise: input.awaitPromise === true,
-    returnByValue: true,
-    userGesture: true,
+  // `Runtime.evaluate`'s own `timeout` covers script execution, not promise settlement: race it, and
+  // on timeout or abort stop the page's script so a never-settling promise cannot hold the queue.
+  const response = await withDeadline(
+    cdpRuntimeEvaluate(session, {
+      expression: input.expression,
+      awaitPromise: input.awaitPromise === true,
+      returnByValue: true,
+      userGesture: true,
+      timeout,
+    }),
     timeout,
-  });
+    signal,
+    (reason) => {
+      void session.send("Runtime.terminateExecution").catch(() => undefined);
+      return reason === "abort"
+        ? new BrowserError("ERR_PRISM_BROWSER", "Operation aborted")
+        : new BrowserError("ERR_PRISM_BROWSER_TIMEOUT", `evaluate did not settle within ${timeout} ms`);
+    },
+  );
 
   if (response.exceptionDetails) {
     return { exception: describeException(response.exceptionDetails) };

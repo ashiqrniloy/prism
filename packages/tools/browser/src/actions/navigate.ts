@@ -1,11 +1,11 @@
 import { BrowserError } from "../errors.js";
 import { assertBrowserUrlAllowed } from "../network.js";
 import type { BrowserActRequest, BrowserActResult } from "../types.js";
-import type { ActionContext, RunSession } from "./types.js";
+import type { ActionContext, BrowserSession } from "./types.js";
 
 export async function navigate(
   ctx: ActionContext,
-  session: RunSession,
+  session: BrowserSession,
   request: BrowserActRequest,
   signal: AbortSignal | undefined,
 ): Promise<BrowserActResult> {

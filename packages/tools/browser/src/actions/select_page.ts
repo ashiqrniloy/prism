@@ -1,8 +1,8 @@
 import { BrowserError } from "../errors.js";
 import type { BrowserActRequest, BrowserActResult } from "../types.js";
-import type { ActionContext, RunSession } from "./types.js";
+import type { ActionContext, BrowserSession } from "./types.js";
 
-export async function selectPage(ctx: ActionContext, session: RunSession, request: BrowserActRequest): Promise<BrowserActResult> {
+export async function selectPage(ctx: ActionContext, session: BrowserSession, request: BrowserActRequest): Promise<BrowserActResult> {
   const id = request.pageId;
   if (typeof id !== "string" || !id) {
     throw new BrowserError("ERR_PRISM_BROWSER_INPUT", "select_page requires pageId");

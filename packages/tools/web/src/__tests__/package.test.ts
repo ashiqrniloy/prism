@@ -679,7 +679,7 @@ describe("@arnilo/prism-tools/web package", () => {
       }
     };
     walk(join(REPO_ROOT, "packages/tools/web/src"));
-    assert.deepEqual(offenders, [], "only native/convert.ts may load the HTML/Markdown dependencies, dynamically");
+    assert.deepEqual(offenders, [], "only native/convert-worker.ts may load the HTML/Markdown dependencies, dynamically");
 
     const script = [
       'const web = await import("@arnilo/prism-tools/web");',
@@ -699,6 +699,7 @@ describe("@arnilo/prism-tools/web package", () => {
     };
     assert.deepEqual(probe.before, { linkedom: false, turndown: false, readability: false }, "importing the package loads none of them");
     assert.equal(probe.converted, true, "the first HTML conversion works");
-    assert.deepEqual(probe.after, { linkedom: true, turndown: true, readability: true }, "the first conversion loads all three");
+    // Plan 250 Task 9: conversion runs in a worker, so the caller's thread never loads them.
+    assert.deepEqual(probe.after, { linkedom: false, turndown: false, readability: false }, "the conversion loads them in its worker only");
   });
 });

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { BrowserError } from "./errors.js";
+import { BrowserError, foreignErrorText } from "./errors.js";
 import type { ResolvedBrowserLimits } from "./limits.js";
 import { parseSnapshotRefs } from "./targets.js";
 import type { BrowserSnapshotResult, PlaywrightPage, SnapshotRefInfo } from "./types.js";
@@ -29,7 +29,7 @@ export async function captureAriaSnapshot(page: PlaywrightPage, pageId: string, 
       timeout: limits.actionTimeoutMs,
     });
   } catch (error) {
-    throw new BrowserError("ERR_PRISM_BROWSER", `ariaSnapshot failed: ${error instanceof Error ? error.message : String(error)}`);
+    throw new BrowserError("ERR_PRISM_BROWSER", "ariaSnapshot failed", foreignErrorText(error));
   }
   if (typeof yaml !== "string") {
     throw new BrowserError("ERR_PRISM_BROWSER", "ariaSnapshot returned a non-string value");
