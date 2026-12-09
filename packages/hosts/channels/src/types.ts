@@ -15,6 +15,8 @@ export type ChannelDenialReason =
   | "rejected"
   | "revoked"
   | "authorization_failed"
+  /** The runtime was created without an `authorize` function: every sender is refused. */
+  | "no_authorizer"
   | "capacity"
   | "stopped"
   | "awaiting_decision"

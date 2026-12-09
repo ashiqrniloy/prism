@@ -38,7 +38,13 @@ async function suspended() {
   const result = await session.run("deploy");
   expect(result.status).toBe("suspended");
   await session.close();
-  return { ...built, id: session.id, approvalId: result.pending?.[0]?.approvalId ?? "", open: countHandles(built.agent), authority: createResumeAuthority(built.agent) };
+  return {
+    ...built,
+    id: session.id,
+    approvalId: result.pending?.[0]?.approvalId ?? "",
+    open: countHandles(built.agent),
+    authority: createResumeAuthority(built.agent),
+  };
 }
 
 test("headless_resume_closes_its_handle", async () => {

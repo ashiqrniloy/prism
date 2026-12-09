@@ -81,12 +81,12 @@ async function approvalAgent(executed: string[] = []): Promise<Agent> {
 
 type ElicitHandler = (request: { params: { message: string } }) => unknown;
 
-async function connect(agent: Agent, options: { elicitation?: ElicitHandler } = {}) {
+async function connect(agent: Agent, options: { elicitation?: ElicitHandler; prompts?: readonly string[] } = {}) {
   const capabilities = options.elicitation ? { elicitation: { form: {} } } : {};
   const client = new Client({ name: "test-client", version: "0.0.1" }, { capabilities });
   if (options.elicitation) client.setRequestHandler("elicitation/create", options.elicitation as never);
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  const handle = serveMcp(agent, { transport: serverTransport, authorize: () => authorization });
+  const handle = serveMcp(agent, { transport: serverTransport, authorize: () => authorization, prompts: options.prompts });
   open.push(handle);
   open.push({ close: () => client.close() });
   await client.connect(clientTransport);
@@ -131,7 +131,7 @@ describe("serveMcp", () => {
       slots: { store: createMemorySessionStore() },
       packages: [command(), mockProvider([[providerDone()]])],
     });
-    const session = await connect(agent);
+    const session = await connect(agent, { prompts: ["workflow.status"] });
     const listed = await session.client.listPrompts();
     assert.deepEqual(
       listed.prompts.map((prompt) => prompt.name),
@@ -291,7 +291,7 @@ describe("serveMcp", () => {
     const agent = await textAgent();
     assert.throws(() => serveMcp(agent, {}), /exactly one/);
     assert.throws(() => serveMcp(agent, { stdio: true, transport: InMemoryTransport.createLinkedPair()[1] }), /exactly one/);
-    assert.throws(() => serveMcp(agent, { stdio: true, http: {} }), /exactly one/);
+    assert.throws(() => serveMcp(agent, { stdio: true, http: {}, authorize: () => authorization }), /exactly one/);
   });
 
   it("mcp_host_routes_and_fails_closed", async () => {

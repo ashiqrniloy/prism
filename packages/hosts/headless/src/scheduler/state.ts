@@ -33,7 +33,8 @@ export interface ScheduleState {
   readonly at?: string;
   readonly tz: string;
   readonly nextRunAt: string | null;
-  readonly status: "active" | "paused" | "completed" | "deleted";
+  /** `failed`: the schedule's target is no longer configured; it never fires again (delete it to reuse the id). */
+  readonly status: "active" | "paused" | "completed" | "failed" | "deleted";
   readonly scheduleSessionId: string;
   readonly lastFiring?: SchedulerFiring;
 }
@@ -65,7 +66,12 @@ export function validInput(target: SchedulerTarget, input: unknown): asserts inp
   visit(input, new Set());
 }
 
-export function scheduleStore(checkpoints: CheckpointStore, ownership: OwnershipScope) {
+export function scheduleStore(
+  checkpoints: CheckpointStore,
+  ownership: OwnershipScope,
+  /** Called once per undecodable row version that `rows()` skips. */
+  skipped: (error: unknown, scheduleId: string) => void = () => {},
+) {
   const scope = { tenantId: ownership.tenantId, accountId: ownership.accountId, userId: ownership.userId };
   const namespace = "headless.schedules";
   const scoped = (row: CheckpointRecord) =>
@@ -86,7 +92,7 @@ export function scheduleStore(checkpoints: CheckpointStore, ownership: Ownership
       typeof s.scheduleSessionId !== "string" ||
       !s.scheduleSessionId ||
       typeof s.tz !== "string" ||
-      !["active", "paused", "completed", "deleted"].includes(s.status) ||
+      !["active", "paused", "completed", "failed", "deleted"].includes(s.status) ||
       (s.nextRunAt !== null && !date(s.nextRunAt)) ||
       (s.status === "active" && s.nextRunAt === null) ||
       (s.cron === undefined ? !date(s.at) : typeof s.cron !== "string" || s.at !== undefined) ||
@@ -96,6 +102,8 @@ export function scheduleStore(checkpoints: CheckpointStore, ownership: Ownership
     }
     return structuredClone(s);
   };
+  // A bad row stays bad until rewritten: report it once per version, not on every loop pass.
+  const reported = new Set<string>();
   return {
     decode,
     async load(id: string) {
@@ -109,11 +117,21 @@ export function scheduleStore(checkpoints: CheckpointStore, ownership: Ownership
       let cursor: string | undefined;
       do {
         const page = await checkpoints.listCheckpoints({ ...scope, namespace, limit: 1000, ...(cursor === undefined ? {} : { cursor }) });
-        for (const row of page.items)
-          if (scoped(row)) {
+        for (const row of page.items) {
+          if (!scoped(row)) continue;
+          try {
             decode(row);
-            rows.push(row);
+          } catch (error) {
+            // One undecodable row must not stop every other schedule: skip it and report it.
+            const seen = `${row.key}\u0000${row.version}`;
+            if (!reported.has(seen)) {
+              reported.add(seen);
+              skipped(error, row.key);
+            }
+            continue;
           }
+          rows.push(row);
+        }
         cursor = page.nextCursor;
       } while (cursor !== undefined);
       return rows;

@@ -27,6 +27,8 @@ declare module "bun" {
       readonly idleTimeout?: number;
       open?(ws: BunWebSocket<T>): void;
       message?(ws: BunWebSocket<T>, message: string | Uint8Array): void;
+      /** Called after `send` returned `-1`, once the buffered data has been written. */
+      drain?(ws: BunWebSocket<T>): void;
       close?(ws: BunWebSocket<T>, code: number, reason: string): void;
     };
   }

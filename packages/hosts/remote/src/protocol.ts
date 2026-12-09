@@ -3,7 +3,7 @@ import type { AgentEvent, AgentInspection, Decision, HostUiRequest, HostUiRespon
 export const REMOTE_PROTOCOL = "prism.remote/1";
 
 /** Capabilities this protocol version knows. Unknown ones are dropped at negotiation. */
-export const KNOWN_CAPABILITIES = ["hostUi", "hostUi.secret", "agentEvents"] as const;
+export const KNOWN_CAPABILITIES = ["hostUi", "hostUi.secret", "agentEvents", "settled.compact"] as const;
 
 export type RemoteCapabilityName = (typeof KNOWN_CAPABILITIES)[number];
 
@@ -13,6 +13,7 @@ export type RemoteCapabilities = { readonly [K in RemoteCapabilityName]?: boolea
 export const CLIENT_METHODS = [
   "initialize",
   "sessions.open",
+  "sessions.close",
   "sessions.list",
   "sessions.resume",
   "sessions.continue",
@@ -27,7 +28,7 @@ export const CLIENT_METHODS = [
 ] as const;
 
 /** Server → client notifications. */
-export const SERVER_NOTIFICATIONS = ["run.event", "run.settled", "agent.event"] as const;
+export const SERVER_NOTIFICATIONS = ["run.event", "run.event.omitted", "run.settled", "agent.event"] as const;
 
 /** Server → client requests. */
 export const SERVER_REQUESTS = ["hostUi.request"] as const;
@@ -44,6 +45,8 @@ export interface RemoteRunOptions {
 export interface InitializeParams {
   readonly protocol: string;
   readonly capabilities?: RemoteCapabilities;
+  /** The client's inbound frame limit. The server bounds every frame it sends to the smaller of this and its own `maxFrameBytes`. */
+  readonly maxFrameBytes?: number;
 }
 
 export interface InitializeResult {
@@ -63,6 +66,7 @@ export interface RemoteMethods {
   initialize: { params: InitializeParams; result: InitializeResult };
   /** `parent` accepts only `SessionParentLink` string fields (`sessionId`, `agentId`, `workflowRunId`, `delegationId`) ≤ `MAX_SESSION_LINK_ID_LENGTH`. */
   "sessions.open": { params: { id?: string; create?: boolean; parent?: JsonObject }; result: { sessionId: string; leafId?: string } };
+  "sessions.close": { params: { sessionId: string }; result: null };
   /** `query` accepts only documented `SessionListQuery` filter and pagination keys; client ownership keys are dropped in favor of the server's scope. */
   "sessions.list": { params: { query?: JsonObject }; result: JsonValue };
   /** `decisions` accepts only `approvalId` (≤ 256), `outcome`, `reason` (≤ 2 KiB), `elicitation` (pending elicitation only), and `modifiedArguments` only when `ServeAgentOptions.allowModifiedArguments: true`. */
@@ -82,7 +86,14 @@ export interface RemoteMethods {
 
 export interface RemoteNotifications {
   "run.event": { sessionId: string; runId: string; event: AgentEvent };
-  "run.settled": { sessionId: string; runId: string; result: RunResult };
+  /** Sent in place of a `run.event` whose frame would exceed the bound. `bytes` is the size of the frame not sent. */
+  "run.event.omitted": { sessionId: string; runId: string; type: string; bytes: number };
+  /**
+   * The run's outcome, always sent. With `settled.compact` (or when the full result exceeds the bound) `text`, `content`
+   * and `messages` are left out: the client rebuilds them from `message` and the events it received. If even that exceeds
+   * the bound, `message` is left out too and `truncated: true` is set.
+   */
+  "run.settled": { sessionId: string; runId: string; result: RunResult & { readonly truncated?: true } };
   "agent.event": { event: AgentEvent };
 }
 

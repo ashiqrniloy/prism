@@ -499,6 +499,7 @@ export async function runExperiment<TInput = unknown, TExpected = unknown>(
   const aggregate = {
     ...aggregateEvaluations(evaluations, passThresholds, trialCount, items.length, options.seed),
     itemCount: items.length,
+    failedItemCount: itemResults.filter((item) => item.result === undefined).length,
     cost: aggregateCost(itemResults),
     byTag,
   };

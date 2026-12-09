@@ -11,6 +11,17 @@ export class ChannelTokenLiteralError extends Error {
   }
 }
 
+export const CHANNEL_AUTHORIZE_REQUIRED_CODE = "ERR_PRISM_CHANNEL_AUTHORIZE_REQUIRED";
+
+/** `connectTelegram` / `connectSignal` refuse to start without a host `authorize` function (plan 248 Task 1). */
+export class ChannelAuthorizeRequiredError extends Error {
+  readonly code = CHANNEL_AUTHORIZE_REQUIRED_CODE;
+  constructor(connect: "connectTelegram" | "connectSignal") {
+    super(`${connect} requires an authorize function (options.authorize); channels are closed by default`);
+    this.name = "ChannelAuthorizeRequiredError";
+  }
+}
+
 /** A lazily resolved channel secret (the kit's `SecretSource` shape). `connect*` builds it from a ref. */
 export type ChannelSecretSource = () => Promise<string>;
 

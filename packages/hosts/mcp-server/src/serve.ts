@@ -26,6 +26,8 @@ import type { PrismMcpAuthorization, ServeMcpHandle, ServeMcpOptions } from "./t
 const DEFAULT_TOOL_NAME = "prompt";
 const DEFAULT_MAX_PROMPT_BYTES = 64 * 1024;
 const DEFAULT_MAX_RESULT_BYTES = 1024 * 1024;
+/** Host names `{ http }` accepts when the host sets no `allowedHosts` (any port): a DNS-rebound name is refused. */
+const LOOPBACK_HOSTNAMES: ReadonlySet<string> = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const APPROVAL_OUTCOMES: readonly ApprovalOutcome[] = ["allow_once", "allow_for_run", "reject_once", "reject_for_run"];
 const APPROVAL_SCHEMA: ElicitRequestFormParams["requestedSchema"] = {
   type: "object",
@@ -36,8 +38,9 @@ const APPROVAL_SCHEMA: ElicitRequestFormParams["requestedSchema"] = {
 
 /**
  * Serve an existing agent over MCP. One tool (`options.toolName`, default `prompt`) runs
- * `session.run(prompt)` on the session bound to the MCP session id; `agent.commands` are
- * listed as MCP prompts. Approvals suspend (`interactive: false`) and resume through the
+ * `session.run(prompt)` on the session bound to the MCP session id; the agent commands named in
+ * `options.prompts` are listed as MCP prompts (none by default). `{ http }` requires `authorize`
+ * and, without `allowedHosts`, accepts only a loopback Host header. Approvals suspend (`interactive: false`) and resume through the
  * tool result's `input_required` round trip when the client advertised `elicitation.form`.
  * Tool serving is `serveTools` (Phase 14): it bridges a `ToolDefinition[]` onto the run's
  * `tool.call` gate. This server runs the agent, never a bare tool.
@@ -45,6 +48,10 @@ const APPROVAL_SCHEMA: ElicitRequestFormParams["requestedSchema"] = {
 export function serveMcp(agent: Agent, options: ServeMcpOptions): ServeMcpHandle {
   const transports = [options.stdio === true, options.transport !== undefined, options.http !== undefined].filter(Boolean).length;
   if (transports !== 1) throw new McpBridgeError("serveMcp takes exactly one of { stdio: true }, { transport }, or { http }");
+  // Over HTTP anyone who can reach the port is a peer; stdio and a host transport are owned by the host.
+  if (options.http !== undefined && !options.authorize)
+    throw new McpBridgeError("ERR_PRISM_MCP_AUTHORIZE_REQUIRED: serveMcp({ http }) requires authorize");
+  const commands = promptCommands(agent, options.prompts);
   const toolName = options.toolName ?? DEFAULT_TOOL_NAME;
   if (!toolName) throw new McpBridgeError("toolName must be non-empty");
   const maxPromptBytes = bounded(options.maxPromptBytes, DEFAULT_MAX_PROMPT_BYTES, "maxPromptBytes");
@@ -70,7 +77,7 @@ export function serveMcp(agent: Agent, options: ServeMcpOptions): ServeMcpHandle
       { description: "Run the Prism agent and return its final text.", inputSchema: z.object({ prompt: z.string() }) },
       (args, ctx) => releasingStateless(ctx, instanceId, () => runTool(args.prompt, ctx, server, instanceId, request.era)),
     );
-    for (const command of agent.commands.list()) {
+    for (const command of commands) {
       server.registerPrompt(
         command.name,
         { description: command.description, argsSchema: z.record(z.string(), z.string()).default({}) },
@@ -101,6 +108,7 @@ export function serveMcp(agent: Agent, options: ServeMcpOptions): ServeMcpHandle
           }
         },
       }));
+    const loopbackOnly = http.allowedHosts === undefined;
     return {
       closed,
       close: async () => {
@@ -108,7 +116,7 @@ export function serveMcp(agent: Agent, options: ServeMcpOptions): ServeMcpHandle
         await releaseAll();
         resolveClosed();
       },
-      handler: (request) => init().then((web) => web(request)),
+      handler: (request) => (loopbackOnly && !loopbackHost(request) ? Promise.resolve(invalidHost()) : init().then((web) => web(request))),
     };
   }
   const wire = options.stdio === true ? new StdioServerTransport() : (options.transport as Transport);
@@ -287,6 +295,34 @@ export function serveMcp(agent: Agent, options: ServeMcpOptions): ServeMcpHandle
   function errorResult(message: string, code: string): CallToolResult {
     return { isError: true, content: [{ type: "text", text: truncateUtf8(`${code}: ${message}`, maxResultBytes) }] };
   }
+}
+
+/** The agent commands served as MCP prompts: only the names the host listed, each one checked at construction. */
+function promptCommands(agent: Agent, names: readonly string[] | undefined) {
+  const known = new Map(agent.commands.list().map((command) => [command.name, command]));
+  return (names ?? []).map((name) => {
+    const command = known.get(name);
+    if (!command) throw new McpBridgeError(`ERR_PRISM_MCP_UNKNOWN_PROMPT: ${name} is not an agent command`);
+    return command;
+  });
+}
+
+/**
+ * The Host header (or, when a web-standard request carries none, the URL's host, which servers
+ * build from it) names a loopback host on any port. Anything unparsable is refused.
+ */
+function loopbackHost(request: Request): boolean {
+  let host = request.headers.get("host");
+  try {
+    host ??= new URL(request.url).host;
+    return LOOPBACK_HOSTNAMES.has(new URL(`http://${host}`).hostname);
+  } catch {
+    return false;
+  }
+}
+
+function invalidHost(): Response {
+  return Response.json({ error: { message: "Invalid Host header" } }, { status: 403 });
 }
 
 function sessionKey(ctx: ServerContext, instanceId: string): string {

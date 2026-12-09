@@ -70,7 +70,7 @@ async function harness(
     limits: options.limits,
     authorize:
       options.authorize === false
-        ? undefined
+        ? () => false
         : async (event) => {
             await options.authorizeWait;
             return event.externalActorId === "202" && event.externalConversationId === "101" ? authorization : false;

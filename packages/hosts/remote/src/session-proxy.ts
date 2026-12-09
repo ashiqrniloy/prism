@@ -19,6 +19,8 @@ type SubscribeArgs = NonNullable<Parameters<Session["subscribe"]>[0]>;
 
 const DEFAULT_QUEUE = 1024;
 
+const CLOSE_IGNORED: ReadonlySet<string> = new Set(["method_not_found", "session_not_found", "disconnected"]);
+
 export interface ProxyContext {
   readonly dispatcher: Dispatcher;
   readonly source: AttributionSource;
@@ -50,6 +52,18 @@ function deferred(): Deferred {
 interface ActiveRun {
   readonly events?: Channel<AgentEvent>;
   readonly settled: Deferred;
+  /** `message.completed` messages received for this run: a compact `run.settled` leaves `messages` to the client. */
+  readonly messages: Message[];
+}
+
+/** Fills what a compact `run.settled` leaves out (plan 247 Task 6): `text` and `content` from `message`, `messages` from the run's events. */
+function completeResult(result: RunResult, received: readonly Message[]): RunResult {
+  if (result.text !== undefined && result.content !== undefined && result.messages !== undefined) return result;
+  const content = result.content ?? result.message?.content ?? [];
+  const text = (content as readonly { type: string; text?: string }[])
+    .flatMap((block) => (block.type === "text" && block.text ? [block.text] : []))
+    .join("");
+  return { ...result, text: result.text ?? text, content, messages: result.messages ?? received };
 }
 
 interface Subscriber {
@@ -105,6 +119,7 @@ export function createSessionProxy(
     event(raw) {
       const event = attribute(raw, source);
       mirror?.record(event);
+      if (event.type === "message.completed") active?.messages.push(event.message);
       active?.events?.push(event);
       for (const subscriber of subscribers) subscriber.channel.push(event);
     },
@@ -128,7 +143,7 @@ export function createSessionProxy(
           run?.settled.reject(failure);
         } else {
           run?.events?.end();
-          run?.settled.resolve(result);
+          run?.settled.resolve(completeResult(result, run.messages));
         }
       })();
     },
@@ -150,6 +165,7 @@ export function createSessionProxy(
     const run: ActiveRun = {
       ...(withEvents ? { events: createChannel<AgentEvent>(queued, "close") } : {}),
       settled: deferred(),
+      messages: [],
     };
     run.settled.promise.catch(() => {});
     active = run;
@@ -213,6 +229,12 @@ export function createSessionProxy(
     },
     async close() {
       closeSubscribers(false);
+      // Releases the server's handle. A server without `sessions.close` (older), or one already gone, has nothing to release.
+      try {
+        await dispatcher.request("sessions.close", { sessionId });
+      } catch (error) {
+        if (!(error instanceof RemoteError) || !CLOSE_IGNORED.has(error.code)) throw error;
+      }
     },
     async messages() {
       const result = (await dispatcher.request("sessions.messages", { sessionId })) as unknown as { messages: readonly Message[] };

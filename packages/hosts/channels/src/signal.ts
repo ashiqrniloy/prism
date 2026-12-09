@@ -6,7 +6,7 @@ import type { Agent, OwnershipScope } from "@arnilo/prism";
 import type { CheckpointStore, LeaseRecord, LeaseStore } from "./checkpoint-contract.js";
 import { bindChannelHostUi } from "./host-ui.js";
 import { retryableAdmission } from "./admission.js";
-import { resolveChannelSecretRef, createChannelRedactor } from "./secret-ref.js";
+import { ChannelAuthorizeRequiredError, resolveChannelSecretRef, createChannelRedactor } from "./secret-ref.js";
 import { createMemoryCheckpointStore, createMemoryLeaseStore } from "./memory-stores.js";
 import { createChannelRuntime } from "./runtime.js";
 import type {
@@ -709,13 +709,15 @@ export interface SignalConnectOptions {
   readonly leases?: LeaseStore;
   readonly cursorOwnership?: OwnershipScope;
   readonly connect?: (socketPath: string) => Socket;
-  readonly authorize?: (
+  /** Required: maps a sender to a verified grant, or `false`. Missing → {@link ChannelAuthorizeRequiredError}. */
+  readonly authorize: (
     input: ChannelAuthorizeInput,
   ) => ChannelAuthorization | false | undefined | Promise<ChannelAuthorization | false | undefined>;
   readonly multiAccount?: boolean;
 }
 
 export async function connectSignal(agent: Agent, options: SignalConnectOptions): Promise<ChannelConnectionHandle> {
+  if (typeof options?.authorize !== "function") throw new ChannelAuthorizeRequiredError("connectSignal");
   const resolvedAccount = await resolveChannelSecretRef(agent, options.account);
   const secretRedactor = createChannelRedactor(resolvedAccount, agent.config?.redactor);
   const connectionId = options.connectionId ?? "signal-default";

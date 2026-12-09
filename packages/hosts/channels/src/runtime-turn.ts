@@ -7,6 +7,7 @@ import {
   type OwnershipScope,
   type PendingDecision,
   type RunResult,
+  SESSION_CONFLICT_CODE,
   type Session,
   isSessionNotFound,
 } from "@arnilo/prism";
@@ -342,6 +343,7 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
         status = "cancelled";
       }
 
+      recordLeaf(route, session);
       if (status === "suspended") {
         route.suspended = true;
         if (route.suspendedRun !== undefined) {
@@ -461,10 +463,17 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
     return { role: "user", content };
   }
 
+  /** Plan 248 Task 2: the binding follows the session's leaf after every run, suspended and resumed ones included. */
+  function recordLeaf(route: RouteState, session: Session): void {
+    if (session.leafId !== undefined) route.leafId = session.leafId;
+  }
+
   /**
    * Same execution as `session.run`, subscribed first so partial answer text can be previewed.
    * The subscription is bounded (default queue policy), so a slow preview callback can only drop
-   * previews — the returned result always comes from the run itself.
+   * previews — the returned result always comes from the run itself. Plan 248 Task 3: settling the run
+   * closes the subscription (as the kernel's `ownedStream` does), so a run that rejects before its first
+   * event ends the loop and its rejection reaches `runTurn` instead of hanging the turn.
    */
   async function runWithPreview(
     _agent: Agent,
@@ -474,7 +483,7 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
     route: RouteState,
     controller: AbortController,
   ): Promise<RunResult> {
-    const subscription = session.subscribe();
+    const iterator = session.subscribe()[Symbol.asyncIterator]();
     const runPromise = session.run(input, {
       interactive: false,
       principal: turn.authorization.identity.principal,
@@ -482,8 +491,16 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
       signal: controller.signal,
       idempotencyKey: turn.operationId,
     });
+    // Attached before any await: the rejection is handled here and re-thrown by `await runPromise` below.
+    const close = (): void => void iterator.return?.();
+    runPromise.then(close, close);
     const preview = createPreview(route, () => !controller.signal.aborted && !turn.cancelled);
-    for await (const event of subscription) preview(event);
+    try {
+      // `return()` closes without dropping queued events, so the loop still sees every event the run emitted.
+      for (let next = await iterator.next(); next.done !== true; next = await iterator.next()) preview(next.value);
+    } finally {
+      close();
+    }
     return await runPromise;
   }
 
@@ -500,6 +517,7 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
       return;
     }
     const release = await acquireSlot();
+    let session: Session | undefined;
     try {
       if (turn.cancelled) {
         // cancelled while waiting for a concurrency slot (host shutdown)
@@ -520,6 +538,7 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
         await notify(turn, UNSUPPORTED_MEDIA_NOTICE);
         return;
       }
+      const hostLeaf = route.sessionId === undefined && options.resolveBinding !== undefined;
       const binding = await resolveBinding(turn, route);
       const claim = await claimTurn(turn, route);
       if (claim !== "ok") {
@@ -532,7 +551,6 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
         }
         return;
       }
-      let session: Session;
       try {
         session = await agent.session({
           id: binding.sessionId,
@@ -547,24 +565,35 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
           throw err;
         }
       }
+      // A host-supplied leaf is a branch point: its first append branches instead of tip-checking.
+      if (hostLeaf && binding.leafId !== undefined && session.leafId === binding.leafId) await session.checkout(binding.leafId);
+      const opened: Session = session;
+      const openedLeaf = session.leafId;
       const controller = new AbortController();
       turn.controller = controller;
+      const runOnce = (): Promise<RunResult> =>
+        options.onAssistantDelta === undefined
+          ? opened.run(input, {
+              interactive: false,
+              principal: turn.authorization.identity.principal,
+              ownership: ownershipFromIdentity(turn.authorization.identity),
+              signal: controller.signal,
+              idempotencyKey: turn.operationId,
+            })
+          : runWithPreview(agent, opened, input, turn, route, controller);
       let result: RunResult;
       try {
-        result =
-          options.onAssistantDelta === undefined
-            ? await session.run(input, {
-                interactive: false,
-                principal: turn.authorization.identity.principal,
-                ownership: ownershipFromIdentity(turn.authorization.identity),
-                signal: controller.signal,
-                idempotencyKey: turn.operationId,
-              })
-            : await runWithPreview(agent, session, input, turn, route, controller);
+        result = await runOnce();
+        // A stale binding leaf (another writer, or a 0.14.x record) conflicts at the run's first append, before
+        // any model call. The session then adopts the store's tip at its next run (plan 230 Task 2): retry once.
+        // An idempotency duplicate carries another code and is never retried.
+        if (result.status === "failed" && result.error?.code === SESSION_CONFLICT_CODE && session.leafId === openedLeaf) {
+          result = await runOnce();
+        }
       } finally {
         turn.controller = undefined;
       }
-      if (result.status !== "suspended" && result.leafId !== undefined) route.leafId = result.leafId;
+      recordLeaf(route, session);
       route.suspended = result.status === "suspended";
       route.suspendedRun =
         result.status === "suspended"
@@ -602,6 +631,10 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
       await notify(turn, failureNotice(result.error?.message));
     } catch (error) {
       counters.failed += 1;
+      if (session !== undefined) {
+        recordLeaf(route, session);
+        await persistBinding(route, turn.ownership);
+      }
       await settleOperation(turn, "failed", {
         errorCode: "runtime_error",
       });

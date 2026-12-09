@@ -428,10 +428,13 @@ test("invalid_state_unknown_workflow_and_trigger_input_fail_closed", async () =>
   ).toThrow();
   await expect(f.scheduler.trigger("missing")).rejects.toMatchObject({ code: "unknown_target" });
   await expect(f.scheduler.trigger("job", { input: {} })).rejects.toMatchObject({ code: "invalid_schedule" });
+  // A row that does not decode is skipped (and reported through `onError`), never trusted:
+  // scheduler-resilience.test.ts `undecodable_row_is_skipped_and_reported` (plan 247 Task 5).
   await f.checkpoints.saveCheckpoint({ namespace: "headless.schedules", key: "bad", version: 1, value: { schemaVersion: 2 } });
-  await expect(f.scheduler.list()).rejects.toMatchObject({ code: "invalid_schedule_state" });
+  expect(await f.scheduler.list()).toEqual([]);
+  await expect(f.scheduler.pause("bad")).rejects.toMatchObject({ code: "invalid_schedule_state" });
   f.scheduler.start();
-  await expect(f.scheduler.stop()).rejects.toMatchObject({ code: "invalid_schedule_state" });
+  await f.scheduler.stop();
   await f.agent.dispose();
 });
 

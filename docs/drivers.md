@@ -137,7 +137,9 @@ Small, bounded, vendor-neutral helpers for driving a child process. None holds d
   `maxLineBytes` fails with `jsonl_line_too_long`. Memory is one line plus the current chunk.
 - `createJsonRpcPeer({ readable, writable, onRequest, onNotification, onUnhandled })` speaks JSON-RPC 2.0 over JSONL:
   `request` and `notify` go out, server requests are answered through `onRequest`. With no `onRequest`, a server request is
-  answered with a `-32601` error and `onUnhandled(method)` fires so the driver can fail the run.
+  answered with a `-32601` error and `onUnhandled(method)` fires so the driver can fail the run. `onNotification` may return a
+  promise: the peer awaits it before reading the next line, so a handler that waits for room pauses the readable and, through the
+  pipe, the vendor. A rejected handler ends the read loop: pending requests reject and `closed` rejects.
 - `createStdinWriter(writable)` serializes writes and waits for `drain` on backpressure; `close()` ends stdin.
 - `signalLadder(child, { graceMs })` sends SIGINT, then SIGTERM after `graceMs`, then SIGKILL after `2 * graceMs`, and resolves with the exit.
 - `redactedStderr(stream, redactor, { maxBytes })` keeps a bounded tail, redacted before it is stored.

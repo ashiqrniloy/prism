@@ -3,7 +3,7 @@
 Host library serving a Prism **agent** over the Model Context Protocol (MCP).
 
 `serveMcp(agent, options)` exposes the agent as one tool (`prompt`, rename with `toolName`) and lists
-`agent.commands` as MCP prompts. It never dispatches a bare tool: every call runs
+the agent commands named in `prompts` as MCP prompts (none by default). It never dispatches a bare tool: every call runs
 `session.run(prompt)` on the session bound to the MCP session, so approvals, governance hooks, and
 limits all fire. Serving a generic `ToolDefinition[]` to a vendor's own agent is
 [`serveTools`](#serving-tools-and-permissions-to-an-external-agent), built beside `serveMcp` on the
@@ -28,7 +28,24 @@ await serveMcp(agent, { stdio: true }).closed;
 | `{ http: { … } }` | MCP 2026-07-28 Streamable HTTP + 2025 legacy fallback | `createPrismMcpWebHandler` |
 
 The returned handle carries `closed`, `close()`, and — for `{ http }` — a web-standard
-`handler(request) => Promise<Response>`. Both transport helpers stay public and can be used
+`handler(request) => Promise<Response>`.
+
+`{ http }` is closed by default:
+
+- **`authorize` is required.** Without it `serveMcp` throws `ERR_PRISM_MCP_AUTHORIZE_REQUIRED` at
+  construction. stdio and a host `transport` keep it optional: the host owns that pipe.
+- **Loopback Host by default.** Without `http.allowedHosts`, the Host header (or, when a web-standard
+  request carries none, the request URL's host) must be `localhost`, `127.0.0.1` or `[::1]`, on any
+  port; anything else answers 403 `Invalid Host header`, so a DNS-rebound page cannot reach a local
+  server. An explicit `allowedHosts` replaces the default (exact `host[:port]` match).
+
+```ts
+serveMcp(agent, { http: {}, authorize: ({ authInfo }) => (verify(authInfo) ? { allowed: true } : false), prompts: ["summarize"] });
+```
+
+`prompts` lists the agent commands served as MCP prompts. The default is none: a command is host
+functionality a client sees only when the host names it. A name that is not an agent command throws
+`ERR_PRISM_MCP_UNKNOWN_PROMPT` at construction. Both transport helpers stay public and can be used
 directly with any `McpServer` factory.
 
 ## Serving tools and permissions to an external agent
@@ -168,6 +185,18 @@ bypass `tool.call` — it only asks, so nothing runs without the gate's own answ
 
 One Prism session per MCP session: `ctx.sessionId` selects `agent.session({ id, create: true })`,
 and a transport without session ids (stdio, in-process) gets one anonymous session per connection.
+Concurrent calls on one MCP session share one handle.
+
+The library closes every handle it opens:
+
+- **Stateless HTTP** (no MCP session id): each call has its own session, closed when the call returns.
+  A run that suspends there cannot be resumed (the retry reaches a new server instance and fails
+  closed), so its handle closes too.
+- **Stateful HTTP:** the handle closes when the MCP session ends with a successful `DELETE`.
+  `createPrismMcpWebHandler` reports that through `onSessionEnd(sessionId)`, which `serveMcp` wraps.
+  It calls the host's own `onSessionEnd` first.
+- **stdio / in-process:** the handle closes when the connection closes.
+- `close()` closes every handle still open.
 `session.run` always runs with `interactive: false`, so a kernel ask suspends instead of prompting.
 
 A suspended run answers the tool call with the SDK's multi-round-trip `input_required` result when
@@ -185,8 +214,8 @@ answers `unavailable` (a Phase 14+ gap).
 
 ## Security
 
-- `authorize` runs before any session is opened and before any run; absent allows a local peer, a
-  throwing callback denies. `PrismMcpAuthorization.ownership` is passed through unchanged — identity
+- `authorize` runs before any session is opened and before any run. It is required with `{ http }`;
+  on stdio or a host transport, absent allows the peer. A throwing callback denies. `PrismMcpAuthorization.ownership` is passed through unchanged — identity
   enforcement belongs to the agent's own governance hooks.
 - Results and errors are redacted with `options.redactor` (default `agent.config.redactor`) and
   truncated to `maxResultBytes` (default 1 MiB). `maxPromptBytes` bounds one prompt

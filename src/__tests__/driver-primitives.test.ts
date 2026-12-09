@@ -271,3 +271,47 @@ describe("driver primitives", () => {
     assert.deepEqual(results, [{ continue: true, reason: "keep going" }, { continue: false }]);
   });
 });
+
+describe("json-rpc peer", () => {
+  it("peer_awaits_async_on_notification", async () => {
+    const { PassThrough } = await import("node:stream");
+    const { createJsonRpcPeer } = await import("../driver-kit/index.js");
+    const readable = new PassThrough();
+    const seen: number[] = [];
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const peer = createJsonRpcPeer({
+      readable,
+      writable: new PassThrough(),
+      onNotification: async (_method, params) => {
+        seen.push((params as { n: number }).n);
+        if (seen.length === 1) await gate;
+      },
+    });
+    readable.end(`${[1, 2, 3].map((n) => JSON.stringify({ jsonrpc: "2.0", method: "tick", params: { n } })).join("\n")}\n`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(seen, [1], "the read loop waits for the handler");
+    release();
+    await peer.closed;
+    assert.deepEqual(seen, [1, 2, 3]);
+  });
+
+  it("peer_rejecting_on_notification_rejects_closed_and_pending", async () => {
+    const { PassThrough } = await import("node:stream");
+    const { createJsonRpcPeer } = await import("../driver-kit/index.js");
+    const readable = new PassThrough();
+    const peer = createJsonRpcPeer({
+      readable,
+      writable: new PassThrough(),
+      onNotification: async () => {
+        throw new Error("handler failed");
+      },
+    });
+    const pending = peer.request("never");
+    readable.write(`${JSON.stringify({ jsonrpc: "2.0", method: "tick" })}\n`);
+    await assert.rejects(peer.closed, /handler failed/);
+    await assert.rejects(pending, /json-rpc peer closed/);
+  });
+});

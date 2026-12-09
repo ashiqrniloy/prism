@@ -62,6 +62,10 @@ Unknown sessions answer 404 with `ERR_PRISM_DEVTOOLS_NOT_FOUND`. A malformed que
   run driven through a different instance of the same id is not visible through the public API. The agent
   feed still carries `session.opened` and `session.closed`. A cross-instance session feed is a kernel
   change, not a host one.
+- **No session stays open after a read.** `/api/replay` and `/api/sessions/:id/entries` open a handle and
+  close it before they answer. The `?session=` feed holds one handle while it streams and closes it when the
+  client disconnects or `close()` runs. A live host's own handle of the same id keeps its session state:
+  `session.closed` reaches packages only when the last handle of an id closes.
 - **A session with no entries is not stored**, so it has no entries to replay and no stream route for it
   until it has run once.
 

@@ -19,6 +19,7 @@ export {
   type ScheduleInput,
   type Scheduler,
   type SchedulerClock,
+  type SchedulerErrorContext,
   type SchedulerFiring,
   type SchedulerOptions,
   type SchedulerTarget,

@@ -117,6 +117,8 @@ for (const kind of ["http", "websocket"] as const) {
         const session = await agent.session(...args);
         return {
           ...session,
+          close: () => session.close(),
+          abort: (reason?: unknown) => session.abort(reason),
           stream(input: Parameters<typeof session.stream>[0], options?: Parameters<typeof session.stream>[1]) {
             seen.push(options?.principal);
             return session.stream(input, options);

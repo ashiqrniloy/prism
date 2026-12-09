@@ -1,5 +1,4 @@
-import type { JsonObject } from "@arnilo/prism";
-import type { RunResultStatus } from "@arnilo/prism";
+import type { JsonObject, RunResultStatus } from "@arnilo/prism";
 import { HeadlessError } from "../errors.js";
 import type { SchedulerFiring, SchedulerTarget } from "./state.js";
 
@@ -22,12 +21,16 @@ export async function runFiring(
   input: string | JsonObject,
   parentId: string,
   firingId: string,
+  /** Receives the error behind a `failed` firing; it is reported, never persisted. */
+  failed: (error: unknown) => void = () => {},
 ): Promise<SchedulerFiring> {
   const base = { firingId };
-  const session = await target.agent.session(
-    target.kind === "agent" ? { parent: { sessionId: parentId, agentId: target.agent.id } } : { id: parentId },
-  );
+  let session: Awaited<ReturnType<SchedulerTarget["agent"]["session"]>> | undefined;
   try {
+    // Opened inside the `try`: an open that throws is a failed firing, not a scheduler failure.
+    session = await target.agent.session(
+      target.kind === "agent" ? { parent: { sessionId: parentId, agentId: target.agent.id } } : { id: parentId },
+    );
     if (target.kind === "agent") {
       const result = await session.run(input as string, target.runOptions);
       return { ...base, sessionId: session.id, status: result.status };
@@ -49,10 +52,15 @@ export async function runFiring(
     )
       throw new HeadlessError("invalid_workflow_result");
     return { ...base, workflowRunId: result.workflowRunId, status: result.status as SchedulerFiring["status"] };
-  } catch {
+  } catch (error) {
+    failed(error);
     // Persist status only; arbitrary target errors can contain secrets or input values.
-    return { ...base, ...(target.kind === "agent" || target.kind === "command" ? { sessionId: session.id } : {}), status: "failed" };
+    return {
+      ...base,
+      ...(session && (target.kind === "agent" || target.kind === "command") ? { sessionId: session.id } : {}),
+      status: "failed",
+    };
   } finally {
-    await session.close();
+    await session?.close();
   }
 }

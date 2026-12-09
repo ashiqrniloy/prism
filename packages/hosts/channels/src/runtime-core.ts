@@ -141,33 +141,18 @@ export function createRuntimeCore(ctx: RuntimeContext) {
       receivedAt: event.receivedAt ?? new Date().toISOString(),
       ...(event.claims === undefined ? {} : { claims: event.claims }),
     };
+    // Plan 248 Task 1: no authorizer means no admission. The runtime never fabricates an identity.
+    if (typeof options.authorize !== "function") return denial("no_authorizer");
     let result: ChannelAuthorization | false | undefined;
-    if (options.authorize) {
-      try {
-        result = await options.authorize(input);
-      } catch {
-        return denial("authorization_failed");
-      }
-      if (!result || result.identity === undefined) return denial("rejected");
-      if (!identityActive(result.identity)) return denial("revoked");
-      if (typeof result.grantRevision !== "string" || result.grantRevision.length === 0) return denial("rejected");
-      return result;
+    try {
+      result = await options.authorize(input);
+    } catch {
+      return denial("authorization_failed");
     }
-    const tenantId = ctx.agent.config?.ownership?.tenantId ?? "default";
-    const userId = ctx.agent.config?.ownership?.userId ?? event.externalActorId;
-    const accountId = ctx.agent.config?.ownership?.accountId;
-    return {
-      identity: {
-        tenantId,
-        ...(accountId ? { accountId } : {}),
-        userId,
-        principal: { kind: "user", id: event.externalActorId },
-        scopes: ["chat"],
-        issuedAt: new Date(0).toISOString(),
-        verified: true,
-      },
-      grantRevision: "1",
-    };
+    if (!result || result.identity === undefined) return denial("rejected");
+    if (!identityActive(result.identity)) return denial("revoked");
+    if (typeof result.grantRevision !== "string" || result.grantRevision.length === 0) return denial("rejected");
+    return result;
   }
 
   function recentEvents(connectionId: string): { ids: Set<string>; order: string[] } {
@@ -205,8 +190,13 @@ export function createRuntimeCore(ctx: RuntimeContext) {
   function ensureRoute(event: ChannelInboundEvent, alias: string = "default"): RouteState | undefined {
     const routeKey = actorKey(event);
     const existing = routes.get(routeKey);
-    if (existing) return existing;
-    if (routes.size >= limits.maxRoutes) return undefined;
+    if (existing) {
+      // Map order is the LRU order: a used route moves to the most-recent end.
+      routes.delete(routeKey);
+      routes.set(routeKey, existing);
+      return existing;
+    }
+    if (routes.size >= limits.maxRoutes && !evictIdleRoute()) return undefined;
     const created: RouteState = {
       connectionId: event.connectionId,
       externalConversationId: event.externalConversationId,
@@ -222,6 +212,29 @@ export function createRuntimeCore(ctx: RuntimeContext) {
     };
     routes.set(routeKey, created);
     return created;
+  }
+
+  /**
+   * A route may leave memory only when it is idle and nothing would be lost: with a journal its
+   * hydrated binding record holds the session, leaf, generation and suspension; without one, a
+   * generation-0 route re-derives its session id from the event (no host `resolveBinding`).
+   * Suspended routes are never evicted, so no approval state lives only in memory.
+   */
+  function evictable(route: RouteState): boolean {
+    if (route.queue.length > 0 || route.active !== undefined || route.pumping || route.resuming) return false;
+    if (route.suspended || route.suspendedRun !== undefined || route.lease !== undefined) return false;
+    if (journal !== undefined) return route.hydrated;
+    return route.generation === 0 && options.resolveBinding === undefined;
+  }
+
+  /** Evict the least-recently-used evictable route; `false` when every route is busy or not rebuildable. */
+  function evictIdleRoute(): boolean {
+    for (const [routeKey, route] of routes) {
+      if (!evictable(route)) continue;
+      routes.delete(routeKey);
+      return true;
+    }
+    return false;
   }
 
   /** Lookup only: `/status` and `/cancel` from a fresh actor must not allocate a route. */

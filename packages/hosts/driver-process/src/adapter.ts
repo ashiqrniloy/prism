@@ -23,6 +23,8 @@ export interface ProcessDriverConfig {
   readonly cwd?: string;
   readonly capture?: "mapped" | "all";
   readonly graceMs?: number;
+  /** json-rpc only: frame bytes buffered while an opening reply or a stdin drain is awaited. Default 8 MiB. */
+  readonly maxBufferedFrameBytes?: number;
 }
 export interface EncodeContext {
   readonly sessionId?: string;

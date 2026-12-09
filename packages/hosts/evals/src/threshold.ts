@@ -26,6 +26,26 @@ export function assertEvaluationThreshold(report: ExperimentReport | ComparisonR
   if (!Number.isInteger(maximumFailures) || maximumFailures < 0) throw new EvalThresholdError("maximumFailures must be an integer >= 0");
   const failedCount = experiment?.aggregate.failedCount ?? comparison?.failures ?? 0;
   if (failedCount > maximumFailures) failures.push(`failures > ${maximumFailures}`);
+  // Item coverage: an item without a run result (the run threw, or never started) is missing evidence.
+  const maximumFailedItems = thresholds.maximumFailedItems ?? 0;
+  if (!Number.isInteger(maximumFailedItems) || maximumFailedItems < 0)
+    throw new EvalThresholdError("maximumFailedItems must be an integer >= 0");
+  const minimumScoredItems = thresholds.minimumScoredItems;
+  if (minimumScoredItems !== undefined && (!Number.isInteger(minimumScoredItems) || minimumScoredItems < 0))
+    throw new EvalThresholdError("minimumScoredItems must be an integer >= 0");
+  if (experiment) {
+    if (experiment.status !== "succeeded" && thresholds.allowIncomplete !== true)
+      failures.push(`experiment status ${String(experiment.status)}`);
+    let failedItems = 0;
+    let scoredItems = 0;
+    for (const item of experiment.items ?? []) {
+      if (item.result === undefined) failedItems++;
+      if (item.evaluations.some((record) => record.status === "scored")) scoredItems++;
+    }
+    if (failedItems > maximumFailedItems) failures.push(`failed items ${failedItems} > ${maximumFailedItems}`);
+    if (minimumScoredItems !== undefined && scoredItems < minimumScoredItems)
+      failures.push(`scored items ${scoredItems} < ${minimumScoredItems}`);
+  }
   for (const [scorerId, rawMinimum] of Object.entries(thresholds.minimumByScorer ?? {}).sort()) {
     const minimum = assertFiniteUnitInterval(rawMinimum, `minimumByScorer.${scorerId}`);
     const mean = experiment?.aggregate.scorers[scorerId]?.mean;

@@ -44,6 +44,11 @@ async function textAgent(): Promise<Agent> {
   return agent;
 }
 
+function handlerOf(handle: { handler?: (request: Request) => Promise<Response> }): (request: Request) => Promise<Response> {
+  assert.ok(handle.handler, "{ http } exposes a web-standard handler");
+  return handle.handler;
+}
+
 async function httpClient(handler: (request: Request) => Promise<Response>, headers: Record<string, string> = {}) {
   const client = new Client({ name: "lifetime-client", version: "1.0.0" }, { capabilities: {} });
   const transport = new StreamableHTTPClientTransport(new URL("http://127.0.0.1/mcp"), {
@@ -59,9 +64,9 @@ describe("serveMcp session lifetime", () => {
   it("mcp_stateless_calls_leave_no_open_session", async () => {
     const agent = await textAgent();
     const handles = countHandles(agent);
-    const handle = serveMcp(agent, { http: {} });
+    const handle = serveMcp(agent, { http: {}, authorize: () => ({ allowed: true }) });
     open.push(handle);
-    const { client } = await httpClient(handle.handler!);
+    const { client } = await httpClient(handlerOf(handle));
     for (let call = 0; call < 5; call += 1) {
       const result = await client.callTool({ name: "prompt", arguments: { prompt: "hello" } });
       assert.notEqual(result.isError, true);
@@ -83,9 +88,10 @@ describe("serveMcp session lifetime", () => {
           ended.push(sessionId);
         },
       },
+      authorize: () => ({ allowed: true }),
     });
     open.push(handle);
-    const { client, transport } = await httpClient(handle.handler!);
+    const { client, transport } = await httpClient(handlerOf(handle));
     for (let call = 0; call < 2; call += 1) await client.callTool({ name: "prompt", arguments: { prompt: "hello" } });
     assert.equal(handles.opened(), 1, "a stateful MCP session keeps one handle across calls");
     assert.equal(handles.open(), 1);

@@ -11,7 +11,12 @@ export interface JsonRpcPeerOptions {
   readonly writable: Writable;
   /** Answers a server→client request. A throw becomes a JSON-RPC error response. */
   readonly onRequest?: (method: string, params: JsonValue | undefined) => Promise<JsonValue> | JsonValue;
-  readonly onNotification?: (method: string, params: JsonValue | undefined) => void;
+  /**
+   * Handles a server notification. A returned promise is awaited before the next line is read, so a
+   * handler that waits applies backpressure to the readable (and through the pipe, to the vendor).
+   * A rejection ends the read loop: pending requests reject and `closed` rejects.
+   */
+  readonly onNotification?: (method: string, params: JsonValue | undefined) => void | Promise<void>;
   /** Called after a method-not-found response is written; the driver decides whether to fail the run. */
   readonly onUnhandled?: (method: string) => void;
   /** Invoked after an error response is written. */
@@ -58,7 +63,7 @@ export function createJsonRpcPeer(options: JsonRpcPeerOptions): JsonRpcPeer {
     if (typeof method === "string") {
       const params = message.params;
       if (message.id === undefined) {
-        options.onNotification?.(method, params);
+        await options.onNotification?.(method, params);
         return;
       }
       if (!options.onRequest) {

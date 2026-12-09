@@ -4,7 +4,10 @@ export type AgUiErrorCode =
   | "ERR_PRISM_AG_UI_INPUT"
   | "ERR_PRISM_AG_UI_FORBIDDEN"
   | "ERR_PRISM_AG_UI_NOT_FOUND"
-  | "ERR_PRISM_AG_UI_REPLAY";
+  | "ERR_PRISM_AG_UI_REPLAY"
+  | "ERR_PRISM_AG_UI_BUSY"
+  | "ERR_PRISM_AG_UI_OVERLOADED"
+  | "ERR_PRISM_AG_UI_CLOSED";
 
 export class AgUiError extends Error {
   readonly code: AgUiErrorCode;

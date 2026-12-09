@@ -28,6 +28,17 @@ export interface SchedulerOptions {
   readonly ownership: OwnershipScope;
   readonly clock?: SchedulerClock;
   readonly limits?: { readonly maxSchedules?: number; readonly maxConcurrentFirings?: number; readonly firingLeaseMs?: number };
+  /**
+   * Called for each failure the scheduler records and keeps running past: a firing that failed
+   * (`firing`), a schedule row that does not decode and is skipped (`decode`), or a failed write of
+   * that record (`storage`). A throwing callback is ignored. The error is never persisted.
+   */
+  readonly onError?: (error: unknown, context: SchedulerErrorContext) => void;
+}
+
+export interface SchedulerErrorContext {
+  readonly scheduleId?: string;
+  readonly phase: "firing" | "decode" | "storage";
 }
 
 export interface Scheduler {
@@ -43,8 +54,13 @@ export interface Scheduler {
 }
 
 export function createScheduler(options: SchedulerOptions): Scheduler {
-  if (Object.keys(options).some((key) => !["checkpoints", "targets", "ownership", "clock", "limits", "leases", "missed"].includes(key)))
+  if (
+    Object.keys(options).some(
+      (key) => !["checkpoints", "targets", "ownership", "clock", "limits", "leases", "missed", "onError"].includes(key),
+    )
+  )
     throw new HeadlessError("invalid_schedule");
+  if (options.onError !== undefined && typeof options.onError !== "function") throw new HeadlessError("invalid_schedule");
   if (Object.keys(options.limits ?? {}).some((key) => !["maxSchedules", "maxConcurrentFirings", "firingLeaseMs"].includes(key)))
     throw new HeadlessError("invalid_limit");
   if (options.missed !== undefined && !["skip", "run-once"].includes(options.missed)) throw new HeadlessError("invalid_missed_policy");
@@ -52,7 +68,17 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
   const missedPolicy = options.missed ?? "skip";
   const clock = options.clock ?? systemClock;
   const ownership = Object.freeze({ ...options.ownership });
-  const store = scheduleStore(options.checkpoints, ownership);
+  const onError = options.onError;
+  const report = (error: unknown, context: SchedulerErrorContext) => {
+    if (!onError) return;
+    try {
+      const returned: unknown = onError(error, context);
+      if (returned instanceof Promise) returned.catch(() => {});
+    } catch {
+      // The host's reporter must not stop the scheduler.
+    }
+  };
+  const store = scheduleStore(options.checkpoints, ownership, (error, scheduleId) => report(error, { scheduleId, phase: "decode" }));
   const limit = (value: number | undefined, fallback: number, hard: number) => {
     const n = value ?? fallback;
     if (!Number.isSafeInteger(n) || n < 1 || n > hard) throw new HeadlessError("invalid_limit");
@@ -109,7 +135,7 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
       const row = await store.load(id);
       if (!row || store.decode(row).status === "deleted") throw new HeadlessError("schedule_not_found");
       const state = store.decode(row);
-      if (state.status === "completed" && status !== "deleted") throw new HeadlessError("invalid_schedule");
+      if ((state.status === "completed" || state.status === "failed") && status !== "deleted") throw new HeadlessError("invalid_schedule");
       try {
         await store.save({ ...state, status }, row.version);
         wake();
@@ -133,11 +159,37 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
       }
     }
   };
+  /** Records a failure on the schedule; a failed record is reported, never fatal to the loop. */
+  const record = async (id: string, write: () => Promise<void>) => {
+    try {
+      await write();
+    } catch (error) {
+      report(error, { scheduleId: id, phase: "storage" });
+    }
+  };
   const claim = async (row: CheckpointRecord, missed?: number) => {
     const state = store.decode(row);
     if (state.status !== "active" || state.nextRunAt === null) return;
-    const target = targetOf(state.target);
-    validInput(target, state.input);
+    let target: SchedulerTarget;
+    try {
+      target = targetOf(state.target);
+      validInput(target, state.input);
+    } catch (error) {
+      // The target was removed from (or changed in) this scheduler's configuration: the schedule
+      // can never fire here, so it is marked failed instead of halting every other schedule.
+      const lastFiring: SchedulerFiring = { firingId: crypto.randomUUID(), status: "failed", dueAt: state.nextRunAt };
+      await record(state.id, async () => {
+        try {
+          await store.save({ ...state, nextRunAt: null, status: "failed", lastFiring }, row.version);
+        } catch (saveError) {
+          // Another scheduler moved the row on: it owns the outcome.
+          if (isConflict(saveError)) return wake();
+          throw saveError;
+        }
+        report(error, { scheduleId: state.id, phase: "firing" });
+      });
+      return;
+    }
     const held = options.leases
       ? await holdFiringLease(options.leases, {
           ...ownership,
@@ -176,9 +228,19 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
         }
         throw error;
       }
-      const result = await runFiring(target, state.input, state.scheduleSessionId, firingId);
-      await held?.stop();
-      await finish(state.id, { ...result, ...metadata, ...(held?.lost ? { status: "lease_lost" as const } : {}) });
+      let result: SchedulerFiring;
+      try {
+        result = await runFiring(target, state.input, state.scheduleSessionId, firingId, (error) =>
+          report(error, { scheduleId: state.id, phase: "firing" }),
+        );
+        await held?.stop();
+      } catch (error) {
+        // Past the claim the firing owns its failure: record it on this schedule and keep looping.
+        report(error, { scheduleId: state.id, phase: "firing" });
+        await record(state.id, () => finish(state.id, { firingId, status: "failed", ...metadata }));
+        return;
+      }
+      await record(state.id, () => finish(state.id, { ...result, ...metadata, ...(held?.lost ? { status: "lease_lost" as const } : {}) }));
     } finally {
       await held?.release();
     }
@@ -358,14 +420,14 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
           const parent = await target.agent.session({ id, create: true, actor: { kind: "prism", agent: target.agent.id } });
           let firing: SchedulerFiring;
           try {
-            firing = await runFiring(target, snapshot, parent.id, crypto.randomUUID());
+            firing = await runFiring(target, snapshot, parent.id, crypto.randomUUID(), (error) => report(error, { phase: "firing" }));
           } finally {
             await parent.close();
           }
           resolve(firing);
         } catch (error) {
+          // The caller owns a manual trigger's failure; it does not stop the loop.
           reject(error);
-          throw error;
         }
       });
       wake();

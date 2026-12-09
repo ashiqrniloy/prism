@@ -20,6 +20,8 @@ import {
   providerDone,
   providerTextDelta,
   providerToolCall,
+  SESSION_APPEND_CONFLICT_CODE,
+  SessionAppendConflictError,
   type SessionStore,
   toolCallContent,
 } from "@arnilo/prism";
@@ -295,6 +297,35 @@ describe("plan 080 Telegram draft streaming", () => {
 
     assert.deepEqual(previews, ["partial"], "cancellation stops previews immediately");
     assert.equal(delivered.filter((reply) => reply.kind === "final").length, 0, "an aborted run never becomes a terminal channel reply");
+    await runtime.stop();
+  });
+});
+
+describe("plan 248 Task 1: closed by default", () => {
+  it("runtime_without_authorize_denies_every_sender", async () => {
+    const calls = { count: 0 };
+    const delivered: ChannelReply[] = [];
+    const runtime = createChannelRuntime(
+      await agentWith(
+        textProvider(calls, (turn) => `answer ${turn}`),
+        createMemorySessionStore(),
+      ),
+      {
+        deliver: (reply) => {
+          delivered.push(reply);
+          return { delivered: true };
+        },
+      },
+    );
+    assert.deepEqual(await runtime.admit(event()), { status: "denied", reason: "no_authorizer" });
+    assert.deepEqual(await runtime.admit(event({ eventId: "2", externalActorId: "someone-else", text: "/new" })), {
+      status: "denied",
+      reason: "no_authorizer",
+    });
+    await runtime.drain();
+    assert.equal(calls.count, 0);
+    assert.equal(delivered.length, 0);
+    assert.equal(runtime.diagnostics().denied, 2);
     await runtime.stop();
   });
 });
@@ -1488,6 +1519,358 @@ describe("plan 080 proactive opt-in notifications", () => {
     assert.equal(notice?.threadId, "77");
     const stored = await operationRecord(checkpoints, outcome, ownershipFromIdentity(identity("user-1")));
     assert.equal(stored?.record.externalActorId, "user-1");
+  });
+});
+
+describe("plan 248 Task 2: the binding follows the session's leaf", () => {
+  /** "tool …" asks for an approved tool; a tool result answers "resumed"; anything else answers "answer-<text>". */
+  function leafProvider(calls: { model: number }, seen?: string[]): ModelProvider {
+    return {
+      id: "mock",
+      async *generate(request) {
+        calls.model += 1;
+        seen?.push(JSON.stringify(request.messages));
+        const last = request.messages.at(-1);
+        if (last?.role === "tool") {
+          yield providerTextDelta("resumed");
+        } else {
+          const text = JSON.stringify(last?.content ?? "");
+          const match = /"text":"([^"]*)"/.exec(text)?.[1] ?? "";
+          if (match.startsWith("tool")) {
+            yield providerToolCall(toolCallContent(`call-${calls.model}`, "write", {}));
+            yield providerDone();
+            return;
+          }
+          yield providerTextDelta(`answer-${match}`);
+        }
+        yield providerDone();
+      },
+    };
+  }
+
+  async function leafAgent(calls: { model: number }, store: SessionStore = createMemorySessionStore(), seen?: string[]): Promise<Agent> {
+    return await createAgent({
+      hooks: askEveryTool(),
+      id: "channel-leaf-agent",
+      model: { provider: "mock", model: "demo" },
+      slots: { store },
+      packages: [providerPackage("test-provider", [leafProvider(calls, seen)])],
+      tools: {
+        add: [
+          {
+            name: "write",
+            parameters: { type: "object" },
+            execute: (_args, context) => ({ toolCallId: context.toolCallId, name: "write", value: "ok" }),
+          },
+        ],
+      },
+    });
+  }
+
+  async function say(h: Harness, eventId: string, text: string): Promise<string | undefined> {
+    assert.equal((await h.runtime.admit(event({ eventId, text }))).status, "accepted");
+    await h.runtime.drain();
+    return h.delivered.at(-1)?.text;
+  }
+
+  async function suspendThen(decide: (h: Harness) => Promise<void>): Promise<void> {
+    const calls = { model: 0 };
+    const h = harness({ agent: await leafAgent(calls), checkpoints: createMemoryCheckpointStore() });
+    assert.equal(await say(h, "t1", "one"), "answer-one");
+    await say(h, "t2", "tool please");
+    assert.ok(h.delivered.at(-1)?.controls?.some((control) => control.label === "Allow once"));
+    await decide(h);
+    for (const n of [3, 4, 5]) assert.equal(await say(h, `t${n}`, `n${n}`), `answer-n${n}`);
+    await h.runtime.stop();
+  }
+
+  async function control(h: Harness, label: string): Promise<void> {
+    const token = h.delivered
+      .at(-1)
+      ?.controls?.find((entry) => entry.label === label)
+      ?.value.split(":")[2];
+    assert.ok(token !== undefined);
+    const outcome = label === "Allow once" ? "allow_once" : "reject_once";
+    assert.equal((await h.runtime.admit(event({ eventId: `decide-${label}`, text: "", approval: { token, outcome } }))).status, "accepted");
+    await h.runtime.drain();
+  }
+
+  it("turns_after_an_approved_suspension_succeed", async () => {
+    await suspendThen(async (h) => {
+      await control(h, "Allow once");
+      assert.equal(h.delivered.at(-1)?.text, "resumed");
+    });
+  });
+
+  it("turns_after_a_denied_suspension_succeed", async () => {
+    await suspendThen(async (h) => {
+      await control(h, "Deny");
+    });
+  });
+
+  it("turns_after_cancelling_a_suspension_succeed", async () => {
+    await suspendThen(async (h) => {
+      assert.equal(await say(h, "cancel", "/cancel"), "Approval denied. The request will not continue.");
+    });
+  });
+
+  it("idempotency_duplicate_is_not_retried", async () => {
+    const calls = { model: 0 };
+    const inner = createMemorySessionStore();
+    let appends = 0;
+    let armed = false;
+    const store: SessionStore = {
+      append: async (entry, options) => {
+        if (armed) {
+          appends += 1;
+          throw new SessionAppendConflictError({
+            code: SESSION_APPEND_CONFLICT_CODE,
+            idempotencyDuplicate: true,
+            currentLeafId: options?.expectedParentId,
+          });
+        }
+        await inner.append(entry, options);
+      },
+      list: (sessionId) => inner.list(sessionId),
+    };
+    const h = harness({ agent: await leafAgent(calls, store), checkpoints: createMemoryCheckpointStore() });
+    assert.equal(await say(h, "t1", "one"), "answer-one");
+    armed = true;
+    const reply = await say(h, "t2", "two");
+    assert.equal(appends, 1, "a duplicate is never appended twice");
+    assert.equal(calls.model, 1, "no model call after a duplicate");
+    assert.match(reply ?? "", /Request failed/);
+    await h.runtime.stop();
+  });
+
+  it("resolve_binding_leaf_is_used_for_the_first_turn", async () => {
+    const calls = { model: 0 };
+    const store = createMemorySessionStore();
+    const seen: string[] = [];
+    const agent = await leafAgent(calls, store, seen);
+    const owner = ownershipFromIdentity(identity());
+    const seeded = await agent.session({ id: "host-session", create: true });
+    await seeded.run("first", { interactive: false, principal: identity().principal, ownership: owner });
+    const branchLeaf = seeded.leafId;
+    assert.ok(branchLeaf !== undefined);
+    await seeded.run("second", { interactive: false, principal: identity().principal, ownership: owner });
+    assert.notEqual(seeded.leafId, branchLeaf);
+    await seeded.close();
+    seen.length = 0;
+    const h = harness({ agent, resolveBinding: () => ({ sessionId: "host-session", leafId: branchLeaf }) });
+    assert.equal(await say(h, "t1", "third"), "answer-third");
+    assert.ok(seen[0]?.includes("first"));
+    assert.ok(!seen[0]?.includes("second"), "the turn runs at the host's leaf, not the tip");
+    assert.equal(await say(h, "t2", "fourth"), "answer-fourth", "the next turn follows the branch it wrote");
+    assert.ok(seen[1]?.includes("third") && !seen[1]?.includes("second"));
+    await h.runtime.stop();
+  });
+});
+
+describe("plan 248 Task 3: a preview turn whose run rejects before emitting settles", () => {
+  it("preview_turn_with_preflight_rejection_settles", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const calls = { count: 0 };
+      const previews: string[] = [];
+      const { runtime, delivered } = harness({
+        agent: await agentWith(
+          textProvider(calls, (n) => `answer-${n}`),
+          createMemorySessionStore(),
+        ),
+        // Every sender of the thread maps to one session: bob's run fails its scope check before any event.
+        resolveBinding: () => ({ sessionId: "shared-thread" }),
+        authorize: ({ externalActorId }) => authorization({ identity: identity(externalActorId) }),
+        onAssistantDelta: (delta) => previews.push(delta.text),
+      });
+      assert.equal((await runtime.admit(event({ eventId: "a1", externalActorId: "alice" }))).status, "accepted");
+      await runtime.drain();
+      assert.deepEqual(
+        delivered.map((reply) => [reply.kind, reply.text]),
+        [["final", "answer-1"]],
+      );
+      assert.equal((await runtime.admit(event({ eventId: "b1", externalActorId: "bob" }))).status, "accepted");
+      const drained = await Promise.race([runtime.drain({ deadlineMs: 2_000 }).then(() => "settled"), delay(3_000).then(() => "hung")]);
+      assert.equal(drained, "settled", "drain settles");
+      assert.equal(calls.count, 1, "bob's run never reaches the model");
+      const bobReplies = delivered.slice(1);
+      assert.equal(bobReplies.length, 1, "bob gets exactly one reply");
+      assert.match(bobReplies[0]?.text ?? "", /Request failed/);
+      assert.equal(runtime.diagnostics().active, 0, "the slot is released");
+      await delay(10);
+      assert.deepEqual(unhandled, [], "no unhandled rejection");
+      await runtime.stop();
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
+  it("preview_turn_still_streams_deltas", async () => {
+    const previews: string[] = [];
+    const provider: ModelProvider = {
+      id: "mock",
+      async *generate() {
+        yield providerTextDelta("hello ");
+        yield providerTextDelta("world");
+        yield providerDone();
+      },
+    };
+    const { runtime, delivered } = harness({
+      agent: await agentWith(provider, createMemorySessionStore()),
+      onAssistantDelta: (delta) => previews.push(delta.text),
+    });
+    assert.equal((await runtime.admit(event({ eventId: "p1" }))).status, "accepted");
+    await runtime.drain();
+    assert.deepEqual(previews, ["hello ", "hello world"], "cumulative preview text");
+    assert.deepEqual(
+      delivered.map((reply) => [reply.kind, reply.text]),
+      [["final", "hello world"]],
+    );
+    assert.equal(runtime.diagnostics().active, 0);
+    await runtime.stop();
+  });
+});
+
+describe("plan 248 Task 4: idle routes are evicted", () => {
+  /** One Slack top-level mention: its own `ts` is the thread, so every mention is a new route. */
+  function mention(n: number, overrides: Partial<ChannelInboundEvent> = {}): ChannelInboundEvent {
+    return event({ eventId: `m-${n}`, threadId: `ts-${n}`, text: `mention ${n}`, ...overrides });
+  }
+
+  async function mentionsAllAdmitted(maxRoutes: number | undefined, count: number): Promise<void> {
+    const calls = { count: 0 };
+    const { runtime, delivered } = harness({
+      agent: await agentWith(
+        textProvider(calls, (n) => `answer-${n}`),
+        createMemorySessionStore(),
+      ),
+      checkpoints: createMemoryCheckpointStore(),
+      ...(maxRoutes === undefined ? {} : { limits: { maxRoutes } }),
+    });
+    for (let n = 1; n <= count; n += 1) {
+      assert.deepEqual((await runtime.admit(mention(n))).status, "accepted", `mention ${n}`);
+      await runtime.drain();
+    }
+    assert.equal(calls.count, count);
+    assert.equal(delivered.filter((reply) => reply.kind === "final").length, count);
+    assert.equal(runtime.diagnostics().denied, 0);
+    await runtime.stop();
+  }
+
+  it("mention_1001_is_admitted_after_earlier_turns_finish", async () => {
+    await mentionsAllAdmitted(10, 15);
+  });
+
+  it("mention_1001_is_admitted_at_the_default_maxRoutes", async () => {
+    await mentionsAllAdmitted(undefined, 1_005);
+  }, 60_000);
+
+  it("evicted_route_rehydrates_its_binding", async () => {
+    const calls = { count: 0 };
+    const ids = new Set<string>();
+    const store = trackingStore(ids);
+    const { runtime, delivered } = harness({
+      agent: await agentWith(
+        textProvider(calls, (n) => `answer-${n}`),
+        store,
+      ),
+      checkpoints: createMemoryCheckpointStore(),
+      limits: { maxRoutes: 2 },
+    });
+    for (const n of [1, 2, 3]) {
+      assert.equal((await runtime.admit(mention(n))).status, "accepted");
+      await runtime.drain();
+    }
+    // Thread 1 was the least recently used route and was evicted for thread 3.
+    const [first] = [...ids];
+    assert.ok(first !== undefined);
+    assert.equal((await runtime.admit(mention(1, { eventId: "m-1-again", text: "again" }))).status, "accepted");
+    await runtime.drain();
+    assert.equal(ids.size, 3, "the second message in thread 1 opened no new session");
+    assert.equal((await store.list(first)).length, 4, "it continued thread 1's session");
+    assert.equal(delivered.at(-1)?.text, "answer-4");
+    await runtime.stop();
+  });
+
+  it("busy_and_suspended_routes_are_not_evicted", async () => {
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const calls = { count: 0 };
+    const provider: ModelProvider = {
+      id: "mock",
+      async *generate(request) {
+        calls.count += 1;
+        const text = JSON.stringify(request.messages.at(-1)?.content ?? "");
+        if (text.includes("tool")) {
+          yield providerToolCall(toolCallContent(`call-${calls.count}`, "write", {}));
+          yield providerDone();
+          return;
+        }
+        await gate;
+        yield providerTextDelta("answer");
+        yield providerDone();
+      },
+    };
+    const agent = await createAgent({
+      hooks: askEveryTool(),
+      id: "channel-evict-agent",
+      model: { provider: "mock", model: "demo" },
+      slots: { store: createMemorySessionStore() },
+      packages: [providerPackage("test-provider", [provider])],
+      tools: {
+        add: [
+          {
+            name: "write",
+            parameters: { type: "object" },
+            execute: (_args, context) => ({ toolCallId: context.toolCallId, name: "write", value: "ok" }),
+          },
+        ],
+      },
+    });
+    const { runtime } = harness({ agent, checkpoints: createMemoryCheckpointStore(), limits: { maxRoutes: 2 } });
+    assert.equal((await runtime.admit(mention(1, { text: "tool please" }))).status, "accepted");
+    await runtime.drain();
+    assert.equal(runtime.diagnostics().suspended, 1);
+    assert.equal((await runtime.admit(mention(2, { text: "slow" }))).status, "accepted");
+    await delay(5);
+    assert.deepEqual(await runtime.admit(mention(3)), { status: "denied", reason: "capacity" });
+    release?.();
+    await runtime.drain();
+    // Thread 2 is idle now; thread 1 is still suspended. The next new thread evicts thread 2 only.
+    assert.equal((await runtime.admit(mention(4, { text: "fast" }))).status, "accepted");
+    await runtime.drain();
+    assert.equal((await runtime.admit(mention(5, { text: "fast" }))).status, "accepted");
+    await runtime.drain();
+    assert.deepEqual(await runtime.admit(mention(1, { eventId: "m-1-again" })), { status: "denied", reason: "awaiting_decision" });
+    await runtime.stop();
+  });
+
+  it("route_after_new_is_not_evicted_without_a_journal", async () => {
+    const calls = { count: 0 };
+    const { runtime } = harness({
+      agent: await agentWith(
+        textProvider(calls, (n) => `answer-${n}`),
+        createMemorySessionStore(),
+      ),
+      limits: { maxRoutes: 1 },
+    });
+    assert.equal((await runtime.admit(mention(1))).status, "accepted");
+    await runtime.drain();
+    // A generation-0 route re-derives its session id from the event, so it is evicted.
+    assert.equal((await runtime.admit(mention(2))).status, "accepted");
+    await runtime.drain();
+    assert.equal((await runtime.admit(mention(2, { eventId: "new-2", text: "/new" }))).status, "accepted");
+    await runtime.drain();
+    // After /new the route's generation lives only in memory: it is kept, so a new thread is refused.
+    assert.deepEqual(await runtime.admit(mention(3)), { status: "denied", reason: "capacity" });
+    assert.equal(calls.count, 2);
+    await runtime.stop();
   });
 });
 
