@@ -87,4 +87,20 @@ describe("sqlite concurrent first open", () => {
       db.close();
     }
   }, 60_000);
+
+  it("reopen_does_not_bump_schema_version", () => {
+    const filename = join(tempDir(), "schema-stable.sqlite");
+    createSqlitePersistence({ filename }).close();
+    const readSchemaVersion = () => {
+      const db = new Database(filename, { readonly: true });
+      try {
+        return (db.prepare("PRAGMA schema_version").get() as { schema_version: number }).schema_version;
+      } finally {
+        db.close();
+      }
+    };
+    const before = readSchemaVersion();
+    createSqlitePersistence({ filename }).close();
+    assert.equal(readSchemaVersion(), before);
+  });
 });

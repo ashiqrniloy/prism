@@ -16,7 +16,10 @@ interface Row {
   updated_at: string;
 }
 
-export function createSqliteLeaseStore(database: Database): LeaseStore {
+function ensureLeasesSchema(database: Database): void {
+  const hasTable = database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'prism_leases'").get();
+  const hasIndex = database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'prism_leases_expiry_idx'").get();
+  if (hasTable && hasIndex) return;
   database.exec(`
 CREATE TABLE IF NOT EXISTS prism_leases (
   namespace TEXT NOT NULL, key TEXT NOT NULL, owner_id TEXT NOT NULL, token TEXT NOT NULL,
@@ -26,6 +29,14 @@ CREATE TABLE IF NOT EXISTS prism_leases (
 );
 CREATE INDEX IF NOT EXISTS prism_leases_expiry_idx ON prism_leases (namespace, expires_at);
 `);
+}
+
+export function createSqliteLeaseStore(database: Database): LeaseStore {
+  if (!database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'prism_leases'").get()) {
+    database.transaction(() => ensureLeasesSchema(database)).immediate();
+  } else {
+    ensureLeasesSchema(database);
+  }
   const select = database.prepare("SELECT * FROM prism_leases WHERE namespace = ? AND key = ?");
   const selectActive = database.prepare(
     "SELECT * FROM prism_leases WHERE namespace = ? AND key = ? AND julianday(expires_at) > julianday('now')",

@@ -29,7 +29,10 @@ interface Row {
   updated_at: string;
 }
 
-export function createSqliteCheckpointStore(database: Database, maxQueryLimit: number = MAX_QUERY_LIMIT): CheckpointStore {
+function ensureCheckpointsSchema(database: Database): void {
+  const columns = database.prepare("PRAGMA table_info(prism_checkpoints)").all() as { name: string }[];
+  const hasIndex = database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'prism_checkpoints_list_idx'").get();
+  if (columns.length > 0 && hasIndex && columns.some((column) => column.name === "fencing_token")) return;
   database.exec(`
 CREATE TABLE IF NOT EXISTS prism_checkpoints (
   namespace TEXT NOT NULL,
@@ -49,9 +52,18 @@ CREATE TABLE IF NOT EXISTS prism_checkpoints (
 CREATE INDEX IF NOT EXISTS prism_checkpoints_list_idx
   ON prism_checkpoints (namespace, category, tenant_id, updated_at DESC, key);
 `);
-  const columns = database.prepare("PRAGMA table_info(prism_checkpoints)").all() as { name: string }[];
-  if (!columns.some((column) => column.name === "fencing_token"))
+  const after = database.prepare("PRAGMA table_info(prism_checkpoints)").all() as { name: string }[];
+  if (!after.some((column) => column.name === "fencing_token")) {
     database.exec("ALTER TABLE prism_checkpoints ADD COLUMN fencing_token INTEGER");
+  }
+}
+
+export function createSqliteCheckpointStore(database: Database, maxQueryLimit: number = MAX_QUERY_LIMIT): CheckpointStore {
+  if (!database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'prism_checkpoints'").get()) {
+    database.transaction(() => ensureCheckpointsSchema(database)).immediate();
+  } else {
+    ensureCheckpointsSchema(database);
+  }
   const select = database.prepare("SELECT * FROM prism_checkpoints WHERE namespace = ? AND key = ?");
   const remove = database.prepare("DELETE FROM prism_checkpoints WHERE namespace = ? AND key = ?");
   const upsert = database.prepare(`

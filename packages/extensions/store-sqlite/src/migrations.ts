@@ -105,6 +105,7 @@ export function applySqliteMigrations(db: Database): readonly AppliedPersistence
           step.checksum,
         );
       }
+      ensureAuxiliaryTables(db);
       assertSqliteSchemaReady(db);
       applied = listAppliedMigrations(db);
       assertAppliedPersistenceMigrations(MIGRATION_CONTRACT, applied);
@@ -121,6 +122,56 @@ export function verifyMigrationIdempotency(db: Database): void {
   const first = listAppliedMigrations(db);
   const second = listAppliedMigrations(db);
   assertMigrationUpAndReopen(MIGRATION_CONTRACT, first, second);
+}
+
+/**
+ * Create the auxiliary checkpoint and lease tables inside the migration `BEGIN IMMEDIATE`
+ * transaction so concurrent first opens never bump SQLite's schema cookie while another opener
+ * connects the FTS5 virtual table (`SQLITE_SCHEMA: vtable constructor failed`).
+ */
+function ensureAuxiliaryTables(db: Database): void {
+  const checkpointColumns = db.prepare("PRAGMA table_info(prism_checkpoints)").all() as { name: string }[];
+  const hasCheckpointIndex = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'prism_checkpoints_list_idx'").get();
+  if (checkpointColumns.length === 0 || !hasCheckpointIndex) {
+    db.exec(`
+CREATE TABLE IF NOT EXISTS prism_checkpoints (
+  namespace TEXT NOT NULL,
+  key TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  fencing_token INTEGER,
+  category TEXT,
+  tenant_id TEXT,
+  account_id TEXT,
+  user_id TEXT,
+  value TEXT NOT NULL,
+  metadata TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (namespace, key)
+);
+CREATE INDEX IF NOT EXISTS prism_checkpoints_list_idx
+  ON prism_checkpoints (namespace, category, tenant_id, updated_at DESC, key);
+`);
+    const after = db.prepare("PRAGMA table_info(prism_checkpoints)").all() as { name: string }[];
+    if (!after.some((column) => column.name === "fencing_token")) {
+      db.exec("ALTER TABLE prism_checkpoints ADD COLUMN fencing_token INTEGER");
+    }
+  } else if (!checkpointColumns.some((column) => column.name === "fencing_token")) {
+    db.exec("ALTER TABLE prism_checkpoints ADD COLUMN fencing_token INTEGER");
+  }
+  const hasLeases = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'prism_leases'").get();
+  const hasLeasesIndex = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'prism_leases_expiry_idx'").get();
+  if (!hasLeases || !hasLeasesIndex) {
+    db.exec(`
+CREATE TABLE IF NOT EXISTS prism_leases (
+  namespace TEXT NOT NULL, key TEXT NOT NULL, owner_id TEXT NOT NULL, token TEXT NOT NULL,
+  fencing_token INTEGER NOT NULL, tenant_id TEXT, account_id TEXT, user_id TEXT,
+  acquired_at TEXT NOT NULL, expires_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+  PRIMARY KEY (namespace, key)
+);
+CREATE INDEX IF NOT EXISTS prism_leases_expiry_idx ON prism_leases (namespace, expires_at);
+`);
+  }
 }
 
 function listAppliedMigrations(db: Database): AppliedPersistenceMigration[] {
