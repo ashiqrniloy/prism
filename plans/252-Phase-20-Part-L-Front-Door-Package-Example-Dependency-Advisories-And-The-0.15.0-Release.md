@@ -298,7 +298,7 @@ This plan implements roadmap **Phase 20 Part L** (entry written by plan 241 Task
       - Task 7: the $5 ceiling.
       - Task 9: cancel the stale runs first.
 
-- [ ] Task 4: Consolidate the release onto `main` and close Phase 20's bookkeeping
+- [x] Task 4: Consolidate the release onto `main` and close Phase 20's bookkeeping
   - Acceptance Criteria:
     - Functional:
       - Everything D3 puts in 0.15.0 is committed and merged into `main` (local; no push), with track-grouped commits whose messages name their plans. Per D3 (2026-12-09) that is the whole `plan-219-rehearsal` branch: Phase 20 (241–252), the memory track 219–220.1 (including 220.1's harness files; never `__pycache__/*.pyc`), and the Anthropic and Bedrock providers.
@@ -329,12 +329,57 @@ This plan implements roadmap **Phase 20 Part L** (entry written by plan 241 Task
       - none
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-09):
+    - **Scope (owner, 2026-12-09).** A live gate M-4.1 pilot (`prism-m41-pilot3sv`, from another session) was running during this task. The owner chose to commit the 220.1 harness code and leave the pilot's run evidence uncommitted for 220.1 to commit after the run: `docs/_evidence/memory-bench/220.1/{gates,prechecks,runs}/*` and `docs/_evidence/memory-bench/memory-model/M-4.1/manifest-pilot.json`. So `main` is not yet the clean tree Task 8 needs; 220.1 commits those files when its pilot ends.
+    - **Commits.** The branch `consolidate/phase-20` was cut from `plan-219-rehearsal` in place (no checkout, so the running pilot's files were never rewritten). It holds these track-grouped commits:
+      - `8bfe29c7`: memory 220.1 Task 12 harness, the OpenCode Go `responses` route, and `__pycache__/` in `.gitignore` (the `.pyc` is not committed).
+      - Phase 20 by area:
+        - `a9458d1a`: hosts, 247–248.
+        - `544ec00f`: workflows and router, 249.
+        - `363fd802`: web and browser, 250.
+        - `4ebee622`: work and OpenAPI, 251.
+        - `238a6712`: provider-kit doc, 250.
+      - `1f70864b`: this plan's Tasks 1–2.
+      - `e04a4b27`: CHANGELOG and the hand-patched generated files.
+      - `d45e0e5e`: plans bookkeeping.
+    - **Merge.** `bb96adc2` merges it `--no-ff` into `main`; `main` was an ancestor, so the merge tree equals the branch tree. It was written with `git commit-tree` + `update-ref`, and `HEAD` moved to `main` by `symbolic-ref`, again so the working tree never changed. No push, no history rewrite, no stash. The memory commits 219–220.1 and the Anthropic/Bedrock providers were already on `plan-219-rehearsal`, so they arrive with the merge (D3).
+    - **Secrets.** `scripts/scan-secrets.mjs` over the 1,633 changed files flagged one fixture: `packages/memory/system/src/session/__tests__/acquisition.test.ts` (`sk-…`, from `8f0a7682`), which CI's tracked-file scan would also reject. The literal is split; the rescan is clean. A regex sweep for other credential shapes hit test fixtures and detector patterns only. `scripts/live.env`, `scripts/release-evidence.json` and `.env` are not in the diff.
+    - **Bookkeeping.**
+      - `plans/README.md` marks 241–251 complete and 252 in progress.
+      - Compromises Made and Further Actions are filled in 242, 243, 244, 248, 249 and 250 from their task notes, and 247's template line is removed.
+      - 61 backlog entries were added for those six plans, plus one for the dropped 241 item: a local-path push remote runs `receive-pack` under its own config, reached through the forge push. 241's Further Actions points to that entry.
+    - **Green-tree check (clean install, fresh worktree of `main`):**
+      - Fixes made here:
+        - `dd770ce8`: the app's knowledge dependency is now `workspace:*` (Task 2 finding; a clean install had failed the app typecheck with TS2305/TS2353), plus `biome format` on 16 files.
+        - `2b1353ea`: the standing gates:
+          - lint: secret shapes (244), two template literals (250), one unused parameter.
+          - retired names: `validateState` added to the vocabulary as a live `RunWorkflowOptions` field (249).
+          - host surface: `SESSION_CONFLICT_CODE` in a new `phase20` group (248).
+          - e2e coverage: the deleted session `settings.test.ts` (219) is dropped, and the count is 91 with `./anthropic` and `./bedrock`.
+          - live matrix: the opencode-go `responses` model, and `docs/live-testing.md` regenerated.
+          - tooling gate: memory-bench fixture text and the dense-leg cache install exempted by name.
+          - dead exports: five memory-track candidates classified `keep`.
+        - The last commit: `PRISM_LIVE_OPENCODE_GO_RESPONSES_MODEL` in `scripts/live.env.example`.
+      - `bun run typecheck`, `bun run lint` and `bun run format:check` exit 0.
+      - `bun run test` has two runs, at load 28 and at load 54–63 (the pilot and another project's test run share the machine). Remaining reds, each with its owner:
+        - **Task 5 (regeneration and rebaseline):**
+          - performance budget: root tarball, per-package export counts, non-null assertion allowlist.
+          - host-builder index tarball budget, and `host_builder_eval_criteria_preregistered` (the lock must be re-registered).
+          - `package-truth` generated docs and the phase54 package map.
+          - limits inventory, five tests. Besides the `--update`/`--emit-docs` regeneration, Task 5 must class the new rows: `MAX_PRIOR_FAILURE_NOTES`, `STM_FAILURE_LINE_CHARS`, `E2B_STDIN_CHUNK_BYTES` and `MAX_QUOTA_SCAN_CHARS`. It must also resolve three `pending` memory rows (`PROBATION_FALLBACK_MIN_CHARS`, `DEFAULT_EPISODE_CAPACITY`, `DEFAULT_MEMORY_WORKER_OUTPUT_TOKENS`) and the `maxBytes ?? 4096` literal fallback in `packages/tools/web/src/fallback-fixture.ts`.
+        - **Load, re-checked:**
+          - Wall-clock and p95 tests failed only in the second run at load ~60: prefix-stability `< 500 ms`, guardrail linear scan, native conversion, multi-agent `contextBudget` p95, host-builder offline `< 120 s`, and others.
+          - `release-gate` `compat_experimental_changes_never_fail` passes alone (10.6 s).
+          - Driver conformance passes alone.
+          - The remote conformance stdio leg (2,000 ms timeouts) fails the same way on the pre-merge `main` (`55a188fa`) at this load, so Phase 20 did not cause it (plan 171 records it as intermittent).
+        - Task 8 re-runs the whole suite on a quiet, clean tree.
 
 - [ ] Task 5: API level, versions, peer ranges, baselines, budgets and generated truth
   - Acceptance Criteria:
     - Functional:
       - Per D1 (2026-12-09, keep level 2): `KERNEL_API_LEVEL` stays 2 and no `requires.api` declaration changes. `SUPPORTED_API_LEVELS` is unchanged, so Task 1's docs tests need no edit.
-      - The reference app's `@arnilo/prism-knowledge` dependency (`apps/prism-agent/package.json:24`, a registry pin at `0.14.0-experimental.0`) moves to the decided knowledge version or `workspace:*` (Task 2 finding: the registry copy breaks the app typecheck on a clean install).
+      - Done in Task 4 (`dd770ce8`): the reference app's `@arnilo/prism-knowledge` dependency is `workspace:*`, like its other first-party dependencies, so `bump` has nothing to change there.
+      - Task 4's green-tree reds that belong here (see its note): budgets, the host-builder index and eval lock, package truth, and the limits inventory with the new rows to class and the pending and literal-fallback findings.
       - Per D2: `bun scripts/release.mjs bump` sets the kernel and hosts to 0.15.0 (it syncs `src/version.ts`) and each independent bundle to its decided version; every first-party peer on the kernel and every internal range (hosts → extensions, tools → extensions, knowledge → tools and memory-system, the app → hosts) becomes `^0.15.0`; `src/index.ts` `version` and the `docs/index.md` current-line banner follow; `bun.lock` is refreshed.
       - `bun scripts/release.mjs gate --update-baseline` regenerates `scripts/compat-baseline/*.txt`; the diff against each line's last tag goes in the task note with every line attributed to a plan (241–251 or this one). `--allow-break` is used only with the reason `0.15.0 breaking release (owner D1)` and only for removals the migration note lists.
       - `bun scripts/retired-names.mjs --generate` is run and `scripts/retired-names.test.mjs` is green (plan 241 Task 5's removed config keys are not exports; any removed export of plans 242–251 is swept here if its plan did not already).
