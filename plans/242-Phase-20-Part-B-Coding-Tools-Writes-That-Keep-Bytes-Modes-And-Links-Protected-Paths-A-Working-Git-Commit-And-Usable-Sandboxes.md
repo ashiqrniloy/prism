@@ -500,8 +500,19 @@ Cost knobs: none added. Protected paths add one host `ask` per protected call; T
 
 ## Compromises Made
 
-- To be filled after tasks are completed and tests pass.
+- A file with more than one hardlink is written in place, not atomically (Task 1). A crash or abort during that write can leave it truncated. Owner and group are not kept on any write, because a non-root process cannot `chown`. Priority: P3. Recorded in plans/backlog.md.
+- `edit` refuses a file that is not valid UTF-8 and does not round-trip other encodings (Task 2). The model has to use `write` for Latin-1 or UTF-16 files. Priority: P3. Recorded in plans/backlog.md.
+- Protected paths do not cover `shell`, which can still read or write any file (Task 3). The README points to the sandbox and the guard. Priority: P2. Recorded in plans/backlog.md.
+- A host can add protected-path entries but cannot waive a shipped default (Task 3). The owner decision on a waiver is still open. Priority: P3. Recorded in plans/backlog.md.
+- A repository backend that ignores `skipPath` (host index, custom backends) still reads protected files during a `grep`/`glob` scan; the tool drops their matches afterwards (Task 3). Only the local and sandbox backends skip without reading. Priority: P3. Recorded in plans/backlog.md.
+- Under a container backend, extra `roots`, skill directories and the workspace service are not offered (Task 5). Worktrees are host checkouts the container cannot see. Priority: P3. Recorded in plans/backlog.md.
+- The sandbox write keeps the mode with `stat -c %a`, which is GNU/BusyBox only (Task 6). An image without it fails every write instead of dropping the mode. Priority: P3. Recorded in plans/backlog.md.
+- A package-built sandbox has no exec cap unless the host sets `sandboxLimits.maxCommands` (Task 7, owner decision). A runaway agent can run unbounded sandbox commands. Priority: P3. Recorded in plans/backlog.md.
+- The sandbox `grep` prefilter runs only for literal queries (Task 7). Regex queries, and case-insensitive queries with non-ASCII letters or U+FFFD, list and read every file in batches. Its `scannedFiles`/`scannedEntries`/skip counters count candidates only, so they differ from the host search. Priority: P3. Recorded in plans/backlog.md.
 
 ## Further Actions
 
-- To be filled after task completion with improvements, rationale, and priority.
+- Run the plan's whole-plan verification list on a quiet machine (P2). The task notes record per-task checks only, with load-related timeouts (process-session spawn cycles, the document reader's max-page envelope) that passed with a longer timeout. Recorded in plans/backlog.md.
+- Regenerate the compat baselines and `packages/hosts/host-builder/data/api.json` on the release tree, and clear the `@arnilo/prism-tools` range bump, tarball and kernel budget gate lines (P2). Tasks 3–7 restored other plans' baseline rewrites and left these lines. Owner: plan 252. Recorded in plans/backlog.md.
+- Make `sandbox: "docker"` reachable from config (P3). Task 5 made `e2b` buildable; `docker` still fails closed. Recorded in plans/backlog.md.
+- Have the E2B adapter probe once for `closeStdin` and clear `supportsStdin` when the envd lacks it (P3). Today such a template fails every write with the SDK's "rebuild your template" error (Task 6). Recorded in plans/backlog.md.

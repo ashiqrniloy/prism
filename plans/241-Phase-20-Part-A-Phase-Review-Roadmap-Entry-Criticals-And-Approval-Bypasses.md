@@ -920,3 +920,4 @@ Run at the end of Task 9, over the uncommitted tree.
 - **Done (2026-12-06): the label a failed run writes for a call that ran.** Found by Task 9's crash test. Fixed in `src/loop/dispatch.ts`: a call whose result row failed to append gets its real result retried once, else `tool_call_outcome_unknown`; never `tool_call_not_dispatched`. The parallel path also keeps appending its siblings' results. See Task 9's notes.
 - **P2, plan 243: keep the S1 keys.** `consumedResumed` and `resumedAsk` must stay keyed by `approvalId` (or the kernel id), never the provider id.
 - **P1, plan 252: release 0.15.0 directly** after every Phase 20 fix lands (owner, 2026-12-06: no 0.14.4 patch).
+- **P2: a local-path push remote runs `receive-pack` under the remote's own config** (Task 1 note, Task 3). No preflight sees that config. It was meant for plan 242's forge review, which did not take it; recorded in plans/backlog.md by plan 252 Task 4 (2026-12-09).

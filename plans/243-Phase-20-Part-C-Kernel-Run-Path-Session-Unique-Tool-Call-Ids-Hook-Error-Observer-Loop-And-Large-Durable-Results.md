@@ -537,8 +537,18 @@ Cost knobs: none. The id check is one `Set` lookup per call; the set is built on
 
 ## Compromises Made
 
-- To be filled after tasks are completed and tests pass.
+- Tool-call ids are unique per session, not across sessions (Tasks 1 and 2). Every kernel key carries the session or the run, so the kernel is safe. Package and host state keyed by the bare id across sessions can still collide. Plan 244 fixed governance and hooks-json. The AG-UI progress projector's `last` map (`ag-ui/src/projectors.ts`) and evals failure-injection `mutatingCallIds` (`evals/src/failure-injection.ts`) still key by the bare id. Priority: P2. Recorded in plans/backlog.md.
+- On a branch that starts at a compaction checkpoint, every provider call gets `call_<uuid>` (Task 2). The wire still sends the provider's id. But host protocols that forward `id` (AG-UI, ACP, A2A, hooks-json `tool_use_id`) show the kernel id for those calls, not the vendor's (Task 1 (d)). Priority: P3. Recorded in plans/backlog.md.
+- A durable result over the effect store's cap is completed without a stored result (Task 5). A replay of that effect gets `ERR_PRISM_TOOL_EFFECT_COMPLETED`, not the result. Storing large results needs tool-result offload (plan 276). Priority: P3. Recorded in plans/backlog.md.
+- The driver re-ask maps to the stored pending entry only for a vendor-side tool (Task 3). For a tool registered in Prism, the resume replay runs the approved call first, so a later re-ask with the vendor's id is a new call that asks again. This is plan 241's behavior, kept as is. Priority: P3. Recorded in plans/backlog.md.
+- The `allow_once_does_not_cover_a_later_call_with_the_same_provider_id` test does not disable plan 241's consume-once rule in a test double, as the criteria asked (Task 2). It checks that the second `decision.pending` names a different id and that the tool runs once. Both rules stop the second run, so the test does not isolate this plan's rule. Priority: P3. Recorded in plans/backlog.md.
 
 ## Further Actions
 
-- To be filled after task completion with improvements, rationale, and priority.
+- Key the AG-UI progress projector and evals failure-injection state by session id plus call id (Task 1 (d) and Security). No plan owns them: plan 244 fixed only governance and hooks-json (P2). Recorded in plans/backlog.md.
+- Run the whole-plan Verification list (`bun run test` and `bun scripts/release.mjs gate` included) on a quiet machine. Tasks 2–5 ran only targeted suites, and their broad runs had load failures (P2). Recorded in plans/backlog.md.
+- Bring the kernel and bundle size budgets back under their ceilings, add the `ranges` bumps, and rebaseline. These were red during Tasks 2, 3 and 5 (P1). Owner: plan 252.
+- Fix the biome import-order finding in `src/hooks/bus.ts` and `src/tools.ts`. It is already at HEAD, and Tasks 4 and 5 left it alone (P3). Recorded in plans/backlog.md.
+- Make the tests that failed under load during Tasks 2–4 load-tolerant: Discord heartbeat, `prism_api` < 50 ms, `remote_conformance_passes_on_stdio`, `worst_case_input_scans_inside_the_budget`, `validates a large argument object quickly`, `hard_deny_decision_budget`, and the prism-agent `host_adapter_passes_adapter_conformance` under bun's 5 s default. The coding `leak-processes` test (200 spawns against 5 s) failed in isolation as well (Task 3) (P3). Recorded in plans/backlog.md.
+- Add reused, unknown and empty vendor ids to the driver conformance kit (`src/testing/driver-conformance.ts`). It checks none of them (Task 1 (e)), and Task 3's cases live only in `src/__tests__/external-tool-call-ids.test.ts` (P3). Recorded in plans/backlog.md.
+- Stop Chat calls without `index` from merging (providers P12), and stop Ollama native from repeating `call_${index}_1` at the source (P13). Task 2 left both as separate fixes (P3). Owner: plan 257.

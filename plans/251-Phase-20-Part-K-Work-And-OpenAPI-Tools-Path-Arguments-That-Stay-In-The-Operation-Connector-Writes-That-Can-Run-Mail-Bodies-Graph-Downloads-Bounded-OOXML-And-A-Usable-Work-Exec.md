@@ -35,7 +35,7 @@ Cost knobs: Task 5 adds `maxUncompressedBytes` and `maxCompressionRatio` to the 
 
 ## Tasks
 
-- [ ] Task 1: OpenAPI path arguments cannot leave the operation's path
+- [x] Task 1: OpenAPI path arguments cannot leave the operation's path
   - Acceptance Criteria:
     - Functional:
       - `buildRequestUrl` refuses a path parameter whose string form is `""`, `"."` or `".."` with `OpenApiToolError("ERR_PRISM_OPENAPI_SCHEMA_BOUNDS", "path parameter <name> must not be empty or a dot segment")`, before credentials are resolved or any request is made.
@@ -78,8 +78,14 @@ Cost knobs: Task 5 adds `maxUncompressedBytes` and `maxCompressionRatio` to the 
       - `CHANGELOG.md`: `## [Unreleased]`, Security
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-09):
+    - `buildRequestUrl` (`packages/tools/openapi/src/execute.ts`) now takes no credential query and returns a `URL`. It refuses `""`, `"."` and `".."` path values, then checks that `url.pathname` starts with the server base path plus `/` and has the segment count of base path plus template path. `executeOpenApiOperation` builds the URL first, then calls the credential resolver and adds its query to the checked URL, so a refused call never reaches the resolver (the test counts resolver calls). The host `policy` check still runs before both, as before.
+    - Tests: a new `describe` block in `openapi-tools.test.ts` with the six named cases (the traversal document has `getLeaf`, `getRepo`, `deleteRepo`, and a non-allow-listed `/admin/users`). `slash_in_a_value_stays_one_segment` also pins `"..."` (allowed) and `"%2e%2e"` (sent as `%252e%252e`, one segment). Against the old `execute.ts`, the four refusal tests fail; with the change, all 30 openapi tests pass.
+    - Checks: `bun run typecheck` exit 0; `bun run --filter @arnilo/prism-tools test` 1448 pass / 0 fail; `src/__tests__/docs.test.ts` 69 pass. No export, error code or config changed: no baseline diff and no retired-name sweep.
+    - Docs: README "Cost, security, and failure behavior" (path argument rule); CHANGELOG `## [Unreleased]` entry in the file's "Security, behavior-changing" bullet style (the Unreleased section uses tagged bullets, not `### Security` subsections).
+    - No finding affects later tasks.
 
-- [ ] Task 2: Connector write tools are registered only when the host provides approval, idempotency and recipient policy
+- [x] Task 2: Connector write tools are registered only when the host provides approval, idempotency and recipient policy
   - Acceptance Criteria:
     - Functional:
       - At setup the package consumes four services, as it consumes `work.sandbox` today (`index.ts:276`): `work.approval` (`WorkApprovalGate`), `work.idempotency` (`IdempotencyStore`), `work.recipients` (`ExternalRecipientPolicy`) and `work.drafts` (`WorkDraftStore`). It passes them to both registration paths (`createWorkComposition` at `:280-287` and `createWorkTools` at `:291`) and passes `work.drafts` to both CLI adapters as `draftStore`.
@@ -118,10 +124,17 @@ Cost knobs: Task 5 adds `maxUncompressedBytes` and `maxCompressionRatio` to the 
       - tools-work TW-1; probe `probes/tools-work/fs-probe.ts` (package-path wiring section); plan 274 (kernel-approval bridge)
   - Test Cases to Write:
     - `no_services_registers_read_tools_only` (the probe): `toolsWork({ root, connectors: { microsoft365: … } })` with a fake runner and no services registers `m365_mail_list`/`m365_mail_get` and no `*_draft_*` tool, and writes the info note. Fails today: the write tools register, `m365_mail_draft_send` to `alice@corp.example` throws `ERR_PRISM_WORK_POLICY External recipient denied`, and `m365_calendar_draft_add` returns `pending_approval` on every call.
-    - `approved_mail_send_runs_once_with_services`: with the four services and agent `ownership`, the first call returns `pending_approval` with a `draftId`; after the host approves, a call with that `draftId` sends once (the fake runner sees one `outlook mail send`); a repeat with the same call id replays the stored result.
+    - `approved_mail_send_runs_once_with_services`: with the four services and agent `ownership`, the first call returns `pending_approval` with a `draftId`; after the host approves the payload (the gate approves by `payloadDigest`), a call through the kernel sends once (the fake binary logs one `outlook mail send`); a repeat with the same idempotency key replays the stored result. (Amended at execution: a repeat that names an executed `draftId` is refused with `ERR_PRISM_WORK_DRAFT_EXECUTED` before the idempotency store is read, so the replay leg uses an undrafted call.)
     - `recipient_tools_need_the_recipient_policy`: with idempotency and approval only, calendar and to-do writes register; mail send and share do not.
     - `drafts_service_reaches_the_cli_adapter`: a host draft store marked `approved` out of band is honored.
     - `every_mutating_tool_has_a_requirement_row`.
+  - Notes (executed 2026-12-09):
+    - `connectors/tools.ts` gains `writeToolRequirements(name)` over `WORK_MUTATING_TOOL_NAMES`: every write needs `work.idempotency` and `work.approval_or_drafts` (met by `work.approval` or `work.drafts`); the four mail-send and file-share tools also need `work.recipients`. It is not exported from the `./work` index, so no compat-baseline change.
+    - `index.ts` setup consumes `work.approval`, `work.idempotency`, `work.recipients` and `work.drafts`; `buildConnectors` passes `work.drafts` to both CLI adapters as `draftStore` and adds `approval`, `idempotencyStore` and `externalRecipients` to the connector options, so both registration paths (`createWorkComposition` and `createWorkTools`) get them. `dropUnservedWriteTools` filters the final tool list and writes one `info` note: `work: connector write tools need the host services <list>; registering read tools only (<n> write tools dropped)`, or `registering the write tools they allow` when only the recipient tools drop. `createWorkTools` is unchanged.
+    - Tests: all five in a new `describe` in `src/__tests__/package.test.ts` (not `work-tools.test.ts`: they exercise the package entry). They use a fake `m365` shell script that logs argv and answers JSON, a host package that provides the services and keeps `prism.tools.list()` (the `agent.tools` listing carries no `execute`), and `allowedOps` with `todo.add` (to-do ops are outside `DEFAULT_M365_OPS`). With the filter and the `draftStore` wiring removed, `no_services_registers_read_tools_only`, `recipient_tools_need_the_recipient_policy` and `drafts_service_reaches_the_cli_adapter` fail; with them, 12/12 pass.
+    - Docs: README tool table splits connector reads and writes, new "Host services for connector writes" subsection (service table, `info` note, agent `ownership` requirement, example); module header; CHANGELOG `## [Unreleased]` "Changed, behavior-changing" bullet. `examples/enterprise-work-connectors.ts` builds its tools with `createWorkTools`, so it is unchanged.
+    - Checks: `bun run typecheck` exit 0; `bun run --filter @arnilo/prism-tools test` 1453 pass / 0 fail; `src/__tests__/docs.test.ts` 69 pass; `host-builder-index.mjs --check` fresh; biome clean on the changed files. `release.mjs gate` shows no compat-baseline finding; its reds are the pending version bumps and bundle/kernel budgets already handed to plan 252. No retired name: no sweep.
+    - Finding for later work: a repeated call that names an already executed `draftId` is refused before the idempotency store is read (`tool-helpers.ts` checks draft status first), so a retry after a crash between `markDraft("executed")` and `store.complete` returns an error, not the stored result. Not in this plan's scope; candidate for plan 265 or plan 274.
   - Documentation/Wiki Assessment:
     - Public API or behavior impacted: yes — which tools the package registers; four service names
     - Docs pages to create/edit:
@@ -130,7 +143,7 @@ Cost knobs: Task 5 adds `maxUncompressedBytes` and `maxCompressionRatio` to the 
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 3: Mail read tools return recipients, subject, sender and a bounded body
+- [x] Task 3: Mail read tools return recipients, subject, sender and a bounded body
   - Acceptance Criteria:
     - Functional:
       - `WorkMailMessage` gains `cc?: readonly string[]`, `body?: string` and `bodyTruncated?: boolean`.
@@ -172,6 +185,15 @@ Cost knobs: Task 5 adds `maxUncompressedBytes` and `maxCompressionRatio` to the 
     - `body_is_truncated_at_the_limit_on_a_utf8_boundary`.
     - `list_results_carry_no_body`.
     - `gmail_get_argv_requests_full_payload`.
+  - Notes (executed 2026-12-09):
+    - `connectors/normalize.ts`: `normalizeMailMessage(provider, raw, citationId?, options?: NormalizeMailOptions)` (`{ body?: boolean; maxBodyBytes?: number }`, exported as a type from `./work/connectors`). Recipients come from string arrays, Graph `toRecipients`/`ccRecipients[].emailAddress.address`, or the Gmail `To`/`Cc` headers (comma split); Gmail `subject`/`from`/`date` headers are read case-insensitively, first occurrence wins; `receivedAt` is `receivedDateTime`, else the `Date` header, else `internalDate` converted to ISO time (a change from the raw millisecond string). The Gmail part walk is iterative (no recursion depth); a part with no `mimeType` and no `parts` counts as `text/plain` (the probe's payload). `htmlToText` is internal: it also drops `<head>`, `<title>` and `<template>` content (hidden text), finds closing tags with a case-insensitive regex from the current index (not `toLowerCase()` indices, which shift on some Unicode), and collapses whitespace after tag removal. The default cap reuses `DEFAULT_WORK_LIMITS.maxMailBodyBytes` (a separate constant was flagged `unlisted` by the limits inventory).
+    - `normalizeMailPage` passes `{ body: false }`; the two `*_mail_get` tools pass `resolveWorkLimits(options.limits).maxMailBodyBytes` (the `WorkToolsOptions.limits`, as the file tools do). `limits.ts` gains `maxMailBodyBytes: 64 * 1024`. The Gmail CLI argv adds `format: "full"` and fields `id,threadId,snippet,internalDate,labelIds,payload(mimeType,headers,body/data,parts)`; the Gmail HTTP adapter needed no change (the API default format is `full`). The Graph HTTP `mail.get` sends `prefer: outlook.body-content-type="text"`.
+    - Tests: a `describe("mail bodies and recipients (plan 251 Task 3)")` in `work-tools.test.ts` with the seven named cases plus Graph HTML, Gmail header case / `Date` precedence, Gmail HTML-only, a linear-time hostile-HTML case and a tool-level `maxMailBodyBytes` case; one case each in `microsoft365-http.test.ts` (the `Prefer` header, body and recipients through `m365_mail_get`) and `google-workspace-http.test.ts` (headers and `text/plain` over `text/html` through `gws_mail_get`). With the old `normalize.ts`, 13 of them fail; with the change, the connector suites pass 74/74.
+    - Baseline diff (`release.mjs gate --update-baseline`, `arnilo__prism-tools.txt` only, my rows only): `+ ./work/connectors NormalizeMailOptions`; `WorkLimits` gains `maxMailBodyBytes?`; `WorkMailMessage` gains `body?`, `bodyTruncated?`, `cc?`; `normalizeMailMessage` gains `options?: NormalizeMailOptions`. The legacy `arnilo__prism-work-tools.txt` is not written by the gate and is unchanged. No removals.
+    - Limits inventory: no finding for the work package; the `DEFAULT_WORK_LIMITS` row's default text is cut before the new key, so `scripts/limits-inventory.json` and `docs/limits.md` are unchanged (no `--update --emit-docs`, which would also rewrite other plans' rows).
+    - Checks: `bun run typecheck` exit 0; `bun run --filter @arnilo/prism-tools test` green except the load-flaky `hard_deny_decision_budget` timing test, which passes alone; `src/__tests__/docs.test.ts` 69 pass; biome clean on `connectors/`. `host-builder-index.mjs --check` was stale from other uncommitted work (api.json signatures in hosts/kernel); regenerated. Release-gate reds are the pending version bumps and bundle/kernel budgets already handed to plan 252. No retired name: no sweep.
+    - Docs: README "What it registers" (what mail tools return, `maxMailBodyBytes`, the `Prefer` header); CHANGELOG `## [Unreleased]` "Fixed" bullet.
+    - No finding affects later tasks.
   - Documentation/Wiki Assessment:
     - Public API or behavior impacted: yes — `WorkMailMessage` fields; a limit
     - Docs pages to create/edit:
@@ -181,7 +203,7 @@ Cost knobs: Task 5 adds `maxUncompressedBytes` and `maxCompressionRatio` to the 
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 4: Graph file downloads follow one redirect to an allow-listed host without credentials
+- [x] Task 4: Graph file downloads follow one redirect to an allow-listed host without credentials
   - Acceptance Criteria:
     - Functional:
       - The connector HTTP request gains `followRedirect?: { readonly hosts: readonly string[] }`. Only `file.get` in `microsoft365-http.ts:108-114` sets it.
@@ -206,7 +228,7 @@ Cost knobs: Task 5 adds `maxUncompressedBytes` and `maxCompressionRatio` to the 
       // file.get: GET graph …/content -> 302 https://contoso.sharepoint.com/…?tempauth=… -> bytes
       ```
     - Files to Create/Edit:
-      - `packages/tools/work/src/connectors/http.ts`, `microsoft365-http.ts`, `types.ts` (request option, adapter option)
+      - `packages/tools/work/src/connectors/http.ts` (request option), `microsoft365-http.ts` (adapter options live here, not in `types.ts`)
       - `packages/tools/work/src/connectors/__tests__/microsoft365-http.test.ts`
       - `scripts/compat-baseline/arnilo__prism-tools.txt`, `arnilo__prism-work-tools.txt` (regenerated)
       - `packages/tools/work/README.md`, `CHANGELOG.md`
@@ -219,6 +241,14 @@ Cost knobs: Task 5 adds `maxUncompressedBytes` and `maxCompressionRatio` to the 
     - `second_redirect_is_refused`.
     - `download_hop_is_ssrf_checked`: a location on an allow-listed host that the stub resolver maps to `10.0.0.5` is refused by the pinned fetch.
     - `other_ops_still_reject_redirects`.
+  - Notes (executed 2026-12-09):
+    - `connectors/http.ts`: the internal `WorkHttpRequest` gains `followRedirect?: { hosts }`, and the client options gain `resolver?: MediaHostnameResolver`. `fetchFollowingOneRedirect` sends the first request through `resolvePinnedAddress` + `requestPinned` (so a 3xx comes back), and on 301/302/303/307/308 checks the `location` (absolute after resolving against the request URL, `https:`, no userinfo, hostname equal to or ending in `.` + a `hosts` entry, case- and trailing-dot-insensitive; the fragment is dropped), then sends one `GET` to it with the request headers minus `authorization`, no body, SSRF-checked and pinned the same way and bounded by `boundResponse` plus the existing `readBytes` cap. Other 3xx, a missing/invalid location, a second 3xx, a non-https location or an unlisted host throw `WorkToolError("ERR_PRISM_WORK_HTTP", "Connector download redirect refused (<reason>)")`. With a host `fetch` (the test seam), that fetch carries both hops with `redirect: "manual"`; the hop's address is still checked with `resolvePinnedAddress` first, the Graph request is not (today's host-fetch behavior). The catch keeps `WorkToolError` and appends the `MediaContentError` code for `redirect`, `ssrf_denied` and `fetch_timeout`.
+    - `microsoft365-http.ts`: `Microsoft365HttpAdapterOptions` gains `downloadHosts?` (validated: non-empty strings; default `["sharepoint.com", "1drv.com"]` in the internal `GRAPH_DOWNLOAD_HOSTS`, not named `DEFAULT_*` because the limits inventory flags such constants as unlisted limits) and `resolver?` (added beyond the plan text: the SSRF test needs a stub resolver, and hosts with their own DNS need it). Only `file.get` sets `followRedirect`.
+    - Tests: a new `describe` in `microsoft365-http.test.ts` with the six named cases plus a suffix-lookalike host (`evilsharepoint.com`), a `downloadHosts` override, and a default-fetch case pinning the `(ssrf_denied)` error text. Against the old `http.ts`, 8 of the 9 fail (`other_ops_still_reject_redirects` passes on both, as intended); with the change 17/17 pass.
+    - Baseline diff (`release.mjs gate --update-baseline`; `arnilo__prism-tools.txt` compared with a pre-run copy, one row): `Microsoft365HttpAdapterOptions` gains `downloadHosts?: readonly string[]` and `resolver?: MediaHostnameResolver`. No removals. The run also rewrote the `prism`, `hosts`, `extensions`, `ai`, `memory-system` and `knowledge` baseline files; their working-tree diffs against HEAD are other plans' uncommitted rows (247/248/250 and others), not this task's.
+    - Checks: `bun run typecheck` exit 0; `bun run --filter @arnilo/prism-tools test` 1476 pass / 0 fail (a first run had one load-flaky failure that did not repeat); `src/__tests__/docs.test.ts` 69 pass; biome clean on the changed files; `limits-inventory.mjs` no `tools/work` finding (other packages' findings are pre-existing); `host-builder-index.mjs` was stale (api.json, errors.json) and regenerated. Release-gate reds are the pending version bumps and kernel budgets already handed to plan 252. No retired name: no sweep.
+    - Docs: README "What it registers" (Graph downloads, `downloadHosts`, `resolver`, error texts); CHANGELOG `## [Unreleased]` "Fixed" bullet.
+    - No finding affects later tasks.
   - Documentation/Wiki Assessment:
     - Public API or behavior impacted: yes — HTTP adapter option; `file.get` works
     - Docs pages to create/edit:
@@ -227,7 +257,7 @@ Cost knobs: Task 5 adds `maxUncompressedBytes` and `maxCompressionRatio` to the 
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 5: OOXML is bounded before and during inflate
+- [x] Task 5: OOXML is bounded before and during inflate
   - Acceptance Criteria:
     - Functional:
       - New `documents/zip-bounds.ts` exports `assertOoxmlBounds(bytes, kind, caps)`, called by `importDocument` (`documents/parse.ts:194`, after `validateByteCap`) and by the reader's DOCX parser before `mammoth.extractRawText` (`document-reader/parsers.ts:111-113`). The reader's XLSX/PPTX parser (`:153-171`) reaches it through `parseDocument`.
@@ -266,12 +296,25 @@ Cost knobs: Task 5 adds `maxUncompressedBytes` and `maxCompressionRatio` to the 
       - tools-work TW-S1; REPORT §3.7; probe `probes/tools-work/bomb.ts`
   - Test Cases to Write:
     - `zip_bomb_sheet_is_refused_before_inflate` (the probe, `comment` mode): take `fixtures/xlsx/minimal.xlsx`, replace `xl/worksheets/sheet1.xml` with the same XML plus a 256 MiB run of spaces inside a comment before `<sheetData`, re-zip at deflate level 9 (about 265 KB); `parseDocument(bomb, { kind: "sheet" })` throws `DocumentsCapError` naming `maxUncompressedBytes` in under 100 ms and RSS grows under 10 MiB. Fails today (parses: +274 MB RSS, 1.9 s).
-    - `cell_bomb_is_refused_before_the_library_parse` (the probe, `cells` mode): 3,000 rows of 1,000 `<c><v>1</v></c>` cells (about 96 KB zipped); throws naming `maxCells` in under 500 ms. Fails today (3.5 s blocked, +400 MB, then `maxCells`).
+    - `cell_bomb_is_refused_before_the_library_parse` (the probe, `cells` mode): 3,000 rows of 1,000 `<c><v>1</v></c>` cells (about 96 KB zipped); throws naming `maxCells` in under 500 ms. Fails today (3.5 s blocked, +400 MB, then `maxCells`). (Amended at execution: with the default caps the probe file is refused first by `maxCompressionRatio` — 48 MB from ~100 KB — in under 100 ms; the test asserts that, then raises `maxCompressionRatio` and asserts the `maxCells` refusal in under 500 ms.)
     - `lying_declared_size_is_caught_by_the_verify_pass`: a part whose central-directory size says 1 KiB but inflates to 2 MiB is refused.
     - `zip64_is_refused`.
     - `high_ratio_entry_is_refused`.
     - `docx_reader_path_is_bounded`: the reader's DOCX parser refuses a bomb before calling mammoth.
     - `golden_fixtures_still_parse`: every fixture under `packages/tools/work/fixtures` parses with the default caps, unchanged output.
+  - Notes (executed 2026-12-09):
+    - `documents/fidelity.ts`: `readCentralDirectory(bytes)` extracted (name, method, compressed and uncompressed size, local header offset; `declaredEntries`; `zip64` also set by a per-entry `0xffffffff` size or offset); `listZipEntryNames` uses it. `HARD_ZIP_ENTRIES` is exported from the module. `documents/index.ts` now lists the fidelity exports by name instead of `export *`, so `readCentralDirectory`, `ZipCentralEntry` and `HARD_ZIP_ENTRIES` stay internal (no public-surface growth).
+    - New `documents/zip-bounds.ts`: `assertOoxmlBounds(bytes, kind, caps)` and `countStartTags(xml, tag)` (internal, not in the `./work/documents` index). Central-directory pass: ZIP64, `declaredEntries > 8,192`, a part or the running total over `maxUncompressedBytes`, a part over 1 MiB (`RATIO_EXEMPT_BYTES`) whose declared size exceeds `compressed × maxCompressionRatio`. Verify pass over the read parts (`word/document.xml`; `xl/worksheets/*.xml` and `xl/sharedStrings.xml`; `ppt/slides/*.xml`), one part at a time: stored parts must match their declared size, deflated parts go through `inflateRawSync(raw, { maxOutputLength: declared })` (Bun throws `ERR_BUFFER_TOO_LARGE`, a `RangeError`) and must inflate to exactly the declared size; corrupt data or another method is a `DocumentsParseError`. Counts: `<c` start tags (followed by whitespace, `>` or `/`, so `<col`/`<cols` are not cells) summed across worksheets against `maxCells`; slide parts against `maxSlides` (checked before inflating the extra slide).
+    - Deviation: `<w:p` paragraphs are counted against `maxBlocks + maxCells`, not `maxBlocks`. Paragraphs inside table cells are not model blocks, so a docx with a large table would otherwise be refused where it parses today. Messages use the existing `exceeding <cap> cap (N)` wording (the old `enforces element caps on parsed model` test matches `exceeding maxSlides cap`, and the pre-check now fires first), for example `worksheet xl/worksheets/sheet1.xml takes the workbook past 500000 cells, exceeding maxCells cap (500000)`; the byte refusals read as planned (`document part xl/worksheets/sheet1.xml declares 268436369 bytes, exceeding maxUncompressedBytes (67108864)`).
+    - Wiring: `importDocument` calls it after `validateByteCap`; the reader's DOCX parser lazily imports `zip-bounds`/`caps` and calls it before mammoth with the default caps (`maxBytes` set to the input size). Prerequisite added beyond the plan text: `createDocumentReader` now revives `DocumentsCapError` and `DocumentsParseError` from its worker pool (`reviveWorkerTaskError`), because a bomb over 64 KiB is priced onto the pool and came back as a generic `WorkerTaskError`.
+    - `caps.ts`: `DEFAULT_MAX_UNCOMPRESSED_BYTES` (64 MiB) and `DEFAULT_MAX_COMPRESSION_RATIO` (200), `DocumentCaps`/`ResolvedDocumentCaps` fields, validated by `resolveCap` (host value is the cap). Not added to the package config (no other document cap is there either).
+    - Tests: new `documents/__tests__/zip-bounds.test.ts` with the seven named cases plus `too_many_entries_are_refused`, `uncompressed_total_and_caps_are_host_set` and `start_tag_count_matches_only_the_element`; the probes are rebuilt from `fixtures/xlsx/minimal.xlsx` with an in-test deflating ZIP writer, the 256 MiB comment built from sync-flushed 1 MiB deflate segments (the test never holds 256 MiB; the bomb is about 265 KB). `docx_reader_path_is_bounded` covers an 80 MiB comment bomb and a 520,000-paragraph part through `createDocxParser().extract`. One reader test in `office-parsers.test.ts` sends a size-lying xlsx through `createDocumentReader` inline and, padded to 4 MiB, through the worker pool. With the two `assertOoxmlBounds` calls removed, 9 of the 11 fail (the counter and golden-fixture tests pass on both, as intended); with them, 11/11. The bomb is refused in about 25 ms with no measurable RSS growth.
+    - Cost (scratch bench, Bun, loaded host): largest golden fixture `financial.xlsx` (5.5 KB) bounds 0.18 ms vs parse 53 ms (0.3%); generated 500,000-cell sheet (3.4 MB) bounds 34 ms vs parse 288 ms (11.9%, under the 25% budget), transient RSS of the verify pass about +66 MiB before GC (one worksheet part inflated) against +188 MiB for the parse.
+    - Baseline diff (`release.mjs gate --update-baseline`, `arnilo__prism-tools.txt`, compared with a pre-run copy): `+ ./work/documents DEFAULT_MAX_COMPRESSION_RATIO`, `+ ./work/documents DEFAULT_MAX_UNCOMPRESSED_BYTES`; `DocumentCaps` gains `maxCompressionRatio?`, `maxUncompressedBytes?`; `ResolvedDocumentCaps` gains both. No removals; no other baseline file changed status.
+    - Limits inventory: three rows added by hand to `scripts/limits-inventory.json` (`DEFAULT_MAX_COMPRESSION_RATIO`, `DEFAULT_MAX_UNCOMPRESSED_BYTES` policy; `RATIO_EXEMPT_BYTES` format) and the `HARD_ZIP_ENTRIES` reason updated (it now also refuses). `docs/limits.md` got exactly the generator's rows for these (checked against an `--emit-docs` copy, which was then discarded because it also reverts other plans' hand edits) plus the count lines. No `tools/work` finding remains.
+    - Checks: `bun run typecheck` exit 0; `bun run --filter @arnilo/prism-tools test` 1487 pass / 0 fail; `src/__tests__/docs.test.ts` 69 pass; biome clean on the changed files; `host-builder-index.mjs` was stale (api.json, includes other plans' uncommitted rows) and regenerated, `--check` fresh. Release-gate reds are the bundle and kernel budgets already handed to plan 252. No retired name: no sweep.
+    - Docs: README "Security and cost" (OOXML bounds bullet; the README has no "Cost, security, and failure behavior" heading); CHANGELOG `## [Unreleased]` "Security, behavior-changing" bullet.
+    - No finding affects Task 6.
   - Documentation/Wiki Assessment:
     - Public API or behavior impacted: yes — two document caps; earlier refusals
     - Docs pages to create/edit:
@@ -281,7 +324,7 @@ Cost knobs: Task 5 adds `maxUncompressedBytes` and `maxCompressionRatio` to the 
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 6: `work_exec` returns bounded output, honors abort and a timeout, and the skills can run
+- [x] Task 6: `work_exec` returns bounded output, honors abort and a timeout, and the skills can run
   - Acceptance Criteria:
     - Functional:
       - `workExecTool` (`sandbox/composition.ts:176-212`) passes `signal: context.signal`, `timeout: work.timeoutMs` (default 120,000) and an `onData` that keeps the first `work.maxOutputBytes` (default 65,536) bytes of combined output. The result is `{ value: { exitCode, truncated }, content: [{ type: "text", text: <output, UTF-8 decoded, invalid bytes replaced> }], metadata: { trust: "untrusted_external" } }`. A non-zero exit is a normal result (the model reads the exit code); a timeout or abort is an error result naming which.
@@ -310,8 +353,9 @@ Cost knobs: Task 5 adds `maxUncompressedBytes` and `maxCompressionRatio` to the 
     - Files to Create/Edit:
       - `packages/tools/work/src/sandbox/composition.ts`, `packages/tools/work/src/config.ts`, `packages/tools/work/src/index.ts`, `packages/tools/work/src/skills/load.ts`
       - `packages/tools/work/sandbox/Dockerfile`
-      - `packages/tools/work/src/sandbox/__tests__/composition.test.ts`, `packages/tools/work/src/skills/__tests__/load.test.ts`, `packages/tools/work/src/__tests__/package.test.ts`
-      - `scripts/compat-baseline/arnilo__prism-tools.txt`, `arnilo__prism-work-tools.txt` (regenerated: config type)
+      - `packages/tools/work/src/sandbox/__tests__/composition.test.ts`, `packages/tools/work/src/sandbox/__tests__/pdf-libraries.gated.test.ts` (new), `packages/tools/work/src/skills/__tests__/load.test.ts`, `packages/tools/work/src/__tests__/package.test.ts`
+      - `scripts/compat-baseline/arnilo__prism-tools.txt` (regenerated: config type)
+      - `scripts/limits-inventory.json`, `docs/limits.md` (three rows)
       - `packages/tools/work/README.md`, `CHANGELOG.md`
     - References:
       - tools-work TW-2; backlog "Give tools-work a host-provided sandbox and filesystem instead of a local root"; scenario: the xlsx skill tells the model to run a script that prints JSON; `work_exec` returns `{ exitCode: 0, untrusted: true }` and the JSON never reaches the model
@@ -322,6 +366,16 @@ Cost knobs: Task 5 adds `maxUncompressedBytes` and `maxCompressionRatio` to the 
     - `timeout_is_passed_and_reported`: the fake receives `timeout: 120000`; a fake timeout gives an error result naming the timeout.
     - `skills_name_their_script_root`: each loaded skill's instructions start with the script-root line; `work.skillsRoot: "/srv/skills"` changes it.
     - `pdf_skill_imports_resolve_in_the_image` (gated, `PRISM_TEST_WORK_SANDBOX=1`): in the built image, `python3 -c "import pypdf, reportlab, pdfplumber, pypdfium2"` exits 0.
+  - Notes (executed 2026-12-09):
+    - `sandbox/composition.ts`: `WorkCompositionOptions.exec?: WorkExecOptions` (`maxOutputBytes`, `timeoutMs`; validated positive safe integers, else `WorkSandboxError`), defaults `DEFAULT_WORK_EXEC_MAX_OUTPUT_BYTES` (65,536) and `DEFAULT_WORK_EXEC_TIMEOUT_MS` (120,000), both exported from `./work/sandbox`. One capture helper (`createOutputCapture`, module-internal) keeps the first `maxOutputBytes` bytes of `onData` chunks and counts the rest; the text is decoded with a non-fatal `TextDecoder` (invalid bytes become U+FFFD). `work_exec` passes `signal` (`AbortSignal.any` of the run's signal and a tool-owned deadline), `timeout` and `onData`, and returns `value: { exitCode, truncated }`, the output as one text block and `metadata: { trust: "untrusted_external" }` (the old `untrusted: true` value field is gone). A non-zero exit is a normal result. Beyond the plan text: the tool enforces the timeout itself (its own deadline aborts the signal) because a duck-typed sandbox may ignore `timeout`; an error is reported as `work_exec aborted[: <cause>]` when the run's signal aborted, else `work_exec timed out after <n>ms[: <cause>]` when the deadline fired or the sandbox error reads as a timeout (`timed out` / `timeout`, as the Docker CLI and E2B sandboxes word it).
+    - Config `work.maxOutputBytes`, `work.timeoutMs` (schema `integer`, 1 … `MAX_SAFE_INTEGER`) and `work.skillsRoot` (string, `^/`); `index.ts` passes the first two to `createWorkComposition({ exec })` and the third to `loadWorkSkills`.
+    - `skills/load.ts`: `LoadWorkSkillsOptions.skillsRoot` (default `DEFAULT_WORK_SKILLS_ROOT` = `/opt/prism-work/skills`, trailing slashes trimmed, relative refused) and exported `workSkillScriptLine(name, skillsRoot?)`. Each skill's instructions start with `Scripts for this skill are in <root>/skills/productivity/<name>/scripts; run them with work_exec, for example { file: "python3", args: ["<that dir>/<name>_read.py", …] }.` The example names a real read script per skill (`docx_read.py`, `xlsx_read.py`, `pptx_read.py`, `pdf_read.py`); a test checks they exist in the vendored tree. Vendored bytes unchanged.
+    - `sandbox/Dockerfile`: `pypdf==7.3.1` (BSD-3-Clause), `reportlab==5.1.3` (BSD), `pdfplumber==0.11.11` (MIT), `pypdfium2==5.15.2` (BSD-3-Clause / Apache-2.0), the latest on PyPI on 2026-12-09, with a comment that PyMuPDF (AGPL-3.0) is not installed and the OCR fast path (`extract_pymupdf.py`) is unavailable.
+    - Tests: `composition.test.ts` gains a `describe` with the four named cases plus `non_zero_exit_is_a_normal_result`, `invalid_utf8_is_replaced`, `tool_enforces_the_timeout_when_the_sandbox_ignores_it` and `refuses_non_integer_bounds`; `load.test.ts` gains `skills_name_their_script_root` (default root, `/srv/skills/`, relative refused) and `example_scripts_exist_in_the_vendored_tree`; `package.test.ts` gains `work_config_bounds_reach_work_exec_and_skills` (config `maxOutputBytes: 10`, `timeoutMs: 5000`, `skillsRoot: "/srv/skills"` through the package entry). The gated case lives in a new `sandbox/__tests__/pdf-libraries.gated.test.ts`: it always rebuilds `prism-work-sandbox:test` (the other gated files only build when the tag is missing, so a cached pre-Task-6 image would lack the libraries), imports the four libraries as uid 65532, checks `import fitz` fails, and checks the pdf script path the preamble names exists. Run with `PRISM_TEST_WORK_SANDBOX=1 PRISM_TEST_DOCKER_BIN=/usr/bin/podman` (no Docker daemon on this host): 1 pass (158 s, mostly the build). The old `work_exec` returned no content and passed no `signal`/`timeout`/`onData`, so the output, cap, abort and timeout cases cannot pass against it (checked by reading, not by reverting).
+    - Baseline diff (`release.mjs gate --update-baseline`, `arnilo__prism-tools.txt`, compared with a pre-run copy): `+ ./work/sandbox DEFAULT_WORK_EXEC_MAX_OUTPUT_BYTES`, `+ ./work/sandbox DEFAULT_WORK_EXEC_TIMEOUT_MS`, `+ ./work/sandbox WorkExecOptions`, `+ ./work/skills DEFAULT_WORK_SKILLS_ROOT`, `+ ./work/skills workSkillScriptLine`; `ToolsWorkConfig.work` gains `maxOutputBytes?`, `timeoutMs?`, `skillsRoot?`; `WorkCompositionOptions` gains `exec?`; `LoadWorkSkillsOptions` gains `skillsRoot?`. No removals.
+    - Limits inventory: three rows added by hand (`DEFAULT_WORK_EXEC_MAX_OUTPUT_BYTES`, `DEFAULT_WORK_EXEC_TIMEOUT_MS` policy; `DEFAULT_WORK_SKILLS_ROOT` format, not a limit); `docs/limits.md` got exactly the generator's three rows and counts (checked against an `--emit-docs` copy, then discarded, as in Task 5). No `tools/work` finding.
+    - Checks: `bun run typecheck` exit 0; `bun run --filter @arnilo/prism-tools test` green except the load-flaky `hard_deny_decision_budget` and `conversion_does_not_block_the_event_loop` timing tests, which pass alone; work suite 328 pass / 0 fail; `src/__tests__/docs.test.ts` 69 pass; biome clean on the changed files; `host-builder-index.mjs` was stale (api.json) and regenerated, `--check` fresh. Release-gate reds are the pending version bumps and kernel budgets already handed to plan 252. No retired name (the dropped `value.untrusted` field is not an export): no sweep.
+    - Docs: README "What it registers" (`work_exec` result, abort/timeout, script-root line, image libraries and PyMuPDF), config table (three keys); CHANGELOG `## [Unreleased]` "Fixed, behavior-changing" bullet.
   - Documentation/Wiki Assessment:
     - Public API or behavior impacted: yes — `work_exec` result shape; three config keys; image contents
     - Docs pages to create/edit:
@@ -344,10 +398,26 @@ Cost knobs: Task 5 adds `maxUncompressedBytes` and `maxCompressionRatio` to the 
 - `bun run test`
 - `bun scripts/release.mjs gate`
 
+Verification run (2026-12-09, after Task 6, uncommitted tree shared with plans 241–250 and the memory track):
+
+- `bun run build:core` exit 0; `bun run typecheck` exit 0; `bun run --filter @arnilo/prism-agent test` exit 0.
+- `bun run --filter @arnilo/prism-tools test`: green except the load-flaky `hard_deny_decision_budget` and `conversion_does_not_block_the_event_loop` timing tests, which pass alone (work suite 328 / 0).
+- `PRISM_TEST_WORK_SANDBOX=1 PRISM_TEST_DOCKER_BIN=/usr/bin/podman bun test --timeout=0 packages/tools/work/src/sandbox/__tests__/pdf-libraries.gated.test.ts` 1 pass (no Docker daemon on this host; podman builds the image). The two older gated files were not re-run.
+- `bun scripts/limits-inventory.mjs`: no `tools/work` or `tools/openapi` finding; the 48 findings are other plans' rows (memory-system, coding protected paths, e2b, guardrail packs, provider-kit, openai-codex).
+- `bun scripts/host-builder-index.mjs --check` fresh (regenerated); `src/__tests__/docs.test.ts` 69 pass.
+- `bun scripts/retired-names.mjs --generate` added plan 250 rows (`classifyHost`, `DEFAULT_IDLE_RUN_TTL_MS`); `scripts/retired-names.test.mjs` red on one hit, `validateState` in `packages/extensions/workflows/README.md:68` (plan 249's), none from this plan.
+- `bun run test` exit 1: every workspace suite 0 fail; the root suite's reds (limits inventory, biome lint, host surface allow-list, export-count/tarball/non-null budgets, live matrix, package-truth evidence, retired names, host-builder budget and eval criteria) are other plans' uncommitted rows or the version and kernel-budget items handed to plan 252; biome lint is clean on `packages/tools/work` and `packages/tools/openapi`.
+- `bun scripts/release.mjs gate` exit 1: pending version bumps and kernel budgets (plan 252); no compat-baseline finding.
+
 ## Compromises Made
 
-- To be filled after tasks are completed and tests pass.
+- Task 2: connector writes are gated on four host services (`work.idempotency`, `work.approval`/`work.drafts`, `work.recipients`), not on kernel approvals; the kernel-approval bridge is plan 274 (Phase 22). Connector write tools still also need agent `ownership`.
+- Task 4: with a host-supplied `fetch` (the test seam), the first Graph request is not address-pinned (today's host-fetch behavior); only the redirect hop is resolved and checked.
+- Task 5: `<w:p` paragraphs are counted against `maxBlocks + maxCells`, not `maxBlocks`, so tables keep parsing; the verify pass inflates each read part once more (11.9% of parse time on a 500,000-cell sheet, about +66 MiB transient).
+- Task 6: `work_exec` returns combined stdout/stderr, first bytes only (the duck-typed sandbox has one `onData` stream); PyMuPDF is not in the image (AGPL), so the pdf skill's OCR fast path is unavailable there; `WORK_SANDBOX_IMAGE` remains a placeholder digest that the host pins.
 
 ## Further Actions
 
-- To be filled after task completion with improvements, rationale, and priority.
+- P2 — Retry after a crash between `markDraft("executed")` and `store.complete` returns `ERR_PRISM_WORK_DRAFT_EXECUTED` instead of the stored result (`connectors/tool-helpers.ts` checks draft status before the idempotency store). Candidate for plan 265 or plan 274.
+- P3 — Separate stdout and stderr in `work_exec` if host sandboxes gain a second stream; today a script's stderr noise can push its JSON past `maxOutputBytes`.
+- P3 — The older gated sandbox tests (`legacy-convert`, `recalc-render`) build `prism-work-sandbox:test` only when the tag is missing, so they can run against a stale image; share one always-build helper with `pdf-libraries.gated.test.ts`.

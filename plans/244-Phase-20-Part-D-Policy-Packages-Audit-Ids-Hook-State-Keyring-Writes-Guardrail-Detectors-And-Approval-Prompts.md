@@ -486,8 +486,14 @@ Cost knobs: Task 3 adds one lock-file create and remove per credential write and
 
 ## Compromises Made
 
-- To be filled after tasks are completed and tests pass.
+- The keyring lock file only works for writers on one host (Task 3). Two hosts that share a vault on a network filesystem can still lose an entry. The README says so. Priority: P3. Recorded in plans/backlog.md.
+- Judge rules do not fail closed past `judge.maxInputChars` (Task 5). Content past the 8,000-character default window is not judged; the scan only records `truncated: true`. Hosts raise `maxInputChars` to widen the window. Priority: P3. Recorded in plans/backlog.md.
+- Scan normalization leaves a compatibility form longer than 4 characters unfolded (Task 4). Text hidden in such a form (for example U+FDFA) is matched as written. Priority: P3. Recorded in plans/backlog.md.
+- The hk2 B regression test was not shown to fail on the pre-task `compile.ts` (Task 2). With plan 243 in the tree it passes on both, so it only guards against a regression. The other new hooks-json tests cover logic that did not exist before. Priority: P3. Recorded in plans/backlog.md.
+- The release gate's budget rows stay red (Tasks 3, 5). The hosts bundle grew 282 bytes over its limit (host-builder `api.json`) and the extensions bundle about 14 KB; both were over budget before this plan. Priority: P2. Owner: plan 252. Recorded in plans/backlog.md.
 
 ## Further Actions
 
-- To be filled after task completion with improvements, rationale, and priority.
+- Run the whole-plan verification on a quiet machine (Tasks 5, 7). Under load average 34–63 the `@arnilo/prism-extensions` suite had 2–4 timing failures per run, and `examples_demos_run_to_completion_and_emit_no_secret` timed out at its fixed 60 s; each passed alone. `bun run test` and the release gate were not run for this plan. Priority: P2. Recorded in plans/backlog.md.
+- Make this plan's timing tests load-tolerant (Tasks 4, 5, 7): `detectors_scan_linear_time`, `worst_case_input_scans_inside_the_budget`, `branch_read_cost_is_linear_in_depth`, and `hooks_json_async_context_stays_in_its_session`. They flake under machine load. Priority: P3. Recorded in plans/backlog.md.
+- Clean-up left to plan 259 (Tasks 2, 3): the empty `if (configured(...)) {}` blocks and `_name` in hooks-json `compile.ts`, and the nine-method store body duplicated between the keyring's encrypted and plaintext stores. Priority: P3. Owner: plan 259. Recorded in plans/backlog.md.

@@ -24,7 +24,7 @@ Cost knobs: Task 4 turns on checkpoint writes for `workflowCommand` runs on agen
 
 ## Tasks
 
-- [ ] Task 1: A resume releases its node once
+- [x] Task 1: A resume releases its node once
   - Acceptance Criteria:
     - Functional:
       - Precondition: plan 241's `ext-orchestration W1` task is in the tree.
@@ -55,7 +55,7 @@ Cost knobs: Task 4 turns on checkpoint writes for `workflowCommand` runs on agen
       // second.status === "suspended", Object.keys(second.suspensions) === ["review"]
       ```
     - Files to Create/Edit:
-      - `packages/extensions/workflows/src/run/main.ts`, `run/node-execution.ts`, `run/superstep.ts`, `run/scheduler.ts` (tentative: only if the result/event reporting needs the original record kept separately)
+      - `packages/extensions/workflows/src/run/main.ts`, `run/node-execution.ts`, `run/superstep.ts`, `run/scheduler.ts` (the result/event reporting reads the in-memory `SchedulerState.resumed`)
       - `packages/extensions/workflows/src/__tests__/resume-once.test.ts`: new
       - `packages/extensions/workflows/README.md`: an approval covers one visit of the node
       - `CHANGELOG.md`: `## [Unreleased]`, Fixed
@@ -65,6 +65,7 @@ Cost knobs: Task 4 turns on checkpoint writes for `workflowCommand` runs on agen
     - `approved_resume_is_not_replayed_on_revisit` (probe p2b): fails on today's code, which runs `SHIP` with no second suspension.
     - `approved_resume_survives_retry_within_one_visit`: a released function node with `retries: 1` that throws once still sees `ctx.resume` on its second attempt.
     - `crash_after_resume_before_settle_keeps_resume`: a checkpoint saved with the node `running` and a `resume` record resumes without input and the node still sees the approval.
+    - `consumed_resume_in_an_old_checkpoint_is_not_reloaded`: a checkpoint written before the fix (owner node already settled, `resume` still saved) does not replay the approval.
     - `agent_node_revisit_runs_fresh_after_approval`: an agent node approved via `resumeChild` and revisited in a cycle calls `session.run`, not `session.resume`.
     - Existing `human-gate.test.ts`, `suspensions.test.ts`, `kill-resume.test.ts`, `cyclic-durability.test.ts` pass.
   - Documentation/Wiki Assessment:
@@ -74,8 +75,13 @@ Cost knobs: Task 4 turns on checkpoint writes for `workflowCommand` runs on agen
       - `CHANGELOG.md`: `## [Unreleased]`, Fixed
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-08):
+    - What changed: `SchedulerState.resume` is now the live, unused approval; new in-memory `SchedulerState.resumed` holds the record this `resumeWorkflow` call applied and feeds the result's `resume` and the `workflow_resumed` event (`run/scheduler.ts`, `run/superstep.ts`). `consumeResume(state, nodeId)` in `run/node-execution.ts` clears `resume`/`resumeInput` when the owning node settles: in `onNodeSucceeded`, on the final failure (after retries), and on the suspension path next to `clearOwnedSuspensions`. An abort does not consume it (the node is retried on resume). A deny starts with no live resume (the node is set `denied` at resume time). `resumeUnleased` reloads `record.value.resume` only when it is an approval and its owner's saved status is `ready`, `running` or `aborted`; this also covers checkpoints written before the fix, which still carry a consumed record. No checkpoint field was added; `resume` drops out of checkpoints once consumed.
+    - `createContext` needed no change: it reads `state.resume`, which is now cleared on settle, so `executeHumanGate`, the nested `workflowNode` resume and `resumeChild` see an approval only on its visit.
+    - Finding: `agent_node_revisit_runs_fresh_after_approval` already passed on the old code, because `executeAgentNode` resets `nodeState.resumeSession` after its first use, so a revisit never reopened the session for `session.resume`. The test stays as a guard. `approved_resume_survives_retry_within_one_visit` also passed before (it guards the chosen clear-on-settle point). The p2b, crash and legacy tests failed before the fix.
+    - Checks: `bun test src` in `packages/extensions/workflows` (226 pass, including 5 new in `resume-once.test.ts`), `apps/prism-agent` `workflow.test.ts` (5 pass), `bun run typecheck` green, `bun test --timeout=0 src/__tests__/docs.test.ts` (69 pass), biome clean on the touched files. No export moved, so no baseline change; no retired name.
 
-- [ ] Task 2: A nested workflow gets a child run per visit
+- [x] Task 2: A nested workflow gets a child run per visit
   - Acceptance Criteria:
     - Functional:
       - One helper `childRunId(runId, nodeId, visit)` builds every nested run id. `visit` is the top-level node's `iteration` in superstep mode (`onNodeSucceeded` increments it per success, `run/node-execution.ts:274-292`), plus the loop iteration when the `workflowNode` is a loop body. Visit 0 with no loop keeps today's id `<runId>~<encoded nodeId>`, so checkpoints written before this change resume unchanged; later visits append `@<visit>`.
@@ -124,7 +130,15 @@ Cost knobs: Task 4 turns on checkpoint writes for `workflowCommand` runs on agen
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 3: A finished nested workflow merges its changes into the parent state
+  - Notes (executed 2026-12-08):
+    - What changed: `childRunId(runId, nodeId, visit)` in `util.ts` (internal, not exported from the package) builds every nested run id: `<runId>~<encoded nodeId>` for visit 0, `…@<visit>` after (`@` is always percent-encoded inside a node id, so no collision). The `workflow` case of `executeNode` takes the visit from `nodeVisit(state, ctx)` in `run/node-execution.ts`: the top-level node's `iteration` (advanced per success in superstep mode; a suspension or abort leaves it, so a resumed or crashed visit finds its own child; DAG runs stay 0), or, for a fan-out item, the fan-out node's visit, recorded per item context in a module `WeakMap` (an item id `<node>[<i>]` is not in `state.nodes`). The deny path in `resumeUnleased` (`run/main.ts`) takes the visit from the saved `record.value.nodes[owner].iteration`.
+    - Approach change: the "plus the loop iteration when the `workflowNode` is a loop body" criterion does not apply: a loop `body` is `WorkflowLoopBodyDefinition` (a function sub-step by type), so a nested workflow cannot be a loop body; no loop branch was added.
+    - Loop-node check (W3 fixture with a `loop` node in the cycle, `loop_node_revisit_in_a_cycle_replays_its_last_output`): a revisited loop whose last iteration is `done` returns that output without running its body, with or without checkpoints (3 visits, body runs once). This is the `node-execution.ts` loop-case early return (`lastIteration.done && firstIteration === iterations.length`), not the child id; the test pins today's behavior and the fix goes to Further Actions.
+    - Tests: `src/__tests__/nested-visits.test.ts` (6). With the visit suffix disabled, the P3, later-visit resume, deny and fan-out tests fail; `nested_workflow_first_visit_id_unchanged` passes either way (guard).
+    - Compatibility: a parent suspended before the change on visit k ≥ 1 of a cycle looks for its child under `…@k` and starts a fresh child; on old code that visit had loaded visit 0's record, so no correct pre-fix state is lost.
+    - Checks: `bun test src` in `packages/extensions/workflows` (232 pass), `apps/prism-agent` `workflow.test.ts` (5 pass), `bun run typecheck` green, `bun test --timeout=0 src/__tests__/docs.test.ts` (69 pass), biome clean on touched files. No export moved, no baseline change, no retired name.
+
+- [x] Task 3: A finished nested workflow merges its changes into the parent state
   - Acceptance Criteria:
     - Functional:
       - For a `workflowNode` without `scope`, the parent applies the child's delta instead of `updateState(result.state, { mode: "replace" })` (`run/node-execution.ts:638-642`). The delta is computed between the child's starting state and `result.state`, by top-level key: a key whose value changed (canonical JSON comparison) or was added is set; a key the child removed is removed; every other key of the parent's current state is kept.
@@ -170,8 +184,12 @@ Cost knobs: Task 4 turns on checkpoint writes for `workflowCommand` runs on agen
       - `CHANGELOG.md`: `## [Unreleased]`, Fixed
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-08):
+    - What changed: `run/validation.ts` gains internal `applyWorkflowStateDelta(state, base, final, options)`; it and `updateWorkflowState` share one `commitWorkflowState` path (state chain, redactor, `maxStateHistory`, `validateState`/`maxStateBytes`, history), so the delta is computed against the current parent state inside the chain as one version. Top-level keys compare by `stableStringify` (`util.ts`). The `workflow` case of `executeNode` calls it for a `workflowNode` without `scope`, with base `childOptions.initialState` for a fresh child and the loaded child record's `stateHistory["0"]` for a resumed one (falling back to `childOptions.initialState`, the parent state at the node's start). It writes through `state` directly, as `ctx.updateState` did; scoped nodes keep `{ [scope]: result.state }` merge. `WorkflowStateUpdateOptions` unchanged, nothing exported.
+    - Tests: 5 new in `scoped-state.test.ts` (`nested workflow state delta`). With the old `replace` restored, the P4, removed-key, conflict and resume tests fail; with the resumed base switched to the current parent state, the resume test fails; `scoped_nested_workflow_unchanged` is a guard.
+    - Checks: `bun test src` in `packages/extensions/workflows` (237 pass), `apps/prism-agent` `workflow.test.ts` (5 pass), `bun run typecheck` green, `bun test --timeout=0 src/__tests__/docs.test.ts` (69 pass), biome clean on touched files. No export moved, no baseline change, no retired name.
 
-- [ ] Task 4: `workflowCommand` and `startWorkflow` runs use the store's checkpoints
+- [x] Task 4: `workflowCommand` and `startWorkflow` runs use the store's checkpoints
   - Acceptance Criteria:
     - Functional:
       - `runWorkflow` resolves checkpoints as `options.checkpoints`, else, when `options.prism ?? options.parent?.prism` has a `checkpoints` service, `createWorkflowRuntime(prism).checkpoints`. The resolved adapter is put into the options object passed to the scheduler, so nested child runs load and save through the same adapter. Without the service nothing changes: no in-memory fallback is created for a fresh run.
@@ -217,8 +235,13 @@ Cost knobs: Task 4 turns on checkpoint writes for `workflowCommand` runs on agen
       - `CHANGELOG.md`: `## [Unreleased]`, Fixed
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-08):
+    - What changed: new internal `storeCheckpoints(prism)` in `services.ts` (not exported from the package) returns `createWorkflowCheckpoints({ store })` over the `checkpoints` service, or `undefined` when no package provides it; unlike `createWorkflowRuntime(...).checkpoints` it never falls back to memory. `runWorkflow` (`run/main.ts`) resolves `options.checkpoints ?? storeCheckpoints(options.prism ?? options.parent?.prism)` and puts the adapter into the options it hands the scheduler, so nested children save and load through it. `startWorkflow` and `workflowCommand` unchanged.
+    - Tests: 4 new in `command.test.ts` (`workflowCommand with a store`): `workflow_command_uses_store_checkpoints`, `workflow_command_run_resumes_in_new_agent` (second agent on the same SQLite file, `resumeWorkflow(def, id, { prism, resume })`), `nested_child_of_command_run_uses_same_adapter` (child record at `<runId>~sub`, suspended), `run_workflow_with_prism_and_no_store_writes_no_checkpoints` (no service: the `ERR_PRISM_WORKFLOW_SUSPEND` failure stays). With the resolution removed the first three fail; the fourth is a guard. A `humanGate` needs a back edge to its predecessor (`gateFailTargets`), so the test fixture is `build (activation: any) → review → ship` with `review → build`.
+    - Reference host: `bun run --filter @arnilo/prism-agent test` green (81 pass, 1 skip); its `build` runs now write checkpoints. Largest `prism-agent.build` checkpoint in the suite, measured with a temporary size probe on the save path (reverted): 3,320 bytes, far under `DEFAULT_MAX_CHECKPOINT_BYTES` (1 MiB), so the W6 checkpoint-size check was not pulled in.
+    - Checks: `bun test src` in `packages/extensions/workflows` (241 pass), `bun run typecheck` green, `bun test --timeout=0 src/__tests__/docs.test.ts` (69 pass), biome clean on touched files. No export moved, no baseline change, no retired name.
 
-- [ ] Task 5: Model router — a cancelled or abandoned turn is not a provider failure
+- [x] Task 5: Model router — a cancelled or abandoned turn is not a provider failure
   - Acceptance Criteria:
     - Functional:
       - `settle("abort")` and `settle("early_close")` (`model-router/src/around.ts:148-161`, called at `:341` and `:351`) record no circuit outcome and no latency sample. `settle("error")` and `settle("success")` record as today.
@@ -263,8 +286,13 @@ Cost knobs: Task 4 turns on checkpoint writes for `workflowCommand` runs on agen
       - `CHANGELOG.md`: `## [Unreleased]`, Fixed
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-08):
+    - What changed: `settle` in `around.ts` maps the outcome through one table (`success` → true, `error` → false, `abort`/`early_close` → no record) and calls `router.recordOutcome` only for the first two, so an abort or early close writes no circuit outcome and no latency sample (`selection.observe` is fed from `recordOutcome`, so it skips them too). Budget release/charge on abort is unchanged. `ModelRouterStateStore` unchanged; an aborted half-open probe's token expires after `cooldownMs` (`claimCircuitProbe`).
+    - Approach change (small): the abort test is "the caller's `request.signal` is aborted when the error arrives", not only `streamAborted` or `err === request.signal.reason`. A provider that rejects on the caller's abort with its own error (an `AbortError`, a wrapped reason) was settled as `error` and, before output, fell through to the next candidate. Now the `iterator.next()` catch and the call-time catch settle `abort` and rethrow without fallback when the caller's signal fired. A provider's own timeout (`provider-kit/transport.ts`) aborts its own controller, not `request.signal`, so it still counts as a failure.
+    - Tests: 4 new in `src/__tests__/package.test.ts` (`model router circuit accounting`), driven through a package `ModelClient` with a stalling provider. With the old `around.ts`, `router_user_aborts_do_not_open_circuit` and `router_early_close_does_not_count_as_failure` fail; `router_provider_error_still_opens_circuit` and `router_aborted_reservation_without_output_is_released` are guards.
+    - Checks: `bun test src` in `packages/extensions/model-router` (50 pass), `bun run typecheck` green, `bun test --timeout=0 src/__tests__/docs.test.ts` (69 pass), biome clean on touched files (`--write` also sorted two pre-existing import orders in them). No export moved, no baseline change, no retired name.
 
-- [ ] Task 6: Model router — a per-request cap is checked per request, and only a configured window is a budget
+- [x] Task 6: Model router — a per-request cap is checked per request, and only a configured window is a budget
   - Acceptance Criteria:
     - Functional:
       - In `assertBudget` (`router/router.ts:247-327`), a token reservation is made only when `budgets.maxTokens` is configured, and a cost reservation only when `budgets.maxCostUsd` is configured. The window capacity is always the configured budget; the request cap is never used as the capacity (today `maxTokens: windowMaxTokens ?? requestMaxTokens`, `:307`, and the same for cost at `:308`).
@@ -272,7 +300,7 @@ Cost knobs: Task 4 turns on checkpoint writes for `workflowCommand` runs on agen
       - With no window budget, a request cap reserves nothing and records nothing against a window. A cap of 0 still denies (`:297-299`); a negative or non-finite cap still fails with `ERR_PRISM_MODEL_ROUTER_BUDGET`. `budgets.strict` is unchanged.
       - Scenario, probe `p4.ts` A: no `budgets`; a package side call (`origin.kind: "package"`) on a model with `limits: { maxOutputTokens: 1000 }`; each turn reports 500 total tokens. Turns 1, 2, and 3 all succeed (today turns 2 and 3 fail `model budget exhausted`, and the window is 24 hours by default).
       - The code comment at `:241-246` and `:303-306` describing "the 0.2.1 used >= cap denial" is replaced by the new rule.
-    - Performance: Fewer state writes: no reservation or usage row per call when no budget is configured.
+    - Performance: Fewer state writes: no reservation per call when no budget is configured (usage is still recorded for `readBudget`, see the task note).
     - Code Quality: Token and cost dimensions follow one rule; no new option.
     - Security: Budgets still fail closed where configured; nothing about `strict` relaxes.
   - Approach:
@@ -312,6 +340,11 @@ Cost knobs: Task 4 turns on checkpoint writes for `workflowCommand` runs on agen
       - `CHANGELOG.md`: `## [Unreleased]`, Fixed
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-08):
+    - What changed: `assertBudget` in `router/router.ts` reserves a dimension only when its window budget is configured and the request carries a cap for it (`maxTokens: windowMaxTokens, tokens: requestMaxTokens`; same for cost); the request cap is never the capacity. A configured window dimension with no request cap goes through read-then-compare, now also when the other dimension is reserved (before, any request cap skipped the read-then-compare, so `budgets.maxCostUsd` with only a token cap was never checked); the read runs before the reservation so a denial leaks none. With no window budget a cap reserves nothing. The zero, negative and non-finite cap checks and `strict` are unchanged. The "0.2.1 used >= cap" comments are replaced by the new rule. `around.ts` unchanged (the `limits.maxOutputTokens` fallback stays as the reservation amount).
+    - Approach change (small): the Performance line said no usage row per call without budgets. `recordUsage` still calls `addUsage` for a call with no reservation, as cap-less calls always did, because the public `router.readBudget` reports that usage (attribution); it is recorded but never compared against anything. No reservation row is written without a window budget.
+    - Tests: `router_request_cap_is_not_a_window_budget` twice (package-level probe A in `src/__tests__/package.test.ts`: side call on `{ limits: { maxOutputTokens: 1000 } }`, three 500-token turns; router-level in `router/__tests__/model-router.test.ts`), `router_window_budget_reserves_request_cap`, `router_zero_request_cap_still_denies`, `router_strict_mode_unchanged` (strict with only a request cap admits and reserves nothing). With `router.ts` at HEAD both probe-A tests and the strict test fail; the other two are guards. No existing test asserted cap-as-capacity, so none changed. biome `--write` also sorted the pre-existing import order in `model-router.test.ts`.
+    - Checks: `bun test src` in `packages/extensions/model-router` (55 pass, incl. `aggregate-accounting.test.ts`), `src/__tests__/model-router-aggregate-budgets-example.test.ts` (4 pass), `examples/model-router-aggregate-budgets.ts` and `examples/model-router.ts` exit 0, `bun run typecheck` green, `bun test --timeout=0 src/__tests__/docs.test.ts` (69 pass), biome clean on touched files. The reference host does not load the router. No export moved, no baseline change, no retired name.
 
 ## Verification (whole plan)
 
@@ -326,8 +359,13 @@ Cost knobs: Task 4 turns on checkpoint writes for `workflowCommand` runs on agen
 
 ## Compromises Made
 
-- To be filled after tasks are completed and tests pass.
+- An aborted half-open circuit probe keeps its probe token until it expires after `cooldownMs` (Task 5). A neutral outcome that releases the token would change the `ModelRouterStateStore` interface. After a cancelled probe, the model stays closed to traffic for one more cool-down. Priority: P3. Recorded in plans/backlog.md.
+- With no window budget, the router still records usage per call through `addUsage` (Task 6). The public `router.readBudget` reports that usage. It is never compared against a cap, and no reservation row is written. Priority: P3. Recorded in plans/backlog.md.
+- When a child workflow and a sibling change the same top-level state key, the child's value wins (Task 3). The sibling's write to that key is lost. The README states the rule. Priority: P3. Recorded in plans/backlog.md.
+- A parent suspended before the upgrade on visit k ≥ 1 of a cycle looks for its child under `…@k` and starts a fresh child (Task 2). On the old code that visit had loaded visit 0's record, so no correct state is lost. Priority: P3. Recorded in plans/backlog.md.
+- Command runs on an agent with a store now write checkpoints, but there is still no projected checkpoint-size check before a node is marked succeeded (Task 4, `ext-orchestration W6`). The largest reference-host `build` checkpoint measured 3,320 bytes against the 1 MiB limit, so the check was not pulled in. A larger command run fails at save time. Priority: P3. Owner: plan 260 (W6). Recorded in plans/backlog.md.
 
 ## Further Actions
 
-- To be filled after task completion with improvements, rationale, and priority.
+- Fix a `loop` node revisited in a cycle (Task 2). Today it returns its last done iteration's output without running its body, with or without checkpoints (`run/node-execution.ts` loop case, `lastIteration.done && firstIteration === iterations.length`). A revisit should start a new loop run. Flip `loop_node_revisit_in_a_cycle_replays_its_last_output` in `nested-visits.test.ts` with the fix. Priority: P2. Candidate home: plan 260 (W6–W12). Recorded in plans/backlog.md.
+- Run this plan's whole-plan verification (`bun run test`, `bun scripts/release.mjs gate`) on the consolidated tree (Tasks 1–6). Each task ran only its package suites, typecheck and the docs test. Priority: P2. Owner: plan 252. Recorded in plans/backlog.md.

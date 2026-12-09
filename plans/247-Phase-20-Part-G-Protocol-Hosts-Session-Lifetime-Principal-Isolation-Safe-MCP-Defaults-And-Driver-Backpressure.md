@@ -293,12 +293,12 @@ Cost knobs: the AG-UI and remote registries keep up to their cap of idle session
       - Task 3 is now required, as Task 1's security note said. A host that never closes a handle keeps per-session package state (background processes, worktree binding, language servers, caches) until `dispose()`.
       - Task 4's "return the held handle" path no longer guards against a duplicate `session.opened`, because the kernel handles that. It still saves the branch read, so Task 4 stands as written.
 
-- [ ] Task 3: Request-scoped hosts close what they open
+- [x] Task 3: Request-scoped hosts close what they open
   - Acceptance Criteria:
     - Functional:
       - **devtools**: `/api/replay` and `/api/sessions/:id/entries` (`packages/hosts/devtools/src/serve.ts:135-151`) close their handle in `finally`; the `/api/events?session=` feed (`:178-229`) closes its handle when the stream is cancelled or the server closes.
-      - **MCP server**: `sessionFor` (`serve.ts:225-231`) caches the in-flight open per key, so two concurrent calls on one key share one handle (Task 1 (c): get → await → set orphans one today). A stateless call (no MCP session id, key = the per-request `instanceId`, `packages/hosts/mcp-server/src/serve.ts:62`, `:256-258`) closes its handle when the tool or prompt call returns, unless the run suspended and elicitation is available (the handle then stays until the follow-up or `close()`; HP-07's resume over stateless HTTP is plan 262). A stateful session's handle (key = MCP session id) is closed when the MCP session ends: `createPrismMcpWebHandler` gains an optional `onSessionEnd(sessionId)` called where it drops a session from its table (`server.ts:54`, `:158-160`), and `serveMcp` closes and forgets that handle. `serveMcp`'s `close()` closes every handle in `sessions`.
-      - **headless**: `createResumeAuthority().resume` (`packages/hosts/headless/src/authority.ts:33-41`) closes the handle it opened after the resume stream ends; `session(id)` documents that the caller owns and closes the returned handle, and every in-package caller does. `resumeWhenAnswered` (`resume.ts:80`) closes its reader handle in `finally` (Task 1 (c)). `continueInterrupted` (`recover.ts:113-121`) closes each handle in `finally`. The scheduler's firing already closes (`scheduler/firing.ts:57-59`); its open moves inside the `try` (shared with Task 5).
+      - **MCP server**: `sessionFor` (`serve.ts:225-231`) caches the in-flight open per key, so two concurrent calls on one key share one handle (Task 1 (c): get → await → set orphans one today). A stateless HTTP call (no MCP session id, key = the per-request `instanceId`, `packages/hosts/mcp-server/src/serve.ts:62`, `:256-258`) closes its handle when the tool or prompt call returns. That includes a run that suspended: the `input_required` retry reaches a fresh server instance, whose key never matches, so it already fails closed and a kept handle could never be reused (amended in execution; HP-07's resume over stateless HTTP is plan 262). stdio and in-process transports have no MCP session id either, but one factory call per connection, so their handle keeps the conversation and closes with the connection. A stateful session's handle (key = MCP session id) is closed when the MCP session ends: `createPrismMcpWebHandler` gains an optional `onSessionEnd(sessionId)` called where it drops a session from its table (`server.ts:54`, `:158-160`), and `serveMcp` closes and forgets that handle. `serveMcp`'s `close()` closes every handle in `sessions`.
+      - **headless**: `createResumeAuthority().resume` (`packages/hosts/headless/src/authority.ts:33-41`) closes the handle it opened after the resume stream ends; `session(id)` documents that the caller owns and closes the returned handle, and every in-package caller does. `resumeWhenAnswered` (`resume.ts:80`) closes its reader handle in `finally` (Task 1 (c)). `continueInterrupted` (`recover.ts:113-121`) closes each handle in `finally`. The scheduler's firing already closes (`scheduler/firing.ts:57-59`); moving its open inside the `try` is left to Task 5, which needs it for the failure record (Task 1 (c)).
       - **ACP**: a `session/load` or `session/new` that replaces a handle in `sessions` closes the old one; `close()` (`packages/hosts/acp/src/serve.ts:120-129`) and the end of the connection (`connection.closed`, which nothing hooks today) abort and close every handle.
       - Scenarios (probes `hosts-protocol/agui_a2a_dev.ts` devtools section, `hosts-protocol/mcp.ts`): 10 devtools replay polls → `openSessions` stays at its starting size; 5 stateless MCP `tools/call` → `openSessions` back to 0 after each call.
     - Performance: Each request ends holding no handle; no added store reads.
@@ -318,10 +318,10 @@ Cost knobs: the AG-UI and remote registries keep up to their cap of idle session
       try { return json(context, replayPage(await session.entries(), page)); } finally { await session.close(); }
       ```
     - Files to Create/Edit:
-      - `packages/hosts/devtools/src/serve.ts`; `packages/hosts/mcp-server/src/serve.ts`, `server.ts`, `types.ts` (`onSessionEnd`); `packages/hosts/headless/src/authority.ts`, `recover.ts`, `scheduler/firing.ts`; `packages/hosts/acp/src/serve.ts`
+      - `packages/hosts/devtools/src/serve.ts`; `packages/hosts/mcp-server/src/serve.ts`, `server.ts`, `types.ts` (`onSessionEnd`); `packages/hosts/headless/src/authority.ts`, `resume.ts`, `recover.ts`; `packages/hosts/acp/src/serve.ts`
       - Tests: `packages/hosts/devtools/src/__tests__/session-lifetime.test.ts`, `packages/hosts/mcp-server/src/__tests__/session-lifetime.test.ts`, `packages/hosts/headless/src/__tests__/session-lifetime.test.ts`, `packages/hosts/acp/src/__tests__/session-lifetime.test.ts` (new)
-      - `scripts/compat-baseline/arnilo__prism-hosts.txt`: additive (`onSessionEnd`)
-      - READMEs: devtools, mcp-server, headless (`ResumeAuthority.session` ownership), acp; `packages/hosts/CHANGELOG.md`
+      - `scripts/compat-baseline/arnilo__prism-hosts.txt`: additive (`onSessionEnd`); `packages/hosts/host-builder/data/api.json`, `errors.json` regenerated
+      - READMEs: devtools, mcp-server, headless (`ResumeAuthority.session` ownership), acp; `packages/hosts/CHANGELOG.md`, `CHANGELOG.md`
     - References:
       - hosts-protocol HP-01; probes `hosts-protocol/agui_a2a_dev.ts`, `hosts-protocol/mcp.ts`
   - Test Cases to Write:
@@ -339,12 +339,55 @@ Cost knobs: the AG-UI and remote registries keep up to their cap of idle session
       - `packages/hosts/CHANGELOG.md`, `CHANGELOG.md`: `## [Unreleased]`, Fixed
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-08):
+    - **What changed.**
+      - **devtools** (`devtools/src/serve.ts`):
+        - `/api/replay` and `/api/sessions/:id/entries` close their handle in `finally`.
+        - The `?session=` feed's closer closes the handle and returns that promise. `feeds` is now `Set<() => Promise<void>>`, and the server's `close()` awaits every feed's closer.
+        - Found in execution: `cancel()` on one stream closed *every* open feed. It now closes only its own.
+      - **MCP server**:
+        - `sessions` maps a key to the open *promise*, so concurrent calls share one handle. A failed open is forgotten.
+        - `releasingStateless` wraps both the tool and the prompt handler. On HTTP with no `ctx.sessionId`, it closes the call's handle in `finally`.
+        - `release(key)` unbinds by `session.id`, closes the handle and drops `pending`. Before, stdio `close()` unbound by map key, which is the `instanceId`, not the session id.
+        - `releaseAll()` runs on `close()` (HTTP and stdio) and on the stdio wire's `onclose`.
+        - `createPrismMcpWebHandler` gains `onSessionEnd(sessionId)` (`types.ts`). It is awaited after a successful `DELETE` removes the session from the table, and errors are ignored. `serveMcp` wraps the host's callback and releases the handle after it.
+      - **headless**:
+        - `authority.resume` closes its own handle when the stream ends or is closed.
+        - `resumeWhenAnswered` closes its reader handle in `finally`, *before* returning `{ status: "resumed", events }`. The resume runs on the authority's own handle. If no other handle of the id is open, packages see `session.closed` and then `session.opened` across the answer wait. That is the normal lifecycle across a suspension; keeping the reader open until the caller drains `events` would leak it when the caller never iterates.
+        - `continueInterrupted` closes each handle in `finally`.
+        - `ResumeAuthority.session` documents that the caller owns the handle. Its only in-package caller is `resumeWhenAnswered`.
+      - **ACP**:
+        - `remember` is async. When a `session/load` replaces an open handle of the same id, the old handle is aborted and closed after the new one is bound.
+        - `releaseAll` runs once `connection.closed` settles, whichever side ended the connection. It unbinds, aborts and closes every handle.
+        - `close()` closes the connection and awaits that release.
+    - **Deviations from the task text** (amended above):
+      - A stateless MCP call that suspends also closes its handle. Its retry can never reach the same key.
+      - stdio and in-process MCP keep one handle per connection, so a stdio client keeps its conversation (`serve_mcp_prompt_tool_runs_session`).
+      - The scheduler-firing move stays with Task 5. `firing.ts` is untouched.
+    - **Tests.** Four new files, each `session-lifetime.test.ts`. A local `countHandles(agent)` wraps `agent.session` and each handle's `close`, because the kernel's registry is not public. Every test failed on the code before this change (checked by reverting the source files one host at a time).
+      - devtools (3): `devtools_replay_polls_leave_no_open_session` (10 polls on each read route), `devtools_replay_does_not_end_a_live_hosts_session_state`, and `devtools_event_feed_closes_its_handle_on_disconnect_and_close` (added).
+      - mcp-server (3): `mcp_stateless_calls_leave_no_open_session` (5 calls over the web handler, through the client's `fetch` option), `mcp_stateful_session_end_closes_its_handle` (`terminateSession()` sends `DELETE`, and the host's `onSessionEnd` still runs), and `mcp_concurrent_calls_on_one_session_share_one_handle` (it also checks that `close()` releases).
+      - headless (3): `headless_resume_closes_its_handle`, `headless_resume_when_answered_closes_its_reader` (covers both `unavailable` and `resumed`), `headless_recovery_closes_each_handle`.
+      - acp (2): `acp_reload_closes_the_replaced_handle`, `acp_connection_end_closes_sessions` (the client's input stream ends).
+    - **Checks.**
+      - `bun run typecheck`: green.
+      - `packages/hosts`, whole suite: 1013 pass, 0 fail.
+      - Biome on the touched files: clean. The other `organizeImports` findings (`authority.ts`, `mcp-server/src/index.ts`, other tests) are in import lines this task did not touch.
+      - `host-builder-index`: `api.json` (`onSessionEnd`) and `errors.json` (line shifts) regenerated; `--check` reports fresh.
+      - `scripts/host-builder-index.test.mjs`: the freshness test passes with `--timeout` (bun's 5 s default is too short for it). `hosts.unpackedBytes` over budget was red before this task, so it goes to plan 252.
+      - `release.mjs gate --update-baseline`: only the known reds (version `ranges`; tarball and kernel budgets, plan 252).
+    - **Baseline diff:** `arnilo__prism-hosts.txt` `./mcp-server CreatePrismMcpWebHandlerOptions`, with `readonly onSessionEnd?: (sessionId: string) => void | Promise<void>` added. Nothing removed.
+    - **Sweep:** none; no name was retired.
+    - **For later tasks.**
+      - Task 4 can reuse the `countHandles` pattern for the AG-UI and remote probes.
+      - In Task 5, moving the firing's open inside `try` must keep `session` defined in `catch` and `finally` (or guard it).
+      - A stateless MCP suspension is still not resumable (HP-07, plan 262). Its handle no longer leaks, but its `pending` entry is dropped with it.
 
-- [ ] Task 4: Conversation hosts keep one bounded handle per session (AG-UI, remote)
+- [x] Task 4: Conversation hosts keep one bounded handle per session (AG-UI, remote)
   - Acceptance Criteria:
     - Functional:
-      - **AG-UI**: `createAgUiHandler` keeps a registry keyed by `threadId` plus the authorization's ownership (canonical JSON). A run or resume request takes the handle from the registry (or opens one) and returns it when its stream ends; a request for a thread whose handle is running answers 409 `ERR_PRISM_AG_UI_BUSY`. A handle idle for `limits.idleSessionMs` (default 900,000) is closed; when `limits.maxOpenSessions` (default 256) is reached the least recently used idle handle is closed, and with none idle the request answers 429. `AgUiHandler` gains `close(): Promise<void>`, which closes every handle.
-      - **remote**: `sessions.open` returns the principal's held handle without calling `agent.session` when the principal already holds that id (Task 1 (f): every open re-reads the branch). Two concurrent first opens still both open, and the one that loses closes its handle (`packages/hosts/remote/src/serve.ts:465-466` keeps `known` today and drops the fresh one without closing it). A new client method `sessions.close { sessionId }` closes and forgets the principal's handle (`session_not_found` for another principal's id). A handle idle for `limits.idleSessionMs` (default 900,000) and not running is closed; `limits.maxSessionsPerPrincipal` (default 32) closes the least recently used idle handle, else `sessions.open` fails with `overloaded`. The served agent's `close()` (`transports/network.ts:261-266` and the stdio form) closes every handle. A disconnect does not close handles (a client may reconnect), the idle timer does.
+      - **AG-UI**: `createAgUiHandler` keeps a registry keyed by `threadId` plus the authorization's ownership (canonical JSON). A run or resume request takes the handle from the registry (or opens one) and returns it when its stream ends; a request for a thread whose handle is running answers 409 `ERR_PRISM_AG_UI_BUSY`. A handle idle for `limits.idleSessionMs` (default 900,000) is closed; when `limits.maxOpenSessions` (default 256) is reached the least recently used idle handle is closed, and with none idle the request answers 429. `AgUiHandler` gains `close(): Promise<void>`, which closes every handle; a request after it answers 503 `ERR_PRISM_AG_UI_CLOSED` (amended in execution). A response nobody reads returns its handle when the request aborts or times out.
+      - **remote**: `sessions.open` returns the principal's held handle without calling `agent.session` when the principal already holds that id (Task 1 (f): every open re-reads the branch). Two concurrent first opens still both open, and the one that loses closes its handle (`packages/hosts/remote/src/serve.ts:465-466` keeps `known` today and drops the fresh one without closing it). A new client method `sessions.close { sessionId }` closes and forgets the principal's handle (`session_not_found` for another principal's id). A handle idle for `limits.idleSessionMs` (default 900,000) and not running is closed; `limits.maxSessionsPerPrincipal` (default 32) closes the least recently used idle handle, else `sessions.open` fails with `overloaded` (a new `RemoteErrorCode`). The served agent's `close()` (`transports/network.ts:261-266` and the stdio form) closes every handle. A disconnect does not close handles (a client may reconnect), the idle timer does.
       - The remote client's `Session.close()` (`session-proxy.ts:214-216`) sends `sessions.close`.
       - Scenarios (probes `hosts-protocol/agui_a2a_dev.ts` AG-UI section, `hosts-protocol/remote1.ts` HP-01 section): 20 completed AG-UI requests on one thread → one open session, and none after `idleSessionMs`; 50 `sessions.open` of one id then disconnect → one open session, none after `idleSessionMs`.
     - Performance: Up to `maxOpenSessions` / `maxSessionsPerPrincipal` handles in memory per server; one timer per server, not per handle.
@@ -369,7 +412,7 @@ Cost knobs: the AG-UI and remote registries keep up to their cap of idle session
       ```
     - Files to Create/Edit:
       - `packages/hosts/ag-ui/src/handler.ts`, `limits.ts`, `index.ts` (types)
-      - `packages/hosts/remote/src/serve.ts`, `protocol.ts`, `limits.ts`, `session-proxy.ts`, `transports/network.ts`, the stdio serve path (tentative: `transport.ts`)
+      - `packages/hosts/remote/src/serve.ts`, `protocol.ts`, `limits.ts`, `session-proxy.ts`, `transports/network.ts`, the stdio / in-memory serve path (`serveAgent` in `serve.ts`)
       - Tests: `packages/hosts/ag-ui/src/__tests__/session-registry.test.ts`, `packages/hosts/remote/src/__tests__/session-lifetime.test.ts` (new)
       - `scripts/compat-baseline/arnilo__prism-hosts.txt`: additive (`AgUiHandler.close`, limit fields)
       - `docs/limits.md` (generated), `packages/hosts/ag-ui/README.md`, `packages/hosts/remote/README.md`, `packages/hosts/CHANGELOG.md`, `CHANGELOG.md`
@@ -378,11 +421,11 @@ Cost knobs: the AG-UI and remote registries keep up to their cap of idle session
       - hosts-protocol HP-01; probes `hosts-protocol/agui_a2a_dev.ts`, `hosts-protocol/remote1.ts`; REPORT §3.5
   - Test Cases to Write:
     - `agui_requests_on_one_thread_share_one_handle` (probe first): fails while each request opens a handle.
-    - `agui_idle_handle_is_closed`, `agui_lru_handle_is_closed_at_cap`, `agui_busy_thread_answers_409`, `agui_close_closes_every_handle`.
+    - `agui_idle_handle_is_closed`, `agui_lru_handle_is_closed_at_cap`, `agui_busy_thread_answers_409`, `agui_close_closes_every_handle`, `agui_abandoned_response_returns_its_handle` (added).
     - `remote_repeat_open_closes_the_duplicate_handle` (probe first): a repeat open reuses the held handle, and a concurrent duplicate is closed.
-    - `remote_client_close_ignores_method_not_found`.
+    - `remote_client_close_ignores_method_not_found`; `remote_client_close_releases_the_server_handle` (added).
     - `remote_sessions_close_closes_own_handle_only`.
-    - `remote_idle_handle_is_closed_and_reopens_on_demand`.
+    - `remote_idle_handle_is_closed_and_reopens_on_demand`; `remote_lru_idle_handle_is_closed_at_the_principal_cap` (added).
     - `remote_server_close_closes_every_handle`.
     - The remote conformance in `remote/src/testing.ts` passes.
   - Documentation/Wiki Assessment:
@@ -394,8 +437,55 @@ Cost knobs: the AG-UI and remote registries keep up to their cap of idle session
       - `packages/hosts/CHANGELOG.md`, `CHANGELOG.md`: `## [Unreleased]`, Fixed
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-08):
+    - **What changed.**
+      - **AG-UI** (`ag-ui/src/handler.ts`):
+        - New `createThreadRegistry` in the handler closure. The key is `JSON.stringify([threadId, tenantId, accountId, userId])`, so two scopes never share a handle. Entries sit in a `Map` in least-recently-used order.
+        - A run or resume request *leases* the handle (`acquire`, before the SSE response, so `404`/`409`/`429` are still JSON answers). The lease returns in `sse`'s `finish`: stream end, limit stop, stream error, `cancel`. A failed request returns it in the handler's `catch`. A concurrent first open of a thread sees the placeholder entry and gets `409`.
+        - `runSource` and `resumeSource` take the leased `Session` instead of opening one. The resume path opens without `create` (as before) only when no handle is held.
+        - One `setTimeout` per handler, armed for the oldest idle handle and `unref`ed. At `maxOpenSessions` the oldest idle handle is closed, else `429 ERR_PRISM_AG_UI_OVERLOADED`. Busy thread: `409 ERR_PRISM_AG_UI_BUSY`.
+        - `AgUiHandler.close()` aborts leased handles and closes every handle. Requests after it answer `503 ERR_PRISM_AG_UI_CLOSED` (added in execution: without it, a request after `close()` would open a handle nobody closes). A lease returned after its entry was evicted or closed closes its own handle.
+        - Found in execution: a `ReadableStream` pulls once as soon as the `Response` is built, so "the stream never started" cannot be detected. A response nobody reads (client gone without a `cancel`, or a timed-out request) would keep its lease forever. `sse` now listens to the request signal: on abort with no pull in progress it ends the stream (`finish` + `controller.close()`), and a pull in progress ends it when it settles. A reading client still gets the event being pulled; later events of the aborted run are dropped.
+        - `limits.ts`: `idleSessionMs` (default 900,000) and `maxOpenSessions` (default 256) in `AgUiLimitOptions`, `ResolvedAgUiLimits` and `DEFAULT_AG_UI_LIMITS`. The constants are not exported one by one; `DEFAULT_AG_UI_LIMITS` carries them.
+      - **remote**:
+        - `ServerState` (internal, not exported from the package) gains `lastUsed` (held id → last use, LRU order) and `idle` (the one timer, and a closed flag). Helpers in `serve.ts`: `touch`, `forget`, `release` (aborts a running handle, then closes), `armIdleSweep` / `sweepIdle`, `makeRoom`, and exported `closeServerSessions`.
+        - `sessions.open`: an id the principal already holds returns that handle with no `agent.session` call. A concurrent first open that loses closes its fresh handle. A foreign owner found after the open also closes the fresh handle (it leaked before). The per-principal cap is checked before and after the open; at the cap the principal's oldest idle handle is released, else `overloaded`, and the fresh handle is closed.
+        - Every session lookup (`run`, `steer`, `messages`, …) and every run end (`forward`'s `finally`) touches the handle, so idle time counts from the last use or run end.
+        - `sessions.close { sessionId }`: `session_not_found` for another principal's id; a running handle is aborted, then closed.
+        - Served-agent `close()` closes every handle: `serveAgent`'s stdio / in-memory form in `serve.ts` (not `transport.ts`, as the task guessed), and `serveNetwork` after its connections close. A disconnect closes nothing.
+        - New `RemoteErrorCode` `overloaded` (JSON-RPC `-32015`). `CLIENT_METHODS` and `RemoteMethods` gain `sessions.close`; `REMOTE_PROTOCOL` is unchanged.
+        - Client: `Session.close()` (`session-proxy.ts`) sends `sessions.close` and ignores `method_not_found` (an older server), `session_not_found` (already idle-closed) and `disconnected`. Other errors reject.
+        - `limits.ts`: `idleSessionMs` (900,000) and `maxSessionsPerPrincipal` (32) in `REMOTE_LIMITS`.
+    - **Changed tests.**
+      - `ag-ui isolation absent_and_foreign_are_indistinguishable`: the handler now holds the thread's handle, so deleting the session from the store no longer makes the next resume hit an absent session. The test uses `idleSessionMs: 20` and waits for the handle to close before deleting, which is how a session goes absent under a live handler.
+      - `remote network.test.ts` and `fixture-agent.ts` wrapped sessions with `{ ...session }`, which drops prototype methods. `close` and `abort` are now forwarded.
+    - **Tests.** Both new files failed on the source before the change (checked by reverting the source files of each host).
+      - `ag-ui/src/__tests__/session-registry.test.ts` (6): `agui_requests_on_one_thread_share_one_handle` (20 requests → 1 handle), `agui_idle_handle_is_closed` (and reopens), `agui_lru_handle_is_closed_at_cap` (also the `429` path), `agui_busy_thread_answers_409`, `agui_abandoned_response_returns_its_handle` (added), `agui_close_closes_every_handle` (also `503`).
+      - `remote/src/__tests__/session-lifetime.test.ts` (7): `remote_repeat_open_closes_the_duplicate_handle` (50 opens → 1; concurrent duplicate closed; disconnect keeps, idle closes), `remote_idle_handle_is_closed_and_reopens_on_demand`, `remote_sessions_close_closes_own_handle_only`, `remote_lru_idle_handle_is_closed_at_the_principal_cap` (added; also `overloaded`), `remote_server_close_closes_every_handle`, `remote_client_close_releases_the_server_handle` (added), `remote_client_close_ignores_method_not_found`.
+      - The remote conformance (`conformance.test.ts` over `testing.ts`) passes.
+    - **Checks.**
+      - `bun run typecheck`: green.
+      - `packages/hosts`, whole suite: 1026 pass, 0 fail.
+      - Kernel docs-pinning tests (`docs`, `agent-surface-freeze`, `hook-catalog-freeze`, `package-api-freeze`): 78 pass.
+      - Biome on the touched files: clean, except `organizeImports` in `remote/src/serve.ts`, whose import lines this task did not touch (red at HEAD too).
+      - `limits-inventory.json`: two new ag-ui rows (`DEFAULT_IDLE_SESSION_MS`, `DEFAULT_MAX_OPEN_SESSIONS`, class policy) and the `REMOTE_LIMITS` default refreshed, by hand. `--update` would also seed the 48 unrelated findings other work left (memory note: back up and restore). The inventory reports nothing for ag-ui or remote.
+      - `docs/limits.md`: patched by hand (two rows, the `REMOTE_LIMITS` row, the totals). `--emit-docs` would also revert unrelated hand edits in that page (media budget, `maxCommands` notes) that the inventory does not hold. `limits_page_is_fresh` and the other inventory tests were red before this task and stay red for those other rows.
+      - `host-builder-index`: `api.json` and `errors.json` regenerated; `--check` fresh. The host-builder tarball budget stays red (plan 252).
+      - `release.mjs gate --update-baseline`: only the known reds (version `ranges`; tarball and kernel budgets, plan 252).
+    - **Baseline diff** (`arnilo__prism-hosts.txt`, all additive):
+      - `./ag-ui AgUiErrorCode`: `+ "ERR_PRISM_AG_UI_BUSY" | "ERR_PRISM_AG_UI_OVERLOADED" | "ERR_PRISM_AG_UI_CLOSED"`.
+      - `./ag-ui AgUiHandler`: `+ close(): Promise<void>`.
+      - `./ag-ui AgUiLimitOptions` / `ResolvedAgUiLimits`: `+ idleSessionMs`, `+ maxOpenSessions`.
+      - `./remote CLIENT_METHODS`: `+ "sessions.close"`. `./remote RemoteMethods`: `+ "sessions.close"`. `./remote REMOTE_LIMITS`: `+ idleSessionMs: 900000`, `+ maxSessionsPerPrincipal: 32`. `./remote RemoteErrorCode`: `+ "overloaded"`.
+      - Nothing removed.
+    - **Sweep:** none; no name was retired.
+    - **For later tasks.**
+      - Task 6 edits `forward` in `remote/src/serve.ts`. Its `finally` now calls `touch(state, target.id)` after clearing `active`/`resuming`; keep that, or a handle whose run ended is never armed for idle close.
+      - Task 7: the remote registry is keyed by principal (`principalKeyOf`), so a derived ownership scope needs no registry change.
+      - AG-UI: a session deleted from the store while its handle is held is not seen until the handle closes (README says so). A host that deletes sessions should call `handler.close()` or use a short `idleSessionMs`; plan 262's host kit could add a per-key release.
+      - The remote client's `connect.ts` keeps a proxy's `SessionHandle` in its `handles` map after `Session.close()`; a later `session()` of that id overwrites it. Harmless, left as is.
 
-- [ ] Task 5: One failed firing does not halt the scheduler
+- [x] Task 5: One failed firing does not halt the scheduler
   - Acceptance Criteria:
     - Functional:
       - `runFiring` opens its session inside the `try` (`scheduler/firing.ts:27-30`), so an open that throws is a `failed` firing.
@@ -404,7 +494,7 @@ Cost knobs: the AG-UI and remote registries keep up to their cap of idle session
       - `store.rows()` (`scheduler/state.ts:107-120`) skips a row that does not decode, and reports it.
       - `trigger()` (`index.ts:340-372`) rejects its own promise on failure and no longer rethrows into `launch`, so a failed manual trigger does not stop the loop.
       - `SchedulerOptions` gains `onError?: (error: unknown, context: { readonly scheduleId?: string; readonly phase: "firing" | "decode" | "storage" }) => void`; it is called for each recorded failure (a throwing callback is ignored). `launch`'s catch sets the terminal `failure` only for storage or clock errors outside any firing, as today.
-      - Scenario (probe `hosts-protocol/sched.ts`): three one-off schedules due at once; the first firing's session open throws once. Today zero runs happen, schedule `a` is stuck `completed` with `lastFiring: running`, `b` and `c` stay `active` and never fire, and the error first appears from `stop()`. After the fix `a` is `failed`, `b` and `c` run, `onError` is called once, and `stop()` resolves.
+      - Scenario (probe `hosts-protocol/sched.ts`): three one-off schedules due at once; the first firing's session open throws once. Today zero runs happen, schedule `a` is stuck `completed` with `lastFiring: running`, `b` and `c` stay `active` and never fire, and the error first appears from `stop()`. After the fix `a`'s `lastFiring` is `failed` (its schedule `status` stays `completed`, as the claim wrote it; amended in execution), `b` and `c` run, `onError` is called once, and `stop()` resolves.
     - Performance: n/a.
     - Code Quality: The option list check (`index.ts:46-48`) adds `onError`.
     - Security: Error objects passed to `onError` are not persisted; the firing record keeps only the status (as `firing.ts:53-55` already does).
@@ -440,8 +530,38 @@ Cost knobs: the AG-UI and remote registries keep up to their cap of idle session
       - `packages/hosts/CHANGELOG.md`, `CHANGELOG.md`: `## [Unreleased]`, Fixed
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-08):
+    - **What changed.**
+      - `scheduler/firing.ts`: `runFiring` opens its session inside the `try` (`session` is `let … | undefined`, closed with `session?.close()`), so a failed open returns a `failed` firing with no `sessionId`. New optional fifth parameter `failed(error)` receives the error behind a failed firing; it is reported, never persisted.
+      - `scheduler/index.ts`:
+        - `claim`: a `targetOf` or `validInput` throw (target removed, or stored input no longer fits it; the second added in execution, same cause) saves the row as `status: "failed"`, `nextRunAt: null`, `lastFiring: { firingId, status: "failed", dueAt }` with CAS (a conflict means another scheduler moved the row; it wakes and returns), then reports `phase: "firing"`. No lease is taken for it.
+        - After the claim save, a throw from `runFiring` (now only `session.close()`) or `held.stop()` reports `phase: "firing"` and records `{ firingId, status: "failed", …metadata }` through `finish`.
+        - New `record(id, write)`: a failed write of a failure record or of a firing's completion (`finish`) reports `phase: "storage"` instead of stopping the loop.
+        - Storage and clock errors before the claim save (reading rows, `holdFiringLease`, the claim save) still set the terminal `failure` and surface from `stop()`, as the criterion said. `onError` is not called for them (they are not recorded failures; `stop()` reports them).
+        - `trigger`: the launched task no longer rethrows after `reject`. A firing inside a trigger reports through `onError` with no `scheduleId`; a failed trigger parent open rejects the caller only (the caller has the error).
+        - `SchedulerOptions.onError` and exported `SchedulerErrorContext`. The option list check admits `onError` and rejects a non-function (`invalid_schedule`). `report` swallows a throw and a rejected promise from the callback.
+        - `change`: a `failed` schedule, like a completed one, can only be deleted (`invalid_schedule` for pause/resume). Re-adding the target does not revive it; delete and schedule again.
+      - `scheduler/state.ts`: `ScheduleState.status` gains `"failed"` (decode accepts it). `scheduleStore` takes a `skipped(error, scheduleId)` callback; `rows()` skips a row that does not decode and reports it once per row key and version (a `Set` per store), so the loop's re-reads do not repeat the report. `load(id)` still throws `invalid_schedule_state`, so `pause`/`resume`/`delete` of a bad id reject.
+      - `headless/src/index.ts` exports `SchedulerErrorContext`.
+    - **Changed test.** `scheduler.test.ts invalid_state_unknown_workflow_and_trigger_input_fail_closed` pinned the old behaviour (a bad row fails `list()` and stops the loop). It now asserts `list()` returns `[]`, `pause("bad")` rejects `invalid_schedule_state`, and `stop()` resolves.
+    - **Tests.** `headless/src/__tests__/scheduler-resilience.test.ts` (5): `failed_open_does_not_halt_other_schedules`, `removed_target_marks_schedule_failed`, `undecodable_row_is_skipped_and_reported`, `failed_trigger_rejects_caller_only` (also: a trigger whose child open fails resolves `failed` and reports `{ phase: "firing" }`), `throwing_on_error_is_ignored` (also: a non-function `onError` is refused). All 5 failed on the HEAD scheduler sources (with only `onError` admitted by the option check, so the failures are behavioural), and pass after.
+    - **Probe.** `code-reviews/2026-12-05-non-memory/probes/hosts-protocol/sched.ts`: before, 0 runs and `stop()` threw; now `runs executed: 2`, `a` completed/failed, `b` and `c` completed/completed, `stop(): ok`.
+    - **Checks.**
+      - `bun run typecheck`: green.
+      - `packages/hosts`, whole suite: 1031 pass, 3 skip, 0 fail. Kernel `docs`, `examples-boundary`, `packaging` tests: 133 pass. `bun examples/headless-host.ts`: exit 0.
+      - Biome on the touched files: clean (organizeImports reds in `answers.test.ts`, `route.test.ts`, `authority.ts` are pre-existing, not touched).
+      - `host-builder-index`: `api.json` and `errors.json` regenerated; `--check` fresh.
+      - `release.mjs gate --update-baseline`: only the known reds (version `ranges`; tarball and kernel budgets, plan 252).
+    - **Baseline diff** (`arnilo__prism-hosts.txt`, this task's lines, all additive; the file's other changed lines are Tasks 3–4, still uncommitted):
+      - `./headless ScheduleState`: `status` `+ "failed"`.
+      - `./headless SchedulerErrorContext`: new.
+      - `./headless SchedulerOptions`: `+ onError?`.
+      - Nothing removed.
+    - **Sweep:** none; no name was retired.
+    - **Docs.** `packages/hosts/headless/README.md`: `onError` option row, new "Failed firings" section, `list()` includes failed schedules, bad rows are skipped, a failed schedule cannot resume, storage failures outside a firing still surface from `stop()`. `packages/hosts/CHANGELOG.md` and `CHANGELOG.md`: `## [Unreleased]`, Fixed.
+    - **For later tasks.** None of Tasks 6–9 touch the scheduler. A firing that fails after the claim and whose failure record also fails to write is left at `lastFiring: running` (reported as `storage`); that is the existing claim-to-start durability gap (`plans/backlog.md` "Revisit scheduler claim-to-start crash loss"), unchanged.
 
-- [ ] Task 6: Remote always delivers the run's outcome within the frame limit
+- [x] Task 6: Remote always delivers the run's outcome within the frame limit
   - Acceptance Criteria:
     - Functional:
       - The client sends its inbound `maxFrameBytes` in `initialize` (new optional param); the server bounds every outbound frame to the smaller of that and its own `limits.maxFrameBytes`.
@@ -449,7 +569,7 @@ Cost knobs: the AG-UI and remote registries keep up to their cap of idle session
       - A client that advertises the new capability `"settled.compact"` (`KNOWN_CAPABILITIES`, `protocol.ts:6`) receives `run.settled` with `message` and no `text`/`content`/`messages`; the client fills `text` and `content` from `message` and `messages` from the `message.completed` events it received. Other clients keep the full result, unless it exceeds the bound, in which case they get the compact form.
       - If even the compact `run.settled` exceeds the bound, it is sent without `message` and with `truncated: true`, so the terminal frame is always delivered.
       - Scenario (probes `hosts-protocol/remote2.ts`, `hosts-protocol/remote3.ts`): over WebSocket with 1 MiB frames, a 300 KB reply delivers six events and then the connection closes with no `run.settled`; over stdio with `maxFrameBytes: 4096` and a 6 KB reply, only `run.started,turn.started` arrive, no `run.settled`, while the run finished on the server. After the fix both receive `run.settled`, with omission notices for the oversized events.
-    - Performance: One serialization per event (already done); `run.settled` carries the final message once instead of four times.
+    - Performance: `run.settled` carries the final message once instead of four times. (Amended at execution: the bound check in the dispatcher's `send` serializes each outbound frame once to measure it, and the transport serializes it again to write it. `RemoteTransport.send` takes an object, and passing pre-serialized text would change that exported interface. The cost is recorded in Compromises Made.)
     - Code Quality: The frame bound is computed once per connection at `initialize`.
     - Security: The client's announced limit can only lower the server's bound, never raise it.
   - Approach:
@@ -461,13 +581,18 @@ Cost knobs: the AG-UI and remote registries keep up to their cap of idle session
       - Bump `REMOTE_PROTOCOL` to `/2` — rejected: the capability flag keeps old clients working.
     - Chosen Approach:
       - Bound every frame, replace an oversized event with a notice, always send a compact terminal frame.
+      - (Amended at execution.) The bound lives in the dispatcher's `send`, so it covers every outbound frame, responses included: an oversized response answers `frame_too_large` for that request. The `FrameTooLargeError` it throws carries `bytes`; it is internal and not exported.
+      - (Amended at execution.) `run.settled` falls back in four steps: full, compact, compact without `message` plus `truncated: true`, and finally only ids, `status`, `leafId` and `truncated: true`. The last step makes the "always delivered" criterion hold even when `error` or `pending` is large.
+      - (Amended at execution.) WebSocket: the probe's 300 KB case closed because `transports/network.ts` closed the connection whenever `ws.send` returned `<= 0`. Bun returns `-1` for "enqueued under backpressure" (Bun docs, WebSockets › Backpressure), which is not a failure. Now `-1` makes the next frame wait for the new `websocket.drain` handler, and only `0` (dropped) closes the connection. The frame bound alone did not fix this case, because each 300 KB frame is under 1 MiB.
     - API Notes and Examples:
       ```json
       {"jsonrpc":"2.0","method":"run.event.omitted","params":{"sessionId":"s","runId":"r","type":"message.completed","bytes":301234}}
       {"jsonrpc":"2.0","method":"run.settled","params":{"sessionId":"s","runId":"r","result":{"status":"completed","message":{"role":"assistant","content":[…]}}}}
       ```
     - Files to Create/Edit:
-      - `packages/hosts/remote/src/serve.ts`, `protocol.ts`, `dispatcher.ts`, `connect.ts`, `session-proxy.ts`, `transports/client.ts`
+      - `packages/hosts/remote/src/serve.ts`, `protocol.ts`, `dispatcher.ts`, `limits.ts` (`MIN_FRAME_BYTES`, internal), `connect.ts`, `session-proxy.ts`, `transports/network.ts` (amended: WebSocket drain; `transports/client.ts` needed no change)
+      - `packages/hosts/remote/src/bun-module.d.ts`, `apps/prism-agent/src/bun-module.d.ts`: `websocket.drain` declared
+      - `packages/hosts/host-builder/data/api.json`, `errors.json`: regenerated
       - `packages/hosts/remote/src/__tests__/frames.test.ts`: new
       - `scripts/compat-baseline/arnilo__prism-hosts.txt`: additive (capability and notification names)
       - `packages/hosts/remote/README.md` (protocol section), `packages/hosts/CHANGELOG.md`, `CHANGELOG.md`
@@ -488,8 +613,37 @@ Cost knobs: the AG-UI and remote registries keep up to their cap of idle session
       - `packages/hosts/CHANGELOG.md`, `CHANGELOG.md`: `## [Unreleased]`, Fixed
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-08):
+    - **What changed.**
+      - `dispatcher.ts`: `send` measures `Buffer.byteLength(JSON.stringify(frame))` against `outboundBytes` before any transport, and throws the internal `FrameTooLargeError` (`RemoteError` code `frame_too_large`, plus `bytes`).
+      - `outboundBytes` starts at `limits.maxFrameBytes`. A server lowers it once, at `initialize`, to the client's `maxFrameBytes`. A value that is not a safe integer ≥ 1024 (`MIN_FRAME_BYTES`, now shared with `limits.ts`) is refused with `invalid_params`. The client dispatcher sends its own `limits.maxFrameBytes`.
+      - `serve.ts`:
+        - `notifyEvent` turns a `FrameTooLargeError` into `run.event.omitted { sessionId, runId, type, bytes }`. Only another failure marks the client gone.
+        - `notifySettled` tries the forms in order (full unless `settled.compact`, then compact, then without `message`, then ids only). It stops at the first that is sent, or at the first non-size failure.
+        - The server offers `settled.compact`.
+      - `protocol.ts`: adds `settled.compact` to `KNOWN_CAPABILITIES`, `run.event.omitted` to `SERVER_NOTIFICATIONS`, `InitializeParams.maxFrameBytes`, the `run.event.omitted` entry in `RemoteNotifications`, and `run.settled`'s `truncated?: true`.
+      - `connect.ts` offers `settled.compact`. `session-proxy.ts` records each `message.completed` of the active run, and `completeResult` fills `text`, `content` and `messages` when they are missing. A `truncated` result keeps `text: ""` and `content: []`.
+      - `transports/network.ts`: the WebSocket drain fix (see Chosen Approach).
+    - **Tests.**
+      - `frames.test.ts` has 7 tests, all pass. Remote suite: 94 pass. Devtools, headless resume and remote together: 148 pass. `bun run typecheck` is green.
+      - Before the fix, probes `remote2.ts` and `remote3.ts` reproduced both failures (stdio: `run.started,turn.started`, no `run.settled`; WebSocket 300 KB and 900 KB: closed after 6 events). After the fix both deliver `run.settled` with the connection open.
+    - **Baseline diff** (`arnilo__prism-hosts.txt`, additive, no removals):
+      - `./remote InitializeParams`: + `maxFrameBytes?: number`
+      - `./remote KNOWN_CAPABILITIES`: + `"settled.compact"`
+      - `./remote RemoteNotifications`: + `"run.event.omitted"`; `run.settled.result` is now `RunResult & { readonly truncated?: true }`
+      - `./remote SERVER_NOTIFICATIONS`: + `"run.event.omitted"`
+    - **Gate.** Compat is clean after the baseline update. Gate reds already present before this task (ranges bumps, tarball and kernel budgets) stay with plan 252.
+    - **Host-builder index.** Regenerating it also picked up stale `errors.json` rows from Tasks 3–4 (ag-ui and mcp-server line moves, the `overloaded` code). `--check` is fresh. `host_builder_index_is_fresh` needs `--timeout=60000` under load. The host-builder tarball budget test is red, as before (plan 252).
+    - **Sweep.** No names retired.
+    - **Limits inventory.**
+      - The new `MIN_FRAME_BYTES` is listed by hand as a `format` row in `scripts/limits-inventory.json`, with its row added to `docs/limits.md` and the counts updated. `--update` would also seed other tasks' unlisted constants, and `--emit-docs` reverts hand edits in `docs/limits.md`, so neither was used.
+      - `limits-inventory.test.mjs` still fails, as it did before, on other plans' unlisted or pending rows (approval, guardrail-packs, hooks-json, keyring, memory-system). It no longer reports any remote row.
+    - **Lint.** Biome is clean on the touched files. `remote/src/wire.ts` has an unsorted import that was already there; this task does not touch it.
+    - **For later tasks.**
+      - Task 7 edits `serveConnection` near `forward`. Keep `notifyEvent` and `notifySettled`, and the `touch` in `forward`'s `finally`.
+      - The remote client's `settled` still does not match `runId` (Further Actions, unchanged).
 
-- [ ] Task 7: Remote and A2A scope sessions by principal when the host gives no scope
+- [x] Task 7: Remote and A2A scope sessions by principal when the host gives no scope
   - Acceptance Criteria:
     - Functional:
       - **remote**: when `authenticate` is set and `ownershipFor` is not, the server uses `(principal) => ({ userId: principalKeyOf(principal) })` (`serve.ts:88-90`), adding only fields the agent's own `ownership` leaves undefined. `sessions.open`, `sessions.list`, `run`, `sessions.resume`, `sessions.messages` and pending-decision resume all receive it, as they do a host `ownershipFor` today (`serve.ts:313`).
@@ -528,6 +682,7 @@ Cost knobs: the AG-UI and remote registries keep up to their cap of idle session
     - `remote_agent_level_user_id_is_not_overridden`.
     - `a2a_evicted_context_is_not_adoptable` (probe first).
     - `a2a_pending_decision_after_restart_is_not_answerable_by_another_principal`.
+    - (Added at execution) `a2a_explicit_shared_ownership_keeps_sharing`.
   - Documentation/Wiki Assessment:
     - Public API or behavior impacted: yes — a default scope; a corrected security claim
     - Docs pages to create/edit:
@@ -536,8 +691,25 @@ Cost knobs: the AG-UI and remote registries keep up to their cap of idle session
       - `packages/hosts/CHANGELOG.md`, `CHANGELOG.md`: `## [Unreleased]`, Security (behavior-changing)
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-08):
+    - **What changed.**
+      - `remote/src/serve.ts`: new internal `principalOwnership(agent, principal)` returns `{ userId: principalKeyOf(principal) }`, or `{}` when `agent.config.ownership.userId` is set. `createServerState` stores `ownershipFor: full.ownershipFor ?? principalOwnership`, so `ServerState.ownershipFor` is now always set (internal type, not exported). `serveConnection` applies it only when the connection has a principal, and a principal exists only when `authenticate` is set, so stdio, memory and loopback connections stay unscoped as before. Every consumer already read the one `ownership` value (open, list, run, continue, resume, pending-decision resume), so nothing else changed.
+      - `a2a/src/serve.ts`: `authorizeCall` uses `result.ownership ?? options.ownershipFor?.(principal) ?? principalOwnership(agent, principalKey)`. A new internal `principalKeyOf` replaces the inline key; its format matches remote's.
+      - The derived scope sets only `userId`, so "adding only fields the agent's own `ownership` leaves undefined" reduces to dropping `userId` when the agent sets one. Then the derived scope is `{}`, and principals of such an agent share stored sessions under the agent's `userId`. In-process isolation still holds for them.
+      - Doc comments on `ServeAgentOptions.ownershipFor`, `A2AAuthorization.ownership` and `ServeA2AOptions.ownershipFor` state the default and the `() => ({})` opt-out.
+    - **Tests.**
+      - New `remote/src/__tests__/principal-isolation.test.ts` has 3 tests. "Restart" is a fresh `createServerState` on the same agent and store. Without the fix, `remote_stored_session_is_invisible_to_another_principal` fails (Bob lists the session). The other two pass either way, as intended.
+      - New `a2a/src/__tests__/principal-isolation.test.ts` has 3 tests, the third added at execution. Without the fix, `a2a_evicted_context_is_not_adoptable` and `a2a_pending_decision_after_restart_is_not_answerable_by_another_principal` fail.
+      - Remote: 97 pass. A2A: 32 pass. `bun run --filter @arnilo/prism-hosts test`: 1043 pass. `bun run typecheck` is green.
+      - Prerequisite fix: `remote/src/__tests__/frames.test.ts:81` (Task 6) passed `sessionId: string | undefined` into a `JsonValue`, which broke `bun run typecheck`. It now passes `sessionId ?? ""`.
+    - **Baseline.** No export moved, and `release.mjs gate` reports compat clean. The gate's kernel budget reds were already present and stay with plan 252.
+    - **Host-builder index.** Regenerated, and `--check` is fresh. The diff also carries other working-tree rows (mcp-server, ag-ui).
+    - **Sweep.** No names retired.
+    - **Lint.** Biome is clean on the new tests and the remote edits. `a2a/src/serve.ts` has an unsorted `@arnilo/prism` import that was already there; this task does not touch it.
+    - **Docs.** `remote/README.md` (options row, isolation bullets), `a2a/README.md` (options row, ownership bullet), and `docs/host-security.md` (the corrected paragraph, which also names the A2A default). Both changelogs have a Security (behavior-changing) entry with the upgrade note.
+    - **For later tasks.** Plan 262's host kit should merge the two `principalKeyOf` and `principalOwnership` copies.
 
-- [ ] Task 8: `serveMcp({ http })` is closed by default
+- [x] Task 8: `serveMcp({ http })` is closed by default
   - Acceptance Criteria:
     - Functional:
       - `serveMcp` with `http` and no `authorize` throws `McpBridgeError` with code `ERR_PRISM_MCP_AUTHORIZE_REQUIRED` at construction (`serve.ts:45-47`). stdio and a host `transport` keep `authorize` optional (the host owns the pipe).
@@ -582,12 +754,23 @@ Cost knobs: the AG-UI and remote registries keep up to their cap of idle session
       - `packages/hosts/CHANGELOG.md`, `CHANGELOG.md`: `## [Unreleased]`, Security (breaking for HTTP hosts without `authorize`)
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-08):
+    - **What changed** (`packages/hosts/mcp-server/src/serve.ts`, `types.ts`):
+      - `serveMcp` throws `McpBridgeError("ERR_PRISM_MCP_AUTHORIZE_REQUIRED: …")` when `http` is set without `authorize`, right after the one-transport check. `McpBridgeError` has no `code` field; the code is the message prefix, as `ERR_PRISM_MCP_FORBIDDEN` and `ERR_PRISM_MCP_SESSION_LIMIT` already are. No `errors.ts` was needed.
+      - **Loopback Host default.** `createPrismMcpWebHandler`'s `allowedHosts` is an exact `host[:port]` match, so it cannot say "any port". `serveMcp` therefore checks in its own `handler` wrapper when `http.allowedHosts` is undefined, before the web handler is even built: the Host header, or the request URL's host when a web-standard `Request` carries none (`Host` is a forbidden header in `fetch`, so in-process requests have none), parsed with `new URL("http://" + host).hostname` against `localhost`, `127.0.0.1`, `[::1]`. Anything else, or unparsable, answers 403 `{ error: { message: "Invalid Host header" } }`, the shape `server.ts` `httpError` uses. An explicit `allowedHosts` turns the wrapper off and the web handler's exact check applies. `createPrismMcpWebHandler` is unchanged.
+      - **`prompts`.** New `ServeMcpOptions.prompts?: readonly string[]`; `promptCommands` resolves the names against `agent.commands.list()` once at construction (unknown → `ERR_PRISM_MCP_UNKNOWN_PROMPT: <name> …`), and the factory registers only those. Default none.
+    - **Tests.** New `serve-defaults.test.ts`, 6 tests. With the three changes reverted in place, 4 fail (`http_without_authorize_fails_construction`, `foreign_host_header_is_refused_by_default`, `commands_are_not_prompts_unless_listed`, `unknown_prompt_name_fails_construction`); `explicit_allowed_hosts_replace_the_default` and `stdio_without_authorize_still_starts` pass either way, as intended. Existing tests updated: `serve.test.ts` (`serve_mcp_lists_commands_as_prompts` passes `prompts`; the exactly-one-transport case adds `authorize`), `session-lifetime.test.ts` (both `{ http }` cases add `authorize`).
+    - **Callers.** No example, `apps/prism-agent` or script calls `serveMcp({ http })`; `examples/mcp-server.ts` only shows it in a comment, now with `authorize`. `install-smoke.test.ts` uses a transport with `authorize` already.
+    - **Checks.** mcp-server 65 pass; `bun run --filter @arnilo/prism-hosts test` 1049 pass, 2 skip; `docs.test.ts` + `install-smoke.test.ts` 84 pass (includes `examples_demos_run_to_completion_and_emit_no_secret`); `security:threat-suites` 52 pass; `bun run typecheck` green; biome clean on the touched files (`mcp-server/src/index.ts` export order is pre-existing and untouched).
+    - **Baseline.** `release.mjs gate --update-baseline`: this task's row is additive, `./mcp-server ServeMcpOptions` gains `readonly prompts?: readonly string[]`. The rewrite also records rows from Tasks 3–7's uncommitted work (ag-ui, headless, `CreatePrismMcpWebHandlerOptions.onSessionEnd`, …); no removals. Gate reds (version ranges, tarball and kernel budgets) are pre-existing and stay with plan 252.
+    - **Host-builder index** regenerated; `--check` fresh. **Limits inventory:** no mcp-server findings (the 48 findings are pre-existing). **Sweep:** 0 retired-name hits; nothing retired.
+    - **Docs.** `mcp-server/README.md` (intro, a "closed by default" block under Transports with the example, Security bullet), `docs/host-security.md` (the MCP server/remote paragraph names the three defaults), both changelogs (Security, breaking for HTTP hosts without `authorize`, with the upgrade note), `ServeMcpOptions` doc comments.
 
-- [ ] Task 9: The JSON-RPC driver transport applies backpressure instead of failing on a notification burst
+- [x] Task 9: The JSON-RPC driver transport applies backpressure instead of failing on a notification burst
   - Acceptance Criteria:
     - Functional:
       - Kernel: `JsonRpcPeerOptions.onNotification` (`src/driver-kit/process/json-rpc.ts:14`) may return `Promise<void>`; `handle` awaits it (`:59-62`), so the read loop, and with it the vendor's stdout pipe, pauses until it resolves. A rejection ends the read loop as a throwing handler does today (`json-rpc.ts:119-124`: pending requests reject, `closed` rejects), and driver-process fails the run through `peer.closed` (`transports/json-rpc.ts:85-88`).
-      - driver-process (`packages/hosts/driver-process/src/transports/json-rpc.ts:30-50`): once the run's frame iterator is consuming, `onNotification` resolves only when the queue is below a high-water mark of 256 frames (resuming at 128). While `open` awaits an opening request's reply (`:96-105`), notifications are buffered without waiting (the reply is behind them on the pipe), bounded by 8 MiB of frame bytes; past that the run fails with today's `vendor_request_failed: pending frame limit exceeded`. While the frame consumer has a stdin write waiting on drain (`turn.ts:50`, `:102`, `:109` → the stdin writer), `onNotification` does not wait for room either and buffers under the same 8 MiB bound (Task 1 (d): a vendor blocked writing stdout that stops reading stdin would otherwise deadlock both sides).
+      - driver-process (`packages/hosts/driver-process/src/transports/json-rpc.ts:30-50`): once the run's frame iterator is consuming, `onNotification` resolves only when the queue is below a high-water mark of 256 frames (resuming at 128). While `open` awaits an opening request's reply (`:96-105`), notifications are buffered without waiting (the reply is behind them on the pipe), bounded by 8 MiB of frame bytes (new host setting `ProcessDriverConfig.maxBufferedFrameBytes`, minimum 1024; owner call 2026-12-08, because the strict limits-inventory gate needs a ceiling's host setting); past that the run fails with today's `vendor_request_failed: pending frame limit exceeded`. While the frame consumer has a stdin write waiting on drain (`turn.ts:50`, `:102`, `:109` → the stdin writer), `onNotification` does not wait for room either and buffers under the same 8 MiB bound (Task 1 (d): a vendor blocked writing stdout that stops reading stdin would otherwise deadlock both sides).
       - Scenarios (probes `kernel-plumbing/p4.ts`, `kernel-plumbing/p4b.ts`): one 27 KB stdout chunk carrying 400 small notifications, with 1 ms of consumer I/O per frame, fails today after one frame with `vendor_request_failed: pending frame limit exceeded`; with a microtask-only consumer, 5,000 notifications fail at frame 768. After the fix both consume every notification.
     - Performance: Memory per run is bounded by 256 frames while streaming and 8 MiB while opening; the vendor process blocks on a full pipe instead of the run failing.
     - Code Quality: The type change is additive; the existing `jsonl` and `json-rpc` transports keep their shapes.
@@ -609,7 +792,9 @@ Cost knobs: the AG-UI and remote registries keep up to their cap of idle session
     - Files to Create/Edit:
       - `src/driver-kit/process/json-rpc.ts`
       - `packages/hosts/driver-process/src/transports/json-rpc.ts`
-      - `src/__tests__/driver-primitives.test.ts` (peer case); `packages/hosts/driver-process/src/__tests__/json-rpc-backpressure.test.ts`: new
+      - `packages/hosts/driver-process/src/adapter.ts`, `driver.ts`: `maxBufferedFrameBytes` config (added at execution)
+      - `src/__tests__/driver-primitives.test.ts` (peer case); `packages/hosts/driver-process/src/__tests__/json-rpc-backpressure.test.ts`: new; `json-rpc.test.ts`: `json_rpc_open_frame_backlog_is_bounded` (257 frames during open) removed, replaced by the byte-bound tests
+      - `scripts/limits-inventory.json`, `docs/limits.md`: the new ceiling row (hand edit)
       - `scripts/compat-baseline/arnilo__prism.txt`: the `JsonRpcPeerOptions` member type
       - `packages/hosts/host-builder/data/api.json`: regenerate
       - `docs/drivers.md`, `packages/hosts/driver-process/README.md`, `CHANGELOG.md`, `packages/hosts/CHANGELOG.md`
@@ -631,6 +816,19 @@ Cost knobs: the AG-UI and remote registries keep up to their cap of idle session
       - `CHANGELOG.md`, `packages/hosts/CHANGELOG.md`: `## [Unreleased]`, Fixed
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-08):
+    - **What changed.**
+      - Kernel (`src/driver-kit/process/json-rpc.ts`): `onNotification` is typed `=> void | Promise<void>` and `handle` awaits it, so the read loop stops pulling `readJsonl` until it resolves. A rejection ends the loop like a throw (pending requests reject, `closed` rejects). Documented on the option and in `docs/drivers.md`.
+      - driver-process transport (`transports/json-rpc.ts`): the queue holds `{ item, bytes }`. `onNotification` pushes, then returns a room promise only when the frame iterator is consuming, no `open` is in flight, no `send` write is in flight, and 256 frames wait; `take()` resolves it at ≤128. `open` and `send`'s notify writes (`writes()`) count themselves and release a paused reader on entry. `close`, `peer.closed`, `fail` and the iterator's `finally` (a consumer that breaks) release too. Every push is checked against `maxBufferedBytes` (`ctx.config.maxBufferedFrameBytes ?? 8 MiB`); the 256-frame count cap is gone. Notification bytes are the re-serialized envelope (`Buffer.byteLength(JSON.stringify)`); invalid items count their ≤256-char preview; request results count 0.
+      - Not covered by the write guard: `send`'s *request* writes (`peer.request` is fire-and-forget, so the consumer does not wait on them) and the peer's own `respond` writes for server→client requests. Neither blocks the frame consumer, so the consumer keeps draining and a paused reader resumes at 128.
+    - **Owner call (2026-12-08).** The strict limits-inventory gate refuses a ceiling without a host setting, so the 8 MiB bound became `ProcessDriverConfig.maxBufferedFrameBytes` (config schema `integer, minimum 1024, default 8388608`), inventoried as a ceiling, `processDriver(adapter)({ maxBufferedFrameBytes })`.
+    - **Tests.** `json-rpc-backpressure.test.ts`, 9 tests: probes p4 and p4b as transport tests; `notifications_before_open_reply_do_not_deadlock`; `paused_read_with_pending_stdin_write_does_not_deadlock` (a vendor that reads stdin only after writing all stdout through a 1 KiB pipe); `vendor_blocks_on_full_pipe_while_consumer_is_slow` (the vendor stays < 400 lines ahead); `flood_past_open_byte_bound_fails_the_run` (9,000 × 1 KiB during open); `host_set_buffered_frame_bytes_lowers_the_open_bound`; `open_notifications_under_byte_bound_are_kept` (300 during open, over the old cap); `burst_after_prompt_with_real_process_completes` (2,000). Kernel: `peer_awaits_async_on_notification`, `peer_rejecting_on_notification_rejects_closed_and_pending`. Each guard was removed in place and checked: no open guard → the open test hangs; no write guard → the stdin test hangs; no pause → the pipe test fails (vendor 1,899 lines ahead). The first versions of the two deadlock tests passed without their guards (the consumer drained too fast, and the stdin signal fired early); they were rewritten until they failed.
+    - **Trap.** The transport reads `ctx.config`; a hand-built test `ctx` needs `config: {}`. The git-ignored probes p4/p4b now need the same to run.
+    - **Checks.** driver-process + host-builder 217 pass; `driver-primitives` 14 pass; `docs.test.ts` 69 pass; `security:threat-suites` 52 pass; `bun run typecheck` green; biome clean on the touched files.
+    - **Baseline.** One row, patched by hand (`--update-baseline` would sweep other tasks' rows): `./driver-kit JsonRpcPeerOptions` `onNotification` return type `void` → `void | Promise<void>`, additive. The gate's other reds (version ranges, tarball and kernel budgets) are pre-existing and stay with plan 252.
+    - **Limits.** New row `DEFAULT_MAX_BUFFERED_FRAME_BYTES` (ceiling) in `scripts/limits-inventory.json` and `docs/limits.md`; the inventory has 48 findings, none from driver-process (49 before, including this task's unlisted constant). Running `--emit-docs` clobbered other hand-edited rows; the page was rebuilt from HEAD plus this plan's rows (do not run `--emit-docs`).
+    - **Host-builder index** regenerated; `--check` fresh. **Sweep:** nothing retired.
+    - **Docs.** `docs/drivers.md` (async `onNotification`), `driver-process/README.md` (config table row, the frame bounds paragraph), both changelogs (Fixed).
 
 ## Verification (whole plan)
 
@@ -647,9 +845,22 @@ Cost knobs: the AG-UI and remote registries keep up to their cap of idle session
 - `bun run test`
 - `bun scripts/release.mjs gate`
 
+Results (run 2026-12-08 after Task 9, with the uncommitted work of plans 220.1 and 241–247 in the tree):
+
+- Green: `build:core`; `typecheck`; `session-close-last-handle` + `driver-primitives` (21 pass); `@arnilo/prism-hosts` (1057 pass, 2 skip); `@arnilo/prism-agent`; `host-builder-index --check` (fresh); `docs.test.ts` (69 pass); `security:threat-suites` (52 pass).
+- `@arnilo/prism-tools`: one failure, `hard_deny_decision_budget` (1,000 decisions took 110 ms, budget 50). It also fails alone on an idle machine, and `packages/tools/coding` has no uncommitted change, so it is red at HEAD and not from this plan.
+- `limits-inventory.mjs`: 48 findings, none from this plan's packages (unlisted memory and guardrail constants, three `pending` memory rows, stale defaults).
+- `bun run test`: 41 failures in 4 of 9 stages, none naming a file this plan changed: kernel, export-surface and tarball budgets (plan 252); non-null budget (memory, coding, providers, `src` from other plans); limits inventory; dead-export candidates and the `node:test` import (plan 220.1's memory-bench work); biome lint SARIF, live matrix, package-truth evidence, host-builder eval criteria and tarball budget; timing budgets (`contextBudget-10k-history` p95, guardrail linear scan, envelope max-page).
+- `release.mjs gate`: no compat finding. Version ranges, tarball and kernel budgets stay with plan 252.
+
 ## Compromises Made
 
-- To be filled after tasks are completed and tests pass.
+- Task 6: every outbound remote frame is serialized twice, once by the dispatcher to measure it and once by the transport to write it. Removing the second pass means changing `RemoteTransport.send` to accept pre-serialized text, which is an exported interface change. The bound check is the point of the task, so the extra pass stays. Priority P3.
+- Task 9: the JSON-RPC transport re-serializes every notification envelope (`JSON.stringify`) to count its bytes against `maxBufferedFrameBytes`, because the peer hands over parsed values, not the line. Priority P3. Passing the line's byte length to `onNotification` would be another driver-kit option change.
+- Task 9: the reader does not pause while a `send` notify write or an opening request is in flight, so during those windows memory is bounded only by `maxBufferedFrameBytes` (8 MiB), not by 256 frames. Pausing there can deadlock (Task 1 (d)). Priority P3.
+- Tasks 4, 6, 8, 9: generated files (`docs/limits.md`, `scripts/limits-inventory.json`, the compat baselines) were patched by hand, because the generators also rewrite other plans' uncommitted rows. Priority P2. Owner: plan 252 regenerates them.
+
+Recorded in plans/backlog.md.
 
 ## Further Actions
 
@@ -657,4 +868,7 @@ Cost knobs: the AG-UI and remote registries keep up to their cap of idle session
   - Channels (`packages/hosts/channels/src/runtime-turn.ts:537`, `:304`) and evals (`packages/hosts/evals/src/experiment.ts:235`, `scenario-runner.ts:137`) open a session handle per turn, trial, or scenario and never close it. Plan 248 does not cover this. Hand it to plan 263 (channel adapter kit) and an evals backlog entry. Priority: high, because the leak grows with every turn.
   - A2A: concurrent first opens of one `contextId` orphan a handle (`a2a/src/serve.ts:174-194`), and an eviction can close a handle between `entries()` and `reserve` (`:579-582`, `:455`). Hand to plan 262 (host kit moves A2A). Priority: medium.
   - Remote client `settled` does not match `runId` (`remote/src/session-proxy.ts:111-113`). Priority: low.
-- To be completed after task completion with improvements, rationale, and priority.
+- `hard_deny_decision_budget` (`packages/tools/coding/src/__tests__/hard-deny.test.ts:272`) fails at HEAD on this machine (110 ms for 1,000 decisions against 50 ms, idle). Either the hook regressed or the budget does not fit the machine. Priority: P2.
+- After Phase 20 commits, re-run `bun run test` on a quiet tree and confirm the hosts and driver suites stay green beside the other plans' fixes. Priority: P2.
+
+Recorded in plans/backlog.md.

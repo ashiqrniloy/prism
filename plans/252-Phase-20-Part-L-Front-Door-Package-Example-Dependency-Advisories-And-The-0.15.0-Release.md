@@ -21,7 +21,7 @@ This plan implements roadmap **Phase 20 Part L** (entry written by plan 241 Task
 
 ## Tasks
 
-- [ ] Task 1: The front-door package example loads on the shipped kernel, enforced by a docs test
+- [x] Task 1: The front-door package example loads on the shipped kernel, enforced by a docs test
   - Acceptance Criteria:
     - Functional:
       - `README.md` ("Write a package") and `PRODUCT.md` ("Writing a package") declare `requires: { api: 2 }` (the kernel's `KERNEL_API_LEVEL` when this task runs).
@@ -78,8 +78,16 @@ This plan implements roadmap **Phase 20 Part L** (entry written by plan 241 Task
       - `CHANGELOG.md`: `## [Unreleased]`, Fixed
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-09):
+    - Changed: `README.md` and `PRODUCT.md` declare `requires: { api: 2 }`. `PRODUCT.md` now defines `audit` (an `unknown[]`) and `isDangerous(args)` inline. `isDangerous` matches `rm -rf` or `sudo` in a string `args.command`, and the observer pushes each `tool.completed` event. The `docs/packages.md` API-level sentence now states the rule: a package loads where the kernel's supported levels include its `requires.api`, a `0.Y.0` may raise the level, and an unsupported level fails with `kernel_api`. `CHANGELOG.md` `[Unreleased]` has a Fixed entry.
+    - Test: `src/__tests__/docs.test.ts` has a new `describe("plan 252 Task 1: front-door package examples")`:
+      - `front_door_package_examples_load` finds each block by its heading and writes it under `node_modules/.prism-front-door-*` so `@arnilo/prism` resolves to the workspace. It imports the block and calls `createAgent({ model: "mock/demo", packages: [mockProvider([]), def] })`, then asserts `inspect()` lists `@acme/prism-audit` with status `loaded`. A README copy at `api: 1` must reject with `kernel_api`.
+      - `front_door_api_level_matches_kernel` scans fenced code in `README.md`, `PRODUCT.md` and live `docs/*.md` against `SUPPORTED_API_LEVELS` (imported from `src/version.ts`, which is not a root export), and requires at least two hits.
+      - Probe confirmed: with `README.md` set back to `api: 1`, both tests fail. After the fix the docs suite passes 71/71. `bun run typecheck` and biome are clean.
+    - Budgets: `scripts/budgets.json` was not touched. `scripts/budget-gate.test.mjs` was already red on this tree from uncommitted Phase 20 work: kernel packed +65,244 B, unpacked +195,617 B, fileCount +2, rootExports +14, sourceLines +951, plus per-package export counts and the non-null allowlist. This task adds only +287 B unpacked (PRODUCT +181, packages.md +106, README ±0). Task 5's dated rebaseline covers it.
+    - For Task 5: if D1 raises the level to 3, these two tests fail until `README.md`, `PRODUCT.md` and the `docs/*.md` examples (`packages.md`, `testing.md`, `compatibility.md`, `decisions.md`) follow. `docs/compatibility.md:12,80` state "`requires: { api: 2 }`" in prose, which the fenced-code scan does not check; update them with the level.
 
-- [ ] Task 2: Dependency advisories: patched `fast-xml-parser`, `cross-spawn` resolved, `security.yml` green
+- [x] Task 2: Dependency advisories: patched `fast-xml-parser`, `cross-spawn` resolved, `security.yml` green
   - Acceptance Criteria:
     - Functional:
       - `timeout 120 bun audit --json` is run first and its findings recorded in the task note: package, installed version, advisory ids, severity, patched range, and the path that pulls it in. The task note also records whether the `security.yml` job is failing on `main` (`gh run list --workflow security.yml --limit 5`).
@@ -107,10 +115,10 @@ This plan implements roadmap **Phase 20 Part L** (entry written by plan 241 Task
       timeout 120 bun audit --audit-level=moderate
       ```
     - Files to Create/Edit:
-      - `packages/tools/package.json`, `package.json` (`overrides`, tentative — only if no upstream release pulls a patched `cross-spawn`), `bun.lock`
-      - `packages/tools/README.md`, `packages/tools/work/README.md`
+      - `packages/tools/package.json`, `bun.lock` (no root `overrides`: the client's `^7.0.5` admits 7.1.2)
+      - `packages/tools/README.md`, `packages/tools/work/README.md`, `docs/peer-dependencies.md`
+      - `security-artifacts/sbom.spdx.json` (regenerated)
       - `packages/tools/work/src/diagrams/__tests__/xml-validator-cost.test.ts` (created)
-      - `.github/workflows/security.yml` (tentative — only for owner-accepted ignores)
       - `CHANGELOG.md` and `packages/tools/CHANGELOG.md` (`## [Unreleased]`, Security)
     - References:
       - REPORT §6.3 (`bun audit` advisories), REPORT §3.7
@@ -125,8 +133,41 @@ This plan implements roadmap **Phase 20 Part L** (entry written by plan 241 Task
       - `CHANGELOG.md`, `packages/tools/CHANGELOG.md`: Security
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-09):
+    - Audit before the change (`bun audit --json`), 4 advisories, both packages had a patched release:
 
-- [ ] Task 3: Release review and owner decisions (read-only)
+      | Package | Installed | Advisory | Severity | Vulnerable | Patched | Path |
+      | --- | --- | --- | --- | --- | --- | --- |
+      | `cross-spawn` | 7.0.6 | GHSA-ghv9-86vm-4v8m (1250823), Windows batch-file command injection | critical | `>=7.0.0 <7.1.0` | 7.1.0 | `@arnilo/prism-extensions` → `@modelcontextprotocol/client` 2.4.0 (`^7.0.5`) |
+      | `cross-spawn` | 7.0.6 | GHSA-m6qr-m48x-3xhh (1251546), Windows argument injection via backslashes | high | `>=7.0.4 <7.1.0` | 7.1.0 | same |
+      | `cross-spawn` | 7.0.6 | GHSA-w3gc-668g-rf8f (1251581), Windows command injection, non-plain command | high | `>=7.0.0 <7.1.1` | 7.1.1 | same |
+      | `fast-xml-parser` | 5.11.1 | GHSA-7cfw-w2rf-f3jc (1251098), quadratic `XMLValidator` attribute scan | moderate | `<=5.12.0` | 5.12.1 | `@arnilo/prism-tools` (optional peer + dev pin) |
+      | `fast-xml-parser` | 5.11.1 | GHSA-474x-hrwr-fgx4 (1246029), quadratic unterminated stop-node scan | low | `<=5.11.2` | 5.12.1 | same |
+
+    - `security.yml` on `main`: the scheduled run of 2026-12-07 (47852881985) **failed** in `supply-chain` on exactly these 4 advisories. The run of 2026-11-30 passed.
+    - Changes:
+      - **fast-xml-parser:** the exact pin moved from 5.11.1 to 5.12.1 in `packages/tools/package.json` (peer `:113`, dev `:170`). The install lines in `packages/tools/README.md:40`, `packages/tools/work/README.md:138` and `docs/peer-dependencies.md:36,52` now name 5.12.1. The lockfile also moved the transitive packages `fast-xml-builder` 1.3.2, `is-unsafe` 2.0.3 and `strnum` 2.5.1. `validateDrawioXml` still checks the byte cap before `XMLValidator.validate`; `xml.ts` was not changed.
+      - **cross-spawn:** `@modelcontextprotocol/client`'s `^7.0.5` already admits a patched version, so `bun update cross-spawn` moved the lockfile to 7.1.2. No `overrides` entry and no client bump were needed, and root `package.json` is unchanged. D7 has nothing to decide, and `security.yml` has no ignores.
+      - `security-artifacts/sbom.spdx.json` was regenerated with `bun scripts/sbom.mjs` and passes `verify-sbom.mjs` against `security/license-policy.json`. It now lists 150 packages, `cross-spawn-7.1.2` and `fast-xml-parser-5.12.1`. The diff also takes in earlier lockfile drift.
+      - `CHANGELOG.md` and `packages/tools/CHANGELOG.md` `[Unreleased]` each have a Security entry.
+    - Test: `packages/tools/work/src/diagrams/__tests__/xml-validator-cost.test.ts`.
+      - `drawio_validation_is_bounded_at_the_byte_cap`: the advisory's shape (`<a` + whitespace run + `=>`) at exactly a 4 MiB `caps.maxBytes` is rejected as malformed in about 150 ms. The bound is 3 s.
+      - `drawio_byte_cap_rejects_before_validation`: the same input at cap + 1 byte throws `DiagramsCapError`.
+      - Proof the shape catches 5.11.1: in a scratch install, 5.11.1 took 4.0 s at 50 KB and 17.3 s at 100 KB (quadratic), so the 4 MiB case would run for hours.
+      - On 5.12.1, the default 32 MiB cap validates in 1.4 s. The test uses 4 MiB so the suite stays fast.
+    - Checks:
+      - `bun audit --audit-level=moderate` exits 0.
+      - Diagrams suite: 31 pass, 1 skip.
+      - `bun run --filter @arnilo/prism-tools test`: 1499 pass, 51 skip, 1 fail. The failure was `hard_deny_decision_budget`, a timing test that ran while typecheck was running in parallel; alone it passes 22/22.
+      - `bun run typecheck`: green. Biome is clean on the changed files.
+      - `docs.test.ts` + `live-doc-check.test.mjs`: 75/76. The failure is `docs/live-testing.md credential matrix is in sync`, caused by an uncommitted edit to the `providers/opencode-go` row from other in-flight work, not this task.
+    - Finding for Tasks 4/5:
+      - `apps/prism-agent/package.json:24` pins `@arnilo/prism-knowledge` to the registry version `0.14.0-experimental.0`, and `bun.lock:565` resolves it from npm. The workspace is at `0.14.0-experimental.1`. That published copy imports `lexicalTerms` from `@arnilo/prism-memory-system/core`, which the in-flight memory work no longer exports.
+      - A fresh `bun install` puts the copy in `apps/prism-agent/node_modules`, and `@arnilo/prism-agent` typecheck then fails with TS2305/TS2353 in `prism-knowledge/{rag,wiki}`. CI's clean install hits the same failure once this tree lands.
+      - Locally I deleted the copy my install created, so the app resolves the workspace link again.
+      - Task 5's bump must move the app's knowledge range to the workspace version (`0.15.0-experimental.0` per D2), or the app must use `workspace:*`. Task 4's green-tree check must run on a clean install.
+
+- [x] Task 3: Release review and owner decisions (read-only)
   - Acceptance Criteria:
     - Functional:
       - Confirm that plans 241–251 are complete (every task ticked, `## Compromises Made` and `## Further Actions` filled and handed to `plans/backlog.md`), and list any Phase 20 finding a plan closed without a fix, with its reason.
@@ -135,6 +176,31 @@ This plan implements roadmap **Phase 20 Part L** (entry written by plan 241 Task
         - **`bun scripts/release.mjs gate`** and `bun scripts/release.mjs changed`: classify each failure (peer ranges, compat drift, budgets, tarball deny list) and list which bundles changed since their tags.
         - **Registry state** (`npm view` for the seven names) and each name's trusted-publisher state (`bun scripts/registry-cleanup.mjs --trusted-publishers`), read-only.
         - **In-flight work on the tree** that is not Phase 20: the memory track (plans 219.x, 219.3 and later), and any uncommitted provider work (today `packages/providers/bedrock` and the Anthropic provider listed under `## [Unreleased]`).
+          - Pre-assessment of the memory track (2026-12-09, during plan 220.1 Task 12; for Task 3 to confirm on the tree then, not a decision):
+            - **Published / unreleased.** `@arnilo/prism-memory-system@0.14.1` (2026-11-26) is the last publish. Its `## [Unreleased]` holds 25 entries from plans 218.4, 219, 219.1, 219.3, 220 and 220.1, all on branch `plan-219-rehearsal`; `main` stops at 218.5 (`55a188fa`). The same branch carries the Phase 20 work (`7614818c`), so 0.15.0 includes the memory code unless it is deliberately taken out, which means untangling one package.
+            - **Defaults.**
+              - Without host config, only `stm` is on; `ltm`, `rehearsal` and `sleep` stay off.
+              - Inside `ltm`, `triggers` defaults off; `sensitization` does nothing while triggers are off; episode `steps` are off.
+              - So the unreleased long-term capabilities are inert for users who don't opt in. The README already marks Rehearsal, `ltm`, Sleep and the episode scope experimental.
+            - **Ready under D3** (plan complete, gate closed), as experimental:
+              - 218.4: WM removal, done.
+              - 219 / 219.2: episodes, Rehearsal as the only door into long-term memory, `memory.recall` across tiers; gate M-3 closed, R6 accepted as underpowered.
+              - 219.1: retrieval; gate M-T closed.
+              - 219.3: lexical speedups, dense leg dropped; done.
+            - **Not ready under D3:**
+              - Plan 220's capabilities: procedures, skill graduation, triggers, sensitization and priming. Gate M-4 closed without its live run, and gate M-4.1 (plan 220.1 Task 12, running) verifies them with keep/change/remove verdicts.
+              - Plan 220.1's fixes, which belong to M-4.1.
+              - Sleep: config placeholder only; plan 221 has not started.
+            - **Changes to the stable session tier since 0.14.1** (these reach every session-memory user):
+              1. WM removal: a `wm` key now fails closed, and 19 exports are gone. Breaking but low-impact, since WM has been off by default since 0.14.0.
+              2. The session `recall` tool and its config key are retired for `memory.recall`. Breaking; the owner granted a stability exception on 2026-11-30.
+              3. STM writes a code-written `error` record for each failed tool call (plan 220.1 Task 2). This changes what the default compaction records and shows the model, and it landed after the held-out evidence for STM as the default (plan 218.5 Task 8). It has not been re-measured.
+            - **Recommendation for D3:**
+              - Ship the stable session tier, with items 1 and 2 in D5's migration note.
+              - Ship 218.4, 219, 219.1 and 219.3 as experimental, at D2's version.
+              - Before release, rerun the Session-Bench STM-only held-out check, so item 3 is measured. If it regresses, put the failure records behind a flag.
+              - For plans 220 and 220.1, prefer (a): hold 0.15.0 until gate M-4.1 closes and ship them with its verdicts applied.
+              - Alternative (b): ship them as experimental and off by default, with "verification pending" in the changelog. This bends D3 and is the owner's call.
       - Record the owner's answer to each decision; each lists the recommendation first:
         - **D1, API level.** Recommended: if Task 3's measurement finds a breaking kernel change (expected from plan 243's call ids), `KERNEL_API_LEVEL` becomes 3 and every first-party `requires.api` follows, per the roadmap's 0.x rule. Alternative: keep level 2 if every kernel change is additive, documenting plan 243's id change as behavior, not contract.
         - **D2, versions.** Recommended: `@arnilo/prism` and `@arnilo/prism-hosts` 0.15.0 (lockstep); every bundle whose peer on the kernel must move to `^0.15.0` (all of them, under `isKernelMinorPeer`) at **0.15.0**, as plan 240 D5 did for 0.14.0; `@arnilo/prism-knowledge` `0.15.0-experimental.0`. Alternative: the next minor on each independent line.
@@ -174,13 +240,71 @@ This plan implements roadmap **Phase 20 Part L** (entry written by plan 241 Task
       - none
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-09, read-only; no file changed but this plan):
+    - **Tree.** Branch `plan-219-rehearsal`, 20 commits ahead of `main` (`v0.14.3` + 218.5 Task 8), plus 260 modified and 34 untracked paths. The Phase 20 commit `7614818c` ("plans 241-247 in progress") sits on top of the memory-track commits `6116f6bc`…`36ee0b8e` (plans 219, 219.1, 219.2, 219.3, 220, 220.1), and 220.1 commits follow it (`8f0a7682`…`06d23409`). Plans 248–251 and the rest of 241–247 are uncommitted.
+    - **Plans 241–251.** Every task is ticked in all eleven. Bookkeeping is not closed:
+      - `## Compromises Made` / `## Further Actions` are still the template text in 242, 243, 244, 248, 249 and 250. 247's Compromises still carries the template line above its entries.
+      - `plans/backlog.md` has no handoff entry for 242, 243, 248, 249 or 250 (grep for the plan number).
+      - `plans/README.md:400-410` lists 241–244 and 248–251 as `planned`; only 245, 246 and 247 say complete.
+      - All of this goes to Task 4.
+    - **Findings closed without a fix** (each with where it went):
+      - 241 Task 3: a local-path push remote runs `receive-pack` under the remote's own config, which no preflight sees. It was "recorded for plan 242's forge review", but neither plan 242 nor `plans/backlog.md` mentions it. **Dropped; Task 4 adds a backlog entry.**
+      - 247: channels and evals open a session handle per turn, trial or scenario and never close it. Handed to plan 263 and an evals backlog entry (high). The A2A first-open and eviction races went to plan 262. The remote client's `settled` does not match `runId` (low).
+      - 250 Task 8: Readability and turndown are bounded, not replaced (deep-nesting and flat-page hotspots stay, inside the conversion limits).
+      - 251: OOXML libraries are bounded by `zip-bounds`, not patched. The P2 retry after a crash between `markDraft("executed")` and `store.complete` went to plan 265 or 274.
+      - 241, 243, 246, 247, 250 and 251 deferred budgets, generated files and baselines to this plan (Task 5).
+    - **API surface** (working-tree `scripts/compat-baseline/*.txt` against each line's tag; `release.mjs gate` reports no compat drift, so the baselines match the tree):
+
+      | Line (tag) | Removed | Added | Changed | Classification |
+      | --- | --- | --- | --- | --- |
+      | kernel (`v0.14.3`) | 0 | 3 | 12 | additive only. Added: provider-kit `toWireToolCallIds` (243), `budgetProviderMedia` and `BudgetProviderMediaOptions` (245 T4). Changed: optional `providerId` on `ToolCallContent`/`ToolCallDeltaContent` (243) and `provider` on `ThinkingContent` (245 T5); optional `request` arg on the `PackageAPI` credential `store`/`delete` (245 T6); `formatUntrustedToolText` accepts `error` (250 T3); `JsonRpcPeerOptions` notification may return a promise (247 T9); `RoutedProviderRoute.auth` gains `"x-api-key"` and `AnthropicMessagesRouteHooks.structuredOutput` (the Anthropic provider); `OpenAIChat*Options.allowFinalUsageWithoutDone` (Bedrock); `STORE_CONFORMANCE_STEPS` gains `"owner-scope"` (246 T1, a new step third-party stores must pass); `ToolEffectStoreConformanceOptions.maxResultBytes` (243 T5) |
+      | hosts (`v0.14.3`) | 0 | 3 | 24 | **breaking:** Telegram/Signal `authorize` is now required (248 T1), with the new `CHANNEL_AUTHORIZE_REQUIRED_CODE`/`ChannelAuthorizeRequiredError`. The rest is additive (union members and optional fields): ag-ui `close()` and session limits (247 T2–4), scheduler `failed` + `onError` (247 T5), remote frames, `sessions.close`, per-principal limits and `run.event.omitted` (247 T6–7), `serveMcp` prompts and `onSessionEnd` (247 T8), `maxBufferedFrameBytes` (247 T9), eval thresholds (248 T5) |
+      | `prism-ai` (`@0.14.1`) | 0 | 40 | 3 | new `./anthropic` (21) and `./bedrock` (18) subpaths, plus `OPENCODE_GO_RESPONSES_ROUTE`. Changed: openai-codex credential slot/OAuth config (245 T6), `OpenCodeGoRoute` |
+      | `prism-extensions` (`@0.14.1`) | 0 | 6 | 19 | **breaking:** `HooksJsonConfig` loses `allowCommands`/`env`, which move to `HooksJsonOptions` (241 T5, plus the new `parseHooksConfig`). `PERSISTENCE_SCHEMA_VERSION` goes 13 → 15 (migrations 014/015, 241 and 246 T2). The rest is additive: audit `pageOffset` (241/244), guardrail scan options (244 T4–5), keyring `lockTimeoutMs` (244 T3), JSONL `corrupt_session_file` (246 T6), Postgres `logger` (246 T5), owner/legal-hold indexes (246 T1–2), approval `promptMaxChars` (244 T7), `toolResultFoldText` metadata |
+      | `prism-tools` (`@0.14.0`) | 2 | 35 | 52 | **removals:** browser `classifyHost` (no rename: the kernel's host classifier replaces it, 250 T2) and `DEFAULT_IDLE_RUN_TTL_MS` (renamed `DEFAULT_IDLE_SESSION_TTL_MS`, 250 T5); both rows are in `scripts/retired-names.json`. Additions: coding protected paths, `GitUnsafeConfigError` and E2B config (241 T3, 242), web `HtmlConverter` (250 T8), work zip bounds and `work_exec` options (251) |
+      | `prism-memory-system` (`@0.14.1`) | 33 | 88 | 50 | memory track, not Phase 20: WM types and `activeWmItems` (218.4), fabric consolidate/promote and scope steps (219), `./core lexicalTerms`/`tokenizeLexical` (219.1, superseded by `analyzeLexical`/`lexicalFields`). Additions: activation, cues, association, metamemory and recall modes (219.1); episodes and Rehearsal (219); procedures, triggers, skills and priming (220) |
+      | `prism-knowledge` (`@0.14.0-experimental.1`) | 0 | 0 | 1 | `IndexSourcesResult.skippedFiles` (246 T8) |
+
+      Plan 243's ids: the kernel mints a call id only when a provider id collides inside the session (or after compaction), and keeps unique ids unchanged (`unique_provider_ids_are_kept_unchanged`). So the kernel contract does not break; the minting is behavior that goes in the migration note.
+    - **`bun scripts/release.mjs gate`** (exit 1, `env -u CLAUDECODE`), by class:
+      - Ranges: ai, extensions, tools, memory-system and knowledge "changed since v0.14.2 but version is still …" (the version bumps of Task 5).
+      - Compat drift: none.
+      - Bundle budgets: packed bytes over budget for extensions 612,466, memory-system 602,659, ai 129,562 and tools 656,405; hosts unpacked 4,419,847.
+      - Kernel budget: packed +65,604 (1,535,007), unpacked +196,342 (5,044,725), fileCount +2 (379), rootExports +14 (1,671), sourceLines +951 (48,576).
+      - Tarball deny list: no failure.
+      - `release.mjs changed`: all seven bundles.
+    - **Peers.** Every bundle's kernel peer is `^0.14.0` (hosts and tools also `^0.14.0` on extensions; knowledge `^0.14.0` on tools and `^0.14.1` on memory-system). For 0.x, `^0.14.0` excludes 0.15.0, so every bundle must bump with the kernel. `apps/prism-agent/package.json` still pins hosts `^0.14.0` and knowledge `0.14.0-experimental.0` (registry, see Task 2's finding).
+    - **Registry** (`npm view`, read-only):
+      - Latest versions: kernel and hosts 0.14.3; ai 0.14.1; extensions 0.14.1; tools 0.14.0; memory-system 0.14.1, with a stale `experimental` tag still on 0.13.0-experimental.0; knowledge `latest` 0.14.0-experimental.0 and `experimental` 0.14.0-experimental.1.
+      - Every current version carries SLSA provenance, so each name has a working trusted publisher as of its last publish.
+      - `registry-cleanup.mjs --trusted-publishers` only prints the setup steps for the 7 names; it cannot read live publisher state, and `npm whoami` is 401 here. Task 8 still needs the owner to confirm each publisher is live.
+      - **Two stale `release.yml` runs** sit in `waiting` for the `npm-publish` approval since 2026-11-27: 45890432916 (knowledge 0.14.0-experimental.1) and 45890428578 (memory-system 0.14.1). Both versions are already published. The owner should cancel both before Task 9 so an approval never re-runs them.
+    - **In-flight non-Phase 20 work:**
+      - The memory track 219–220.1 is committed on the branch. 220.1's Task 12 (paid gate M-4.1) and Task 13 are open.
+      - `packages/providers/anthropic` and `bedrock` are committed (18 files each, `e3ddea00`, `7614818c`) and in `prism-ai`'s surface.
+      - 220.1's harness work is uncommitted: `scripts/memory-bench/external/frontiermemory/`, including a `__pycache__/*.pyc` that must not be committed, plus `m41-evidence.*` and `docs/_evidence/memory-bench/220.1/…`.
+    - **Owner decisions (2026-12-09):**
+      - **D1:** keep `KERNEL_API_LEVEL` 2. The kernel has no removal and no narrowed contract. Plan 243's id minting and the `owner-scope` conformance step are documented as behavior in the migration note.
+      - **D2:** kernel and hosts 0.15.0 (lockstep). ai, extensions, tools and memory-system 0.15.0. knowledge 0.15.0-experimental.0. Every peer and internal range becomes `^0.15.0`, and the app's knowledge pin moves to the workspace version.
+      - **D3:** 0.15.0 carries Phase 20, the whole memory track on the branch (219–220.1, including 220.1's committed fixes; 220.1 Tasks 12–13 continue after the release), and both new providers, `@arnilo/prism-ai/anthropic` and `/bedrock`.
+      - **D4:** the recommended live set (one smoke per wire plan 245 changed, plus one reference-host coding smoke), with a **$5 total ceiling**, watched while it runs.
+      - **D5:** one "0.14.x → 0.15.0" section in `docs/migration.md`.
+      - **D6:** correct `PRODUCT.md`'s version line in Task 6, and drop the item from plan 267.
+      - **D7:** nothing to decide. Task 2 cleared every advisory, and `security.yml` has no ignores.
+    - **Later tasks amended:**
+      - Task 4: consolidate the whole branch, plus the bookkeeping gaps and the dropped 241 item.
+      - Task 5: no API-level change; versions per D2.
+      - Task 6: migration items per the surface table.
+      - Task 7: the $5 ceiling.
+      - Task 9: cancel the stale runs first.
 
 - [ ] Task 4: Consolidate the release onto `main` and close Phase 20's bookkeeping
   - Acceptance Criteria:
     - Functional:
-      - Everything D3 puts in 0.15.0 is committed and merged into `main` (local; no push), with track-grouped commits whose messages name their plans; what D3 leaves out stays on its branch and is not merged.
+      - Everything D3 puts in 0.15.0 is committed and merged into `main` (local; no push), with track-grouped commits whose messages name their plans. Per D3 (2026-12-09) that is the whole `plan-219-rehearsal` branch: Phase 20 (241–252), the memory track 219–220.1 (including 220.1's harness files; never `__pycache__/*.pyc`), and the Anthropic and Bedrock providers.
       - No secrets are committed (`scripts/live.env`, `scripts/release-evidence.json`, `.env`); the literal-secret scan over the diff hits test fixtures only.
-      - `plans/README.md` marks plans 241–251 complete, and each plan's backlog handoff exists (SKILL.md "Plan end").
+      - `plans/README.md` marks plans 241–251 complete (`:400-410` still say `planned` for 241–244 and 248–251), and each plan's backlog handoff exists (SKILL.md "Plan end"). Task 3 found `## Compromises Made`/`## Further Actions` unfilled in 242, 243, 244, 248, 249 and 250, the template line left in 247, and no `plans/backlog.md` entry for 242, 243, 248, 249 or 250. Fill each from its task notes.
+      - Add a `plans/backlog.md` entry for the dropped 241 Task 3 item (a local-path push remote runs `receive-pack` under the remote's own config, which no preflight sees).
       - `bun run typecheck`, `bun run lint`, `bun run format:check` and `bun run test` are green on `main`, or each remaining failure is named with its cause and the task that owns it.
     - Performance: n/a.
     - Code Quality: The merge does not rewrite history; never `git stash` in this repository (a user stash sits at `stash@{0}`).
@@ -209,7 +333,8 @@ This plan implements roadmap **Phase 20 Part L** (entry written by plan 241 Task
 - [ ] Task 5: API level, versions, peer ranges, baselines, budgets and generated truth
   - Acceptance Criteria:
     - Functional:
-      - Per D1: if the level rises, `KERNEL_API_LEVEL` (`src/version.ts:12`) becomes 3, every first-party `requires: { api: 2 }` (src, packages, apps, scripts, examples, docs code, the `prism new package` template, `examples/define-package.ts`) becomes 3, `api_level_mismatch_fails_closed` proves a level-2 package is refused, and `packaging.test.ts` requires the new level. Task 1's docs test then forces `README.md` and `PRODUCT.md` to follow in the same change.
+      - Per D1 (2026-12-09, keep level 2): `KERNEL_API_LEVEL` stays 2 and no `requires.api` declaration changes. `SUPPORTED_API_LEVELS` is unchanged, so Task 1's docs tests need no edit.
+      - The reference app's `@arnilo/prism-knowledge` dependency (`apps/prism-agent/package.json:24`, a registry pin at `0.14.0-experimental.0`) moves to the decided knowledge version or `workspace:*` (Task 2 finding: the registry copy breaks the app typecheck on a clean install).
       - Per D2: `bun scripts/release.mjs bump` sets the kernel and hosts to 0.15.0 (it syncs `src/version.ts`) and each independent bundle to its decided version; every first-party peer on the kernel and every internal range (hosts → extensions, tools → extensions, knowledge → tools and memory-system, the app → hosts) becomes `^0.15.0`; `src/index.ts` `version` and the `docs/index.md` current-line banner follow; `bun.lock` is refreshed.
       - `bun scripts/release.mjs gate --update-baseline` regenerates `scripts/compat-baseline/*.txt`; the diff against each line's last tag goes in the task note with every line attributed to a plan (241–251 or this one). `--allow-break` is used only with the reason `0.15.0 breaking release (owner D1)` and only for removals the migration note lists.
       - `bun scripts/retired-names.mjs --generate` is run and `scripts/retired-names.test.mjs` is green (plan 241 Task 5's removed config keys are not exports; any removed export of plans 242–251 is swept here if its plan did not already).
@@ -256,7 +381,7 @@ This plan implements roadmap **Phase 20 Part L** (entry written by plan 241 Task
   - Acceptance Criteria:
     - Functional:
       - **`roadmap.md`:** the Part 3 version table gains a 0.15.0 row (kernel and hosts; each bundle per D2; knowledge's experimental line; the API level per D1); Phase 20's entry records that Parts A–K shipped in 0.15.0; the header's `Updated:` line names the release.
-      - **`docs/migration.md`:** a "0.14.x → 0.15.0" section (D5) covering every behavior change a host must act on: hooks-json trust fields as factory options and re-pinning (plan 241 Task 5); the reference host's `hooks` config; the git preflight refusal; retention and `deleteSession` with `ERR_PRISM_LIFECYCLE_HELD`; the resume claim and `ERR_PRISM_DECISION_STALE`; kernel-assigned call ids (plan 243); every other plan's listed migration items; the API level and peer range if D1 raises them; the new `fast-xml-parser` peer version.
+      - **`docs/migration.md`:** a "0.14.x → 0.15.0" section (D5; Task 3's surface table lists every item, including the hosts `authorize` requirement, the tools removals with their successors, `PERSISTENCE_SCHEMA_VERSION` 15, the store `owner-scope` conformance step, the memory-system removals, and the new `prism-ai/anthropic` and `/bedrock` subpaths) covering every behavior change a host must act on: hooks-json trust fields as factory options and re-pinning (plan 241 Task 5); the reference host's `hooks` config; the git preflight refusal; retention and `deleteSession` with `ERR_PRISM_LIFECYCLE_HELD`; the resume claim and `ERR_PRISM_DECISION_STALE`; kernel-assigned call ids (plan 243); every other plan's listed migration items; the API level and peer range if D1 raises them; the new `fast-xml-parser` peer version.
       - **`CHANGELOG.md`:** `## [0.15.0] - <date>` is assembled from `## [Unreleased]` with a short highlights paragraph and an empty `[Unreleased]` above it; each bundle CHANGELOG (`packages/*/CHANGELOG.md`) gets its version section. Entries for work D3 left out stay under `[Unreleased]`.
       - **`PRODUCT.md`, `README.md`, `docs/index.md`:** product statements that 0.15.0 changes are updated, with no plan narrative in kernel pages (`docs.test.ts`); per D6, `PRODUCT.md`'s version line is corrected here.
     - Performance: n/a.
@@ -290,7 +415,7 @@ This plan implements roadmap **Phase 20 Part L** (entry written by plan 241 Task
 - [ ] Task 7: Paid live check of the release (owner's word, ceiling per D4)
   - Acceptance Criteria:
     - Functional:
-      - On the owner's word and within the D4 ceiling: one live smoke per provider wire that plan 245 changed (a turn that forces a 429 or reads `Retry-After` where the vendor allows it, an image-heavy history past 32 images on the Messages wire, a model switch with reasoning on the Anthropic route), and one reference-host coding smoke (`apps/prism-agent` coding worker) that edits a file, runs `git_status`, and loads a pinned workspace hook.
+      - On the owner's word and within the D4 ceiling ($5 total, owner 2026-12-09): one live smoke per provider wire that plan 245 changed (a turn that forces a 429 or reads `Retry-After` where the vendor allows it, an image-heavy history past 32 images on the Messages wire, a model switch with reasoning on the Anthropic route), and one reference-host coding smoke (`apps/prism-agent` coding worker) that edits a file, runs `git_status`, and loads a pinned workspace hook.
       - Health is watched while the runs go, and a run stops on the first anomaly (`feedback-watch-long-runs`).
       - Each run's result and token spend is recorded; no secret appears in the evidence.
     - Performance: within the D4 ceiling, spend recorded.
@@ -363,6 +488,7 @@ This plan implements roadmap **Phase 20 Part L** (entry written by plan 241 Task
 - [ ] Task 9: Tag and publish 0.15.0 (owner-gated), then verify
   - Acceptance Criteria:
     - Functional:
+      - Before any tag: the owner cancels the two stale `release.yml` runs waiting since 2026-11-27 (45890432916 knowledge 0.14.0-experimental.1, 45890428578 memory-system 0.14.1; both versions are already published). The owner may also drop memory-system's stale `experimental` dist-tag (0.13.0-experimental.0).
       - Owner confirmation before each outward step: the push of `main` to `origin`, each tag, any trusted-publisher renewal, and the `npm-publish` environment approval.
       - Versions are already set (Task 5); they are checked against the registry before tagging.
       - Tags are pushed one at a time, each after the previous `release.yml` run finishes (the 0.13.1 E409 race): first `v0.15.0` (kernel and hosts), then one independent-bundle tag (it publishes every changed independent line, as at 0.14.0), then the record tags for the other lines so each line's next baseline is tagged.
