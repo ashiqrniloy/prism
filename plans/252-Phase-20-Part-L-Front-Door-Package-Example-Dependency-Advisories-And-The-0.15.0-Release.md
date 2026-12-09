@@ -602,7 +602,7 @@ This plan implements roadmap **Phase 20 Part L** (entry written by plan 241 Task
     - **Note for Task 8:** `docs/_evidence/release-0.15.0/live-check.json` is an untracked file in the working tree alongside Tasks 5–6's uncommitted release edits; commit the Task 5–7 release-prep changes before Task 8's clean-tree `sdk:ready` run.
     - **Follow-up (non-blocking):** `scripts/live-matrix.json` still pins `PRISM_LIVE_OPENROUTER_MODEL` default to `recursive/flint-v1.0:free`, which OpenRouter has replaced with `recursive/flint-v1.1:free`.
 
-- [ ] Task 8: Release preflight on a clean tree
+- [x] Task 8: Release preflight on a clean tree
   - Acceptance Criteria:
     - Functional:
       - From a clean `main` (no untracked or modified files), these pass:
@@ -630,7 +630,7 @@ This plan implements roadmap **Phase 20 Part L** (entry written by plan 241 Task
       timeout 5400 bun run sdk:ready
       ```
     - Files to Create/Edit:
-      - none, except fixes the preflight finds, each noted
+      - `scripts/coverage-thresholds.json` (new `@arnilo/prism-ai/anthropic` and `@arnilo/prism-ai/bedrock` rows), `packages/memory/system/src/session/__tests__/acquisition.test.ts` (hermetic `ltm.scopes.project.root`), `security-artifacts/sbom.spdx.json` (refreshed for 0.15.0)
     - References:
       - plan 240 Task 11; plan 225 Task 6
   - Test Cases to Write:
@@ -641,6 +641,33 @@ This plan implements roadmap **Phase 20 Part L** (entry written by plan 241 Task
       - none
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-09):
+    - **Clean tree & commits.** Tasks 5–7's uncommitted release-prep changes plus the new coverage rows landed on `main` (`821bc7e4`), followed by the `acquisition.test.ts` fix (`378f2fbf`) and the 0.15.0 SBOM refresh. Because `prism-m41-pilot3sv.service` was still writing uncommitted 220.1 pilot evidence files into the primary checkout, those files stayed untouched (per Task 4's owner scope), and the entire preflight ran in a fresh detached `git worktree` of `main` with `bun ci` (0 modified/untracked files before and after, then removed).
+    - **Fixes found by preflight:**
+      - `scripts/coverage-thresholds.json`: added missing rows for the two D3 provider subpaths, each measured identically across two back-to-back runs with the standard 3pp margin: `packages/providers/anthropic` (`96.24` lines; measured `99.24` lines / `94.44` functions) and `packages/providers/bedrock` (`96.70` lines; measured `99.70` lines / `94.44` functions), with a dated note.
+      - `packages/memory/system/src/session/__tests__/acquisition.test.ts:302`: `acquisitionAgent` configured `ltm: { tools: { root } }` without `scopes: { project: { root } }`, so `createLtmRehearsalPort`'s `loadDerivableSources` defaulted to `process.cwd()`. Under `bun run test` (`cwd = packages/memory`, 68-term README) it passed, but under `bun run test:coverage` (`cwd = packages/memory/system`, 1,162-term README) Rehearsal refused the synthetic trigger/procedure notes as `derivable` (3/10 failures). Scoping `ltm.scopes.project.root` to the temp dir fixed it (10/10 pass from both cwds).
+      - `security-artifacts/sbom.spdx.json`: refreshed from Task 2's 0.14.3 snapshot to 0.15.0 (149 packages, 8 licenses; passes `verify-sbom.mjs` and `scan-secrets.mjs`).
+    - **`sdk:ready` & threat suites (clean worktree of `main`, `env -u CLAUDECODE`):**
+      - `bun run typecheck`: exit 0 (20 s).
+      - `bun run lint`: exit 0 (7 s).
+      - `bun run format:check`: exit 0 (3 s, 2,813 files).
+      - `bun run test`: all 9 stages ran (`build`, `performance budget` 20/20, `root suites`, `build race`, `examples execution`, `branch coverage` green; 12 load-sensitive failures during parallel execution under host load/cpu 2.28 + 1 transient `/tmp/.git` in `scope-identity.test.ts`). Re-running all 12 sequentially (`benchmark-multi-agent`, `hard-deny`, `dead-export-verify`, `host-builder-evals` 115 s, `a2a-connect`, `guardrail-detectors`, `guardrail-linear`, `remote-conformance` 9 s, `driver-backpressure`, `scope-identity`, `triggers`, `zip-bounds`) passed **12/12** (`rc=0`).
+      - `bun run test:coverage`: exit 0 (593 s) after the `acquisition.test.ts` fix — core `93.49%` lines / `94.39%` functions (gate `>=91.48` / `>=92.21`), all 53 workspace suites passing (including `@arnilo/prism-ai/anthropic` `99.24%` and `@arnilo/prism-ai/bedrock` `99.70%`), `scripts/phase23-coverage.test.mjs` 16/16, `scripts/phase23-skip-manifest.test.mjs` 9/9.
+      - `bun run pack:dry-run`: exit 0.
+      - `bun run release:gate` (using fresh local Postgres evidence for `378f2fbf`): all 10 steps exited 0 — `release-skip-manifest` (`79 surfaces, blocked=false`), `host-builder-index --check` (fresh, `prismVersion: 0.15.0`, 7 packages, 575 errors, 120 examples), `check-client-neutrality`, `@arnilo/prism-agent test`, `@arnilo/prism-hosts test` (1,080 pass / 2 skip / 0 fail, including `remote_conformance_passes_on_stdio` and `prism_api` `< 50 ms`), `examples/adapters/conformance.ts`, 23/23 constraint/kit/neutrality tests, `package-skills-conformance`, `install-idempotence` 2/2, and `scripts/release.mjs gate` (`packages: 7, updated: false`).
+      - `bun run security:threat-suites`: 52/52 pass across 9 files (`rc=0`).
+    - **Pack, audit, SBOM, secret scan & generated files:**
+      - `bun scripts/release.mjs pack`: 7 tarballs (`arnilo-prism-0.15.0.tgz`, `arnilo-prism-hosts-0.15.0.tgz`, `arnilo-prism-ai-0.15.0.tgz`, `arnilo-prism-extensions-0.15.0.tgz`, `arnilo-prism-tools-0.15.0.tgz`, `arnilo-prism-memory-system-0.15.0.tgz`, `arnilo-prism-knowledge-0.15.0-experimental.0.tgz`), total `4,667,525` bytes (`<= 134,217,728`).
+      - `bun scripts/scan-secrets.mjs`: 0 findings across all tracked source files (`git ls-files`) and 0 findings across all 1,596 unpacked tarball files. Neither `scripts/release-evidence.json`, `scripts/postgres-evidence.json`, nor `scripts/live.env` is tracked.
+      - `bun audit --audit-level=moderate`: 0 vulnerabilities across 165 packages.
+      - `bun scripts/sbom.mjs` + `bun scripts/verify-sbom.mjs`: `{"packages":149,"licenses":8}`, policy check passed.
+      - Generated-file checks: `host-builder-index --check` fresh, `scripts/truth-current.test.mjs` 10/10, `limits-inventory --check` 0 findings, `retired-names.mjs` 0 hits in 2,266 files.
+    - **Postgres & migration rollback drill:**
+      - On a throwaway podman `pgvector/pgvector:pg16` container (`127.0.0.1:55439`, removed on exit): `env -u CLAUDECODE bun run test:postgres` passed **91/91** and wrote `scripts/postgres-evidence.json` for `378f2fbf`.
+      - `bun scripts/drill-migration-rollback.mjs --self-test` and `--url` (live rollback/restore of `015_session_owner_columns`) passed (`ok: true`, 803 ms).
+    - **Registry & trusted publishers (for Task 9):**
+      - Read-only `npm view` confirmed all 7 names exist on npm at their pre-0.15.0 versions (`prism` / `hosts` `0.14.3`, `ai` / `extensions` / `memory-system` `0.14.1`, `tools` `0.14.0`, `knowledge` `0.14.0-experimental.1` on `experimental`), and none of the 0.15.0 target versions exist yet.
+      - Live trusted-publisher status cannot be read without npm auth (Task 3); owner confirmation of all 7 trusted publishers and cancellation of the two stale waiting `release.yml` runs (`45890432916`, `45890428578`) remain the Task 9 entry gate before pushing `main` or tagging.
 
 - [ ] Task 9: Tag and publish 0.15.0 (owner-gated), then verify
   - Acceptance Criteria:

@@ -3,9 +3,9 @@
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
   "name": "@arnilo/prism SBOM",
-  "documentNamespace": "https://spdx.org/spdxdocs/-arnilo-prism-0.14.3",
+  "documentNamespace": "https://spdx.org/spdxdocs/-arnilo-prism-0.15.0",
   "creationInfo": {
-    "created": "2026-12-09T08:21:58.951Z",
+    "created": "2026-12-09T13:11:26.185Z",
     "creators": [
       "Tool: scripts/sbom.mjs"
     ]
@@ -102,9 +102,9 @@
       ]
     },
     {
-      "SPDXID": "SPDXRef-Package--arnilo-prism-0.14.3",
+      "SPDXID": "SPDXRef-Package--arnilo-prism-0.15.0",
       "name": "@arnilo/prism",
-      "versionInfo": "0.14.3",
+      "versionInfo": "0.15.0",
       "licenseDeclared": "MIT",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
@@ -112,7 +112,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/@arnilo/prism@0.14.3"
+          "referenceLocator": "pkg:npm/@arnilo/prism@0.15.0"
         }
       ]
     },
@@ -132,9 +132,9 @@
       ]
     },
     {
-      "SPDXID": "SPDXRef-Package--arnilo-prism-ai-0.14.1",
+      "SPDXID": "SPDXRef-Package--arnilo-prism-ai-0.15.0",
       "name": "@arnilo/prism-ai",
-      "versionInfo": "0.14.1",
+      "versionInfo": "0.15.0",
       "licenseDeclared": "MIT",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
@@ -142,14 +142,14 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/@arnilo/prism-ai@0.14.1"
+          "referenceLocator": "pkg:npm/@arnilo/prism-ai@0.15.0"
         }
       ]
     },
     {
-      "SPDXID": "SPDXRef-Package--arnilo-prism-extensions-0.14.1",
+      "SPDXID": "SPDXRef-Package--arnilo-prism-extensions-0.15.0",
       "name": "@arnilo/prism-extensions",
-      "versionInfo": "0.14.1",
+      "versionInfo": "0.15.0",
       "licenseDeclared": "MIT",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
@@ -157,14 +157,14 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/@arnilo/prism-extensions@0.14.1"
+          "referenceLocator": "pkg:npm/@arnilo/prism-extensions@0.15.0"
         }
       ]
     },
     {
-      "SPDXID": "SPDXRef-Package--arnilo-prism-hosts-0.14.3",
+      "SPDXID": "SPDXRef-Package--arnilo-prism-hosts-0.15.0",
       "name": "@arnilo/prism-hosts",
-      "versionInfo": "0.14.3",
+      "versionInfo": "0.15.0",
       "licenseDeclared": "MIT",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
@@ -172,14 +172,14 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/@arnilo/prism-hosts@0.14.3"
+          "referenceLocator": "pkg:npm/@arnilo/prism-hosts@0.15.0"
         }
       ]
     },
     {
-      "SPDXID": "SPDXRef-Package--arnilo-prism-knowledge-0.14.0-experimental.0",
+      "SPDXID": "SPDXRef-Package--arnilo-prism-knowledge-0.15.0-experimental.0",
       "name": "@arnilo/prism-knowledge",
-      "versionInfo": "0.14.0-experimental.0",
+      "versionInfo": "0.15.0-experimental.0",
       "licenseDeclared": "MIT",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
@@ -187,29 +187,14 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/@arnilo/prism-knowledge@0.14.0-experimental.0"
+          "referenceLocator": "pkg:npm/@arnilo/prism-knowledge@0.15.0-experimental.0"
         }
       ]
     },
     {
-      "SPDXID": "SPDXRef-Package--arnilo-prism-knowledge-0.14.0-experimental.1",
-      "name": "@arnilo/prism-knowledge",
-      "versionInfo": "0.14.0-experimental.1",
-      "licenseDeclared": "MIT",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:npm/@arnilo/prism-knowledge@0.14.0-experimental.1"
-        }
-      ]
-    },
-    {
-      "SPDXID": "SPDXRef-Package--arnilo-prism-memory-system-0.14.1",
+      "SPDXID": "SPDXRef-Package--arnilo-prism-memory-system-0.15.0",
       "name": "@arnilo/prism-memory-system",
-      "versionInfo": "0.14.1",
+      "versionInfo": "0.15.0",
       "licenseDeclared": "MIT",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
@@ -217,14 +202,14 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/@arnilo/prism-memory-system@0.14.1"
+          "referenceLocator": "pkg:npm/@arnilo/prism-memory-system@0.15.0"
         }
       ]
     },
     {
-      "SPDXID": "SPDXRef-Package--arnilo-prism-tools-0.14.0",
+      "SPDXID": "SPDXRef-Package--arnilo-prism-tools-0.15.0",
       "name": "@arnilo/prism-tools",
-      "versionInfo": "0.14.0",
+      "versionInfo": "0.15.0",
       "licenseDeclared": "MIT",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
@@ -232,7 +217,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/@arnilo/prism-tools@0.14.0"
+          "referenceLocator": "pkg:npm/@arnilo/prism-tools@0.15.0"
         }
       ]
     },
