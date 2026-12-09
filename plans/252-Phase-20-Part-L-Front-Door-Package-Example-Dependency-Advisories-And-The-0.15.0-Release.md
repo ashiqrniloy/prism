@@ -374,7 +374,7 @@ This plan implements roadmap **Phase 20 Part L** (entry written by plan 241 Task
           - The remote conformance stdio leg (2,000 ms timeouts) fails the same way on the pre-merge `main` (`55a188fa`) at this load, so Phase 20 did not cause it (plan 171 records it as intermittent).
         - Task 8 re-runs the whole suite on a quiet, clean tree.
 
-- [ ] Task 5: API level, versions, peer ranges, baselines, budgets and generated truth
+- [x] Task 5: API level, versions, peer ranges, baselines, budgets and generated truth
   - Acceptance Criteria:
     - Functional:
       - Per D1 (2026-12-09, keep level 2): `KERNEL_API_LEVEL` stays 2 and no `requires.api` declaration changes. `SUPPORTED_API_LEVELS` is unchanged, so Task 1's docs tests need no edit.
@@ -400,10 +400,12 @@ This plan implements roadmap **Phase 20 Part L** (entry written by plan 241 Task
       - Apply D1 and D2 mechanically, then regenerate every derived file and run the gate.
     - API Notes and Examples:
       ```bash
-      timeout 300 bun scripts/release.mjs bump --lockstep --version 0.15.0
-      timeout 300 bun scripts/release.mjs bump --package @arnilo/prism-tools --type minor
+      # `bump` takes --from/--to for the lockstep pair (it syncs src/version.ts), --package/--type for one bundle.
+      timeout 300 bun scripts/release.mjs bump --from 0.14.3 --to 0.15.0
+      timeout 300 bun scripts/release.mjs bump --package @arnilo/prism-tools --type minor   # also ai, extensions, memory-system
       timeout 900 bun scripts/release.mjs gate --update-baseline
       ```
+      - `bump --type prerelease` on knowledge gives `0.14.0-experimental.2`, not D2's `0.15.0-experimental.0`, and `--ranges caret` would rewrite the `workspace:*` devDependencies too, so the knowledge version and the `^0.14.x` → `^0.15.0` ranges are set by a one-off manifest script (first-party `@arnilo/*` ranges that start `^0.14.` only).
     - Files to Create/Edit:
       - `src/version.ts`, `src/index.ts`, every `package.json` with a version or a first-party range, `bun.lock`
       - every first-party `requires.api` declaration (only if D1 raises the level)
@@ -421,14 +423,79 @@ This plan implements roadmap **Phase 20 Part L** (entry written by plan 241 Task
       - generated pages as listed
     - `docs/index.md` update: yes (the current-line banner)
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-09, uncommitted; the 220.1 pilot evidence files stay untouched):
+    - **API level (D1).** `KERNEL_API_LEVEL` stays 2. No `requires.api` and no `docs/compatibility.md` edit.
+    - **Versions (D2).**
+      - `bump --from 0.14.3 --to 0.15.0` moved the kernel and hosts and synced `src/version.ts`. `src/index.ts` `version` and the `docs/index.md` banner (`:5,7`) were edited to match.
+      - `bump --package … --type minor` moved ai, extensions, tools and memory-system to 0.15.0.
+      - Knowledge is `0.15.0-experimental.0`, and every first-party `^0.14.x` range is `^0.15.0`, both set by a one-off manifest script (see API Notes for why `bump` can't). The ranges: every bundle's kernel peer, hosts → extensions (dependency), tools → extensions (peer), knowledge → tools (peer) and → memory-system (dependency, was `^0.14.1`), and the app → hosts. `workspace:*` devDependencies are unchanged.
+      - `bun.lock` was refreshed by `bun install --lockfile-only`; its diff is the version and range lines only.
+    - **Compat baselines.** `gate --update-baseline` changed one line: `arnilo__prism.txt` `. version const version = "0.14.3"` → `"0.15.0"`. Every other baseline already matched the tree (Task 3's drift check). So the diff against each line's last tag is Task 3's API-surface table, with each row attributed there, plus this version line (plan 252). No `--allow-break`: under D1 the only breaks are the hosts `authorize` requirement, the extensions `HooksJsonConfig` move, the two tools removals and the memory-system removals. The gate does not fail on these because the baselines were regenerated in their own plans. Task 6's migration note must list every one of them.
+    - **Retired names.** `--generate` left `scripts/retired-names.json` unchanged (from v0.12.1 and v0.14.3: 3,302 exports, 146 error codes). The sweep has 0 hits and `retired-names.test.mjs` is green.
+    - **Freeze literals** (edit tool, set to the new true value):
+      - `src/__tests__/packaging.test.ts`: `KERNEL_PEER` is `^0.15.0`, and `peer_ranges_are_wide` admits kernel 0.15.0.
+      - `packages/extensions/compaction/src/__tests__/index.test.ts:27` and `packages/knowledge/wiki/src/__tests__/package.test.ts:64`: peer `^0.15.0`.
+      - The root-export freeze in `public-export-contract.test.ts` needed no edit: it pins the reviewed table, not a count, and stays green.
+    - **Budgets** (`scripts/budgets.json`; each changed ceiling carries a `[2026-12-09] Plan 252 Task 5` reason that names its plans):
+      - Kernel ceilings, set exactly to the measured values:
+        - packedBytes 1,469,403 → 1,536,619
+        - unpackedBytes 4,848,383 → 5,052,476
+        - fileCount 377 → 379 (the two `tool-call-ids.ts` files, plan 243)
+        - rootExports 1,657 → 1,671
+        - sourceLines 47,625 → 48,582
+      - Export counts: kernel 1,657 → 1,671, memory-system 1,157 → 1,386, ai 359 → 364, hosts 1,059 → 1,067, extensions 1,554 → 1,591.
+      - Bundle baselines (only the metrics that failed their 5% band):
+        - extensions: packed 612,464, unpacked 2,410,761
+        - memory-system: packed 602,655, unpacked 2,175,346
+        - ai: packed 129,643, unpacked 470,813
+        - tools: packed 656,397, unpacked 2,574,888
+        - hosts: unpacked 4,420,006
+      - The gate checks packed before unpacked and stops at the first failure per bundle, so the unpacked failures appeared only on the second gate run.
+      - Non-null assertions: total ceiling 2,101 → 2,384 (+283). By source:
+        - memory track: +149 (ltm +101, memory/core +42, session +6)
+        - browser: +52 (250)
+        - src: +28
+        - providers: +19 (anthropic and bedrock)
+        - coding: +11
+        - work: +8
+        - workflows: +8
+        - web: +5
+        - devtools: +2
+        - model-router: +1
+      - Plan 240 D10 had cut this count to ≤2,261 before 0.14.0. Bringing it back down is left to the owner (Further Actions), not done in this release.
+    - **Limits inventory.**
+      - `--update` dropped 2 removed rows (`MAX_ARG_SCAN_STRINGS` and `MAX_ARG_STRING_BYTES`, guardrail-packs 244) and refreshed `DEFAULT_DECAY` (it gained `trigger`). It seeded 42 rows; 40 of them pending plus the 3 old pending rows were classed by reading each use site:
+        - policy, with real config paths: approval `promptMaxChars`, keyring `lockTimeoutMs`, `ltm.delivery.procedures.maxPerTurn/.budgetTokens`, `ltm.lifecycle.episodeCapacity`, `ltm.triggers.*`, and `stm/rehearsal.outputTokens`
+        - format: everything else (`DEFAULT_RECALL_FLOOR` and the skills thresholds are "threshold, not a bound on work"; the rest are prompt, schema, bookkeeping or algorithm shapes, with their reasons), including the four rows Task 4 named
+      - Two notes that had only been hand-patched into `docs/limits.md` now live in the inventory's `config` field, so `--emit-docs` keeps them: the `budgetProviderMedia` note on `DEFAULT_MAX_MEDIA_ITEMS_PER_REQUEST` (245 Task 4) and the coding `sandboxLimits.maxCommands` note on `DEFAULT_MAX_COMMANDS` (242). The `DEFAULT_MAX_BUFFERED_FRAME_BYTES` row (247 Task 9) survives.
+      - `maxBytes ?? 4096` in `fallback-fixture.ts` (Task 4's note) is a negative fixture inside `scripts/limits-inventory.test.mjs`, not a tree file, so nothing needed fixing.
+      - The check reports 0 findings.
+    - **Generated files.**
+      - `package-truth.mjs --emit-docs` updated `README.md`, `docs/index.md`, `docs/release.md`, `docs/_evidence/phase54-package-map.md` and `scripts/package-truth.json`.
+      - `host-builder-index.mjs` regenerated `data/{api,errors,examples}.json` (`prismVersion` 0.15.0).
+      - `host-builder-evals/run.mjs --register` re-locked the criteria (`0862496a…`). The `skill` and `indexes` input hashes moved.
+    - **Checks.**
+      - `bun scripts/release.mjs gate` exits 0. `changed` lists all seven.
+      - `bun run typecheck`, `bun run lint` and `bun run format:check` exit 0.
+      - Green: packaging (62), compaction, wiki, host-builder index, eval run, phase54 map, experimental bundles, e2e coverage (44), host-builder package tests (78), version-literal gate, budget gate (export counts, non-null, root tarball), retired names, public-export contract, and the docs front-door examples.
+      - Load-only reds at load average ~60 (the M-4.1 pilot was running):
+        - `compat_experimental_changes_never_fail`: its own 30 s timeout overrides `--timeout=0` and kills the second `tsc` emit, so the error is "declaration emit failed" with empty output. Task 4 saw it pass alone in 10.6 s at load 28.
+        - `examples_demos_run_to_completion_and_emit_no_secret`: `examples/host-builder-agent.ts` alone exits 0 in 1.8 s.
+        - Root import startup, and the limits scan's 2 s wall-clock bound (3.0 s).
+        - Task 8 re-runs all of these on a quiet tree.
+    - **For Task 6:**
+      - The kernel ceilings sit exactly at today's measure, so the CHANGELOG, migration, README and PRODUCT edits will move kernel packed/unpacked. Re-measure and rebaseline them (the `kernel.*` `$comment`s) in Task 6, then re-run `host-builder-index.mjs` and `run.mjs --register` (docs mentions feed `api.json`).
+      - `docs/release.md:276` still says "All eleven provider subpaths ship in `@arnilo/prism-ai` at 0.13.0"; the generated table lists thirteen.
 
-- [ ] Task 6: Release docs: roadmap, migration note, CHANGELOGs, PRODUCT
+- [x] Task 6: Release docs: roadmap, migration note, CHANGELOGs, PRODUCT
   - Acceptance Criteria:
     - Functional:
       - **`roadmap.md`:** the Part 3 version table gains a 0.15.0 row (kernel and hosts; each bundle per D2; knowledge's experimental line; the API level per D1); Phase 20's entry records that Parts A–K shipped in 0.15.0; the header's `Updated:` line names the release.
-      - **`docs/migration.md`:** a "0.14.x → 0.15.0" section (D5; Task 3's surface table lists every item, including the hosts `authorize` requirement, the tools removals with their successors, `PERSISTENCE_SCHEMA_VERSION` 15, the store `owner-scope` conformance step, the memory-system removals, and the new `prism-ai/anthropic` and `/bedrock` subpaths) covering every behavior change a host must act on: hooks-json trust fields as factory options and re-pinning (plan 241 Task 5); the reference host's `hooks` config; the git preflight refusal; retention and `deleteSession` with `ERR_PRISM_LIFECYCLE_HELD`; the resume claim and `ERR_PRISM_DECISION_STALE`; kernel-assigned call ids (plan 243); every other plan's listed migration items; the API level and peer range if D1 raises them; the new `fast-xml-parser` peer version.
+      - **`docs/migration.md`:** a "0.14.x → 0.15.0" section (D5; Task 3's surface table lists every item, including the hosts `authorize` requirement, the tools removals with their successors, `PERSISTENCE_SCHEMA_VERSION` 15, the store `owner-scope` conformance step, the memory-system removals, and the new `prism-ai/anthropic` and `/bedrock` subpaths) covering every behavior change a host must act on: hooks-json trust fields as factory options and re-pinning (plan 241 Task 5); the reference host's `hooks` config; the git preflight refusal; retention and `deleteSession` with `ERR_PRISM_LIFECYCLE_HELD` (code `ERR_PRISM_SESSION_HELD` per plan 241 Task 8); the resume claim and `ERR_PRISM_DECISION_STALE`; kernel-assigned call ids (plan 243); every other plan's listed migration items; the API level and peer range if D1 raises them; the new `fast-xml-parser` peer version.
       - **`CHANGELOG.md`:** `## [0.15.0] - <date>` is assembled from `## [Unreleased]` with a short highlights paragraph and an empty `[Unreleased]` above it; each bundle CHANGELOG (`packages/*/CHANGELOG.md`) gets its version section. Entries for work D3 left out stay under `[Unreleased]`.
       - **`PRODUCT.md`, `README.md`, `docs/index.md`:** product statements that 0.15.0 changes are updated, with no plan narrative in kernel pages (`docs.test.ts`); per D6, `PRODUCT.md`'s version line is corrected here.
+      - (Added by Task 5) `docs/release.md:276` "All eleven provider subpaths ship in `@arnilo/prism-ai` at 0.13.0" is corrected (thirteen at 0.15.0, with anthropic and bedrock).
+      - (Added by Task 5) Task 5 set the kernel ceilings exactly at the pre-docs measure. After this task's docs edits, re-measure and rebaseline `kernel.packedBytes`/`unpackedBytes` (and any bundle whose CHANGELOG pushes it past its band), re-run `bun scripts/host-builder-index.mjs` and `bun scripts/host-builder-evals/run.mjs --register`, and confirm `bun scripts/release.mjs gate` still exits 0.
     - Performance: n/a.
     - Code Quality: Migration examples are runnable snippets; dates are the publish day (Task 9 corrects them if the publish slips).
     - Security: The CHANGELOG's Security section lists every finding reachable from model output alone (plan 241 Task 1's list), without exploit detail beyond the scenario class.
@@ -444,8 +511,9 @@ This plan implements roadmap **Phase 20 Part L** (entry written by plan 241 Task
       ## 0.14.x → 0.15.0
       ```
     - Files to Create/Edit:
-      - `roadmap.md`, `docs/migration.md`, `CHANGELOG.md`, `packages/*/CHANGELOG.md`, `PRODUCT.md`, `README.md`, `docs/index.md`
+      - `roadmap.md`, `docs/migration.md`, `CHANGELOG.md`, `packages/*/CHANGELOG.md`, `PRODUCT.md`, `README.md`, `docs/index.md`, `docs/release.md`, `plans/267-…md` (D6)
       - `scripts/budgets.json` (kernel bytes, if the docs edits move them; with a dated reason)
+      - `packages/hosts/host-builder/data/*`, `scripts/host-builder-evals/criteria.lock.json`
     - References:
       - plan 240 Task 9; plan 225 Task 6
   - Test Cases to Write:
@@ -456,8 +524,28 @@ This plan implements roadmap **Phase 20 Part L** (entry written by plan 241 Task
       - as listed
     - `docs/index.md` update: yes, where a product sentence changes
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-09, uncommitted; the 220.1 pilot evidence files stay untouched):
+    - **`roadmap.md`:** updated the header `Updated:` line to name **2026-12-09 (release 0.15.0)** and the D1–D3 scope; updated the Part 3 `Native packages` row (0.15.0 keeps level 2) and `@arnilo/prism-ai` row (13 vendor subpaths, adding `anthropic` and `bedrock`); added the `0.15.0 (plan 252, 2026-12-09)` row covering all seven manifests; recorded under Phase 20 **Done** that Parts A–K (plans 241–251) are complete and ship in 0.15.0.
+    - **`docs/migration.md`:** consolidated the four `0.14.x → 0.15.0: …` blocks and `0.14.x → next memory release` into one `## 0.14.x → 0.15.0` section covering every Task 3 surface-table item and plan 241–251 / memory-track migration item: versions, `^0.15.0` peers, kernel API level 2, `fast-xml-parser@5.12.1`, new `@arnilo/prism-ai/{anthropic,bedrock}` subpaths; kernel resume-once (`run_checkpoint` claim, `ERR_PRISM_DECISION_STALE`), session-unique call ids (`providerId`, `toWireToolCallIds`), once-per-id `session.opened`/`session.closed`, wrapped errored untrusted results, `STORE_CONFORMANCE_STEPS` `owner-scope`, provider retry/media/reasoning; `hooks-json` factory options (`allowCommands`/`env`, `parseHooksConfig`, `hookCommandHash` with `{ cwd }`, reference host `hooks` config); SQLite/Postgres schema v15 (`014_legal_hold_resource_index`, `015_session_owner_columns`, rollback helpers, `ERR_PRISM_SESSION_HELD`, scoped `applyRetention`, Postgres wake keys, JSONL torn-tail recovery); host libraries (`connectTelegram`/`connectSignal` required `authorize` + `ChannelAuthorizeRequiredError`, Telegram `webhookSecret`, `serveMcp({ http })` required `authorize`/loopback `Host`/`prompts`, default principal scoping in `remote`/`a2a`, `assertEvaluationThreshold` incomplete-run failure); policy/workflows/router (`approval`, `guardrail-packs`, `governance` `pageOffset`, `workflows` single-visit resume and auto-checkpoint, `model-router`); tools (`coding` prefix normalization, git preflight `GitUnsafeConfigError`, protected paths, `edit` binary/UTF-8/EOL, `git_commit` identity, container sandboxes; `browser` `classifyHost` removal, `BrowserOwner` session-keyed renames including `DEFAULT_IDLE_SESSION_TTL_MS`, `routeWebSocket`, `directEgress`; `web` off-thread HTML limits; `work` write-tool services, `work_exec`, OOXML bounds; `openapi` dot-segment rejection); and `@arnilo/prism-memory-system` (WM removal, `recall` → `memory.recall`, Rehearsal/consolidation retirement, `/core` `analyzeLexical`/retrieval/priming). Includes runnable snippets for `hooksJson`, `connectTelegram`, `serveMcp`, and `toolsBrowser`.
+    - **CHANGELOGs:**
+      - Root `CHANGELOG.md`: cut `## [0.15.0] - 2026-12-09` above `## [0.14.3]` with an empty `## [Unreleased]` at the top, a highlights paragraph linking `[migration guide](docs/migration.md#014x--0150)`, and a `### Security` section listing every model-reachable finding class from plan 241 Task 1 (coding root containment, git config execution, `allow_once` approval reuse, workspace hooks authorization) plus the subsequent Phase 20 model-reachable hardening and patched advisories, without exploit detail beyond the scenario class. All `[Unreleased]` items belonged to D3's 0.15.0 scope and moved into `0.15.0`.
+      - Bundle CHANGELOGs cut with `2026-12-09` and empty `[Unreleased]` above: `packages/providers/CHANGELOG.md` (`0.15.0`), `packages/hosts/CHANGELOG.md` (`0.15.0`, including regenerated `./host-builder` indexes), `packages/memory/CHANGELOG.md` (`0.15.0`), `packages/extensions/CHANGELOG.md` (`0.15.0`), `packages/tools/CHANGELOG.md` (`0.15.0`), and `packages/knowledge/CHANGELOG.md` (`0.15.0-experimental.0`).
+    - **`PRODUCT.md`, `README.md`, `docs/index.md`, `docs/release.md`, and plan 267 (D6):**
+      - `PRODUCT.md`: corrected line 3 from `0.13.0` to `0.15.0` (D6), added `anthropic` and `bedrock` to the provider list and `keyring`/`advisor` to the extensions table, and updated the memory paragraph from the retired fabric promotion pass to Rehearsal.
+      - `plans/267-…md`: dropped the `PRODUCT.md` version-line item from Task 9 per D6 (and noted the reference host's knowledge pin moved to `workspace:*` in plan 252 Task 4).
+      - `docs/release.md:276`: updated "All eleven provider subpaths ship in `@arnilo/prism-ai` at 0.13.0" to thirteen at 0.15.0 (eleven at 0.13.0 plus Anthropic and Bedrock at 0.15.0).
+      - `README.md` and `docs/index.md`: verified already current from Tasks 1 and 5 (no stale statements).
+    - **Regeneration and budgets:**
+      - `bun scripts/host-builder-index.mjs` regenerated `packages/hosts/host-builder/data/{api,errors,examples}.json` (`prismVersion: 0.15.0`, 7 packages, 575 errors, 120 examples, 134 files); `bun scripts/host-builder-evals/run.mjs --register` confirmed lock `0862496ab7824552…`.
+      - `scripts/budgets.json`: rebaselined kernel shipped-docs ceilings with `[2026-12-09] Plan 252 Task 6` comments: `kernel.packedBytes` 1,536,619 → 1,543,438 (+6,819), `kernel.unpackedBytes` 5,052,476 → 5,068,899 (+16,423). No bundle CHANGELOG exceeded its band.
+    - **Checks (all green):**
+      - `env -u CLAUDECODE bun scripts/release.mjs gate` → exit 0 (`packages: 7`, `updated: false`).
+      - `bun test --timeout=0 src/__tests__/docs.test.ts scripts/phase24-truth.test.mjs scripts/version-literal-gate.test.mjs scripts/truth-current.test.mjs scripts/retired-names.test.mjs` → 107 pass, 0 fail.
+      - `bun test --timeout=0 scripts/budget-gate.test.mjs scripts/host-builder-index.test.mjs scripts/host-builder-evals/run.test.mjs` → 45 pass, 0 fail.
+      - `bun run lint`, `bun run format:check`, and `bun run typecheck` → all exit 0.
+    - **For Task 9:** if the publish slips past `2026-12-09`, update the date in `roadmap.md`, `CHANGELOG.md`, and `packages/*/CHANGELOG.md`.
 
-- [ ] Task 7: Paid live check of the release (owner's word, ceiling per D4)
+- [x] Task 7: Paid live check of the release (owner's word, ceiling per D4)
   - Acceptance Criteria:
     - Functional:
       - On the owner's word and within the D4 ceiling ($5 total, owner 2026-12-09): one live smoke per provider wire that plan 245 changed (a turn that forces a 429 or reads `Retry-After` where the vendor allows it, an image-heavy history past 32 images on the Messages wire, a model switch with reasoning on the Anthropic route), and one reference-host coding smoke (`apps/prism-agent` coding worker) that edits a file, runs `git_status`, and loads a pinned workspace hook.
@@ -478,7 +566,7 @@ This plan implements roadmap **Phase 20 Part L** (entry written by plan 241 Task
       systemd-run --user --unit prism-252-live-check timeout 3600 bun "$SCRATCH/live-check.ts"
       ```
     - Files to Create/Edit:
-      - `docs/_evidence/live-matrix-report.json`, `docs/_evidence/live-matrix-report.md` (the standing live report), or `docs/_evidence/release-0.15.0/live-check.json` (tentative — whichever the live matrix writes)
+      - `docs/_evidence/release-0.15.0/live-check.json`
     - References:
       - plan 245; plan 240 Task 10
   - Test Cases to Write:
@@ -489,6 +577,30 @@ This plan implements roadmap **Phase 20 Part L** (entry written by plan 241 Task
       - `docs/live-testing.md` only if the matrix gains a row
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-09, on the owner's word, D4 ceiling $5.00; uncommitted, leaving 220.1 pilot evidence files untouched):
+    - **Pre-flight:** `bun scripts/live-preflight.mjs --suite providers/anthropic --suite providers/opencode-go --suite providers/hyper --suite providers/ollama-cloud --suite providers/openrouter --suite providers/commandcode --probe` passed (`~/.config/prism/live.env` mode `0600`, outside repo, 6 keys checked not committed, all catalog probes passed). Keys were passed exclusively as `env:` refs.
+    - **Account observations (stopped on first anomaly per `feedback-watch-long-runs`):**
+      - Hyper (`deepseek-v4.1-flash-1017-economy`) and Ollama Cloud (`gemma4:31b`) returned HTTP `402` (no credits on those accounts) on live generation attempts after passing the injected attempt-1 429 retry wait.
+      - Command Code (`minimax/minimax-m3.1-flash`) returned a real live vendor HTTP `429` (`You've reached your weekly usage limit for your plan`, resetting `2026-12-09T20:46:35Z`); plan 245 Task 3's classifier classed it `failureClass: "quota"` and stopped with zero retries (`attempts: 1`). That live vendor 429 is recorded as leg 1c.
+      - OpenRouter's `recursive/flint-v1.0:free` retired in the live catalog in favor of `recursive/flint-v1.1:free`; the harness pinned `recursive/flint-v1.1:free` explicitly (never `openrouter/free` or `openrouter/auto`).
+      - On `claude-haiku-5-5` with adaptive thinking, `thinkingLevel: "low"` on a trivial `+ 10` prompt skipped thinking once; raising Turn 2 to `thinkingLevel: "medium"` on a two-step arithmetic prompt engaged signed thinking consistently.
+    - **Live check results (`docs/_evidence/release-0.15.0/live-check.json`, 6/6 legs passed in 20 s):**
+
+      | Leg | Models | Duration | Tokens (in/out) | Est. USD | Verified |
+      | --- | --- | --- | --- | --- | --- |
+      | `wire-retry-after-openrouter` | `openrouter/recursive/flint-v1.1:free` | 4,004 ms | 10 / 21 | $0.00000 | Attempt 1 injected HTTP 429 (`retry-after: 2`, Azure-style bare `"quota"` URL) → `providerHttpError` set `retryAfterMs: 2000`, `failureClass: "rate_limited"`, waited 2,006 ms → Attempt 2 live OpenRouter HTTP 200 (`PONG`) |
+      | `wire-retry-after-anthropic` | `anthropic/claude-haiku-5-5` | 2,918 ms | 19 / 5 | $0.00000 | Attempt 1 injected HTTP 429 (`retry-after: 2`, Gemini-style `"RESOURCE_EXHAUSTED (e.g. check quota)"`) → `retryAfterMs: 2000`, `failureClass: "rate_limited"`, waited 2,005 ms → Attempt 2 live Anthropic HTTP 200 (`PONG`) + live `anthropic-ratelimit-*` headers |
+      | `wire-real-429-quota-commandcode` | `commandcode/minimax/minimax-m3.1-flash` | 469 ms | 11 / 0 | $0.00000 | Real vendor HTTP 429 weekly usage limit → `failureClass: "quota"`, `attemptCount: 1` (zero wasted retries) |
+      | `wire-media-budget-anthropic` | `anthropic/claude-haiku-5-5` | 970 ms | 730 / 5 | $0.00001 | 34-image session history (33 red + 1 blue 64×64 PNG) → outbound `/v1/messages` carried 26 `image` blocks + 8 `[image omitted: older than this request's media budget]` notes → live HTTP 200 identified `blue`; stored branch retained all 34 images |
+      | `wire-thinking-switch-anthropic` | `openrouter/recursive/flint-v1.1:free` → `anthropic/claude-haiku-5-5` | 6,695 ms | 265 / 110 | $0.00006 | Turn 1 on OpenRouter produced 1 `thinking` block with signature/data stamped `provider: "openrouter"` (`408`); Turn 2 switched to Anthropic Messages (`thinkingLevel: "medium"`): outbound body carried 0 foreign thinking/redacted blocks and 0 empty assistant text blocks, live HTTP 200 returned `1275` + Anthropic thinking stamped `provider: "anthropic"`; Turn 3 follow-up on Anthropic replayed its own 1 signed `thinking` block while keeping OpenRouter's omitted, live HTTP 200 (`1200`) |
+      | `reference-host-coding-smoke` | `anthropic/claude-haiku-5-5` | 4,075 ms | 23,079 / 189 | $0.00101 | `apps/prism-agent` `createCodingWorker`: unpinned `.prism/hooks.json` failed closed (`HostStartError`); unsafe `.git/config` (`core.fsmonitor`) failed closed at `@arnilo/prism-tools/coding` setup (`git was not run`); with `hookCommandHash` pin in `HostConfig.hooks.allowCommands`, `SessionStart` hook executed, model ran `read` → `edit` → `git_status` (all `finished`, 0 errors), and `greeting.txt` updated to `hello 0.15.0` |
+
+    - **Spend:** clean passing run used **24,444 tokens** (`24,114` input incl. `17,855` cache read / `5,940` cache write, `330` output), estimated **$0.00109** (~$0.0013 including the earlier aborted setup attempts) — well within the **$5.00** D4 ceiling.
+    - **Security & gates:**
+      - `assertNoSecretLeak` over all 14 loaded secret env vars passed before writing `docs/_evidence/release-0.15.0/live-check.json`; `bun scripts/scan-secrets.mjs docs/_evidence/release-0.15.0/live-check.json` reported `{"files":1,"findings":0}`.
+      - `bun run format:check`, `bun run lint`, `bun test --timeout=0 src/__tests__/docs.test.ts` (71/71), and `env -u CLAUDECODE bun scripts/release.mjs gate` (`packages: 7`, `updated: false`) all exit 0.
+    - **Note for Task 8:** `docs/_evidence/release-0.15.0/live-check.json` is an untracked file in the working tree alongside Tasks 5–6's uncommitted release edits; commit the Task 5–7 release-prep changes before Task 8's clean-tree `sdk:ready` run.
+    - **Follow-up (non-blocking):** `scripts/live-matrix.json` still pins `PRISM_LIVE_OPENROUTER_MODEL` default to `recursive/flint-v1.0:free`, which OpenRouter has replaced with `recursive/flint-v1.1:free`.
 
 - [ ] Task 8: Release preflight on a clean tree
   - Acceptance Criteria:
@@ -586,3 +698,4 @@ This plan implements roadmap **Phase 20 Part L** (entry written by plan 241 Task
 ## Further Actions
 
 - To be filled after task completion with improvements, rationale, and priority.
+- (Task 5, owner call) Non-null assertions are rebaselined to 2,384 for 0.15.0, up from 2,101. Plan 240 D10 had cut the count to ≤2,261 before 0.14.0. A reduction pass is P3, and the biggest growth is in the memory track (ltm, memory/core) and browser.

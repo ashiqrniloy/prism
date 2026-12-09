@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-09
+
+Requires `@arnilo/prism` `^0.15.0` (kernel API level 2). Full details are in the root [CHANGELOG](../../CHANGELOG.md#0150---2026-12-09) and [migration guide](../../docs/migration.md#014x--0150):
+
+- `./hooks-json` (**Security, breaking**): `allowCommands` and `env` move from `HooksJsonConfig` to `HooksJsonOptions` factory options (in config they fail with `config_unknown_key`); `hookCommandHash(handler, { cwd })` hashes workspace scripts and re-verifies before spawn; new `parseHooksConfig` export; per-session context queues and argument-checked `PreToolUse` caches (plans 241 Task 5, 244 Task 2).
+- `./store-sqlite` & `./store-postgres` (**Security, schema v15**): `PERSISTENCE_SCHEMA_VERSION` advances to 15 with migrations `014_legal_hold_resource_index` and `015_session_owner_columns` (plus `ROLLBACK_015_SESSION_OWNER_COLUMNS` / `buildRollback015Ddl`); `deleteSession` enforces legal holds across all scopes (`ERR_PRISM_SESSION_HELD`); `applyRetention({ candidates })` is entry-scoped; `prism_sessions` owner columns stay indexed with entry stamps; SQLite migrations use `BEGIN IMMEDIATE` with WAL busy retries; Postgres pool installs an error listener (`logger` option) and uses per-run `NOTIFY` wake keys (plans 241 Task 8, 246 Tasks 1–5).
+- `./store-jsonl`: torn-tail recovery (`<sessionId>.jsonl.torn`), `corrupt_session_file` error code, and `(size, mtimeMs)` parse-cached appends (plan 246 Tasks 6–7).
+- `./approval` (**Security, behavior-changing**): full-argument approval prompts capped by `promptMaxChars` (default 32,768); whole-token prefix matching that never covers chained commands (plan 244 Tasks 6–7).
+- `./guardrail-packs` (**Security**): linear-time bounded detectors, updated secret/PII shapes, Unicode/homoglyph normalization, tokenized `destructive-commands`, and scan-bound enforcement past `maxScanChars` (plan 244 Tasks 4–5).
+- `./governance` (**Security, fixed**): `AuditCursor.pageOffset` prevents dropped records when `maxBytes` splits a page; UUID ledger ids per evaluation stop duplicate-id denials on re-gated calls (plans 241 Task 7, 244 Task 1).
+- `./keyring`: file-locked atomic encrypted/plaintext writes with reload-on-change and `lockTimeoutMs` (`credential_store_busy`) (plan 244 Task 3).
+- `./workflows`: superstep resume runs only selected nodes (`parseCheckpointValue` requires `readyNodeIds`), `humanGate` approvals release one visit only, cyclic `workflowNode` visits get distinct child run ids, unscoped child workflows merge deltas without clobbering siblings, and `runWorkflow` with `prism` checkpoints automatically when a store service is loaded (plans 241 Task 6, 249 Tasks 1–4).
+- `./model-router`: per-request `maxTokens`/`maxOutputTokens` no longer acts as a 24-hour budget when `budgets` is unset; cancelled/aborted turns no longer count as circuit failures (plan 249 Tasks 5–6).
+- `./context-engineering`: `toolResultFoldText` reads untrusted envelopes ahead of errors and takes optional message `metadata` (plan 250 Task 5).
+
 ## [0.14.1] - 2026-11-26
 
 - **`workflows`: per-node suspensions; a suspension no longer halts independent branches.** **Fixed:** two nodes that suspended in one run overwrote each other's descriptor, a resume released every suspended node with one input (the other re-asked, or an `agentNode` resumed with no decision batch), and one suspension stopped the scheduler from starting any other ready node. Now:

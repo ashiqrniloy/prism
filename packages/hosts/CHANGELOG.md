@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-09
+
+Lockstep with `@arnilo/prism` `0.15.0` (kernel API level 2; peer and internal ranges `^0.15.0`). See the [migration guide](../../docs/migration.md#014x--0150) for the breaking channel and MCP HTTP `authorize` requirements and default principal scoping.
+
+- `./host-builder`: regenerated version-exact indexes (`data/api.json`, `data/errors.json`, `data/examples.json`) for `@arnilo/prism` `0.15.0`.
 - `./evals`: **Fixed (behavior-changing):** `assertEvaluationThreshold` fails an experiment report whose `status` is not `succeeded` (opt out `allowIncomplete: true`) and one with more items without a run result than `maximumFailedItems` (default `0`); new opt-in `minimumScoredItems`; `runExperiment`'s aggregate gains `failedItemCount` (plan 248 Task 5, hosts-channels-evals EV-1). Probe: the agent factory threw for 5 of 10 items (`status: "failed"`, mean 1) or a CI timeout aborted after 2 of 10; the gate passed both. Now both throw, naming the status and `failed items 5 > 0` / `failed items 8 > 0`.
 - `./channels`: **Fixed:** idle routes are evicted least-recently-used when `maxRoutes` is reached, so `capacity` is answered only when every route is busy, suspended or not rebuildable (plan 248 Task 4, hosts-channels-evals CH-3). Probe: one Slack top-level mention per iteration, each drained; mention 1,001 was denied `capacity`. Now 1,005 mentions are accepted and an evicted thread rehydrates its binding.
 - `./channels`: **Fixed:** a preview turn whose run rejects before its first event settles instead of hanging (plan 248 Task 3, hosts-channels-evals CH-2). Probe: `onAssistantDelta` set, `resolveBinding` maps every sender of a thread to one session; bob's run fails its scope check before emitting — no reply, `drain()` never settled, one active slot leaked, unhandled rejection. Now bob gets the failure notice and `drain()` settles with `active: 0`.

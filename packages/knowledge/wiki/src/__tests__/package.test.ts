@@ -61,7 +61,7 @@ describe("wiki package: knowledge outside memory", () => {
     assert.deepEqual(Object.keys(pkg.exports).sort(), ["./rag", "./wiki"]);
     assert.equal(pkg.bin, undefined, "the prism-wiki bin is retired");
     assert.equal(pkg.files.includes("skills"), false, "the bundled skills are retired");
-    assert.equal(pkg.peerDependencies["@arnilo/prism"], "^0.14.0");
+    assert.equal(pkg.peerDependencies["@arnilo/prism"], "^0.15.0");
     // Installing the bundle does not activate the memory package; core is its shared library.
     assert.equal(pkg.peerDependencies["@arnilo/prism-memory-system"], undefined);
     // Plan 240 Task 7: the memory bundle is stable, so knowledge depends on its range.

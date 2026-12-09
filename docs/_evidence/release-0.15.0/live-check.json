@@ -1,0 +1,304 @@
+{
+  "schemaVersion": 1,
+  "release": "0.15.0",
+  "plan": "plans/252-Phase-20-Part-L-Front-Door-Package-Example-Dependency-Advisories-And-The-0.15.0-Release.md",
+  "task": "Task 7",
+  "executedAt": "2026-12-09T12:11:42.375Z",
+  "commit": "78458418fc825025ba5b008d91ab7e7e9229fac0",
+  "budgetCeilingUsd": 5,
+  "hardStopUsd": 4,
+  "credentialEnvNamesUsed": [
+    "ANTHROPIC_API_KEY",
+    "OPENROUTER_API_KEY",
+    "COMMAND_CODE_API_KEY"
+  ],
+  "secretScanCheckedVarCount": 14,
+  "secretScanPassed": true,
+  "totals": {
+    "inputTokens": 24114,
+    "outputTokens": 330,
+    "cacheReadTokens": 17855,
+    "cacheWriteTokens": 5940,
+    "reasoningTokens": 0,
+    "totalTokens": 24444,
+    "estimatedUsd": 0.001087
+  },
+  "summary": {
+    "passed": 6,
+    "failed": 0,
+    "total": 6
+  },
+  "legs": [
+    {
+      "id": "wire-retry-after-openrouter",
+      "title": "429 Retry-After + bare quota-word body classified rate_limited and retried on OpenRouter live wire",
+      "planRefs": [
+        "plan 245 Task 2",
+        "plan 245 Task 3"
+      ],
+      "status": "passed",
+      "durationMs": 4004,
+      "models": [
+        "openrouter/recursive/flint-v1.1:free"
+      ],
+      "usage": {
+        "inputTokens": 10,
+        "outputTokens": 21,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "reasoningTokens": 0,
+        "totalTokens": 31,
+        "estimatedUsd": 0
+      },
+      "checks": {
+        "attemptCount": 2,
+        "injected429RetryAfterSec": 2,
+        "injected429HasBareQuotaWord": true,
+        "observedRetryWaitMs": 2006,
+        "retryEvents": [
+          {
+            "attempt": 2,
+            "delayMs": 2000,
+            "failureClass": "rate_limited",
+            "retryAfterMs": 2000
+          }
+        ],
+        "liveHttpStatus": 200,
+        "liveRateLimitHeaders": {},
+        "replyMatchedPong": true
+      }
+    },
+    {
+      "id": "wire-retry-after-anthropic",
+      "title": "429 Retry-After + Gemini-style quota-word body classified rate_limited and retried on Anthropic Messages live wire",
+      "planRefs": [
+        "plan 245 Task 2",
+        "plan 245 Task 3"
+      ],
+      "status": "passed",
+      "durationMs": 2918,
+      "models": [
+        "anthropic/claude-haiku-5-5"
+      ],
+      "usage": {
+        "inputTokens": 19,
+        "outputTokens": 5,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "reasoningTokens": 0,
+        "totalTokens": 24,
+        "estimatedUsd": 0.000004
+      },
+      "checks": {
+        "attemptCount": 2,
+        "injected429RetryAfterSec": 2,
+        "injected429HasBareQuotaWord": true,
+        "observedRetryWaitMs": 2005,
+        "retryEvents": [
+          {
+            "attempt": 2,
+            "delayMs": 2000,
+            "failureClass": "rate_limited",
+            "retryAfterMs": 2000
+          }
+        ],
+        "liveHttpStatus": 200,
+        "liveRateLimitHeaders": {
+          "anthropic-ratelimit-input-tokens-limit": "2000000",
+          "anthropic-ratelimit-input-tokens-remaining": "2000000",
+          "anthropic-ratelimit-input-tokens-reset": "2026-12-09T12:11:29Z",
+          "anthropic-ratelimit-output-tokens-limit": "400000",
+          "anthropic-ratelimit-output-tokens-remaining": "400000",
+          "anthropic-ratelimit-output-tokens-reset": "2026-12-09T12:11:29Z",
+          "anthropic-ratelimit-requests-limit": "4000",
+          "anthropic-ratelimit-requests-remaining": "3999",
+          "anthropic-ratelimit-requests-reset": "2026-12-09T12:11:29Z",
+          "anthropic-ratelimit-tokens-limit": "2400000",
+          "anthropic-ratelimit-tokens-remaining": "2400000",
+          "anthropic-ratelimit-tokens-reset": "2026-12-09T12:11:29Z",
+          "request-id": "req_011Chr8UaxUef5h6aTBEBXSa"
+        },
+        "replyMatchedPong": true
+      }
+    },
+    {
+      "id": "wire-real-429-quota-commandcode",
+      "title": "Real vendor HTTP 429 weekly usage limit on Command Code classified quota with zero retries",
+      "planRefs": [
+        "plan 245 Task 3"
+      ],
+      "status": "passed",
+      "durationMs": 469,
+      "models": [
+        "commandcode/minimax/minimax-m3.1-flash"
+      ],
+      "usage": {
+        "inputTokens": 11,
+        "outputTokens": 0,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "reasoningTokens": 0,
+        "totalTokens": 11,
+        "estimatedUsd": 0.000003
+      },
+      "checks": {
+        "liveHttpStatus": 429,
+        "attemptCount": 1,
+        "resultStatus": "failed",
+        "failureClass": "quota",
+        "liveRateLimitHeaders": {}
+      }
+    },
+    {
+      "id": "wire-media-budget-anthropic",
+      "title": "34-image history budgeted to 26 images + 8 notes on live Anthropic Messages wire",
+      "planRefs": [
+        "plan 245 Task 4"
+      ],
+      "status": "passed",
+      "durationMs": 970,
+      "models": [
+        "anthropic/claude-haiku-5-5"
+      ],
+      "usage": {
+        "inputTokens": 730,
+        "outputTokens": 5,
+        "cacheReadTokens": 726,
+        "cacheWriteTokens": 0,
+        "reasoningTokens": 0,
+        "totalTokens": 735,
+        "estimatedUsd": 0.00001
+      },
+      "checks": {
+        "inputImages": 34,
+        "outboundImageBlocks": 26,
+        "outboundOmittedNotes": 8,
+        "storedBranchImages": 34,
+        "liveHttpStatus": 200,
+        "liveRateLimitHeaders": {
+          "anthropic-ratelimit-input-tokens-limit": "2000000",
+          "anthropic-ratelimit-input-tokens-remaining": "1999000",
+          "anthropic-ratelimit-input-tokens-reset": "2026-12-09T12:11:30Z",
+          "anthropic-ratelimit-output-tokens-limit": "400000",
+          "anthropic-ratelimit-output-tokens-remaining": "400000",
+          "anthropic-ratelimit-output-tokens-reset": "2026-12-09T12:11:30Z",
+          "anthropic-ratelimit-requests-limit": "4000",
+          "anthropic-ratelimit-requests-remaining": "3999",
+          "anthropic-ratelimit-requests-reset": "2026-12-09T12:11:30Z",
+          "anthropic-ratelimit-tokens-limit": "2400000",
+          "anthropic-ratelimit-tokens-remaining": "2399000",
+          "anthropic-ratelimit-tokens-reset": "2026-12-09T12:11:30Z",
+          "request-id": "req_011Chr8UgmEQ4zqWytHuZ5jk"
+        },
+        "replyMatchedBlue": true
+      }
+    },
+    {
+      "id": "wire-thinking-switch-anthropic",
+      "title": "Switch from OpenRouter Chat reasoning model to Anthropic Messages (drops foreign thinking, replays own signed thinking)",
+      "planRefs": [
+        "plan 245 Task 5"
+      ],
+      "status": "passed",
+      "durationMs": 6695,
+      "models": [
+        "openrouter/recursive/flint-v1.1:free",
+        "anthropic/claude-haiku-5-5"
+      ],
+      "usage": {
+        "inputTokens": 265,
+        "outputTokens": 110,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "reasoningTokens": 0,
+        "totalTokens": 375,
+        "estimatedUsd": 0.000061
+      },
+      "checks": {
+        "turn1Provider": "openrouter",
+        "turn1ThinkingBlocks": 1,
+        "turn1StampedProviders": [
+          "openrouter"
+        ],
+        "turn1HadSignatureOrData": true,
+        "turn2Provider": "anthropic",
+        "turn2ThinkingBlocks": 1,
+        "turn2StampedProviders": [
+          "anthropic"
+        ],
+        "turn2HadSignatureOrRedacted": true,
+        "anthropicWireInspections": [
+          {
+            "turnIndex": 1,
+            "status": 200,
+            "thinkingBlockCount": 0,
+            "redactedThinkingBlockCount": 0,
+            "emptyAssistantTextCount": 0,
+            "hadForeignProviderMarker": false
+          },
+          {
+            "turnIndex": 2,
+            "status": 200,
+            "thinkingBlockCount": 1,
+            "redactedThinkingBlockCount": 0,
+            "emptyAssistantTextCount": 0,
+            "hadForeignProviderMarker": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "reference-host-coding-smoke",
+      "title": "apps/prism-agent coding worker edits file, runs git_status, loads pinned workspace hook, rejects unpinned hook & unsafe git config",
+      "planRefs": [
+        "plan 241 Task 3",
+        "plan 241 Task 5",
+        "plan 252 Task 7"
+      ],
+      "status": "passed",
+      "durationMs": 4075,
+      "models": [
+        "anthropic/claude-haiku-5-5"
+      ],
+      "usage": {
+        "inputTokens": 23079,
+        "outputTokens": 189,
+        "cacheReadTokens": 17129,
+        "cacheWriteTokens": 5940,
+        "reasoningTokens": 0,
+        "totalTokens": 23268,
+        "estimatedUsd": 0.001009
+      },
+      "checks": {
+        "unpinnedHookRefusedFailClosed": true,
+        "unsafeGitConfigRefusedFailClosed": true,
+        "gitPreflightRefusalStage": "setup",
+        "pinnedHookExecuted": true,
+        "hookPinAlgorithm": "sha256",
+        "toolCalls": [
+          "read",
+          "edit",
+          "git_status"
+        ],
+        "toolResults": [
+          {
+            "name": "read",
+            "status": "finished",
+            "isError": false
+          },
+          {
+            "name": "edit",
+            "status": "finished",
+            "isError": false
+          },
+          {
+            "name": "git_status",
+            "status": "finished",
+            "isError": false
+          }
+        ],
+        "greetingTxtAfter": "hello 0.15.0"
+      }
+    }
+  ]
+}

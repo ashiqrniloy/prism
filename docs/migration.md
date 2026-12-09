@@ -1,105 +1,195 @@
 # Migration guide
 
-## 0.14.x → 0.15.0: hooks-json trust moves to host code
+## 0.14.x → 0.15.0
+
+0.15.0 is a hardening and memory-track release under semver 0.x ([compatibility.md](compatibility.md)). The kernel keeps API level **2** with no removed or narrowed kernel exports; several bundles introduce breaking security defaults, removals, and schema migrations listed below.
+
+### Versions, peers, API level, and new providers
+
+- **Versions:** `@arnilo/prism`, `@arnilo/prism-hosts`, `@arnilo/prism-ai`, `@arnilo/prism-extensions`, `@arnilo/prism-tools`, and `@arnilo/prism-memory-system` move to **0.15.0**; `@arnilo/prism-knowledge` moves to **`0.15.0-experimental.0`**.
+- **Peer ranges:** every first-party bundle's peer and internal ranges move from `^0.14.0` (or `^0.14.1`) to `^0.15.0`. Upgrade `@arnilo/prism` and its first-party bundles together.
+- **Kernel API level:** stays **2** (`KERNEL_API_LEVEL = 2`). Third-party packages declaring `requires: { api: 2 }` continue to load without manifest changes.
+- **Optional peer (`fast-xml-parser`):** `@arnilo/prism-tools` moves its optional `fast-xml-parser` peer from `5.11.1` to **`5.12.1`** (fixes GHSA-7cfw-w2rf-f3jc and GHSA-474x-hrwr-fgx4). Hosts using the Office/diagram peers should run:
+  ```bash
+  bun add fast-xml-parser@5.12.1
+  ```
+- **New providers in `@arnilo/prism-ai`:** `@arnilo/prism-ai/anthropic` (first-party Claude API) and `@arnilo/prism-ai/bedrock` (Amazon Bedrock on `bedrock-runtime`).
+
+### Kernel run path, approvals, call ids, and session lifetime
+
+- **One approval is one execution, and one suspension resumes once** (plan 241 Task 9):
+  - A resumed `allow_once` answers its pending call once. After dispatch, a repeat call with the same id and arguments asks or suspends again; share the mock provider across suspending and resuming agents in tests, or answer with `allow_for_run`.
+  - `session.resume()` appends a tip-checked `run_checkpoint` claim entry (`status: "running"`, carrying the suspended run's id) between `suspended_run` and the resumed run's messages before `decision.resolved` or any tool call. Code that counts entries or inspects the entry immediately after a suspension sees it (it never reaches `messages()` or provider input).
+  - A second resumer on the same suspension (over any store with `tipCheck`, or a second `resume()` on the same session handle) now rejects with `ERR_PRISM_DECISION_STALE` before emitting any event or running any tool (previously it ran the tool and failed with `session_conflict`). Webhook-retry handlers can treat `ERR_PRISM_DECISION_STALE` as already handled.
+- **Session-unique tool-call ids** (plan 243 Tasks 2–3):
+  - The kernel keeps a provider's call id when it has not appeared on the branch, in appended messages, earlier in the run, or in a resumed suspension; otherwise it mints `call_<uuid>` and stores the wire id on `ToolCallContent.providerId` / `ToolCallDeltaContent.providerId` (and after compaction every provider call gets `call_<uuid>`). Built-in codecs replay `providerId ?? id` via `toWireToolCallIds`. External-agent driver calls (`RunController.ask`, `observe`, `bridgeTools`) follow the same mapping.
+  - Ids are unique per session, not globally: hosts and packages storing call-keyed state across sessions must key by `(sessionId, callId)`.
+- **`session.opened` and `session.closed` fire once per session id** (plan 247 Task 2):
+  - `session.opened` now fires when the first handle for a session id opens, and `session.closed` fires when the last handle closes. Hosts that hold a session handle open keep that session's package state (background processes, worktree bindings, language servers, caches) until they close it.
+- **Errored untrusted tool results stay wrapped** (plan 250 Task 5):
+  - Any tool result carrying `metadata.trust: "untrusted_external"` is now wrapped in the untrusted envelope even when it errored (`formatUntrustedToolText` accepts `error`).
+- **Store conformance `owner-scope` step** (plan 246 Task 1):
+  - `STORE_CONFORMANCE_STEPS` adds `"owner-scope"`. Third-party `SessionStore` implementations tested against `storeConformance` must pass owner-scoped `listSessions`, `searchSessions`, `deleteSession`, and retention.
+- **Provider retry, media budget, and reasoning provenance** (plan 245):
+  - `Retry-After` now paces retries across routed providers (`providerHttpError` sets enumerable `retryAfterMs`).
+  - A 429 is classified `rate_limited` (retried) unless structured quota evidence (a quota error code, or a quota phrase with no `Retry-After`) says `quota`.
+  - Requests exceeding 32 inline media items or 32 MiB now omit the oldest items in steps of 8 (`budgetProviderMedia`) on the Messages, Ollama native, and System One wires instead of failing with `too_many_items`.
+  - `ThinkingContent.provider` restricts opaque `redacted_thinking`, signed `thinking`, and Chat `reasoning_details` replay to the originating provider.
+
+### `@arnilo/prism-extensions/hooks-json`: trust moves to host code
 
 `@arnilo/prism-extensions/hooks-json` config is the hooks file and defines hooks only (plan 241 Task 5).
 
 | 0.14.x | 0.15.0 |
 | --- | --- |
-| `allowCommands` in package config | `hooksJson({ allowCommands })` factory option; in config it fails with `config_unknown_key` |
-| `env` in package config | `hooksJson({ env })` factory option (refs only, else `secret_literal`) |
-| `hookCommandHash(handler)` hashes the argv | `hookCommandHash(handler, { cwd })` also hashes workspace scripts the argv names; 0.14.x pins fail the load: re-pin |
-| Reference host passes `.prism/hooks.json` whole | Pins and refs come from the host config's `hooks` field; a workspace file with `allowCommands`/`env` stops the coding worker |
+| `allowCommands` in package config (`HooksJsonConfig`) | `hooksJson({ allowCommands })` factory option (`HooksJsonOptions`); in config it fails with `config_unknown_key` |
+| `env` in package config (`HooksJsonConfig`) | `hooksJson({ env })` factory option (refs only, else `secret_literal`) |
+| `hookCommandHash(handler)` hashes argv only | `hookCommandHash(handler, { cwd })` also hashes workspace scripts the argv names (≤ 4 MiB); 0.14.x pins fail load — re-pin |
+| Reference host passes `.prism/hooks.json` whole | Pins and refs come from host config's `hooks` field; a workspace file with `allowCommands`/`env` stops the coding worker with `HostStartError` |
 
 ```ts
-// before
-hooksJson({ config: { ...file, allowCommands: { "./lint.sh": pin }, env: { T: "env:T" } } });
-// after
-hooksJson({ cwd, config: file, allowCommands: { "./lint.sh": hookCommandHash(handler, { cwd }) }, env: { T: "env:T" } });
+import hooksJson, { hookCommandHash, parseHooksConfig } from "@arnilo/prism-extensions/hooks-json";
+
+const cwd = process.cwd();
+const config = parseHooksConfig(rawJson);
+const handler = { type: "command" as const, command: ["./lint.sh"] };
+
+// 0.15.0: supply allowCommands and env as factory options, never inside config
+const pkg = hooksJson({
+  cwd,
+  config,
+  allowCommands: { "./lint.sh": hookCommandHash(handler, { cwd }) },
+  env: { CI_TOKEN: "env:CI_TOKEN" },
+});
 ```
 
-## 0.14.x → 0.15.0: session owner columns are backfilled
+### Stores: schema v15, legal holds, and scoped deletion/retention
 
-Plan 246 Task 2. Applies to the SQLite and Postgres stores.
+Applies to `@arnilo/prism-extensions/store-sqlite` and `@arnilo/prism-extensions/store-postgres` (plan 241 Task 8, plan 246 Tasks 1–6). `PERSISTENCE_SCHEMA_VERSION` advances from **13** to **15**.
 
-- **Migration `015_session_owner_columns`** (`PERSISTENCE_SCHEMA_VERSION` 15) runs when the store first
-  opens. Like 013, it reads every `prism_session_entries` row once: it sets the `prism_sessions`
-  `tenant_id`/`account_id`/`user_id` of each session that has entries to the value all its entries carry
-  in `metadata` (a non-null value already on the row counts as one more), else `NULL`. Scoped
-  `searchSessions`, `listSessions` and tenant retention then see sessions written before 0.15.0. A session
-  whose entries are unstamped or disagree leaves every named scope for that key, including one that
-  `appendSession` had owned.
-- The previous values of every changed row are kept in `prism_session_owner_backup`, and a new index
-  `prism_sessions_owner_updated_idx` serves scoped pages.
-- **Rollback to 0.14.x:** run `ROLLBACK_015_SESSION_OWNER_COLUMNS` (SQLite) or the text of
-  `buildRollback015Ddl(schema)` (Postgres) with every store closed. It restores the backed-up values, drops
-  the index and the backup table, and deletes the 015 history row. Once a rollback is no longer wanted,
-  `DROP TABLE prism_session_owner_backup` frees the space. See the store READMEs.
+- **Migration `014_legal_hold_resource_index`:** adds `prism_legal_holds_resource_idx (resource_kind, resource_id)` on first open. Rewrites no rows.
+- **Migration `015_session_owner_columns`:** runs once on first open, reading `prism_session_entries` to backfill `prism_sessions` `tenant_id`/`account_id`/`user_id` to the value every entry carries in `metadata` (a non-null value already on the row counts as one more), else `NULL`. Previous values of changed rows are saved in `prism_session_owner_backup`, and `prism_sessions_owner_updated_idx` is added. Scoped `searchSessions`, `listSessions`, and tenant retention now see sessions written before 0.15.0; a session with unstamped or disagreeing entries leaves every named scope for that key.
+  - **Rollback to 0.14.x:** with every store closed, run `ROLLBACK_015_SESSION_OWNER_COLUMNS` (SQLite) or `buildRollback015Ddl(schema)` (Postgres). Once rollback is no longer needed, `DROP TABLE prism_session_owner_backup` reclaims space.
+- **`deleteSession` on a held session throws `ERR_PRISM_SESSION_HELD`:** a legal hold placed under *any* scope now blocks deletion (`PersistenceLifecycleError`, code `ERR_PRISM_SESSION_HELD`), and nothing is deleted. `agent.sessions.delete` passes the error through; absent or out-of-scope sessions still throw `SessionNotFoundError`.
+- **`applyRetention({ candidates })` is scoped:** caller-named candidates are deleted only when their entries are inside the caller's scope (out-of-scope, absent, or entry-less candidates are ignored; use discovery via `policy.maxAgeDays` without `candidates` to expire entry-less sessions). Held candidates are reported in `skippedHeld` regardless of which scope placed the hold.
+- **`store-postgres`:** `NOTIFY` now sends a per-run SHA-256 wake key (0.14.x `"wake"` payloads still wake subscribers during rolling upgrades), and `maxQueuedEvents` no longer applies to the Postgres event source. New optional `PostgresPersistenceOptions.logger`.
+- **`store-jsonl`:** a torn last line is moved to `<sessionId>.jsonl.torn` on the next append instead of failing; corruption on any earlier line throws `JsonlSessionStoreError` with code `corrupt_session_file`.
 
-## 0.14.x → 0.15.0: session deletion respects scope and every legal hold
+### Host libraries: closed-by-default auth, principal scoping, and evals
 
-Plan 241 Task 8. Applies to the SQLite and Postgres stores.
+- **`@arnilo/prism-hosts/channels` (breaking; plan 248 Task 1):**
+  - `connectTelegram` and `connectSignal` now **require** `authorize` in `TelegramConnectOptions` / `SignalConnectOptions`; omitting it throws `ChannelAuthorizeRequiredError` (`ERR_PRISM_CHANNEL_AUTHORIZE_REQUIRED`, `CHANNEL_AUTHORIZE_REQUIRED_CODE`).
+  - `createChannelRuntime` without `authorize` denies every inbound event with reason `"no_authorizer"`.
+  - Telegram `handle(Request)` without `webhookSecret` answers `401` without reading the body.
+  ```ts
+  import { connectTelegram } from "@arnilo/prism-hosts/channels/telegram";
 
-- **Migration `014_legal_hold_resource_index`** adds the index `prism_legal_holds_resource_idx
-  (resource_kind, resource_id)`. It rewrites no rows and runs when the store opens.
-- **`deleteSession` on a held session throws.** A legal hold placed under any scope now blocks the delete:
-  `PersistenceLifecycleError` with code `ERR_PRISM_SESSION_HELD`, and nothing is deleted (it used to
-  delete). `agent.sessions.delete` passes the error through; an absent or out-of-scope session still rejects
-  with `SessionNotFoundError`.
-- **`applyRetention({ candidates })` is scoped.** A caller-named candidate is deleted only when its entries
-  are inside the caller's scope, the rule `deleteSession` uses. An out-of-scope, absent or entry-less
-  candidate is neither deleted nor reported. A host that named entry-less sessions should let discovery
-  (`policy.maxAgeDays`, no `candidates`) expire them. A held candidate is listed in `skippedHeld` whichever
-  scope placed the hold.
+  const allowedUsers = new Set(["123456789"]);
+  const connection = await connectTelegram(agent, {
+    token: "env:TELEGRAM_BOT_TOKEN",
+    webhookSecret: "env:TELEGRAM_WEBHOOK_SECRET",
+    authorize: ({ sender }) =>
+      allowedUsers.has(sender.id)
+        ? { principal: { kind: "user", id: sender.id, verified: true } }
+        : false,
+  });
+  ```
+- **`@arnilo/prism-hosts/mcp-server` (breaking for HTTP hosts without `authorize`; plan 247 Task 8):**
+  - `serveMcp(agent, { http })` requires `authorize` (`ERR_PRISM_MCP_AUTHORIZE_REQUIRED` at construction). `stdio` and custom `transport` keep `authorize` optional.
+  - Without `http.allowedHosts`, only loopback `Host` headers (`localhost`, `127.0.0.1`, `[::1]`) are accepted; others answer `403`.
+  - Agent commands are no longer exposed as MCP prompts by default; pass `prompts: ["<command>"]` to opt in (an unknown name throws `ERR_PRISM_MCP_UNKNOWN_PROMPT`).
+  ```ts
+  import { serveMcp } from "@arnilo/prism-hosts/mcp-server";
 
-## 0.14.x → 0.15.0: one approval is one execution, one suspension resumes once
+  const server = serveMcp(agent, {
+    http: { allowedHosts: ["mcp.internal:8080"] },
+    authorize: ({ authInfo }) => (authInfo?.token ? { allowed: true } : false),
+    prompts: ["summarize"],
+  });
+  ```
+- **`@arnilo/prism-hosts/remote` and `/a2a` (behavior-changing; plan 247 Task 7):**
+  - When `authenticate` (`serveAgent`) or `authorize` (`serveA2A`) yields a principal and neither `ownership` nor `ownershipFor` is configured, sessions are now automatically scoped to `{ userId: <principal key> }` (unless the agent already fixes `userId`). Pre-0.15.0 unscoped sessions are no longer visible to authenticated principals unless you set `ownershipFor: () => ({})` or backfill owner columns.
+- **`@arnilo/prism-hosts/evals` (behavior-changing; plan 248 Task 5):**
+  - `assertEvaluationThreshold` now fails when `report.status !== "succeeded"` (opt out with `allowIncomplete: true`) or when items without a run result exceed `maximumFailedItems` (default `0`).
 
-Plan 241 Task 9. Applies to the kernel's `session.resume`.
+### Policy, workflows, and model router
 
-- **A resumed `allow_once` answers its call once.** After the approved call is dispatched, a call with the
-  same tool-call id and arguments asks again (or suspends). A test provider that re-emits the first turn's
-  call after a resume (a fresh mock per agent, say) now sees the run suspend again: share the provider
-  across the suspending and the resuming agent, or answer with `allow_for_run`.
-- **`resume` appends a claim.** The branch gains one `run_checkpoint` entry (status `running`, the
-  suspended run's id) between the `suspended_run` entry and the resumed run's messages. Code that reads
-  the entry after the suspension, or counts entries, sees it. It never reaches `messages()` or provider
-  input.
-- **A second resumer fails stale.** Two resumes of one suspension, on any handle or process over a store
-  with `tipCheck`, admit one; the other rejects with `ERR_PRISM_DECISION_STALE` before any event (it used
-  to run the approved tool, then fail with `session_conflict`). A host that retries approval webhooks can
-  treat that error as "already handled".
+- **`@arnilo/prism-extensions/approval` (plan 244 Tasks 6–7):**
+  - `commandPrefix` rules and "always" grants match whole leading tokens and never cover chained commands (`;`, `&`, `|`, backticks, `$`, `(`, `)`, `<`, `>`, newlines).
+  - Prompts render full arguments up to `promptMaxChars` (default `32_768`) and deny calls exceeding it without prompting.
+- **`@arnilo/prism-extensions/guardrail-packs` (plan 244 Tasks 4–5):**
+  - Content exceeding `maxScanChars` is now denied by content `deny` rules and withheld (`[redacted:<id>:unscanned <n> chars]`) by `redact` rules rather than passing unscanned; raise `maxScanChars` if needed.
+  - `destructive-commands` uses token predicates instead of `pattern` regexes (`no-long-flag-force-delete` is folded into `no-recursive-force-delete`; `no-find-delete` is added). New secret/PII patterns and Unicode/homoglyph normalization may catch content that previously passed.
+- **`@arnilo/prism-extensions/governance` (plan 241 Task 7, plan 244 Task 1):**
+  - Custom `AuditCursorStore` implementations must persist `AuditCursor.pageOffset` (treating absent values as `0`), and `AuditPageSource` must permit one re-read of an in-flight token after restart.
+  - Ledger record ids are now fresh UUIDs per evaluation (linked via `tool_call:<sessionId>/<callId>`); existing ledgers need no migration.
+- **`@arnilo/prism-extensions/workflows` (plan 241 Task 6, plan 249 Tasks 1–4):**
+  - An approved `resume` releases its `humanGate` for one visit only; later cycle visits suspend again.
+  - `runWorkflow` with `prism` (and no explicit `checkpoints`) now checkpoints automatically when the agent has a `checkpoints` service.
+  - `parseCheckpointValue` requires a `readyNodeIds` array (`WorkflowCheckpointError` if absent).
+- **`@arnilo/prism-extensions/model-router` (plan 249 Tasks 5–6):**
+  - Without `budgets`, per-request `maxTokens` / `maxOutputTokens` is no longer reserved as a 24-hour capacity. Cancelled or aborted turns no longer record circuit failures.
 
-## 0.14.x → next memory release: working memory removed
+### Tools: coding, browser, web, work, and OpenAPI
 
-`@arnilo/prism-memory-system` no longer has working memory (WM). Session memory is STM → Rehearsal → LTM, and no
-alias is kept. WM was experimental and off by default since 0.14.0, so a host that never set `wm` changes nothing.
-- **Config.** A `wm` key (or `components.wm`) fails closed: the package schema refuses it as an unknown key, and
-  `resolveMemorySystemConfig` throws `"wm" was retired (plan 218.4); session memory is STM-only`. Delete `wm` and
-  every `wm.*` setting. The retired `reflector` key now names `stm` as its successor.
-- **Rehearsal (plan 219 Task 2).** An omitted `rehearsal` is on when `stm` and `ltm` are both on. It no longer trims
-  the pool to a token target: it runs at `memory:episode:end` / `memory.system.endEpisode(session)`, on
-  `memory:rehearse` / `rehearse(session)`, once on dispose, and mid-episode only when the active STM surface reaches
-  `rehearsal.triggerTokens` (80,000). It writes LTM candidates (`generated.by: "rehearsal"`) and releases what it judged
-  done toward `rehearsal.targetRatio` (0.2). `rehearsal.targetTokens` fails naming `rehearsal.triggerTokens` and
-  `rehearsal.targetRatio`; `memory:session:status`'s `thresholds.targetTokens` is now `rehearsalTriggerTokens` and
-  `rehearsalTargetRatio`. Set `rehearsal: false` to keep STM + LTM with no Rehearsal call.
-- **Commands and status.** `memory:session:model` takes `{ stm? }`; `memory:session:status` and `memory:session:view`
-  drop every `wm*` field; `memory:scope` takes `{ text }`, `{ path }` or `{ clear: true }` (no `finished`).
-  `memory.system.rehearse` and `endEpisode` take the session and answer Rehearsal's report (plan 219 Task 2).
-- **Long-term memory.** `remember({ reflectionId })` fails with `MemoryValidationError`.
-- **Session consolidation retired (plan 219 Task 3).** `ltm.promote` (any value) fails with `promote_retired`;
-  `memory:consolidate` and `fabric.consolidate` are gone, and so are the `turn.completed` / `session.opened`
-  consolidation triggers and `memory:status`'s `refused` / `last` fields. Rehearsal writes from sessions instead:
-  end episodes with `memory:episode:end` or `memory.system.endEpisode(session)`. The rows are in
-  [migrate-to-0.13.md](migrate-to-0.13.md#long-term-memory-session-consolidation-retired-plan-219-task-3).
-- **Session `recall` tool retired (plan 219 Task 4).** `memory.recall` is the one recall surface: `{ ids }` replaces
-  `recall { id }`, and `query`, `cursor` and `entry` carry over (`tier: "session"` for the session tier alone). A config
-  that sets `recall` fails with `option_retired`. The rows are in
-  [migrate-to-0.13.md](migrate-to-0.13.md#session-recall-tool-retired-one-recall-surface-plan-219-task-4).
-- **Removed exports.** `WM_RECORDED`, `OBSERVATIONS_TOMBSTONED`, `SCOPE_STEP`, `activeWmItems`, `MemoryWmItem` and
-  the other WM, tombstone and scope-step types; the full list is in the package changelog.
-- **Old sessions.** A ledger's WM, tombstone and scope-step records are ignored, so a record WM had tombstoned is
-  back on the STM surface.
+- **`@arnilo/prism-tools/coding` (plan 241 Tasks 3–4, plan 242):**
+  - Root containment now resolves `~`, `@`, `file://`, and Unicode spaces the same way the tools do; paths outside roots (including `diagnostics` with `~`/`file://`) are denied.
+  - Every git operation runs a `git config --includes --show-scope` preflight and refuses unsafe repo/worktree/included keys (`UNSAFE_GIT_CONFIG_KEYS`) with `GitUnsafeConfigError`; `status`/`diff` pass `--ignore-submodules=all`; writes under any `.git/` segment are denied.
+  - Protected paths inside roots (`.env`, `.env.*` except examples/samples/templates, `.npmrc`, `*.pem`/`*.key`, `.github/workflows/`, `.prism/`, `package.json`, etc.) now prompt for approval even under `approval({ mode: "auto" })` or `guard: "off"`.
+  - `edit` refuses binary and non-UTF-8 files and preserves existing line endings and BOM; `write`/`edit` preserve file mode and follow symlinks (refusing dangling symlinks).
+  - `git_commit` registers only when a commit identity is configured (`git.commitIdentity`, repo config, or user global config).
+  - Container sandboxes: `sandbox: "e2b"` requires `e2b.apiKey` (ref only); `SANDBOX_FS_SCRIPTS` replaces `write`/`append`/`truncate`/`read`/`stat`/`kind` with `writeTemp`/`appendTemp`/`commit`/`readSized`/`batch`/`grepList`.
+- **`@arnilo/prism-tools/browser` (breaking; plan 250):**
+  - **Removed:** `classifyHost` (use `classifyBrowserUrl`, backed by kernel `assertSsrfAllowedUrl`) and `NetworkBudget.redirects`.
+  - **Renamed (no aliases) — contexts are now keyed by session, not run:**
+
+    | 0.14.x | 0.15.0 |
+    | --- | --- |
+    | `BrowserManager.open(runId, ...)` (and `snapshot`/`act`/`evaluate`/`observe`) | `BrowserManager.open({ sessionId, runId }, ...)` (`BrowserOwner`) |
+    | `closeRun(runId)` / `hasRun(runId)` / `listDownloads(runId)` | `closeSession(sessionId)` / `hasSession(sessionId)` / `listDownloads(sessionId)` |
+    | `BrowserLimitOptions.idleRunTtlMs` / `DEFAULT_IDLE_RUN_TTL_MS` | `BrowserLimitOptions.idleSessionTtlMs` (default 30 min) / `DEFAULT_IDLE_SESSION_TTL_MS` |
+    | `BrowserOpenResult.runId` | `BrowserOpenResult.sessionId` |
+    | `browser_close` value `{ runId, closed }` | `{ sessionId, closed }` |
+
+  - Custom Playwright contexts must expose `routeWebSocket` (`ERR_PRISM_BROWSER` otherwise); a browser passed to `createBrowserManager` must be dedicated to that manager; redirect hops and WebSockets enforce egress policy (`ERR_PRISM_BROWSER_POLICY`).
+  - Local proxy-free browsing is available via opt-in `toolsBrowser({ directEgress: true, allowOrigins: [...] })` (mutually exclusive with `containedProxy`).
+  ```ts
+  import toolsBrowser, { DEFAULT_IDLE_SESSION_TTL_MS } from "@arnilo/prism-tools/browser";
+
+  const browserPkg = toolsBrowser({
+    directEgress: true,
+    allowOrigins: ["https://example.com"],
+    limits: { idleSessionTtlMs: DEFAULT_IDLE_SESSION_TTL_MS },
+  });
+  ```
+- **`@arnilo/prism-tools/web` (plan 250 Task 9):**
+  - HTML pages deeper than `limits.maxHtmlDepth` (256) or over `limits.maxHtmlElements` (20,000) convert straight to plain text (`conversion: "text"`), and other HTML pages convert in a worker thread under `limits.convertTimeoutMs` (10 s). Raise `maxHtmlElements` to keep Markdown on larger pages.
+- **`@arnilo/prism-tools/work` (plan 251):**
+  - Connector write tools (`*_draft_*`, mail send, file share) now register only when the host provides `work.idempotency` plus `work.approval` or `work.drafts` (and `work.recipients` for send/share) along with agent `ownership`.
+  - `work_exec` returns combined output text bounded by `work.maxOutputBytes` (64 KiB) and honors `work.timeoutMs` (120 s) and run abort.
+  - OOXML parsing checks ZIP central directory and part inflate bounds (`maxUncompressedBytes` 64 MiB, `maxCompressionRatio` 200, cell/block/slide caps) and throws `DocumentsCapError`.
+- **`@arnilo/prism-tools/openapi` (plan 251 Task 1):**
+  - Empty, `.`, and `..` path parameter values are refused with `ERR_PRISM_OPENAPI_SCHEMA_BOUNDS`.
+
+### `@arnilo/prism-memory-system`: working memory removed, unified `memory.recall`, and experimental retrieval updates
+
+`@arnilo/prism-memory-system` moves to STM → Rehearsal → LTM with no compatibility aliases (plans 218.4, 219, 219.1, 219.3, 220, 220.1).
+
+- **Working memory removed (plan 218.4):**
+  - **Config:** a `wm` key (or `components.wm`) fails closed (`"wm" was retired (plan 218.4); session memory is STM-only`). Delete `wm` and every `wm.*` setting; the retired `reflector` key now points to `stm`.
+  - **Commands & API:** `memory:session:model` takes `{ stm? }`; `memory:session:status` and `memory:session:view` drop `wm*` fields; `memory:scope` drops `finished`; `remember({ reflectionId })` fails with `MemoryValidationError`.
+  - **Removed exports:** `WM_RECORDED`, `OBSERVATIONS_TOMBSTONED`, `SCOPE_STEP`, `activeWmItems`, `MemoryWmItem`, `MemoryWmItemKind`, `WmRecordedData`, `WmRejudge`, `WmLookAhead`, `WmCompression`, `WmBudgetUnmet`, `MemoryTombstone`, `ObservationsTombstonedData`, `ScopeProgress`, `ScopeStep`, `ScopeStepData`, `ScopeStepState`, `MemorySystemWmPolicy`, `MemorySystemWmPassResult`, `MemorySystemRehearseOptions`, `MemoryNotePromotion`, and `FabricLifecycle.handleSupersededReflections`.
+  - **Old ledgers:** stored WM, tombstone, and scope-step records are ignored on fold, returning tombstoned records to the STM surface.
+- **Session `recall` tool retired (plan 219 Task 4; breaking, owner stability exception):**
+  - `memory.recall` is the one recall surface across tiers (`{ ids }` replaces `recall { id }`, `tier: "session"` scopes to the session tier, and `cursor`/`entry` carry over). A config that sets `recall` fails with `option_retired`. See [migrate-to-0.13.md](migrate-to-0.13.md#session-recall-tool-retired-one-recall-surface-plan-219-task-4).
+- **Rehearsal replaces dropper & session consolidation (experimental; plan 219 Tasks 2–3):**
+  - Omitted `rehearsal` defaults on when both `stm` and `ltm` are on (set `rehearsal: false` to opt out). `rehearsal.targetTokens` fails naming `rehearsal.triggerTokens` (80,000) and `rehearsal.targetRatio` (0.2).
+  - `ltm.promote` (any value) fails with `promote_retired`; `memory:consolidate`, `fabric.consolidate`, and the 8 consolidation exports (`MemoryFabricPromoteConfig`, `ResolvedPromoteConfig`, `FabricConsolidationReport`, `ConsolidationExtractionReason`, `PromotionWeights`, `MemoryFabricConsolidateOptions`, `MemoryFabricConsolidateResult`, `MemoryFabricConsolidateSource`) are removed. See [migrate-to-0.13.md](migrate-to-0.13.md#long-term-memory-session-consolidation-retired-plan-219-task-3).
+- **`@arnilo/prism-memory-system/core`, retrieval, and priming (experimental; plans 219.1, 220):**
+  - `lexicalTerms` is renamed `analyzeLexical`, and `tokenizeLexical` is removed. `VectorStore.lexicalQuery` takes analyzed `terms` and adds `lexicalStats`. SQLite moves to schema v5/v6 and Postgres backfills `lex_*` columns and `*_assoc` tables on open.
+  - `ltm.scopes.priors` and `ltm.lifecycle.recall` fail with `recall_priors_moved` (use `ltm.retrieval.levels` / `ltm.retrieval.terms`; `ScopePriors` and `StrengthWeights` removed).
+  - `MemoryFabricRecallOptions.tRef` is replaced by `time`; `ltm.recall.gather`, `MemoryFabricRecallOptions.order`, `groupRecallHits`, `DEFAULT_SUBJECT_DICE`, `RECALL_NO_MATCH_CONFIDENCE`, and `ARCHIVE_SEARCH_COVERAGE` are removed.
+  - `ltm.directory`, `ltm.rules`, `ltm.cues`, and `ltm.inject` move under `ltm.delivery.priming` (`priming_fields_moved`). See [migrate-to-0.13.md](migrate-to-0.13.md#priming-config-plan-220-task-5).
 
 ## 0.13.x → 0.14.0: a breaking release
 

@@ -21,7 +21,7 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "../..");
 // suite derives from it instead of hardcoding the cut. `scripts/version-literal-gate.test.mjs`
 // asserts the same surfaces (manifests, caret ranges, lockfile, version constant).
 /** The kernel peer window every native package admits: the whole 0.x line, floored at the API-level cut. */
-const KERNEL_PEER = "^0.14.0"; // plan 240 Task 8 (owner D6): semver 0.x, a 0.Y.0 release may break
+const KERNEL_PEER = "^0.15.0"; // plan 240 Task 8 (owner D6): semver 0.x, a 0.Y.0 release may break; plan 252 Task 5 (owner D2): 0.15.0
 /**
  * A code package on the lockstep line pins the core at the caret of the current version. A package
  * that owns its version line (scripts/independent-packages.json) pins the same 0.x line at a floor:
@@ -956,7 +956,7 @@ describe("packaging guard", () => {
       const range = (readPkg(pkg.dir).peerDependencies as Record<string, string> | undefined)?.["@arnilo/prism"];
       assert.equal(range, KERNEL_PEER, `${pkg.name} peer must be ${KERNEL_PEER}, got ${range}`);
       const parsed = parseRange(range);
-      assert.ok(satisfies(parseVersion("0.14.0") as never, parsed), `${pkg.name} must admit kernel 0.14.0`);
+      assert.ok(satisfies(parseVersion("0.15.0") as never, parsed), `${pkg.name} must admit kernel 0.15.0`);
       assert.equal(satisfies(parseVersion("1.0.0") as never, parsed), false, `${pkg.name} must reject kernel 1.0.0`);
     }
   });

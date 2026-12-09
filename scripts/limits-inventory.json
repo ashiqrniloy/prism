@@ -100,6 +100,13 @@
       "reason": "wire or storage format: missing items in a completion verdict"
     },
     {
+      "name": "DEFAULT_PROMPT_MAX_CHARS",
+      "file": "packages/extensions/approval/src/index.ts",
+      "class": "policy",
+      "default": 32768,
+      "config": "packageConfig[\"@arnilo/prism-extensions/approval\"].promptMaxChars"
+    },
+    {
       "name": "DEFAULT_MAX_CHUNKS",
       "file": "packages/extensions/compaction/src/limits.ts",
       "class": "policy",
@@ -674,20 +681,6 @@
       "reason": "wire or storage format invariant"
     },
     {
-      "name": "MAX_ARG_SCAN_STRINGS",
-      "file": "packages/extensions/guardrail-packs/src/compile.ts",
-      "class": "format",
-      "default": 64,
-      "reason": "algorithm parameter, not a limit: argument strings one tool_call rule matcher visits"
-    },
-    {
-      "name": "MAX_ARG_STRING_BYTES",
-      "file": "packages/extensions/guardrail-packs/src/compile.ts",
-      "class": "format",
-      "default": 16384,
-      "reason": "algorithm parameter, not a limit: prefix of one argument string a tool_call pattern tests"
-    },
-    {
       "name": "MAX_GUARDRAIL_PACK_RULES",
       "file": "packages/extensions/guardrail-packs/src/compile.ts",
       "class": "format",
@@ -863,6 +856,20 @@
       "reason": "lower bound of a host value, not a limit"
     },
     {
+      "name": "MAX_FOLD_UNITS",
+      "file": "packages/extensions/guardrail-packs/src/normalize.ts",
+      "class": "format",
+      "default": 4,
+      "reason": "algorithm parameter, not a limit: a compatibility expansion longer than four letters is left unfolded, so folding never grows the text before detectors run"
+    },
+    {
+      "name": "MAX_FOLDS",
+      "file": "packages/extensions/guardrail-packs/src/normalize.ts",
+      "class": "format",
+      "default": 4096,
+      "reason": "in-memory bookkeeping bound: cached folds per code point, cleared when full"
+    },
+    {
       "name": "MAX_ROOTS",
       "file": "packages/extensions/guardrail-packs/src/packs/coding-standard.ts",
       "class": "format",
@@ -896,6 +903,20 @@
       "class": "format",
       "default": 16,
       "reason": "guardrail pack definition shape: validation tools per validation-respect pack option"
+    },
+    {
+      "name": "MAX_PINNED_FILE_BYTES",
+      "file": "packages/extensions/hooks-json/src/compile.ts",
+      "class": "format",
+      "default": 4194304,
+      "reason": "pin shape: the largest workspace hook script a hash pin covers; a larger script fails the load (closed)"
+    },
+    {
+      "name": "MAX_SESSION_STATES",
+      "file": "packages/extensions/hooks-json/src/compile.ts",
+      "class": "format",
+      "default": 1024,
+      "reason": "in-memory bookkeeping bound: sessions whose hook state is kept, least recently used dropped first"
     },
     {
       "name": "DEFAULT_HANDLER_TIMEOUT_SECONDS",
@@ -952,6 +973,13 @@
       "class": "format",
       "default": 16,
       "reason": "cryptographic size"
+    },
+    {
+      "name": "LOCK_POLL_MS",
+      "file": "packages/extensions/keyring/src/file-io.ts",
+      "class": "format",
+      "default": 10,
+      "reason": "algorithm parameter, not a limit: lock retry interval; lockTimeoutMs bounds the wait"
     },
     {
       "name": "AUTH_TAG_BYTES",
@@ -1024,6 +1052,13 @@
       "config": "createKeychainCredentialStore({ timeoutMs })"
     },
     {
+      "name": "DEFAULT_LOCK_TIMEOUT_MS",
+      "file": "packages/extensions/keyring/src/types.ts",
+      "class": "policy",
+      "default": 10000,
+      "config": "createEncryptedCredentialStore({ lockTimeoutMs })"
+    },
+    {
       "name": "DEFAULT_SCRYPT_KEY_LENGTH",
       "file": "packages/extensions/keyring/src/types.ts",
       "class": "format",
@@ -1050,6 +1085,13 @@
       "class": "format",
       "default": 8,
       "reason": "cryptographic size (scrypt block size)"
+    },
+    {
+      "name": "LOCK_STALE_MS",
+      "file": "packages/extensions/keyring/src/types.ts",
+      "class": "format",
+      "default": 60000,
+      "reason": "algorithm parameter, not a limit: age at which a lock file left by a dead writer is replaced"
     },
     {
       "name": "MIN_SCRYPT_N",
@@ -1598,18 +1640,18 @@
       "config": "createSqlitePersistence({ maxPageSize })"
     },
     {
-      "name": "DEFAULT_QUERY_LIMIT",
-      "file": "packages/extensions/store-sqlite/src/persistence.ts",
-      "class": "policy",
-      "default": 100,
-      "config": "SqlitePersistence list queries ({ limit })"
-    },
-    {
       "name": "WAL_PRAGMA_RETRY_DELAYS_MS",
       "file": "packages/extensions/store-sqlite/src/migrations.ts",
       "class": "format",
       "default": "[25, 50, 100]",
       "reason": "retry shape: back-off before each retry of the WAL pragma on SQLITE_BUSY at open; a fourth busy is thrown"
+    },
+    {
+      "name": "DEFAULT_QUERY_LIMIT",
+      "file": "packages/extensions/store-sqlite/src/persistence.ts",
+      "class": "policy",
+      "default": 100,
+      "config": "SqlitePersistence list queries ({ limit })"
     },
     {
       "name": "DEFAULT_BUSY_TIMEOUT_MS",
@@ -2004,6 +2046,13 @@
       "config": "createAgUiHandler(agent, { limits }) / resolveAgUiLimits(options)"
     },
     {
+      "name": "DEFAULT_IDLE_SESSION_MS",
+      "file": "packages/hosts/ag-ui/src/limits.ts",
+      "class": "policy",
+      "default": 900000,
+      "config": "createAgUiHandler(agent, { limits: { idleSessionMs } })"
+    },
+    {
       "name": "DEFAULT_MAX_ACP_ADDITIONAL_DIRECTORIES",
       "file": "packages/hosts/ag-ui/src/limits.ts",
       "class": "policy",
@@ -2207,6 +2256,13 @@
       "config": "createAgUiHandler(agent, { limits: { maxJsonProperties } })"
     },
     {
+      "name": "DEFAULT_MAX_OPEN_SESSIONS",
+      "file": "packages/hosts/ag-ui/src/limits.ts",
+      "class": "policy",
+      "default": 256,
+      "config": "createAgUiHandler(agent, { limits: { maxOpenSessions } })"
+    },
+    {
       "name": "DEFAULT_MAX_PATCH_OPERATIONS",
       "file": "packages/hosts/ag-ui/src/limits.ts",
       "class": "policy",
@@ -2282,20 +2338,6 @@
       "class": "policy",
       "default": 120000,
       "config": "createAgUiHandler(agent, { limits: { requestTimeoutMs } })"
-    },
-    {
-      "name": "DEFAULT_IDLE_SESSION_MS",
-      "file": "packages/hosts/ag-ui/src/limits.ts",
-      "class": "policy",
-      "default": 900000,
-      "config": "createAgUiHandler(agent, { limits: { idleSessionMs } })"
-    },
-    {
-      "name": "DEFAULT_MAX_OPEN_SESSIONS",
-      "file": "packages/hosts/ag-ui/src/limits.ts",
-      "class": "policy",
-      "default": 256,
-      "config": "createAgUiHandler(agent, { limits: { maxOpenSessions } })"
     },
     {
       "name": "DEFAULT_MAX_APP_REQUEST_BYTES",
@@ -3082,18 +3124,18 @@
       "config": "connectAgent({ maxQueuedEvents })"
     },
     {
-      "name": "REMOTE_LIMITS",
-      "file": "packages/hosts/remote/src/limits.ts",
-      "class": "ceiling",
-      "default": "{ maxFrameBytes: 1024 * 1024, maxConnections: 64, keepAliveMs: 15_000, maxConcurrentRequests: 16, maxPendingRequests: 64, maxQueuedEvents: 1_000, idleSession...",
-      "config": "serveAgent(agent, { limits }) / connectRemote(endpoint, { limits })"
-    },
-    {
       "name": "MIN_FRAME_BYTES",
       "file": "packages/hosts/remote/src/limits.ts",
       "class": "format",
       "default": 1024,
       "reason": "wire format: smallest maxFrameBytes a side may set or announce in initialize, so the smallest run.settled form always fits"
+    },
+    {
+      "name": "REMOTE_LIMITS",
+      "file": "packages/hosts/remote/src/limits.ts",
+      "class": "ceiling",
+      "default": "{ maxFrameBytes: 1024 * 1024, maxConnections: 64, keepAliveMs: 15_000, maxConcurrentRequests: 16, maxPendingRequests: 64, maxQueuedEvents: 1_000, idleSession...",
+      "config": "serveAgent(agent, { limits }) / connectRemote(endpoint, { limits })"
     },
     {
       "name": "DEFAULT_QUEUE",
@@ -3166,6 +3208,13 @@
       "config": "createGoogleDriveConnector({ maxResponseBytes })"
     },
     {
+      "name": "DEFAULT_MAX_SOURCE_FILES",
+      "file": "packages/knowledge/rag/src/index-sources.ts",
+      "class": "ceiling",
+      "default": 4096,
+      "config": "packageConfig[\"@arnilo/prism-knowledge/rag\"].sources[].maxFiles"
+    },
+    {
       "name": "MAX_SKIP_MESSAGE_CHARS",
       "file": "packages/knowledge/rag/src/index-sources.ts",
       "class": "format",
@@ -3178,13 +3227,6 @@
       "class": "format",
       "default": 16,
       "reason": "output shape: skip status notes one index pass writes before one summary note counts the rest"
-    },
-    {
-      "name": "DEFAULT_MAX_SOURCE_FILES",
-      "file": "packages/knowledge/rag/src/index-sources.ts",
-      "class": "ceiling",
-      "default": 4096,
-      "config": "packageConfig[\"@arnilo/prism-knowledge/rag\"].sources[].maxFiles"
     },
     {
       "name": "DEFAULT_CHUNK_OVERLAP",
@@ -4006,6 +4048,13 @@
       "reason": "in-memory bookkeeping: injected ids one session revalidates"
     },
     {
+      "name": "DEFAULT_RECALL_FLOOR",
+      "file": "packages/memory/system/src/ltm/create.ts",
+      "class": "format",
+      "default": 0.35,
+      "reason": "similarity threshold on vector and hybrid stores, not a bound on work (the recall call's minSimilarity replaces it)"
+    },
+    {
       "name": "MAX_CANDIDATES",
       "file": "packages/memory/system/src/ltm/decisions.ts",
       "class": "format",
@@ -4062,34 +4111,6 @@
       "reason": "recall request shape: scope text one priming query reads"
     },
     {
-      "name": "DEFAULT_SENSITIZATION_OPERATIONS",
-      "file": "packages/memory/system/src/ltm/sensitization.ts",
-      "class": "policy",
-      "default": "Object.freeze([ \"*git*reset*--hard*\", \"*git*push*--force*\", \"*git*clean*-*f*\", \"*git*checkout*--*\", \"*git*branch*-D*\", \"*git*stash*drop*\", \"*rm*-rf*\", \"*rm*-...",
-      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.sensitization.operations"
-    },
-    {
-      "name": "DEFAULT_SENSITIZATION_TESTS",
-      "file": "packages/memory/system/src/ltm/sensitization.ts",
-      "class": "policy",
-      "default": "Object.freeze([ \"*bun*test*\", \"*npm*test*\", \"*pnpm*test*\", \"*yarn*test*\", \"*pytest*\", \"*cargo*test*\", \"*go*test*\", ])",
-      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.sensitization.tests"
-    },
-    {
-      "name": "DEFAULT_SENSITIZATION_TURNS",
-      "file": "packages/memory/system/src/ltm/sensitization.ts",
-      "class": "policy",
-      "default": 10,
-      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.sensitization.turns"
-    },
-    {
-      "name": "MAX_SENSITIZATION_WINDOWS",
-      "file": "packages/memory/system/src/ltm/sensitization.ts",
-      "class": "format",
-      "default": 4,
-      "reason": "tail shape: caution windows one session keeps and shows"
-    },
-    {
       "name": "DEFAULT_PROBATION_OPTIONS",
       "file": "packages/memory/system/src/ltm/delivery/probation.ts",
       "class": "policy",
@@ -4099,10 +4120,51 @@
     {
       "name": "PROBATION_FALLBACK_MIN_CHARS",
       "file": "packages/memory/system/src/ltm/delivery/probation.ts",
-      "class": "policy",
+      "class": "format",
       "default": 4,
-      "pending": "plan 239 Task 6",
-      "hint": "word.value"
+      "reason": "algorithm parameter, not a limit: shortest fallback cue term"
+    },
+    {
+      "name": "DEFAULT_PROCEDURES_OPTIONS",
+      "file": "packages/memory/system/src/ltm/delivery/procedures.ts",
+      "class": "policy",
+      "default": "Object.freeze({ maxPerTurn: 1, budgetTokens: 300 })",
+      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.delivery.procedures.maxPerTurn / .budgetTokens"
+    },
+    {
+      "name": "MAX_DELIVERED",
+      "file": "packages/memory/system/src/ltm/delivery/procedures.ts",
+      "class": "format",
+      "default": 512,
+      "reason": "session-state bound: procedure ids remembered as delivered, oldest first out (64 KiB package-state cap)"
+    },
+    {
+      "name": "MAX_PENDING",
+      "file": "packages/memory/system/src/ltm/delivery/procedures.ts",
+      "class": "format",
+      "default": 64,
+      "reason": "session-state bound: procedures awaiting their outcome, oldest first out (64 KiB package-state cap)"
+    },
+    {
+      "name": "SCAN_MAX_PAGES",
+      "file": "packages/memory/system/src/ltm/delivery/procedures.ts",
+      "class": "format",
+      "default": 8,
+      "reason": "in-memory scan bound: store pages (500 entries each) one procedure index build reads"
+    },
+    {
+      "name": "STEP_COMMAND_MIN_CHARS",
+      "file": "packages/memory/system/src/ltm/delivery/procedures.ts",
+      "class": "format",
+      "default": 3,
+      "reason": "algorithm parameter, not a limit: shortest step command matched against tool calls"
+    },
+    {
+      "name": "TITLE_CHARS",
+      "file": "packages/memory/system/src/ltm/delivery/procedures.ts",
+      "class": "format",
+      "default": 80,
+      "reason": "prompt rendering: characters of a procedure title in its delivered line"
     },
     {
       "name": "DEFAULT_CAPTURE_RULES_TOKENS",
@@ -4159,6 +4221,27 @@
       "class": "format",
       "default": 8,
       "reason": "team scan shape: store pages one recompute reads"
+    },
+    {
+      "name": "MAX_INDEXED_TRIGGERS",
+      "file": "packages/memory/system/src/ltm/delivery/triggers.ts",
+      "class": "format",
+      "default": 256,
+      "reason": "in-memory bookkeeping bound: triggers one index holds, strongest first"
+    },
+    {
+      "name": "SCAN_MAX_PAGES",
+      "file": "packages/memory/system/src/ltm/delivery/triggers.ts",
+      "class": "format",
+      "default": 8,
+      "reason": "in-memory scan bound: store pages (500 entries each) one trigger index build reads"
+    },
+    {
+      "name": "TEXT_CHARS",
+      "file": "packages/memory/system/src/ltm/delivery/triggers.ts",
+      "class": "format",
+      "default": 240,
+      "reason": "prompt rendering: characters of one delivered trigger line"
     },
     {
       "name": "DEFAULT_DIRECTORY_OPTIONS",
@@ -4298,7 +4381,7 @@
       "file": "packages/memory/system/src/ltm/lifecycle/capacity.ts",
       "class": "policy",
       "default": "Object.freeze({ notes: 200, tokens: 60_000 })",
-      "pending": "plan 239 Task 6"
+      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.lifecycle.episodeCapacity.notes / .tokens"
     },
     {
       "name": "DEFAULT_EXCHANGE_CAPACITY",
@@ -4367,7 +4450,7 @@
       "name": "DEFAULT_DECAY",
       "file": "packages/memory/system/src/ltm/lifecycle/strength.ts",
       "class": "format",
-      "default": "Object.freeze({ episode: 0.8, fact: 0.4, preference: 0.2, procedure: 0.4, decision: 0.2, file: 0.4, exchange: 0.5, })",
+      "default": "Object.freeze({ episode: 0.8, fact: 0.4, preference: 0.2, procedure: 0.4, decision: 0.2, file: 0.4, exchange: 0.5, trigger: 0.4, })",
       "reason": "scoring weight, not a limit"
     },
     {
@@ -4404,6 +4487,20 @@
       "class": "format",
       "default": 32,
       "reason": "LtmPort.read batch contract; callers chunk"
+    },
+    {
+      "name": "PROCEDURE_LINE_CHARS",
+      "file": "packages/memory/system/src/ltm/procedures.ts",
+      "class": "format",
+      "default": 240,
+      "reason": "note schema: characters of one procedure step or precondition"
+    },
+    {
+      "name": "PROCEDURE_PHRASE_CHARS",
+      "file": "packages/memory/system/src/ltm/procedures.ts",
+      "class": "format",
+      "default": 120,
+      "reason": "note schema: characters of a procedure's when.task or when.scope phrase"
     },
     {
       "name": "DEFAULT_MEMORY_FABRIC_PROVIDER_NAME",
@@ -4453,6 +4550,27 @@
       "class": "format",
       "default": 16,
       "reason": "derivability check shape: files one check reads (the repository's own instruction files)"
+    },
+    {
+      "name": "MAX_PRIOR_FAILURE_NOTES",
+      "file": "packages/memory/system/src/ltm/rehearsal-write.ts",
+      "class": "format",
+      "default": 4,
+      "reason": "algorithm parameter, not a limit: earlier sessions' notes one failure signature counts"
+    },
+    {
+      "name": "MAX_SESSION_NOTES",
+      "file": "packages/memory/system/src/ltm/rehearsal-write.ts",
+      "class": "format",
+      "default": 16,
+      "reason": "prompt bound: this session's agent notes one Rehearsal pass is shown"
+    },
+    {
+      "name": "SESSION_NOTE_CHARS",
+      "file": "packages/memory/system/src/ltm/rehearsal-write.ts",
+      "class": "format",
+      "default": 160,
+      "reason": "prompt rendering: characters of one session note shown to Rehearsal"
     },
     {
       "name": "DEFAULT_ACTIVATION_CONFIG",
@@ -4536,6 +4654,36 @@
       "reason": "rendering bound: member ids one episode hit lists, not a bound on work"
     },
     {
+      "name": "DEFAULT_CONFIDENCE_ANSWER",
+      "file": "packages/memory/system/src/ltm/retrieval/confidence.ts",
+      "class": "policy",
+      "default": 0.2779,
+      "hint": "input.answer",
+      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.retrieval.metamemory.answer"
+    },
+    {
+      "name": "DEFAULT_CONFIDENCE_PARTIAL",
+      "file": "packages/memory/system/src/ltm/retrieval/confidence.ts",
+      "class": "policy",
+      "default": 0.0006,
+      "hint": "input.partial",
+      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.retrieval.metamemory.partial"
+    },
+    {
+      "name": "DEFAULT_METAMEMORY_CONFIG",
+      "file": "packages/memory/system/src/ltm/retrieval/confidence.ts",
+      "class": "format",
+      "default": "Object.freeze({ enabled: true, answer: DEFAULT_CONFIDENCE_ANSWER, partial: DEFAULT_CONFIDENCE_PARTIAL, })",
+      "reason": "not a limit"
+    },
+    {
+      "name": "MAX_SUGGESTED_TERMS",
+      "file": "packages/memory/system/src/ltm/retrieval/confidence.ts",
+      "class": "format",
+      "default": 3,
+      "reason": "render shape: the cue terms one partial result names; drawn from hits the recall already returned"
+    },
+    {
       "name": "DEFAULT_CONTEXT_CUE_CONFIG",
       "file": "packages/memory/system/src/ltm/retrieval/cues.ts",
       "class": "format",
@@ -4610,36 +4758,6 @@
       "reason": "render shape: one gather or chronology line; gather.budget bounds the result"
     },
     {
-      "name": "DEFAULT_CONFIDENCE_ANSWER",
-      "file": "packages/memory/system/src/ltm/retrieval/confidence.ts",
-      "class": "policy",
-      "default": 0.2779,
-      "hint": "input.answer",
-      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.retrieval.metamemory.answer"
-    },
-    {
-      "name": "DEFAULT_CONFIDENCE_PARTIAL",
-      "file": "packages/memory/system/src/ltm/retrieval/confidence.ts",
-      "class": "policy",
-      "default": 0.0006,
-      "hint": "input.partial",
-      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.retrieval.metamemory.partial"
-    },
-    {
-      "name": "DEFAULT_METAMEMORY_CONFIG",
-      "file": "packages/memory/system/src/ltm/retrieval/confidence.ts",
-      "class": "format",
-      "default": "Object.freeze({ enabled: true, answer: DEFAULT_CONFIDENCE_ANSWER, partial: DEFAULT_CONFIDENCE_PARTIAL, })",
-      "reason": "not a limit"
-    },
-    {
-      "name": "MAX_SUGGESTED_TERMS",
-      "file": "packages/memory/system/src/ltm/retrieval/confidence.ts",
-      "class": "format",
-      "default": 3,
-      "reason": "render shape: the cue terms one partial result names; drawn from hits the recall already returned"
-    },
-    {
       "name": "SLUG_CAP",
       "file": "packages/memory/system/src/ltm/scope/identity.ts",
       "class": "format",
@@ -4668,6 +4786,62 @@
       "config": "MemoryFabric.searchConversation(query, { topK })"
     },
     {
+      "name": "DEFAULT_SENSITIZATION_OPERATIONS",
+      "file": "packages/memory/system/src/ltm/sensitization.ts",
+      "class": "policy",
+      "default": "Object.freeze([ \"*git*reset*--hard*\", \"*git*push*--force*\", \"*git*clean*-*f*\", \"*git*checkout*--*\", \"*git*branch*-D*\", \"*git*stash*drop*\", \"*rm*-rf*\", \"*rm*-...",
+      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.sensitization.operations"
+    },
+    {
+      "name": "DEFAULT_SENSITIZATION_TESTS",
+      "file": "packages/memory/system/src/ltm/sensitization.ts",
+      "class": "policy",
+      "default": "Object.freeze([ \"*bun*test*\", \"*npm*test*\", \"*pnpm*test*\", \"*yarn*test*\", \"*pytest*\", \"*cargo*test*\", \"*go*test*\", ])",
+      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.sensitization.tests"
+    },
+    {
+      "name": "DEFAULT_SENSITIZATION_TURNS",
+      "file": "packages/memory/system/src/ltm/sensitization.ts",
+      "class": "policy",
+      "default": 10,
+      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.sensitization.turns"
+    },
+    {
+      "name": "MAX_SENSITIZATION_WINDOWS",
+      "file": "packages/memory/system/src/ltm/sensitization.ts",
+      "class": "format",
+      "default": 4,
+      "reason": "tail shape: caution windows one session keeps and shows"
+    },
+    {
+      "name": "DEFAULT_SKILLS_OPTIONS",
+      "file": "packages/memory/system/src/ltm/skills.ts",
+      "class": "format",
+      "default": "Object.freeze({ minSuccesses: 5, minSessions: 3 })",
+      "reason": "graduation threshold, not a bound on work (still settable with packageConfig[\"@arnilo/prism-memory-system\"].ltm.skills.minSuccesses / .minSessions)"
+    },
+    {
+      "name": "DESCRIPTION_CHARS",
+      "file": "packages/memory/system/src/ltm/skills.ts",
+      "class": "format",
+      "default": 200,
+      "reason": "skill draft shape: characters of a drafted skill's description"
+    },
+    {
+      "name": "SCAN_MAX_PAGES",
+      "file": "packages/memory/system/src/ltm/skills.ts",
+      "class": "format",
+      "default": 8,
+      "reason": "in-memory scan bound: store pages (500 entries each) one skill-candidate scan reads"
+    },
+    {
+      "name": "SKILL_NAME_CHARS",
+      "file": "packages/memory/system/src/ltm/skills.ts",
+      "class": "format",
+      "default": 64,
+      "reason": "identifier length"
+    },
+    {
       "name": "MAX_READ_IDS",
       "file": "packages/memory/system/src/ltm/tools.ts",
       "class": "format",
@@ -4694,6 +4868,55 @@
       "class": "format",
       "default": 600,
       "reason": "render shape: one snippet line; the model's budget bounds the page"
+    },
+    {
+      "name": "MATCH_TEXT_CHARS",
+      "file": "packages/memory/system/src/ltm/triggers-match.ts",
+      "class": "format",
+      "default": 4096,
+      "reason": "algorithm parameter, not a limit: text the trigger matcher reads from one argument value or error"
+    },
+    {
+      "name": "SIGNATURE_TEXT_CHARS",
+      "file": "packages/memory/system/src/ltm/triggers-match.ts",
+      "class": "format",
+      "default": 240,
+      "reason": "failure signature shape: characters of normalised error text a signature hashes"
+    },
+    {
+      "name": "TRIGGER_GLOB_CHARS",
+      "file": "packages/memory/system/src/ltm/triggers-match.ts",
+      "class": "format",
+      "default": 200,
+      "reason": "note schema: characters of a trigger's argument glob"
+    },
+    {
+      "name": "TRIGGER_PHRASE_CHARS",
+      "file": "packages/memory/system/src/ltm/triggers-match.ts",
+      "class": "format",
+      "default": 120,
+      "reason": "note schema: longest trigger phrase"
+    },
+    {
+      "name": "TRIGGER_PHRASE_MIN_CHARS",
+      "file": "packages/memory/system/src/ltm/triggers-match.ts",
+      "class": "format",
+      "default": 3,
+      "reason": "note schema: shortest trigger phrase"
+    },
+    {
+      "name": "CAPTURE_LINE_CHARS",
+      "file": "packages/memory/system/src/ltm/triggers.ts",
+      "class": "format",
+      "default": 2000,
+      "reason": "algorithm parameter, not a limit: characters of one line trigger capture reads, so its patterns stay bounded"
+    },
+    {
+      "name": "DEFAULT_TRIGGERS_OPTIONS",
+      "file": "packages/memory/system/src/ltm/triggers.ts",
+      "class": "policy",
+      "default": "Object.freeze({ maxPerTurn: 2, allow: Object.freeze([...MEMORY_TRIGGER_RESPONSES]) as readonly MemoryTriggerResponse[], extinctAfter: 5, window: 3, })",
+      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.triggers.maxPerTurn / .allow / .extinctAfter / .window"
     },
     {
       "name": "CUE_MAX_ITEM_CHARS",
@@ -4770,7 +4993,7 @@
       "file": "packages/memory/system/src/session/config.ts",
       "class": "policy",
       "default": 16384,
-      "pending": "plan 239 Task 6"
+      "config": "packageConfig[\"@arnilo/prism-memory-system\"].stm.outputTokens / .rehearsal.outputTokens"
     },
     {
       "name": "DEFAULT_MEMORY_WORKER_THINKING_LEVEL",
@@ -5004,6 +5227,13 @@
       "reason": "not a limit"
     },
     {
+      "name": "STM_FAILURE_LINE_CHARS",
+      "file": "packages/memory/system/src/session/workers/stm.ts",
+      "class": "format",
+      "default": 200,
+      "reason": "storage shape: an error's first line a failure record keeps; the record cites its entries and recall reads them whole"
+    },
+    {
       "name": "STM_FALLBACK_BATCH_CHARS",
       "file": "packages/memory/system/src/session/workers/stm.ts",
       "class": "format",
@@ -5135,6 +5365,13 @@
       "class": "format",
       "default": 300000,
       "reason": "OAuth timing rule: refresh a token this long before it expires; not a bound on work"
+    },
+    {
+      "name": "REFRESH_REREAD_DELAYS_MS",
+      "file": "packages/providers/openai-codex/src/oauth.ts",
+      "class": "format",
+      "default": "[250, 500, 1_000, 2_000]",
+      "reason": "not a limit"
     },
     {
       "name": "OPENROUTER_CATALOG_BYTES",
@@ -6376,6 +6613,34 @@
       "config": "truncateLine(line, maxChars)"
     },
     {
+      "name": "DEFAULT_PROTECTED_READ",
+      "file": "packages/tools/coding/src/protected-paths.ts",
+      "class": "format",
+      "default": "Object.freeze([ \".env\", \".env.*\", \".npmrc\", \".pypirc\", \".netrc\", \".git-credentials\", \"*.pem\", \"*.key\", \"id_rsa*\", \"id_ed25519*\", \"id_ecdsa*\", \".aws/\", \".ssh/...",
+      "reason": "not a limit"
+    },
+    {
+      "name": "DEFAULT_PROTECTED_WRITE",
+      "file": "packages/tools/coding/src/protected-paths.ts",
+      "class": "format",
+      "default": "Object.freeze([ ...DEFAULT_PROTECTED_READ, \".github/workflows/\", \".gitlab-ci.yml\", \".circleci/\", \".husky/\", \".prism/\", \".claude/\", \"package.json\", \".gitattri...",
+      "reason": "not a limit"
+    },
+    {
+      "name": "MAX_PROTECTED_PATH_ENTRIES",
+      "file": "packages/tools/coding/src/protected-paths.ts",
+      "class": "format",
+      "default": 128,
+      "reason": "config shape: host entries per protectedPaths list"
+    },
+    {
+      "name": "MAX_PROTECTED_PATTERN_LENGTH",
+      "file": "packages/tools/coding/src/protected-paths.ts",
+      "class": "format",
+      "default": 256,
+      "reason": "wire or storage format invariant"
+    },
+    {
       "name": "DEFAULT_APPROVAL_TIMEOUT_MS",
       "file": "packages/tools/coding/src/security/approval.ts",
       "class": "policy",
@@ -6416,6 +6681,13 @@
       "class": "format",
       "default": "\"/workspace\"",
       "reason": "not a limit"
+    },
+    {
+      "name": "E2B_STDIN_CHUNK_BYTES",
+      "file": "packages/tools/coding/src/security/e2b-sandbox.ts",
+      "class": "format",
+      "default": 65536,
+      "reason": "wire shape: bytes of one envd stdin request; the whole write is still sent"
     },
     {
       "name": "DEFAULT_MAX_EGRESS_CONCURRENT_CONNECTIONS",
@@ -6467,18 +6739,18 @@
       "reason": "not a limit"
     },
     {
+      "name": "BATCH_MAX_ARG_BYTES",
+      "file": "packages/tools/coding/src/security/sandbox-fs-operations.ts",
+      "class": "format",
+      "default": 98304,
+      "reason": "argv bound: path bytes per batch exec, well under ARG_MAX"
+    },
+    {
       "name": "DEFAULT_SANDBOX_EXEC_OUTPUT_BYTES",
       "file": "packages/tools/coding/src/security/sandbox-fs-operations.ts",
       "class": "policy",
       "default": 1073741824,
       "config": "createSandboxFilesystemOperations({ maxOutputBytes }) / createSandboxRepositoryOperations({ maxOutputBytes })"
-    },
-    {
-      "name": "WRITE_CHUNK_BYTES",
-      "file": "packages/tools/coding/src/security/sandbox-fs-operations.ts",
-      "class": "format",
-      "default": 49152,
-      "reason": "I/O chunk size"
     },
     {
       "name": "SANDBOX_READ_PROBE_BYTES",
@@ -6488,11 +6760,11 @@
       "reason": "algorithm parameter, not a limit: bytes the read/edit probe fetches with the size so the following read needs no second exec"
     },
     {
-      "name": "BATCH_MAX_ARG_BYTES",
+      "name": "WRITE_CHUNK_BYTES",
       "file": "packages/tools/coding/src/security/sandbox-fs-operations.ts",
       "class": "format",
-      "default": 98304,
-      "reason": "argv bound: path bytes per batch exec, well under ARG_MAX"
+      "default": 49152,
+      "reason": "I/O chunk size"
     },
     {
       "name": "DEFAULT_CLEANUP_DEADLINE_MS",
@@ -6527,7 +6799,7 @@
       "file": "packages/tools/coding/src/security/sandbox-limits.ts",
       "class": "policy",
       "default": 100,
-      "config": "resolveDockerSandboxLimits({ maxCommands }) / resolveNativeSandboxLimits({ maxCommands })"
+      "config": "resolveDockerSandboxLimits({ maxCommands }) / resolveNativeSandboxLimits({ maxCommands }) (hand-built adapters); package: sandboxLimits.maxCommands (a sandbox the coding package builds has no cap unless it is set)"
     },
     {
       "name": "DEFAULT_MAX_CONCURRENT_EXECS",
@@ -6866,18 +7138,18 @@
       "config": "probeObscuraVersion({ timeoutMs })"
     },
     {
-      "name": "STDERR_TAIL_CHARS",
-      "file": "packages/tools/web/src/obscura/cli.ts",
-      "class": "format",
-      "default": 512,
-      "reason": "diagnostic text bound: the ANSI-stripped stderr tail kept on ObscuraError, which no tool result includes"
-    },
-    {
       "name": "DEFAULT_TIMEOUT_MS",
       "file": "packages/tools/web/src/obscura/cli.ts",
       "class": "policy",
       "default": 30000,
       "config": "runObscuraCli({ timeoutMs })"
+    },
+    {
+      "name": "STDERR_TAIL_CHARS",
+      "file": "packages/tools/web/src/obscura/cli.ts",
+      "class": "format",
+      "default": 512,
+      "reason": "diagnostic text bound: the ANSI-stripped stderr tail kept on ObscuraError, which no tool result includes"
     },
     {
       "name": "DEFAULT_OBSCURA_PROCESS_LIMITS",
@@ -7230,6 +7502,13 @@
       "config": "resolveDocumentCaps({ maxSlides })"
     },
     {
+      "name": "DEFAULT_MAX_UNCOMPRESSED_BYTES",
+      "file": "packages/tools/work/src/documents/caps.ts",
+      "class": "policy",
+      "default": 67108864,
+      "config": "resolveDocumentCaps({ maxUncompressedBytes })"
+    },
+    {
       "name": "DEFAULT_MAX_DIFF_NODES",
       "file": "packages/tools/work/src/documents/diff.ts",
       "class": "policy",
@@ -7242,20 +7521,6 @@
       "class": "policy",
       "default": 4096,
       "config": "diffDocument({ maxOps })"
-    },
-    {
-      "name": "DEFAULT_MAX_UNCOMPRESSED_BYTES",
-      "file": "packages/tools/work/src/documents/caps.ts",
-      "class": "policy",
-      "default": 67108864,
-      "config": "resolveDocumentCaps({ maxUncompressedBytes })"
-    },
-    {
-      "name": "RATIO_EXEMPT_BYTES",
-      "file": "packages/tools/work/src/documents/zip-bounds.ts",
-      "class": "format",
-      "default": 1048576,
-      "reason": "algorithm parameter, not a limit: OOXML parts at or under this declared size skip the compression-ratio check (small XML parts compress past any useful ratio)"
     },
     {
       "name": "HARD_FIDELITY_ISSUES",
@@ -7307,6 +7572,13 @@
       "config": "renderPreviewBlocks({ maxTotalRowsPerSheet })"
     },
     {
+      "name": "RATIO_EXEMPT_BYTES",
+      "file": "packages/tools/work/src/documents/zip-bounds.ts",
+      "class": "format",
+      "default": 1048576,
+      "reason": "algorithm parameter, not a limit: OOXML parts at or under this declared size skip the compression-ratio check (small XML parts compress past any useful ratio)"
+    },
+    {
       "name": "FLAT_BYTES_PER_MS",
       "file": "packages/tools/work/src/runtime/worker-pool.ts",
       "class": "format",
@@ -7335,13 +7607,6 @@
       "reason": "measured calibration constant"
     },
     {
-      "name": "DEFAULT_WORK_SANDBOX_ENV",
-      "file": "packages/tools/work/src/sandbox/composition.ts",
-      "class": "format",
-      "default": "Object.freeze({})",
-      "reason": "not a limit"
-    },
-    {
       "name": "DEFAULT_WORK_EXEC_MAX_OUTPUT_BYTES",
       "file": "packages/tools/work/src/sandbox/composition.ts",
       "class": "policy",
@@ -7356,10 +7621,10 @@
       "config": "packageConfig work.timeoutMs / createWorkComposition({ exec: { timeoutMs } })"
     },
     {
-      "name": "DEFAULT_WORK_SKILLS_ROOT",
-      "file": "packages/tools/work/src/skills/load.ts",
+      "name": "DEFAULT_WORK_SANDBOX_ENV",
+      "file": "packages/tools/work/src/sandbox/composition.ts",
       "class": "format",
-      "default": "\"/opt/prism-work/skills\"",
+      "default": "Object.freeze({})",
       "reason": "not a limit"
     },
     {
@@ -7416,6 +7681,13 @@
       "file": "packages/tools/work/src/skills/load.ts",
       "class": "format",
       "default": "fileURLToPath(new URL(\"../../vendor/hermes-agent\", import.meta.url))",
+      "reason": "not a limit"
+    },
+    {
+      "name": "DEFAULT_WORK_SKILLS_ROOT",
+      "file": "packages/tools/work/src/skills/load.ts",
+      "class": "format",
+      "default": "\"/opt/prism-work/skills\"",
       "reason": "not a limit"
     },
     {
@@ -7584,7 +7856,7 @@
       "file": "src/content.ts",
       "class": "policy",
       "default": 32,
-      "config": "resolveMediaContentBlocks(blocks, { bounds: { maxItems } })"
+      "config": "resolveMediaContentBlocks(blocks, { bounds: { maxItems } }); on the Anthropic Messages, Ollama native and System One wires budgetProviderMedia omits the oldest media (steps of 8) instead of failing"
     },
     {
       "name": "DEFAULT_MAX_MEDIA_REQUEST_BYTES",
@@ -8355,6 +8627,13 @@
       "class": "ceiling",
       "default": 65536,
       "config": "readBoundedResponseText(response, { maxResponseBodyBytes }); createRoutedProvider({ streamLimits: { maxResponseBodyBytes } }); packageConfig[\"@arnilo/prism-ai/<provider>\"].transport.maxResponseBodyBytes"
+    },
+    {
+      "name": "MAX_QUOTA_SCAN_CHARS",
+      "file": "src/provider-kit/transport.ts",
+      "class": "format",
+      "default": "DEFAULT_MAX_RESPONSE_BODY_BYTES",
+      "reason": "algorithm parameter, not a limit: equals DEFAULT_MAX_RESPONSE_BODY_BYTES, the body ceiling the error text already passed"
     },
     {
       "name": "MAX_REDACT_DEPTH",

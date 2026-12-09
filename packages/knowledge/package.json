@@ -1,6 +1,6 @@
 {
   "name": "@arnilo/prism-knowledge",
-  "version": "0.14.0-experimental.1",
+  "version": "0.15.0-experimental.0",
   "description": "Experimental Prism knowledge bundle. Import each capability through its published entrypoint.",
   "type": "module",
   "exports": {
@@ -32,9 +32,9 @@
     "pack:dry-run": "bun pm pack --dry-run"
   },
   "peerDependencies": {
-    "@arnilo/prism": "^0.14.0",
+    "@arnilo/prism": "^0.15.0",
     "pg": "^8.23.0",
-    "@arnilo/prism-tools": "^0.14.0"
+    "@arnilo/prism-tools": "^0.15.0"
   },
   "peerDependenciesMeta": {
     "pg": {
@@ -45,7 +45,7 @@
     }
   },
   "dependencies": {
-    "@arnilo/prism-memory-system": "^0.14.1"
+    "@arnilo/prism-memory-system": "^0.15.0"
   },
   "devDependencies": {
     "@types/node": "^22.20.0",

@@ -2,7 +2,16 @@
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-09
+
+Requires `@arnilo/prism` `^0.15.0` and `@arnilo/prism-extensions` `^0.15.0` (kernel API level 2). Full details are in the root [CHANGELOG](../../CHANGELOG.md#0150---2026-12-09) and [migration guide](../../docs/migration.md#014x--0150):
+
 - **Security:** the optional `fast-xml-parser` peer is now `5.12.1` (was `5.11.1`), which fixes a quadratic-time `XMLValidator` path reachable from model-supplied diagram XML (GHSA-7cfw-w2rf-f3jc) and GHSA-474x-hrwr-fgx4. Install `fast-xml-parser@5.12.1` alongside the Office peers.
+- `./coding` (**Security, behavior-changing**): root containment normalizes `~`, `@`, `file://`, and Unicode spaces identically to the tools; git config preflight refuses unsafe repo/worktree/included keys (`GitUnsafeConfigError`, `UNSAFE_GIT_CONFIG_KEYS`) and denies writes under `.git/`; protected read/write paths prompt inside roots (`protectedPaths`); `write`/`edit` preserve file mode, follow symlinks, and refuse binary/non-UTF-8 edits while preserving line endings; `git_commit` registers only with a commit identity; container sandboxes gain lexical containment, `e2b.apiKey` ref support, stdin temp-rename writes, batched `grep`/`read`/`list`, and `sandboxLimits.maxCommands` (plans 241 Tasks 3–4, 242).
+- `./browser` (**Security, breaking**): `classifyHost` removed in favor of `classifyBrowserUrl` (kernel SSRF classifier); redirect hops and WebSockets enforce egress policy (`ERR_PRISM_BROWSER_POLICY`, `routeWebSocket` required); contexts move from per-run to per-session (`BrowserOwner`, `closeSession`/`hasSession`, `idleSessionTtlMs`/`DEFAULT_IDLE_SESSION_TTL_MS`, `BrowserOpenResult.sessionId`); dialog/evaluate deadlock fixes (`ERR_PRISM_BROWSER_TIMEOUT`); errored page output stays inside the untrusted envelope; opt-in `directEgress: true` for proxy-free local browsing (plan 250 Tasks 2–8).
+- `./web` (**Security, behavior-changing**): HTML conversion pre-scans depth/element caps (`maxHtmlDepth`, `maxHtmlElements`) and runs off the event loop in a worker pool (`convertTimeoutMs`, `createHtmlConverter`); Obscura stderr stays out of tool error messages (plan 250 Tasks 5, 9).
+- `./work` (**Security, behavior-changing**): OOXML ZIP central-directory and inflate bounds (`maxUncompressedBytes`, `maxCompressionRatio`, `DocumentsCapError`); connector write tools register only when host services (`work.idempotency`, `work.approval`/`work.drafts`, `work.recipients`) and agent `ownership` are present; `work_exec` returns bounded output (`work.maxOutputBytes`) and honors `work.timeoutMs`/abort; `m365_mail_get`/`gws_mail_get` return full mail bodies/recipients and `m365_file_get` follows one pinned HTTPS download redirect (plan 251 Tasks 2–6).
+- `./openapi` (**Security, behavior-changing**): empty, `.`, and `..` path parameter values are refused with `ERR_PRISM_OPENAPI_SCHEMA_BOUNDS` before credential resolution (plan 251 Task 1).
 
 ## [0.14.0] - 2026-11-23
 

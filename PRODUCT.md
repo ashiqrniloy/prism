@@ -1,6 +1,6 @@
 # Prism
 
-This page describes `@arnilo/prism` 0.13.0. The contract is documented page by page in [docs/index.md](docs/index.md), and [roadmap.md](roadmap.md) has the architecture and the build order.
+This page describes `@arnilo/prism` 0.15.0. The contract is documented page by page in [docs/index.md](docs/index.md), and [roadmap.md](roadmap.md) has the architecture and the build order.
 
 ## What Prism is
 
@@ -106,12 +106,12 @@ Prism's own packages are optional, just like third-party ones. None of them is i
 
 | Area | Packages |
 | --- | --- |
-| Model providers | `@arnilo/prism-ai/{hyper, kilo, laya, liquid, litellm, openai-codex, opencode-go, openrouter, typesafe, commandcode, ollama-cloud}` |
+| Model providers | `@arnilo/prism-ai/{anthropic, bedrock, commandcode, hyper, kilo, laya, liquid, litellm, ollama-cloud, openai-codex, opencode-go, openrouter, typesafe}` |
 | Tools | `@arnilo/prism-tools/{coding, web, browser, work, computer-use, openapi, research}` |
 | Memory and context | `@arnilo/prism-memory-system` (session memory), `@arnilo/prism-memory-system/core`, `@arnilo/prism-extensions/{compaction, context-files, context-engineering}`; experimental: `@arnilo/prism-knowledge/{wiki, rag}` |
 | Session stores | `@arnilo/prism-extensions/store-{jsonl, sqlite, postgres}` |
-| Policy | `@arnilo/prism-extensions/{approval, governance, guardrail-packs, model-router}` |
-| Integrations | `@arnilo/prism-extensions/{mcp, hooks-json, observability, workflows, delegate}` |
+| Policy and credentials | `@arnilo/prism-extensions/{approval, governance, guardrail-packs, model-router, keyring}` |
+| Integrations | `@arnilo/prism-extensions/{advisor, delegate, hooks-json, mcp, observability, workflows}` |
 | Vendor coding agents | `@arnilo/prism-hosts/driver-process`: a generic driver that runs a host-written adapter for any coding-agent binary (system prompt, tools, skills, sub-agents), under the user's own subscription where the vendor's terms allow it, with every message, thinking block, skill activation, and tool call captured as events. No vendor adapter is shipped. |
 
 Each row is a subpath of a bundle: npm installs the bundle once, and the host lists the subpaths it wants. Six bundles ship — `@arnilo/prism-ai`, `@arnilo/prism-extensions`, `@arnilo/prism-tools`, `@arnilo/prism-hosts`, `@arnilo/prism-memory-system` (stable) and `@arnilo/prism-knowledge` (experimental) — so a host adds seven npm packages in total, not one per package.
@@ -124,7 +124,7 @@ Memory is two tiers over one store, and each tier is its own package subpath; th
 
 **Standing rules.** Long-term memory in `@arnilo/prism-memory-system` (`ltm`) keeps the preferences, procedures and decisions a person stated or confirmed as typed notes. A small pinned block of them sits in the prompt prefix and stays byte-identical between turns, and a rule that applies to one subtree arrives as a short cue when the agent touches matching files. A rule is proposed until the person confirms it or it is used in two sessions.
 
-**The record.** The same fabric stores facts and, when `exchanges` is on, every completed turn verbatim. The agent searches it with `memory.recall` and reads what it needs in full with `memory.read`; retrieval is lexical and needs no embeddings. `@arnilo/prism-memory-system` holds the session tiers below it (short-term memory and rehearsal, modelled on human memory): they observe the session in the background, and the fabric's promotion pass can read its observations and write them as candidate notes that earn trust by use. Writing and recalling the record makes no model call unless the host opts in to one.
+**The record.** The same fabric stores facts, immutable episodes and, when `exchanges` is on, every completed turn verbatim. The agent searches it with `memory.recall` and reads what it needs in full with `memory.read`; retrieval is lexical and needs no embeddings. `@arnilo/prism-memory-system` holds the session tiers below it (short-term memory and rehearsal, modelled on human memory): STM observes the session in the background, and Rehearsal reads those observations and writes what lasts as candidate notes that earn trust by use. Writing and recalling the record makes no model call unless the host opts in to one.
 
 **The ontology.** `@arnilo/prism-knowledge/wiki` is knowledge outside memory: one concept per subject in its own store, with itemized claims, each citing the memory notes or ingested sources it rests on. An agent searches it with `wiki.search`, which returns concepts with the ids their claims cite, and drills down with `wiki.read`. The wiki reads memory only through a read-only port and never writes it; forgetting a cited memory note removes the claims that rested on it, with no model call. It also runs without memory, on its own sources. The cost is a background model call per due subject on the model the host names in `consolidate.model`; installing the package is what opts in. It is unmeasured, so nothing here claims it improves answers.
 

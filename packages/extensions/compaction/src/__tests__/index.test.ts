@@ -24,5 +24,5 @@ test("memory_compaction_manifest_points_at_the_source_entry", async () => {
   const pkg = JSON.parse(await readFile(new URL("../../../package.json", import.meta.url), "utf8"));
   assert.equal(pkg.exports["./compaction"], "./compaction/src/index.ts");
   assert.equal(pkg.dependencies, undefined, "no runtime dependencies");
-  assert.equal(pkg.peerDependencies["@arnilo/prism"], "^0.14.0");
+  assert.equal(pkg.peerDependencies["@arnilo/prism"], "^0.15.0");
 });

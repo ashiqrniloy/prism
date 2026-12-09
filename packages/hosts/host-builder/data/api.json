@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "prismVersion": "0.14.3",
-  "contentHash": "cc48aaea1024488eae66ac3e4c831ca4231832721a98eed575c8c8e47169994d",
+  "prismVersion": "0.15.0",
+  "contentHash": "7eb094c4d4dddb01fc5465dfe164e13db22eec15beb48f4736377ae6689bf1f7",
   "packages": [
     {
       "name": "@arnilo/prism",
-      "version": "0.14.3",
+      "version": "0.15.0",
       "path": ".",
       "experimental": false,
       "entries": [
@@ -756,7 +756,7 @@
             {"name":"validateJsonSchema","kind":"function","signature":"export declare function validateJsonSchema(schema: JsonSchema, value: unknown): SchemaResult","summary":"Validates `value` against `schema` and returns it with defaults applied.","examples":["examples/secure-agent.ts","examples/web-research.ts"]},
             {"name":"validateLoadedSkillBodies","kind":"function","signature":"export declare function validateLoadedSkillBodies(value: unknown, bounds?: SkillBodyBounds): asserts value is readonly LoadedSkillBodiesEntry[]","summary":"Fail-closed shape/cap validation for a persisted bodies payload (load and save sides)."},
             {"name":"validateSessionAppendBatch","kind":"function","signature":"export declare function validateSessionAppendBatch(entries: readonly SessionEntry[]): SessionAppendBatch | undefined","summary":"The store-independent part of `SessionStore.appendMany` validation (plan 230 Task 5): one session, no id twice, and the parents the batch does not carry itself.","docs":["node_modules/@arnilo/prism/docs/slots.md"]},
-            {"name":"version","kind":"const","signature":"export declare const version = \"0.14.3\"","docs":["node_modules/@arnilo/prism/docs/agent-adapters.md","node_modules/@arnilo/prism/docs/events.md","node_modules/@arnilo/prism/docs/limits.md","node_modules/@arnilo/prism/docs/live-testing.md","node_modules/@arnilo/prism/docs/long-running.md","node_modules/@arnilo/prism/docs/manifest.md"]},
+            {"name":"version","kind":"const","signature":"export declare const version = \"0.15.0\"","docs":["node_modules/@arnilo/prism/docs/agent-adapters.md","node_modules/@arnilo/prism/docs/events.md","node_modules/@arnilo/prism/docs/limits.md","node_modules/@arnilo/prism/docs/live-testing.md","node_modules/@arnilo/prism/docs/long-running.md","node_modules/@arnilo/prism/docs/manifest.md"]},
             {"name":"waitForRetry","kind":"function","signature":"export declare function waitForRetry(decision: RetryDecision, signal?: AbortSignal): Promise<void>"},
             {"name":"withContextBlocks","kind":"function","signature":"export declare function withContextBlocks(draft: ContextDraft, blocks: readonly ContextBlock[]): ContextDraft | undefined","summary":"Append `blocks` to a draft's context, or return `undefined` when there is nothing to add — the transform's way of saying \"no change\", so the controller skips re-deriving the request.","examples":["examples/context.ts","examples/custom-builders.ts","examples/instruction-injection.ts","examples/rag.ts"]}
           ]
@@ -1393,7 +1393,7 @@
     },
     {
       "name": "@arnilo/prism-ai",
-      "version": "0.14.1",
+      "version": "0.15.0",
       "path": "packages/providers",
       "experimental": false,
       "entries": [
@@ -1816,7 +1816,7 @@
     },
     {
       "name": "@arnilo/prism-extensions",
-      "version": "0.14.1",
+      "version": "0.15.0",
       "path": "packages/extensions",
       "experimental": false,
       "entries": [
@@ -3188,7 +3188,7 @@
     },
     {
       "name": "@arnilo/prism-hosts",
-      "version": "0.14.3",
+      "version": "0.15.0",
       "path": "packages/hosts",
       "experimental": false,
       "entries": [
@@ -4012,7 +4012,7 @@
     },
     {
       "name": "@arnilo/prism-knowledge",
-      "version": "0.14.0-experimental.1",
+      "version": "0.15.0-experimental.0",
       "path": "packages/knowledge",
       "experimental": true,
       "entries": [
@@ -4229,7 +4229,7 @@
     },
     {
       "name": "@arnilo/prism-memory-system",
-      "version": "0.14.1",
+      "version": "0.15.0",
       "path": "packages/memory",
       "experimental": false,
       "entries": [
@@ -4616,7 +4616,7 @@
             {"name":"MemoryTriggerCue","kind":"type","signature":"export type MemoryTriggerCue = { readonly on: \"tool.call\"; readonly match: { readonly tool?: string; readonly args?: string; }; } | { readonly on: \"tool.result\"; readonly match: { readonly tool?: string; readonly signature: string; }; } | { readonly on: \"user-turn\"; readonly match: { readonly phrase: string; }; } | { readonly on: \"path\"; readonly match: { readonly paths: readonly string[]; }; }","summary":"What a cue matches."},
             {"name":"MemoryTriggerInput","kind":"interface","signature":"export interface MemoryTriggerInput","members":["readonly cue: MemoryTriggerCue | { readonly on: \"tool.result\"; readonly match: { readonly tool?: string; readonly error: string; }; }","readonly response: MemoryTriggerResponse","readonly origin: MemoryTriggerOrigin","readonly guards?: string"],"summary":"What a writer gives (`remember { kind: \"trigger\", trigger }`); the note's content is the trigger text."},
             {"name":"MemoryTriggerOrigin","kind":"type","signature":"export type MemoryTriggerOrigin = \"user\" | \"lesson\" | \"rehearsal\" | \"sleep\"","summary":"Who authored a trigger."},
-            {"name":"MemoryTriggerResponse","kind":"type","signature":"export type MemoryTriggerResponse = \"remind\" | \"suggest\" | \"require-approval\"","summary":"What a fire does."},
+            {"name":"MemoryTriggerResponse","kind":"type","signature":"export type MemoryTriggerResponse = \"remind\" | \"suggest\" | \"require-approval\"","summary":"What a fire does.","docs":["node_modules/@arnilo/prism/docs/limits.md"]},
             {"name":"MetamemoryConfig","kind":"interface","signature":"export interface MetamemoryConfig","members":["readonly enabled: boolean","readonly answer: number","readonly partial: number"],"docs":["node_modules/@arnilo/prism/docs/migrate-to-0.13.md"]},
             {"name":"MetamemoryConfigInput","kind":"type","signature":"export type MetamemoryConfigInput = boolean | { readonly enabled?: boolean; readonly answer?: number; readonly partial?: number; }","docs":["node_modules/@arnilo/prism/docs/migrate-to-0.13.md"]},
             {"name":"NOTES_RECALLED","kind":"const","signature":"export declare const NOTES_RECALLED = \"memory.session.notes.recalled\"","summary":"Long-term notes this session used (plan 219 Task 5): `cited` (the agent wrote `[id]` for a note it was shown: the `recalled` event), `probation` (delivered once as an unverified candidate) or `shown` (delivered or recalled, not cited)."},
@@ -4705,7 +4705,7 @@
     },
     {
       "name": "@arnilo/prism-tools",
-      "version": "0.14.0",
+      "version": "0.15.0",
       "path": "packages/tools",
       "experimental": false,
       "entries": [
@@ -4897,8 +4897,8 @@
             {"name":"DEFAULT_MAX_TOTAL_OUTPUT_BYTES","kind":"const","signature":"export declare const DEFAULT_MAX_TOTAL_OUTPUT_BYTES: number","docs":["node_modules/@arnilo/prism/docs/limits.md"]},
             {"name":"DEFAULT_MAX_WRITE_BYTES","kind":"const","signature":"export declare const DEFAULT_MAX_WRITE_BYTES: number","docs":["node_modules/@arnilo/prism/docs/limits.md"]},
             {"name":"DEFAULT_MEMORY_BYTES","kind":"const","signature":"export declare const DEFAULT_MEMORY_BYTES: number","docs":["node_modules/@arnilo/prism/docs/limits.md"]},
-            {"name":"DEFAULT_PROTECTED_READ","kind":"const","signature":"export declare const DEFAULT_PROTECTED_READ: readonly ProtectedPathEntry[]","summary":"Files a read asks about."},
-            {"name":"DEFAULT_PROTECTED_WRITE","kind":"const","signature":"export declare const DEFAULT_PROTECTED_WRITE: readonly ProtectedPathEntry[]","summary":"Files a write asks about (every read default too); `.git/` is denied."},
+            {"name":"DEFAULT_PROTECTED_READ","kind":"const","signature":"export declare const DEFAULT_PROTECTED_READ: readonly ProtectedPathEntry[]","summary":"Files a read asks about.","docs":["node_modules/@arnilo/prism/docs/limits.md"]},
+            {"name":"DEFAULT_PROTECTED_WRITE","kind":"const","signature":"export declare const DEFAULT_PROTECTED_WRITE: readonly ProtectedPathEntry[]","summary":"Files a write asks about (every read default too); `.git/` is denied.","docs":["node_modules/@arnilo/prism/docs/limits.md"]},
             {"name":"DEFAULT_REPO_EXCLUDE","kind":"const","signature":"export declare const DEFAULT_REPO_EXCLUDE: readonly string[]","docs":["node_modules/@arnilo/prism/docs/limits.md"]},
             {"name":"DEFAULT_SHELL_TIMEOUT_SECONDS","kind":"const","signature":"export declare const DEFAULT_SHELL_TIMEOUT_SECONDS = 600","docs":["node_modules/@arnilo/prism/docs/limits.md"]},
             {"name":"DEFAULT_STARTUP_TIMEOUT_MS","kind":"const","signature":"export declare const DEFAULT_STARTUP_TIMEOUT_MS = 30000","summary":"Finite defaults for the disposable Docker sandbox reference.","docs":["node_modules/@arnilo/prism/docs/limits.md"]},

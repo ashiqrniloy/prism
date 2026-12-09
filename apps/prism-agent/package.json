@@ -20,7 +20,7 @@
     "@arnilo/prism-ai": "workspace:*",
     "@arnilo/prism-extensions": "workspace:*",
     "@arnilo/prism-tools": "workspace:*",
-    "@arnilo/prism-hosts": "^0.14.0",
+    "@arnilo/prism-hosts": "^0.15.0",
     "@arnilo/prism-knowledge": "workspace:*"
   },
   "devDependencies": {

@@ -8,7 +8,7 @@
 - Make every swallowed error a named decision with an `ignore(reason)` helper, and keep new bare swallows out (REPORT §6.3: 154 `.catch(() => {})`-style swallows and 9 empty `catch {}` in non-test, non-memory source).
 - Move synchronous filesystem and process calls off per-run and per-request paths, and keep them off (REPORT §6.3: 160 sync `fs` calls, 21 `execSync`/`spawnSync`).
 - Retire phase-numbered script gates whose phase is closed (REPORT §6.3: 43 of 102 `scripts/*.test.mjs` are phase-numbered; the old `phase20-*`/`phase21-*` names now collide with roadmap Phases 20 and 21).
-- Clean the repository root, the stale `PRODUCT.md` version line, and the reference host's knowledge pin (REPORT §6.3).
+- Clean the repository root (REPORT §6.3; `PRODUCT.md`'s version line was fixed in plan 252 Task 6 per D6, and the reference host's knowledge pin was moved to `workspace:*` in plan 252 Task 4).
 - Add a gate that fails when a package's config schema declares a key its source never reads (REPORT §3.9).
 
 ## Expected Outcome
@@ -19,7 +19,7 @@
 - No bare `.catch(() => {})` or empty `catch {}` remains outside tests and the allow-listed memory paths; a gate keeps it at zero.
 - No sync `fs`/`child_process` call remains on a per-run or per-request path; a budget keeps the rest from growing.
 - `scripts/` has no gate named after a closed roadmap phase; the release gate is faster by the retired tests' time.
-- The repository root holds only project files; `PRODUCT.md` names the current version; the reference host pins the workspace's knowledge version.
+- The repository root holds only project files. (`PRODUCT.md`'s version line and the reference host's knowledge pin were already fixed in plan 252.)
 - `scripts/config-keys-read.test.mjs` fails when a first-party package's config schema gains a key nothing reads; the known unread keys are allow-listed with the plan that fixes each.
 
 This plan implements roadmap **Phase 21 Part O** (entry written by plan 253 Task 2; Phase 21 does not exist in `roadmap.md` until that task lands). **Released after 0.15.0; no version bump or publish.** It adds a public kernel subpath and removes public exports, so **Task 1 is the phase review**. Dependencies: plan **252** Task 2 already runs `bun audit`, upgrades `fast-xml-parser` and handles `cross-spawn` (REPORT §6.3, first bullet), so this plan does not touch dependency advisories; plan **252**'s owner decision D6 on `PRODUCT.md` decides whether Task 9's version line is already done; plan **246** (stores, SK-4) changes the store migrations before Task 5 removes `verifyMigrationIdempotency`; plan **255** Task 14 removes the duplicate `ALL_TOOL_CAPABILITY_KINDS` and `isCompactionEntryData`, and plan **256** Tasks 17–18 remove `install.sh` and `MANIFEST_COMMANDS` and merge the kernel's JSON helpers; plan **266** owns the reference host's `execFileSync` test gate (host-builder-app D5). Tasks 3 and 4 run after the Phase 21 plans that split the named complex functions (255 Tasks 12–13, 256 Task 16, and the area plans for the REPORT §5 table) so the ratchet starts from their result. Memory packages (`packages/memory/**`) were outside the review; Tasks 6 and 7 allow-list them and leave them to the memory track.
@@ -355,12 +355,12 @@ Cost knobs: none at run time. Task 3 adds one Biome pass to the budget gate (a f
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 9: Clean the repository root, `PRODUCT.md`'s version line, and the reference host's knowledge pin
+- [ ] Task 9: Clean the repository root (note: `PRODUCT.md`'s version line dropped per plan 252 D6, and the reference host's knowledge pin moved to `workspace:*` in plan 252 Task 4)
   - Acceptance Criteria:
     - Functional:
       - The five `prism-0.x-*.md` request notes move to `docs/history/requests/` (or are deleted, per the owner's decision); the three old plans that link them (025, 040, 064) keep working links or name the new path. `auth-url.txt` and `memory` (both empty), `c1.jpg`, `c1.png` and `VENT.md` are deleted unless Task 1 (g) finds a reference or the owner keeps one. `.gitignore` gains the root names so they are not re-added.
-      - **Skip if plan 252 already did it:** `PRODUCT.md:3` names the current kernel version instead of 0.13.0, and a check in `src/__tests__/docs.test.ts` (or `truth-current`) compares it with `package.json#version`.
-      - `apps/prism-agent/package.json:24` pins `@arnilo/prism-knowledge` to the workspace version (`0.14.0-experimental.1` on 2026-12-05) or the workspace protocol the app uses for other workspaces; `bun install --frozen-lockfile` passes.
+      - *(Dropped per plan 252 D6: `PRODUCT.md:3` was updated to `0.15.0` in plan 252 Task 6; a check in `src/__tests__/docs.test.ts` can still be added here if not already enforced.)*
+      - *(Done in plan 252 Task 4: `apps/prism-agent/package.json` uses `workspace:*` for `@arnilo/prism-knowledge`; confirm `bun install --frozen-lockfile` passes.)*
     - Performance: n/a.
     - Code Quality: The root holds project configuration and top-level docs only.
     - Security: n/a — Task 1 (g) confirmed none of the files is secret.
