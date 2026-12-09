@@ -493,9 +493,19 @@ describe("OpenAI Chat codec: reasoning_details provenance (plan 245 Task 5)", ()
   it("chat_reasoning_details_replay_only_to_their_own_provider", () => {
     const entry = { type: "reasoning.text", index: 0, text: "r" };
     const own: ContentBlock = { type: "thinking", text: "r", data: JSON.stringify(entry), provider: spec().provider };
-    const foreign: ContentBlock = { type: "thinking", text: "r", data: JSON.stringify(entry), signature: JSON.stringify([entry]), provider: "other" };
+    const foreign: ContentBlock = {
+      type: "thinking",
+      text: "r",
+      data: JSON.stringify(entry),
+      signature: JSON.stringify([entry]),
+      provider: "other",
+    };
     assert.deepEqual(replayed([own]).reasoning_details, [entry]);
     assert.equal("reasoning_details" in replayed([foreign]), false, "neither data nor the signature list of a foreign block");
-    assert.deepEqual(replayed([{ type: "thinking", text: "r", data: JSON.stringify(entry) }]).reasoning_details, [entry], "legacy entry replays");
+    assert.deepEqual(
+      replayed([{ type: "thinking", text: "r", data: JSON.stringify(entry) }]).reasoning_details,
+      [entry],
+      "legacy entry replays",
+    );
   });
 });

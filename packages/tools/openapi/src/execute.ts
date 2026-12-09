@@ -36,20 +36,14 @@ function buildRequestUrl(operation: CompiledOperation, server: string, args: Jso
     }
     const text = String(value);
     if (text === "" || text === "." || text === "..") {
-      throw new OpenApiToolError(
-        "ERR_PRISM_OPENAPI_SCHEMA_BOUNDS",
-        `path parameter ${name} must not be empty or a dot segment`,
-      );
+      throw new OpenApiToolError("ERR_PRISM_OPENAPI_SCHEMA_BOUNDS", `path parameter ${name} must not be empty or a dot segment`);
     }
     path = path.replace(`{${name}}`, encodeURIComponent(text));
   }
   const base = server.replace(/\/+$/, "");
   const url = new URL(`${base}${path}`);
   const basePath = new URL(server).pathname.replace(/\/+$/, "");
-  if (
-    !url.pathname.startsWith(`${basePath}/`) ||
-    url.pathname.split("/").length !== `${basePath}${operation.path}`.split("/").length
-  ) {
+  if (!url.pathname.startsWith(`${basePath}/`) || url.pathname.split("/").length !== `${basePath}${operation.path}`.split("/").length) {
     throw new OpenApiToolError("ERR_PRISM_OPENAPI_SCHEMA_BOUNDS", PATH_BOUNDS_MESSAGE);
   }
   for (const param of operation.queryParams) {

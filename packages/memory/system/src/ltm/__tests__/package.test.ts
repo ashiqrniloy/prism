@@ -454,7 +454,9 @@ describe("long-term memory package (plan 158 Task 4; moved by plan 216 Task 5)",
       "the silent no-op is reported",
     );
     await agent.dispose();
-    const { agent: archived } = await harness({ config: { store: "memory", delivery: { priming: { rules: { capture: "confirm" } } }, exchanges: {} } });
+    const { agent: archived } = await harness({
+      config: { store: "memory", delivery: { priming: { rules: { capture: "confirm" } } }, exchanges: {} },
+    });
     assert.equal(
       archived.inspect().statusNotes.some((note) => /rules\.capture needs/.test(note.message)),
       false,

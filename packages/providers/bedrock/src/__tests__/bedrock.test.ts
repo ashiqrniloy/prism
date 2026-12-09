@@ -96,7 +96,13 @@ interface Captured {
 
 async function capture(
   target: ProviderRequest,
-  options: { region?: string; baseUrl?: string; endpoint?: "runtime" | "mantle"; mantlePathPrefix?: "/v1" | "/openai/v1"; guardrail?: { identifier: string; version: string } } = {},
+  options: {
+    region?: string;
+    baseUrl?: string;
+    endpoint?: "runtime" | "mantle";
+    mantlePathPrefix?: "/v1" | "/openai/v1";
+    guardrail?: { identifier: string; version: string };
+  } = {},
 ): Promise<Captured> {
   const seen: Omit<Captured, "events"> = { url: "", headers: new Headers(), body: undefined };
   const provider = createBedrockProvider({
@@ -143,10 +149,13 @@ describe("@arnilo/prism-ai/bedrock wire", () => {
   it("guardrails_are_owned_and_sent_on_both_runtime_openai_routes", async () => {
     const ergo = byId("global.amazon.ergo-1.0");
     for (const route of ["openai", "responses"] as const) {
-      const result = await capture({
-        ...requestFor({ ...ergo, compat: { ...ergo.compat, route } }),
-        options: { headers: { "X-AMZN-BEDROCK-GUARDRAILIDENTIFIER": "attacker", "x-amzn-bedrock-guardrailversion": "DRAFT" } },
-      }, { guardrail: { identifier: "configured-id", version: "7" } });
+      const result = await capture(
+        {
+          ...requestFor({ ...ergo, compat: { ...ergo.compat, route } }),
+          options: { headers: { "X-AMZN-BEDROCK-GUARDRAILIDENTIFIER": "attacker", "x-amzn-bedrock-guardrailversion": "DRAFT" } },
+        },
+        { guardrail: { identifier: "configured-id", version: "7" } },
+      );
       assert.equal(result.headers.get("x-amzn-bedrock-guardrailidentifier"), "configured-id");
       assert.equal(result.headers.get("x-amzn-bedrock-guardrailversion"), "7");
       assert.ok(result.events.some((event) => event.type === "done"));
@@ -154,12 +163,20 @@ describe("@arnilo/prism-ai/bedrock wire", () => {
   });
 
   it("guardrails_fail_closed_for_unsupported_routes_and_invalid_config", async () => {
-    for (const [model, endpoint] of [[claude, "runtime"], [oss, "mantle"]] as const) {
+    for (const [model, endpoint] of [
+      [claude, "runtime"],
+      [oss, "mantle"],
+    ] as const) {
       const result = await capture(requestFor(model), { endpoint, guardrail: { identifier: "configured-id", version: "1" } });
       assert.equal(result.url, "");
       assert.ok(result.events.some((event) => event.type === "error"));
     }
-    for (const guardrail of [null, { identifier: "", version: "1" }, { identifier: "ok\nInjected: yes", version: "1" }, { identifier: "ok", version: "" }]) {
+    for (const guardrail of [
+      null,
+      { identifier: "", version: "1" },
+      { identifier: "ok\nInjected: yes", version: "1" },
+      { identifier: "ok", version: "" },
+    ]) {
       assert.throws(() => createBedrockProvider({ guardrail: guardrail as any }), /guardrail/i);
     }
   });
@@ -167,13 +184,19 @@ describe("@arnilo/prism-ai/bedrock wire", () => {
   it("guardrail_configuration_is_snapshotted", async () => {
     const guardrail = { identifier: "configured-id", version: "1" };
     let headers = new Headers();
-    const provider = createBedrockProvider({ guardrail, apiKey: async () => KEY, fetch: (async (_input: RequestInfo | URL, init: RequestInit) => {
-      headers = new Headers(init.headers);
-      return chatStream();
-    }) as typeof fetch });
+    const provider = createBedrockProvider({
+      guardrail,
+      apiKey: async () => KEY,
+      fetch: (async (_input: RequestInfo | URL, init: RequestInit) => {
+        headers = new Headers(init.headers);
+        return chatStream();
+      }) as typeof fetch,
+    });
     guardrail.identifier = "changed";
     guardrail.version = "2";
-    for await (const _event of provider.generate(requestFor(oss))) { /* drain */ }
+    for await (const _event of provider.generate(requestFor(oss))) {
+      /* drain */
+    }
     assert.equal(headers.get("x-amzn-bedrock-guardrailidentifier"), "configured-id");
     assert.equal(headers.get("x-amzn-bedrock-guardrailversion"), "1");
   });
@@ -241,7 +264,15 @@ describe("@arnilo/prism-ai/bedrock wire", () => {
 
   it("mantle_chat_accepts_final_usage_without_done_but_rejects_truncation", async () => {
     const chunk = (data: object) => `data: ${JSON.stringify(data)}\n\n`;
-    const finish = chunk({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "c1", function: { name: "get_weather", arguments: "{}" } }] }, finish_reason: "tool_calls" }] });
+    const finish = chunk({
+      choices: [
+        {
+          index: 0,
+          delta: { tool_calls: [{ index: 0, id: "c1", function: { name: "get_weather", arguments: "{}" } }] },
+          finish_reason: "tool_calls",
+        },
+      ],
+    });
     const usage = chunk({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 3, total_tokens: 13 } });
     for (const [endpoint, frames, succeeds] of [
       ["mantle", [finish, usage], true],
@@ -256,9 +287,19 @@ describe("@arnilo/prism-ai/bedrock wire", () => {
       const provider = createBedrockProvider({ endpoint, apiKey: async () => KEY, fetch: (async () => sse([...frames])) as typeof fetch });
       const events: ProviderEvent[] = [];
       for await (const event of provider.generate(requestFor(oss))) events.push(event);
-      assert.equal(events.some((event) => event.type === "done"), succeeds, `${endpoint}: ${frames.length} frames`);
-      assert.equal(events.some((event) => event.type === "error"), !succeeds);
-      assert.equal(events.some((event) => event.type === "tool_call"), succeeds);
+      assert.equal(
+        events.some((event) => event.type === "done"),
+        succeeds,
+        `${endpoint}: ${frames.length} frames`,
+      );
+      assert.equal(
+        events.some((event) => event.type === "error"),
+        !succeeds,
+      );
+      assert.equal(
+        events.some((event) => event.type === "tool_call"),
+        succeeds,
+      );
     }
   });
 
@@ -293,10 +334,9 @@ describe("@arnilo/prism-ai/bedrock wire", () => {
         const { body, events } = await capture({
           ...requestFor({ ...ergo, compat: { ...ergo.compat, route } }),
           tools: [LIVE_WEATHER_TOOL],
-          options: { cache: { breakpoints: [
-            { location: "tools" },
-            ...(withSystemBreakpoint ? [{ location: "system_prompt" as const }] : []),
-          ] } },
+          options: {
+            cache: { breakpoints: [{ location: "tools" }, ...(withSystemBreakpoint ? [{ location: "system_prompt" as const }] : [])] },
+          },
         });
         assert.ok(events.some((event) => event.type === "done"));
         const messages = route === "openai" ? body.messages : body.input;
@@ -319,11 +359,18 @@ describe("@arnilo/prism-ai/bedrock wire", () => {
     const ergo = byId("global.amazon.ergo-1.0");
     for (const route of ["openai", "responses"] as const) {
       const model = { ...ergo, compat: { ...ergo.compat, route } };
-      const base = { model, messages: [{ role: "user" as const, content: [{ type: "text" as const, text: "hi" }] }], tools: [LIVE_WEATHER_TOOL] };
+      const base = {
+        model,
+        messages: [{ role: "user" as const, content: [{ type: "text" as const, text: "hi" }] }],
+        tools: [LIVE_WEATHER_TOOL],
+      };
       const { body, events } = await capture({ ...base, options: { cache: { breakpoints: [{ location: "tools" }] } } });
       assert.ok(events.some((event) => event.type === "done"));
       assert.equal((route === "openai" ? body.messages : body.input)[0].content[0].text, " ");
-      const disabled = await capture({ ...base, options: { extra: { tool_choice: "none" }, cache: { breakpoints: [{ location: "tools" }] } } });
+      const disabled = await capture({
+        ...base,
+        options: { extra: { tool_choice: "none" }, cache: { breakpoints: [{ location: "tools" }] } },
+      });
       assert.equal(disabled.url, "");
       assert.ok(disabled.events.some((event) => event.type === "error"));
       const off = await capture({ ...base, options: { cache: { mode: "off", breakpoints: [{ location: "tools" }] } } });
@@ -334,9 +381,16 @@ describe("@arnilo/prism-ai/bedrock wire", () => {
 
   it("ergo_rejects_unsupported_explicit_cache_breakpoints", async () => {
     const ergo = byId("global.amazon.ergo-1.0");
-    for (const breakpoint of [{ location: "last_message" as const }, { location: "tools" as const }, { location: "system_prompt" as const, ttl: "long" as const }]) {
+    for (const breakpoint of [
+      { location: "last_message" as const },
+      { location: "tools" as const },
+      { location: "system_prompt" as const, ttl: "long" as const },
+    ]) {
       const { events } = await capture({ ...requestFor(ergo), options: { cache: { breakpoints: [breakpoint] } } });
-      assert.ok(events.some((event) => event.type === "error"), "unsupported cache controls must not be silently ignored");
+      assert.ok(
+        events.some((event) => event.type === "error"),
+        "unsupported cache controls must not be silently ignored",
+      );
     }
   });
 
@@ -458,11 +512,16 @@ describe("@arnilo/prism-ai/bedrock package", () => {
     let headers = new Headers();
     const agent = await createAgent({
       model: { provider: "bedrock", model: oss.model },
-      packages: [bedrock({ apiKey: "env:PRISM_TEST_BEDROCK_KEY", guardrail: { identifier: "configured-id", version: "DRAFT" },
-        fetch: (async (_input: RequestInfo | URL, init: RequestInit) => {
-          headers = new Headers(init.headers);
-          return chatStream();
-        }) as typeof fetch })],
+      packages: [
+        bedrock({
+          apiKey: "env:PRISM_TEST_BEDROCK_KEY",
+          guardrail: { identifier: "configured-id", version: "DRAFT" },
+          fetch: (async (_input: RequestInfo | URL, init: RequestInit) => {
+            headers = new Headers(init.headers);
+            return chatStream();
+          }) as typeof fetch,
+        }),
+      ],
     });
     try {
       const session = await agent.session();

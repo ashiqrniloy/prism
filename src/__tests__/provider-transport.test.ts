@@ -96,7 +96,10 @@ describe("provider transport primitives", () => {
     it("insufficient_quota_code_is_quota", async () => {
       const error = Object.assign(new Error('429 {"error":{"code":"insufficient_quota"}}'), { code: 429 });
       assert.equal(classifyProviderFailure(error), "quota");
-      assert.equal(classifyProviderFailure(Object.assign(new Error('429 {"error":{"type":"billing_hard_limit_reached"}}'), { code: 429 })), "quota");
+      assert.equal(
+        classifyProviderFailure(Object.assign(new Error('429 {"error":{"type":"billing_hard_limit_reached"}}'), { code: 429 })),
+        "quota",
+      );
       assert.equal(classifyProviderFailure(Object.assign(new Error("429"), { code: 429, errorCode: "quota_exceeded" })), "quota");
       assert.deepEqual(await decide(error), { retry: false });
     });
@@ -114,24 +117,40 @@ describe("provider transport primitives", () => {
     });
 
     it("quota_code_wins_over_retry_after", () => {
-      const error = providerHttpError("Kilo", { status: 429, code: 429, errorCode: "subscription_sharing_usage_limit_exceeded", retryAfterMs: 30_000 }, "", []);
+      const error = providerHttpError(
+        "Kilo",
+        { status: 429, code: 429, errorCode: "subscription_sharing_usage_limit_exceeded", retryAfterMs: 30_000 },
+        "",
+        [],
+      );
       assert.equal((error as Error & { failureClass?: string }).failureClass, "quota");
       const body = Object.assign(new Error('429 {"error":{"code":"insufficient_quota"}}'), { code: 429, retryAfterMs: 1000 });
       assert.equal(classifyProviderFailure(body), "quota");
     });
 
     it("hinted_body_codes_are_read", () => {
-      const error = providerHttpError("OpenRouter", { status: 429, code: 429 }, 'Daily credits spent. {"error":{"code":"insufficient_quota","message":"x"}}', []);
+      const error = providerHttpError(
+        "OpenRouter",
+        { status: 429, code: 429 },
+        'Daily credits spent. {"error":{"code":"insufficient_quota","message":"x"}}',
+        [],
+      );
       assert.equal((error as Error & { failureClass?: string }).failureClass, "quota");
       const message = Object.assign(new Error("Kilo request failed: 429 code=GoUsageLimitError slow down"), { code: 429 });
       assert.equal(classifyProviderFailure(message), "quota");
       assert.equal(classifyProviderFailure(Object.assign(new Error("Free daily limit exceeded"), { code: 429 })), "quota");
-      assert.equal(classifyProviderFailure(Object.assign(new Error('{"error":{"code":"rate_limit_exceeded"}}'), { code: 429 })), "rate_limited");
+      assert.equal(
+        classifyProviderFailure(Object.assign(new Error('{"error":{"code":"rate_limit_exceeded"}}'), { code: 429 })),
+        "rate_limited",
+      );
     });
 
     it("auth_statuses_are_unchanged", () => {
       for (const status of [401, 403]) {
-        const error = Object.assign(new Error('{"error":{"code":"insufficient_quota"}} weekly limit'), { code: status, retryAfterMs: 1000 });
+        const error = Object.assign(new Error('{"error":{"code":"insufficient_quota"}} weekly limit'), {
+          code: status,
+          retryAfterMs: 1000,
+        });
         assert.equal(classifyProviderFailure(error), "auth");
       }
     });

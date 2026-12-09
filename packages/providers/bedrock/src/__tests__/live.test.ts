@@ -43,7 +43,8 @@ it.skipIf(process.env.PRISM_LIVE_PROVIDER_TESTS !== "1" || !process.env.BEDROCK_
           schema: { type: "object", properties: { location: { type: "string" } }, required: ["location"], additionalProperties: false },
         },
       },
-    })) events.push(event);
+    }))
+      events.push(event);
     const error = events.find((event) => event.type === "error");
     assert.ok(error, "Expected AWS to reject required tool choice with a response format");
     assert.match(error.error.message, /validation_error|not valid/i);
@@ -58,7 +59,10 @@ function requireFirstTool(provider: ModelProvider): ModelProvider {
     id: provider.id,
     generate(request: ProviderRequest) {
       if (request.messages.some((message) => message.role === "tool")) return provider.generate(request);
-      return provider.generate({ ...request, options: { ...request.options, extra: { ...request.options?.extra, tool_choice: "required" } } });
+      return provider.generate({
+        ...request,
+        options: { ...request.options, extra: { ...request.options?.extra, tool_choice: "required" } },
+      });
     },
   };
 }
@@ -70,19 +74,28 @@ for (const route of ["openai", "responses"] as const) {
       const provider = requireFirstTool(createBedrockProvider({ region, apiKey: async () => process.env.BEDROCK_API_KEY }));
       const model = bedrockModels.find((item) => item.model === "global.amazon.ergo-1.0")!;
       const result = await executeProviderLiveScenarios({
-        provider, scenarios: ["structured-tool-loop"], secrets: [process.env.BEDROCK_API_KEY!],
-        routes: { [route]: { model: { ...model, compat: { ...model.compat, route }, parameters: { maxTokens: 2048 } }, structuredOutput: "reject" } },
+        provider,
+        scenarios: ["structured-tool-loop"],
+        secrets: [process.env.BEDROCK_API_KEY!],
+        routes: {
+          [route]: { model: { ...model, compat: { ...model.compat, route }, parameters: { maxTokens: 2048 } }, structuredOutput: "reject" },
+        },
       });
       assert.equal(result.ok, true);
     },
     120_000,
   );
-  it.skipIf(process.env.PRISM_LIVE_PROVIDER_TESTS !== "1" || !process.env.BEDROCK_API_KEY ||
-    !process.env.PRISM_LIVE_BEDROCK_GUARDRAIL_ID || !process.env.PRISM_LIVE_BEDROCK_GUARDRAIL_VERSION)(
+  it.skipIf(
+    process.env.PRISM_LIVE_PROVIDER_TESTS !== "1" ||
+      !process.env.BEDROCK_API_KEY ||
+      !process.env.PRISM_LIVE_BEDROCK_GUARDRAIL_ID ||
+      !process.env.PRISM_LIVE_BEDROCK_GUARDRAIL_VERSION,
+  )(
     `Ergo ${route} accepts a configured guardrail`,
     async () => {
       const provider = createBedrockProvider({
-        region, apiKey: async () => process.env.BEDROCK_API_KEY,
+        region,
+        apiKey: async () => process.env.BEDROCK_API_KEY,
         guardrail: { identifier: process.env.PRISM_LIVE_BEDROCK_GUARDRAIL_ID!, version: process.env.PRISM_LIVE_BEDROCK_GUARDRAIL_VERSION! },
       });
       const model = bedrockModels.find((item) => item.model === "global.amazon.ergo-1.0")!;
@@ -103,7 +116,8 @@ for (const route of ["openai", "responses"] as const) {
     `Ergo ${route} rejects a nonexistent configured guardrail`,
     async () => {
       const provider = createBedrockProvider({
-        region, apiKey: async () => process.env.BEDROCK_API_KEY,
+        region,
+        apiKey: async () => process.env.BEDROCK_API_KEY,
         guardrail: { identifier: "000000000000", version: "1" },
       });
       const model = bedrockModels.find((item) => item.model === "global.amazon.ergo-1.0")!;
@@ -111,7 +125,8 @@ for (const route of ["openai", "responses"] as const) {
       for await (const event of provider.generate({
         model: { ...model, compat: { ...model.compat, route }, parameters: { maxTokens: 256 } },
         messages: [{ role: "user", content: [{ type: "text", text: "Reply OK." }] }],
-      })) events.push(event);
+      }))
+        events.push(event);
       const error = events.find((event) => event.type === "error");
       assert.ok(error, "A nonexistent guardrail must not produce an unguarded response");
       assert.match(error.error.message, /guardrail|access.?denied/i);
@@ -125,7 +140,8 @@ for (const route of ["openai", "responses"] as const) {
     async () => {
       const provider = createBedrockProvider({ region, apiKey: async () => process.env.BEDROCK_API_KEY });
       const model = bedrockModels.find((item) => item.model === "global.amazon.ergo-1.0")!;
-      const description = `Tools cache probe ${crypto.randomUUID()}. ` +
+      const description =
+        `Tools cache probe ${crypto.randomUUID()}. ` +
         Array.from({ length: 200 }, (_, i) => `Entry ${i}: stable alpha bravo charlie delta echo foxtrot golf hotel india.`).join("\n");
       const tool = { ...LIVE_WEATHER_TOOL, description };
       let wrote = false;
@@ -161,7 +177,8 @@ for (const route of ["openai", "responses"] as const) {
     async () => {
       const provider = createBedrockProvider({ region, apiKey: async () => process.env.BEDROCK_API_KEY });
       const model = bedrockModels.find((item) => item.model === "global.amazon.ergo-1.0")!;
-      const prefix = `Tools change probe ${crypto.randomUUID()}. ` +
+      const prefix =
+        `Tools change probe ${crypto.randomUUID()}. ` +
         Array.from({ length: 200 }, (_, i) => `Entry ${i}: stable alpha bravo charlie delta echo foxtrot golf hotel india.`).join("\n");
       for (let attempt = 0; attempt < 2; attempt++) {
         let done = false;
@@ -188,13 +205,20 @@ for (const route of ["openai", "responses"] as const) {
     async () => {
       const model = bedrockModels.find((item) => item.model === "global.amazon.ergo-1.0")!;
       let calls = 0;
-      const tool = { ...LIVE_WEATHER_TOOL, execute: (...args: Parameters<typeof LIVE_WEATHER_TOOL.execute>) => {
-        calls++;
-        return LIVE_WEATHER_TOOL.execute(...args);
-      } };
+      const tool = {
+        ...LIVE_WEATHER_TOOL,
+        execute: (...args: Parameters<typeof LIVE_WEATHER_TOOL.execute>) => {
+          calls++;
+          return LIVE_WEATHER_TOOL.execute(...args);
+        },
+      };
       const agent = await createAgent({
         model: { ...model, compat: { ...model.compat, route }, parameters: { maxTokens: 2048 } },
-        packages: [providerPackage("bedrock-live-cache", [requireFirstTool(createBedrockProvider({ region, apiKey: async () => process.env.BEDROCK_API_KEY }))])],
+        packages: [
+          providerPackage("bedrock-live-cache", [
+            requireFirstTool(createBedrockProvider({ region, apiKey: async () => process.env.BEDROCK_API_KEY })),
+          ]),
+        ],
         tools: { add: [tool] },
         slots: { store: createMemorySessionStore() },
       });
@@ -220,7 +244,8 @@ for (const route of ["openai", "responses"] as const) {
     async () => {
       const provider = createBedrockProvider({ region, apiKey: async () => process.env.BEDROCK_API_KEY });
       const model = bedrockModels.find((item) => item.model === "global.amazon.ergo-1.0")!;
-      const prefix = `Combined cache probe ${crypto.randomUUID()}. ` +
+      const prefix =
+        `Combined cache probe ${crypto.randomUUID()}. ` +
         Array.from({ length: 120 }, (_, i) => `Entry ${i}: stable alpha bravo charlie delta echo foxtrot golf hotel india.`).join("\n");
       const tool = { ...LIVE_WEATHER_TOOL, description: prefix };
       let hit = false;
@@ -256,8 +281,12 @@ for (const route of ["openai", "responses"] as const) {
     async () => {
       const provider = createBedrockProvider({ region, apiKey: async () => process.env.BEDROCK_API_KEY });
       const model = bedrockModels.find((item) => item.model === "global.amazon.ergo-1.0")!;
-      const prefix = `Explicit cache probe ${crypto.randomUUID()}. ` +
-        Array.from({ length: 200 }, (_, i) => `Entry ${i}: The stable facts are alpha bravo charlie delta echo foxtrot golf hotel india.`).join("\n");
+      const prefix =
+        `Explicit cache probe ${crypto.randomUUID()}. ` +
+        Array.from(
+          { length: 200 },
+          (_, i) => `Entry ${i}: The stable facts are alpha bravo charlie delta echo foxtrot golf hotel india.`,
+        ).join("\n");
       let hit = false;
       let wrote = false;
       for (let attempt = 0; attempt < 5 && !hit; attempt++) {
@@ -290,8 +319,12 @@ for (const route of ["openai", "responses"] as const) {
     async () => {
       const provider = createBedrockProvider({ region, apiKey: async () => process.env.BEDROCK_API_KEY });
       const model = bedrockModels.find((item) => item.model === "global.amazon.ergo-1.0")!;
-      const prefix = `Cache probe ${crypto.randomUUID()}. ` +
-        Array.from({ length: 260 }, (_, i) => `Entry ${i}: A reliable system preserves stable context. Alpha bravo charlie delta echo.`).join("\n");
+      const prefix =
+        `Cache probe ${crypto.randomUUID()}. ` +
+        Array.from(
+          { length: 260 },
+          (_, i) => `Entry ${i}: A reliable system preserves stable context. Alpha bravo charlie delta echo.`,
+        ).join("\n");
       const request = {
         model: { ...model, compat: { ...model.compat, route }, parameters: { maxTokens: 256 } },
         messages: [

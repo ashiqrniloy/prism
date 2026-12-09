@@ -585,10 +585,7 @@ describe("createOpenApiTools path arguments (plan 251 Task 1)", () => {
     const { tools, calls } = traversalTools();
     await tools.get("getRepo")?.execute({ owner: "a", repo: "admin/users" }, context());
     await tools.get("getRepo")?.execute({ owner: "...", repo: "%2e%2e" }, context());
-    assert.deepEqual(calls, [
-      "https://api.example.com/v1/repos/a/admin%2Fusers",
-      "https://api.example.com/v1/repos/.../%252e%252e",
-    ]);
+    assert.deepEqual(calls, ["https://api.example.com/v1/repos/a/admin%2Fusers", "https://api.example.com/v1/repos/.../%252e%252e"]);
   });
 
   it("delete_with_dot_segment_is_refused", async () => {

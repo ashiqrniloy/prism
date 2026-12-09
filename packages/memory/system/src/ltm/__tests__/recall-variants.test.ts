@@ -55,7 +55,8 @@ describe("plan 210 Task 3.1 recall variants", () => {
   it("inject_card_excerpt_field_is_head_by_default_and_fails_closed_on_unknown_values", () => {
     assert.equal(
       resolveMemoryFabricConfig({ delivery: { priming: { inject: {} } } }).delivery.priming.inject !== false &&
-        (resolveMemoryFabricConfig({ delivery: { priming: { inject: {} } } }).delivery.priming.inject as { cardExcerpt?: string }).cardExcerpt,
+        (resolveMemoryFabricConfig({ delivery: { priming: { inject: {} } } }).delivery.priming.inject as { cardExcerpt?: string })
+          .cardExcerpt,
       undefined,
     );
     assert.throws(
@@ -63,8 +64,11 @@ describe("plan 210 Task 3.1 recall variants", () => {
       /inject\.cardExcerpt/,
     );
     assert.equal(
-      (resolveMemoryFabricConfig({ delivery: { priming: { inject: { cardExcerpt: "query" } } } }).delivery.priming.inject as { cardExcerpt?: string })
-        .cardExcerpt,
+      (
+        resolveMemoryFabricConfig({ delivery: { priming: { inject: { cardExcerpt: "query" } } } }).delivery.priming.inject as {
+          cardExcerpt?: string;
+        }
+      ).cardExcerpt,
       "query",
     );
   });

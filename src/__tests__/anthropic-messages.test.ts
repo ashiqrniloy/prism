@@ -785,7 +785,8 @@ describe("Anthropic thinking provenance (plan 245 Task 5)", () => {
       { role: "user", content: [{ type: "text", text: "next" }] },
     ],
   });
-  const assistantContent = async (blocks: readonly any[]) => ((await anthropicMessagesBody(replay(blocks), noCache)).messages as any[])[1].content;
+  const assistantContent = async (blocks: readonly any[]) =>
+    ((await anthropicMessagesBody(replay(blocks), noCache)).messages as any[])[1].content;
 
   it("codex_redacted_reasoning_is_not_sent_to_anthropic", async () => {
     const data = JSON.stringify({ provider: "openai-codex", item: { type: "reasoning", encrypted_content: "enc" } });

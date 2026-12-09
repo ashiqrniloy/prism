@@ -49,7 +49,9 @@ import type { RoundContext, SessionHost } from "./types.js";
 
 async function* stampThinkingProvider(stream: AsyncIterable<ProviderEvent>, provider: string): AsyncIterable<ProviderEvent> {
   for await (const event of stream) {
-    yield event.type === "content_delta" && event.content.type === "thinking" ? { ...event, content: { ...event.content, provider } } : event;
+    yield event.type === "content_delta" && event.content.type === "thinking"
+      ? { ...event, content: { ...event.content, provider } }
+      : event;
   }
 }
 
@@ -428,7 +430,10 @@ export async function generateProviderTurn(
     // Plan 245 Task 5: every thinking block is stamped with the provider of the request that produced it — this inner
     // request, not the outer one, since a `model.call` handler may answer from another model.
     const call = (target: ModelProvider, request: ProviderRequest) =>
-      stampThinkingProvider(runtime ? runtime.packages.generateFor(target, request, caller) : target.generate(request), request.model.provider);
+      stampThinkingProvider(
+        runtime ? runtime.packages.generateFor(target, request, caller) : target.generate(request),
+        request.model.provider,
+      );
     const stream = await session.hooks().around(
       "model.call",
       turnRequest,

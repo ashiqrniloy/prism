@@ -55,7 +55,8 @@ export function providerHttpError(
   Object.defineProperty(error, "code", { value: decision.code, enumerable: true, writable: false, configurable: false });
   // The classifier reads a structured quota code from here (plan 245 Task 3); not enumerable, so
   // serialized errors keep their shape (the code is also in the message as `code=`).
-  if (decision.errorCode) Object.defineProperty(error, "errorCode", { value: decision.errorCode, enumerable: false, writable: false, configurable: false });
+  if (decision.errorCode)
+    Object.defineProperty(error, "errorCode", { value: decision.errorCode, enumerable: false, writable: false, configurable: false });
   const retryAfterMs = decision.retryAfterMs;
   if (retryAfterMs !== undefined && Number.isFinite(retryAfterMs) && retryAfterMs >= 0) {
     Object.defineProperty(error, "retryAfterMs", { value: retryAfterMs, enumerable: true, writable: false, configurable: false });

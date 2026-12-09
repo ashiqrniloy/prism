@@ -50,7 +50,10 @@ describe("cross-project delivery (gate M-T, 2026-12-05)", () => {
     const { work, home } = projects();
     // Session 1 in work: Rehearsal wrote the stated preference to the user scope (unverified), a verified procedure
     // the user gave earlier sits in the user scope, and a verified note of work's own stays in work.
-    const preference = await work.remember({ kind: "preference", content: "The user prefers tone = brief in every draft.", scope: "user" } as never, REHEARSAL);
+    const preference = await work.remember(
+      { kind: "preference", content: "The user prefers tone = brief in every draft.", scope: "user" } as never,
+      REHEARSAL,
+    );
     const procedure = await work.remember({
       kind: "procedure",
       content: "Send every meeting update to the team list, never to all-staff.",
@@ -59,11 +62,7 @@ describe("cross-project delivery (gate M-T, 2026-12-05)", () => {
     const workOnly = await work.remember({ kind: "preference", content: "Work drafts use tone = formal.", scope: "project" } as never);
     const session = { id: "home-3" } as SessionContext;
     const channel = createFabricProbation(home.recall, DEFAULT_PROBATION_OPTIONS);
-    const delivered = await channel.block(
-      session,
-      "u1",
-      opening("home", 3, "Remember to use signoff = `home-c39e` here."),
-    );
+    const delivered = await channel.block(session, "u1", opening("home", 3, "Remember to use signoff = `home-c39e` here."));
     expect(delivered?.candidateIds).toEqual([preference.id]);
     expect(delivered?.userIds).toEqual([procedure.id]);
     expect(delivered?.userBlock?.metadata).toMatchObject({ source: "fabric-user-notes", untrusted: true, inert: true });
@@ -80,7 +79,11 @@ describe("cross-project delivery (gate M-T, 2026-12-05)", () => {
 
   it("lexical_recall_keeps_a_weak_match_for_the_confidence_reading", async () => {
     const { work, home } = projects();
-    const preference = await work.remember({ kind: "preference", content: "The user prefers tone = brief in every draft.", scope: "user" } as never);
+    const preference = await work.remember({
+      kind: "preference",
+      content: "The user prefers tone = brief in every draft.",
+      scope: "user",
+    } as never);
     // The agent's own query: seven terms, two of them the note's (a term share of 2/7, under the old 0.35 default).
     const query = "draft record tone meeting signoff home-c39e";
     const unset = await home.recall(query, { topK: 8 });

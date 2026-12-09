@@ -93,7 +93,8 @@ export function buildDecisionRecord({ ledger, report, predictions, criteria = CL
     if (!ledger.features.some((feature) => feature.id === row.feature))
       throw new Error(`DecisionRecord: later-gate disposition for ${row.feature}, which is not a ledger row`);
     for (const key of ["gate", "plan", "arm", "verdict", "date"])
-      if (typeof row[key] !== "string" || !row[key].trim()) throw new Error(`DecisionRecord: later-gate disposition for ${row.feature} lacks ${key}`);
+      if (typeof row[key] !== "string" || !row[key].trim())
+        throw new Error(`DecisionRecord: later-gate disposition for ${row.feature} lacks ${key}`);
     return { feature: row.feature, gate: row.gate, plan: row.plan, arm: row.arm, verdict: row.verdict, date: row.date };
   });
 
@@ -358,7 +359,9 @@ export function renderDecisionMarkdown(record) {
           "",
           row(["Feature", "Gate", "Arm", "Verdict", "Date"]),
           row(["---", "---", "---", "---", "---"]),
-          ...record.laterGates.map((item) => row([code(item.feature), `${item.gate} (plan ${item.plan})`, item.arm, item.verdict, item.date])),
+          ...record.laterGates.map((item) =>
+            row([code(item.feature), `${item.gate} (plan ${item.plan})`, item.arm, item.verdict, item.date]),
+          ),
           "",
         ]
       : []),

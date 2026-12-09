@@ -55,8 +55,12 @@ describe("thinking provenance (plan 245 Task 5)", () => {
     })();
     await session.run("go");
     await reading;
-    assert.deepEqual(await assistantThinking(session), [{ type: "thinking", text: "let me think", signature: "sig-alpha", provider: "alpha" }]);
-    const streamed = deltas.flatMap((event) => (event.type === "message.delta" && event.content.type === "thinking" ? [event.content] : []));
+    assert.deepEqual(await assistantThinking(session), [
+      { type: "thinking", text: "let me think", signature: "sig-alpha", provider: "alpha" },
+    ]);
+    const streamed = deltas.flatMap((event) =>
+      event.type === "message.delta" && event.content.type === "thinking" ? [event.content] : [],
+    );
     assert.ok(streamed.length > 0 && streamed.every((block) => block.type === "thinking" && block.provider === "alpha"));
     await agent.dispose();
   });
@@ -74,7 +78,9 @@ describe("thinking provenance (plan 245 Task 5)", () => {
     const session = await agent.session({ id: "s", create: true });
     await session.run("go");
     assert.deepEqual(seen, ["beta"]);
-    assert.deepEqual(await assistantThinking(session), [{ type: "thinking", text: "let me think", signature: "sig-beta", provider: "beta" }]);
+    assert.deepEqual(await assistantThinking(session), [
+      { type: "thinking", text: "let me think", signature: "sig-beta", provider: "beta" },
+    ]);
     await agent.dispose();
   });
 
@@ -84,6 +90,9 @@ describe("thinking provenance (plan 245 Task 5)", () => {
     assert.deepEqual(mergeContentBlocks(a1, a2), { type: "thinking", text: "ab", signature: "sig", provider: "alpha" });
     assert.equal(mergeContentBlocks(a1, { type: "thinking", text: "b", provider: "beta" }), undefined);
     assert.equal(mergeContentBlocks(a1, { type: "thinking", text: "b" }), undefined, "stamped and legacy do not merge");
-    assert.deepEqual(mergeContentBlocks({ type: "thinking", text: "a" }, { type: "thinking", text: "b" }), { type: "thinking", text: "ab" });
+    assert.deepEqual(mergeContentBlocks({ type: "thinking", text: "a" }, { type: "thinking", text: "b" }), {
+      type: "thinking",
+      text: "ab",
+    });
   });
 });

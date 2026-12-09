@@ -23,13 +23,23 @@ function ergoSystemCache(body: JsonObject, request: ProviderRequest, route: "cha
   }
   const marker = { mode: "explicit" };
   // shortcut: OpenAI-compatible tool objects lack a documented checkpoint; a whitespace system block marks the tool prefix until AWS provides one.
-  const toolBoundary = { role: "system", content: [{ type: route === "chat" ? "text" : "input_text", text: " ", prompt_cache_breakpoint: marker }] };
+  const toolBoundary = {
+    role: "system",
+    content: [{ type: route === "chat" ? "text" : "input_text", text: " ", prompt_cache_breakpoint: marker }],
+  };
   if (route === "responses") {
-    if (system && (typeof body.instructions !== "string" || !body.instructions)) throw new Error("Ergo system cache breakpoint requires a system prompt");
+    if (system && (typeof body.instructions !== "string" || !body.instructions))
+      throw new Error("Ergo system cache breakpoint requires a system prompt");
     const { instructions, ...rest } = body;
-    const systemItem = typeof instructions === "string" && instructions
-      ? [{ role: "system", content: [{ type: "input_text", text: instructions, ...(system ? { prompt_cache_breakpoint: marker } : {}) }] }]
-      : [];
+    const systemItem =
+      typeof instructions === "string" && instructions
+        ? [
+            {
+              role: "system",
+              content: [{ type: "input_text", text: instructions, ...(system ? { prompt_cache_breakpoint: marker } : {}) }],
+            },
+          ]
+        : [];
     return {
       ...rest,
       prompt_cache_options: { mode: "explicit" },
@@ -41,11 +51,12 @@ function ergoSystemCache(body: JsonObject, request: ProviderRequest, route: "cha
     const index = messages.map((message) => message.role).lastIndexOf("system");
     if (index < 0) throw new Error("Ergo system cache breakpoint requires a system prompt");
     const message = messages[index]!;
-    const content = typeof message.content === "string" ? [{ type: "text", text: message.content }] : [...((message.content as JsonObject[]) ?? [])];
+    const content =
+      typeof message.content === "string" ? [{ type: "text", text: message.content }] : [...((message.content as JsonObject[]) ?? [])];
     const last = content.length - 1;
     if (last < 0 || content[last]?.type !== "text") throw new Error("Ergo system cache breakpoint requires text content");
     content[last] = { ...content[last], prompt_cache_breakpoint: marker };
-    messages = messages.map((item, i) => i === index ? { ...item, content } : item);
+    messages = messages.map((item, i) => (i === index ? { ...item, content } : item));
   }
   return { ...body, messages: [...(tools ? [toolBoundary] : []), ...messages], prompt_cache_options: { mode: "explicit" } };
 }
@@ -112,9 +123,14 @@ export interface BedrockProviderOptions {
 
 export function createBedrockProvider(options: BedrockProviderOptions = {}): RoutedProvider {
   const configuredGuardrail = options.guardrail;
-  if (configuredGuardrail !== undefined && (!configuredGuardrail || typeof configuredGuardrail.identifier !== "string" ||
-    !/^[!-~]+$/.test(configuredGuardrail.identifier) || typeof configuredGuardrail.version !== "string" ||
-    !/^(?:DRAFT|[1-9][0-9]{0,7})$/.test(configuredGuardrail.version))) {
+  if (
+    configuredGuardrail !== undefined &&
+    (!configuredGuardrail ||
+      typeof configuredGuardrail.identifier !== "string" ||
+      !/^[!-~]+$/.test(configuredGuardrail.identifier) ||
+      typeof configuredGuardrail.version !== "string" ||
+      !/^(?:DRAFT|[1-9][0-9]{0,7})$/.test(configuredGuardrail.version))
+  ) {
     throw new Error("Invalid Bedrock guardrail identifier or version");
   }
   const guardrail = configuredGuardrail && { identifier: configuredGuardrail.identifier, version: configuredGuardrail.version };
@@ -131,16 +147,26 @@ export function createBedrockProvider(options: BedrockProviderOptions = {}): Rou
     apiKey: options.apiKey,
     fetch: options.fetch,
     requestFailedPrefix: "Amazon Bedrock request failed",
-    ...(guardrail ? { extraHeaders: (request: ProviderRequest) => {
-      const route = (request.model.compat?.route as BedrockRoute | undefined) ?? routeForBedrockModel(request.model.model);
-      if (mantle || (route !== "openai" && route !== "responses")) {
-        throw new Error("Configured Bedrock guardrails require a runtime Chat or Responses route");
-      }
-      return { "x-amzn-bedrock-guardrailidentifier": guardrail.identifier, "x-amzn-bedrock-guardrailversion": guardrail.version };
-    } } : {}),
+    ...(guardrail
+      ? {
+          extraHeaders: (request: ProviderRequest) => {
+            const route = (request.model.compat?.route as BedrockRoute | undefined) ?? routeForBedrockModel(request.model.model);
+            if (mantle || (route !== "openai" && route !== "responses")) {
+              throw new Error("Configured Bedrock guardrails require a runtime Chat or Responses route");
+            }
+            return { "x-amzn-bedrock-guardrailidentifier": guardrail.identifier, "x-amzn-bedrock-guardrailversion": guardrail.version };
+          },
+        }
+      : {}),
     routeFor: (request) => (request.model.compat?.route as BedrockRoute | undefined) ?? routeForBedrockModel(request.model.model),
     routes: {
-      openai: mantle ? { ...BEDROCK_CHAT_ROUTE, path: `${prefix}/chat/completions`, codec: { ...BEDROCK_CHAT_ROUTE.codec, allowFinalUsageWithoutDone: true } } : BEDROCK_CHAT_ROUTE,
+      openai: mantle
+        ? {
+            ...BEDROCK_CHAT_ROUTE,
+            path: `${prefix}/chat/completions`,
+            codec: { ...BEDROCK_CHAT_ROUTE.codec, allowFinalUsageWithoutDone: true },
+          }
+        : BEDROCK_CHAT_ROUTE,
       anthropic: BEDROCK_MESSAGES_ROUTE,
       responses: mantle ? { ...BEDROCK_RESPONSES_ROUTE, path: `${prefix}/responses` } : BEDROCK_RESPONSES_ROUTE,
     },

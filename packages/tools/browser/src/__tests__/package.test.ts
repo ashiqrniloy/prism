@@ -66,7 +66,10 @@ async function navigateWith(pkg: PackageInstance, url: string): Promise<{ code: 
     ],
     { id: "mock" },
   );
-  const agent = await createAgent({ model: { provider: "mock", model: "m" }, packages: [provider, approvalPackage({ mode: "auto" }), pkg] });
+  const agent = await createAgent({
+    model: { provider: "mock", model: "m" },
+    packages: [provider, approvalPackage({ mode: "auto" }), pkg],
+  });
   try {
     const session = await agent.session({ id: "direct-egress", create: true });
     await session.run("navigate");
