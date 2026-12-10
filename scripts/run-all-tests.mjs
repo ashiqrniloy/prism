@@ -123,7 +123,7 @@ export const SERIAL_LEAF_FILES = {
     "work/src/documents/__tests__/zip-bounds.test.ts",
   ],
   "packages/hosts": ["host-builder/src/__tests__/lookup.test.ts"],
-  "packages/memory": ["system/src/ltm/__tests__/candidate-enrichment.test.ts"],
+  "packages/memory": ["system/src/ltm/__tests__/candidate-enrichment.test.ts", "system/src/ltm/__tests__/triggers.test.ts"],
   "packages/knowledge": ["rag/src/__tests__/access-recheck.test.ts"],
 };
 

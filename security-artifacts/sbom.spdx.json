@@ -5,7 +5,7 @@
   "name": "@arnilo/prism SBOM",
   "documentNamespace": "https://spdx.org/spdxdocs/-arnilo-prism-0.15.0",
   "creationInfo": {
-    "created": "2026-12-09T13:11:26.185Z",
+    "created": "2026-12-10T05:37:39.749Z",
     "creators": [
       "Tool: scripts/sbom.mjs"
     ]
@@ -927,9 +927,9 @@
       ]
     },
     {
-      "SPDXID": "SPDXRef-Package-css-what-8.0.0",
+      "SPDXID": "SPDXRef-Package-css-what-8.1.0",
       "name": "css-what",
-      "versionInfo": "8.0.0",
+      "versionInfo": "8.1.0",
       "licenseDeclared": "BSD-2-Clause",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
@@ -937,7 +937,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/css-what@8.0.0"
+          "referenceLocator": "pkg:npm/css-what@8.1.0"
         }
       ]
     },
