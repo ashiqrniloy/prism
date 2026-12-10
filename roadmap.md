@@ -1611,7 +1611,7 @@ It works alongside `tools-web`, `tools-browser`, and `memory-rag`. Further domai
 | Decision models as first-class model calls (Phase 18) | Kernel and packages, as above | In the same Phase 11 publish, after Phase 17 and before Phase 12. |
 | Post-0.13.0 hardening (Phase 19): `@arnilo/prism` and `@arnilo/prism-hosts` | **0.13.1** (kernel, hosts) | After Phase 19 Part A (owner decision 2026-11-14: patch bumps, not 0.14.0). `prism-hosts` stays on the kernel's line. Each other stable bundle that changed is bumped on its own line; an unchanged bundle is not republished; the experimental bundles move only if they changed. Parts B–N carry no version of their own: they ship in the next release the owner cuts. |
 | 0.14.0 (plan 240, published 2026-11-23): every package | **0.14.0** (kernel, hosts, ai, extensions, tools, memory-system); knowledge `0.14.0-experimental.0` | Owner decisions 2026-11-22: Phase 19 Parts B–M and O, the memory track's session memory as the recommended compaction system (WM off, LLM compaction the alternative), kernel API level 2 and `^0.14.0` peers. A breaking release under semver 0.x, with a migration note. |
-| 0.15.0 (plan 252, 2026-12-09): every package | **0.15.0** (kernel, hosts, ai, extensions, tools, memory-system); knowledge `0.15.0-experimental.0` | Owner decisions 2026-12-09: Phase 20 Parts A–K (hardening across kernel, coding, policy, providers, stores, hosts, channels, evals, workflows, router, web, browser, work and OpenAPI), the memory track through plan 220.1 (WM removed, Rehearsal, immutable episodes, BM25F/activation/association/metamemory recall, `memory.recall`, procedural memory, triggers, priming and sensitization), and `@arnilo/prism-ai/anthropic` and `/bedrock`. Keeps kernel API level 2 with `^0.15.0` peers; breaking bundle changes and behavior notes are in `docs/migration.md`. |
+| 0.15.0 (plan 252, published 2026-12-09/10): every package | **0.15.0** (kernel, hosts, ai, extensions, tools, memory-system); knowledge `0.15.0-experimental.0` | Owner decisions 2026-12-09: Phase 20 Parts A–K (hardening across kernel, coding, policy, providers, stores, hosts, channels, evals, workflows, router, web, browser, work and OpenAPI), the memory track through plan 220.1 (WM removed, Rehearsal, immutable episodes, BM25F/activation/association/metamemory recall, `memory.recall`, procedural memory, triggers, priming and sensitization), and `@arnilo/prism-ai/anthropic` and `/bedrock`. Keeps kernel API level 2 with `^0.15.0` peers; breaking bundle changes and behavior notes are in `docs/migration.md`. |
 | `@arnilo/prism-agent-sdk` | Deprecated on npm, pointing to `@arnilo/prism` | Phase 11 |
 | 0.12 family packages | Deprecated on npm, pointing to their replacements | Phase 11 |
 | Prism Agent (`apps/prism-agent`) | Never published: a private reference host | Phase 12 |
@@ -2633,7 +2633,7 @@ This phase was re-scoped on 2026-10-10, from "Prism Code on the SDK" to a refere
 
 - Each of Parts A–K (plans 241–251) is complete, with every probe that reproduced a finding turned into a named test; Parts A–K ship in **0.15.0**.
 - `release:gate` is green.
-- 0.15.0 is published by Part L (plan 252).
+- 0.15.0 is published by Part L (plan 252, 2026-12-09/10).
 
 ### Order
 

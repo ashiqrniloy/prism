@@ -2890,3 +2890,31 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Source: plans/250-Phase-20-Part-J-Web-And-Browser-Egress-On-Every-Hop-Untrusted-Errors-Session-Browser-Contexts-A-Queue-That-Cannot-Deadlock-Direct-Egress-And-Bounded-HTML-Conversion.md
 - What: add a line to `fetchSliceText` when a page came back as plain text (plan 264 or 277).
 - Why: only `value.conversion` carries the fallback today, so a model reading the text cannot tell why links are missing (Task 9).
+
+## Reduce non-null assertions rebaselined for 0.15.0
+- Section: Further Actions
+- Priority: P3
+- Source: plans/252-Phase-20-Part-L-Front-Door-Package-Example-Dependency-Advisories-And-The-0.15.0-Release.md
+- What: reduce the non-null assertion count from 2,384 toward plan 240 D10's <=2,261 ceiling, prioritizing `packages/memory/system/src/ltm`, `packages/memory/core`, and `packages/tools/browser`.
+- Why: Task 5 rebaselined the ceiling (+283) for 0.15.0 rather than blocking the release on a cleanup pass.
+
+## Update retired OpenRouter free model in live-matrix.json
+- Section: Further Actions
+- Priority: P3
+- Source: plans/252-Phase-20-Part-L-Front-Door-Package-Example-Dependency-Advisories-And-The-0.15.0-Release.md
+- What: update `PRISM_LIVE_OPENROUTER_MODEL` default in `scripts/live-matrix.json` from retired `recursive/flint-v1.0:free` to `recursive/flint-v1.1:free` (or current active free model) and regenerate `docs/live-testing.md`.
+- Why: Task 7's live check found `recursive/flint-v1.0:free` retired in OpenRouter's live catalog.
+
+## Harden CI flakes observed during 0.15.0 release runs
+- Section: Further Actions
+- Priority: P3
+- Source: plans/252-Phase-20-Part-L-Front-Door-Package-Example-Dependency-Advisories-And-The-0.15.0-Release.md
+- What: eliminate the parallel `git worktree add` race in `examples/build-workflow.ts` and make `delegate.activity` (`text_is_flushed_at_most_once_per_window`), `tool-argument-validation.test.ts` (`validates a large argument object quickly`), and `mcp/call-timeout.test.ts` (`progress_extends_a_call_up_to_max_call_time`) resilient to CI runner scheduling jitter.
+- Why: each flaked once on GitHub Actions `ubuntu-latest` during Task 9's release workflow runs.
+
+## Drop stale experimental dist-tag on @arnilo/prism-memory-system
+- Section: Further Actions
+- Priority: P4
+- Source: plans/252-Phase-20-Part-L-Front-Door-Package-Example-Dependency-Advisories-And-The-0.15.0-Release.md
+- What: owner runs `npm dist-tag rm @arnilo/prism-memory-system experimental` to remove the obsolete `0.13.0-experimental.0` dist-tag now that the bundle ships on `latest` (`0.15.0`).
+- Why: avoids confusion for users inspecting npm dist-tags after graduation (Tasks 3 and 9).

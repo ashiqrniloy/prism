@@ -669,7 +669,7 @@ This plan implements roadmap **Phase 20 Part L** (entry written by plan 241 Task
       - Read-only `npm view` confirmed all 7 names exist on npm at their pre-0.15.0 versions (`prism` / `hosts` `0.14.3`, `ai` / `extensions` / `memory-system` `0.14.1`, `tools` `0.14.0`, `knowledge` `0.14.0-experimental.1` on `experimental`), and none of the 0.15.0 target versions exist yet.
       - Live trusted-publisher status cannot be read without npm auth (Task 3); owner confirmation of all 7 trusted publishers and cancellation of the two stale waiting `release.yml` runs (`45890432916`, `45890428578`) remain the Task 9 entry gate before pushing `main` or tagging.
 
-- [ ] Task 9: Tag and publish 0.15.0 (owner-gated), then verify
+- [x] Task 9: Tag and publish 0.15.0 (owner-gated), then verify
   - Acceptance Criteria:
     - Functional:
       - Before any tag: the owner cancels the two stale `release.yml` runs waiting since 2026-11-27 (45890432916 knowledge 0.14.0-experimental.1, 45890428578 memory-system 0.14.1; both versions are already published). The owner may also drop memory-system's stale `experimental` dist-tag (0.13.0-experimental.0).
@@ -705,6 +705,25 @@ This plan implements roadmap **Phase 20 Part L** (entry written by plan 241 Task
       - `roadmap.md` (version table), `CHANGELOG.md` dates
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-09 / 2026-12-10, each outward step confirmed by the owner):
+    - **Pre-tag cleanup:** Cancelled the two stale waiting `release.yml` runs from 2026-11-26 (`45890432916` `@arnilo/prism-knowledge@0.14.0-experimental.1`, `45890428578` `@arnilo/prism-memory-system@0.14.1`). Owner confirmed all 7 npm trusted publishers live. Verified none of the 0.15.0 target versions existed on npm.
+    - **`v0.15.0` (lockstep: `@arnilo/prism@0.15.0` and `@arnilo/prism-hosts@0.15.0`):**
+      - First push (`f90a80bd`, run `48312764515`): `postgres-integration`, `office-validation`, `security / supply-chain`, and `security / codeql` passed; `verify` failed in parallel `workspace suites` on three timing-ceiling suites (`guardrail-packs/src/__tests__/linear-time.test.ts`, `detectors.test.ts`, `work/src/documents/__tests__/zip-bounds.test.ts`). Moved all three to `SERIAL_LEAF_FILES` in `scripts/run-all-tests.mjs` (`35d90b92`, 21/21 pass from root, `run-all-tests.test.mjs` 19/19), pushed `main`, and re-pointed `v0.15.0` before any publish.
+      - Second run (`35d90b92`, run `48320883217`): all 5 gate jobs passed. After owner `npm-publish` approval, `@arnilo/prism@0.15.0` published with provenance (Sigstore `4315893877`, 2026-12-09 UTC), while `@arnilo/prism-hosts@0.15.0` hit a transient Sigstore/Rekor 409 (`TLOG_CREATE_ENTRY_ERROR`). Re-ran only the failed `publish` job (`--resume`) on owner confirmation; after `npm-publish` approval, `@arnilo/prism-hosts@0.15.0` published cleanly with provenance (2026-12-09 UTC).
+    - **`@arnilo/prism-extensions@0.15.0` (publishes all 5 changed independent/experimental lines):**
+      - First run (`35d90b92`, run `48398984762`): attempts 1 and 4 uncovered a real SQLite concurrent first-open race in `concurrent_first_open_does_not_lock` (`SQLITE_SCHEMA: vtable constructor failed: prism_session_search_fts` at `persistence.ts:219`) — `createSqliteCheckpointStore` and `createSqliteLeaseStore` ran `CREATE TABLE/INDEX IF NOT EXISTS` outside `applySqliteMigrations`'s `BEGIN IMMEDIATE`, bumping SQLite's schema cookie while concurrent openers connected FTS5. Fixed in `407d4d08` (created auxiliary tables inside `applySqliteMigrations`'s `BEGIN IMMEDIATE`, skipped DDL when present, added `reopen_does_not_bump_schema_version`; 40/40 staggered concurrent-open rounds / 160 opens with 0 errors, `store-sqlite` 69/69, `budget-gate.test.mjs` 20/20, `@arnilo/prism-extensions` export ceiling preserved at 1,591). Attempts 2–3 also surfaced CI flakes (`examples/build-workflow.ts` parallel `git worktree add` race, `tool-argument-validation` 78 ms, `call-timeout` timer contention), logged in Further Actions.
+      - Second run (`407d4d08`, run `48479530043`): `store-sqlite` passed 100%, while `supply-chain` caught three new `css-what` moderate advisories published on 2026-12-10 (`GHSA-4x64-245j-54h4`, `GHSA-2xp8-p559-r942`, `GHSA-9j36-46c5-8qff`, patched in `8.1.0`), and `verify` flaked on `triggers.test.ts` in parallel `workspace suites`. Bumped `css-what` `8.0.0 → 8.1.0` (`bun.lock`, regenerated `security-artifacts/sbom.spdx.json`, `bun audit --audit-level=moderate` 0 vulnerabilities) and moved `triggers.test.ts` to `SERIAL_LEAF_FILES` in `8c144ea0`.
+      - Third run (`8c144ea0`, run `48491208899`; `main` run `48491200371` also 100% green): all 5 gate jobs passed. After owner `npm-publish` approval, all 5 bundles published with provenance (2026-12-10 UTC):
+        - `@arnilo/prism-extensions@0.15.0` (Sigstore `4326148943`)
+        - `@arnilo/prism-ai@0.15.0` (Sigstore `4326150568`)
+        - `@arnilo/prism-tools@0.15.0` (Sigstore `4326154336`)
+        - `@arnilo/prism-memory-system@0.15.0` (Sigstore `4326154828`)
+        - `@arnilo/prism-knowledge@0.15.0-experimental.0` (Sigstore `4326158833`)
+    - **Record tags:** Pushed `@arnilo/prism-ai@0.15.0`, `@arnilo/prism-tools@0.15.0`, `@arnilo/prism-memory-system@0.15.0`, and `@arnilo/prism-knowledge@0.15.0-experimental.0` at `8c144ea0` so each line's next baseline is tagged, and cancelled their redundant no-op CI runs (`48494215267`, `48494224787`, `48494233153`, `48494242604`).
+    - **Post-publish verification:**
+      - `bun run post-publish:smoke`: **PASS (registry @0.15.0)** (confirmed `@arnilo/prism@0.15.0`, `@arnilo/prism-memory-system@0.15.0`, `@arnilo/prism-knowledge@0.15.0-experimental.0`, `@arnilo/prism-extensions@0.15.0`, `@arnilo/prism-tools@0.15.0`, and `fast-xml-parser@5.12.1`).
+      - `npm view` dist-tags verified for all 7 packages: `prism`, `prism-hosts`, `prism-ai`, `prism-extensions`, `prism-tools`, and `prism-memory-system` on `latest: "0.15.0"`; `prism-knowledge` on `experimental: "0.15.0-experimental.0"` (`latest` remains `0.14.0-experimental.0`; `prism-memory-system` retains `experimental: "0.13.0-experimental.0"`).
+      - Updated `roadmap.md` (0.15.0 row marked published `2026-12-09/10`, Phase 20 Done), `plans/README.md` (plan 252 complete), and `plans/backlog.md`. Root `CHANGELOG.md` and `packages/hosts/CHANGELOG.md` match `v0.15.0`'s `2026-12-09` UTC publish date; `packages/providers/CHANGELOG.md` was left untouched because a parallel 220.1 session holds uncommitted edits there.
 
 ## Verification (whole plan)
 
@@ -720,9 +739,20 @@ This plan implements roadmap **Phase 20 Part L** (entry written by plan 241 Task
 
 ## Compromises Made
 
-- To be filled after tasks are completed and tests pass.
+- **Non-null assertion ceiling rebaselined upward (Task 5, owner call, P3):** `scripts/budgets.json` total ceiling moved from 2,101 to 2,384 (+283, mostly memory track +149 and browser +52) instead of reducing back to plan 240 D10's ≤2,261 before cutting 0.15.0.
+- **Plan 220.1 gate M-4.1 pilot continues after 0.15.0 (Task 3 D3, P2):** Per owner D3, the memory track through plan 220.1's committed fixes shipped in `@arnilo/prism-memory-system@0.15.0` with all long-term capabilities (`ltm`, `rehearsal`, `triggers`, `procedures`, `skills`, `priming`, `sleep`) off by default while gate M-4.1 completes.
+- **Stale npm dist-tags left untouched (Task 9, P4):** `@arnilo/prism-memory-system` still carries its old `experimental: "0.13.0-experimental.0"` dist-tag alongside `latest: "0.15.0"`, and `@arnilo/prism-knowledge` keeps `latest: "0.14.0-experimental.0"` alongside `experimental: "0.15.0-experimental.0"`. Both require owner npm 2FA `npm dist-tag` commands.
+- **Independent bundle CHANGELOG header dates kept at `2026-12-09` (Task 9, P4):** `v0.15.0` (`@arnilo/prism` and `@arnilo/prism-hosts`) published on `2026-12-09` UTC while the 5 independent bundles finished publishing on `2026-12-10` UTC after the `store-sqlite` FTS5 race fix and overnight `css-what` advisory patch; bundle CHANGELOG headers still read `2026-12-09` (`roadmap.md` records `2026-12-09/10`).
+
+Recorded in `plans/backlog.md`.
 
 ## Further Actions
 
-- To be filled after task completion with improvements, rationale, and priority.
-- (Task 5, owner call) Non-null assertions are rebaselined to 2,384 for 0.15.0, up from 2,101. Plan 240 D10 had cut the count to ≤2,261 before 0.14.0. A reduction pass is P3, and the biggest growth is in the memory track (ltm, memory/core) and browser.
+- **P3 — Non-null assertion reduction pass:** Bring the repository non-null assertion count back down from 2,384 toward plan 240 D10's ≤2,261, starting with the biggest growth areas (`packages/memory/system/src/ltm`, `packages/memory/core`, and `packages/tools/browser`).
+- **P3 — Refresh `PRISM_LIVE_OPENROUTER_MODEL` default in `scripts/live-matrix.json`:** OpenRouter retired `recursive/flint-v1.0:free` in favor of `recursive/flint-v1.1:free` (Task 7 finding).
+- **P3 — Harden CI test flakes surfaced during 0.15.0 release runs:**
+  - `examples/build-workflow.ts` hit a transient parallel `git worktree add` race (`.git/worktrees/*/commondir: No such file or directory`) under `root suites`.
+  - `packages/extensions/delegate` (`text_is_flushed_at_most_once_per_window`), `src/__tests__/tool-argument-validation.test.ts` (`validates a large argument object quickly`, 78 ms under `--parallel=4`), and `packages/extensions/mcp/src/__tests__/call-timeout.test.ts` (`progress_extends_a_call_up_to_max_call_time`, timer contention) flaked once each on GitHub Actions `ubuntu-latest`.
+- **P4 — Clean up stale npm dist-tags (owner action):** Drop `@arnilo/prism-memory-system`'s stale `experimental` dist-tag (`npm dist-tag rm @arnilo/prism-memory-system experimental`).
+
+Recorded in `plans/backlog.md`.
