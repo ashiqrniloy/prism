@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [0.16.0] (release candidate)
+## [0.16.0] (2026-12-15)
 
 - **Breaking (plan 260.1 Task 5):** migrated all first-party extension packages to kernel API level **3** (`requires: { api: 3 }`). See `docs/migration.md` for removed exports (`formatFoldedToolResult`, `governancePackage`, `defaultHookOutputDir`) and updated signatures.
 - **Changed (plan 259 Task 14):** `./guardrail-packs`: `tool.call` guardrails are built once per session and rebuilt only when the persisted pack state changes (a `session.closed` observer drops them), not on every call; `tool_call` and content patterns share one compile path and one 4 KiB bound (`MAX_PATTERN_BYTES`, now in `patterns.ts`); the `tripwire` doc says what it does on `tool_call` (denies the call; the run goes on). Decisions unchanged.

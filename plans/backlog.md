@@ -2077,6 +2077,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Implications: their tests must stay green, or they must be removed by an owner decision.
 
 ## Knowledge npm latest dist-tag
+- Review (plan 260.1 Task 10, 2026-12-15): unchanged after 0.16.0 — `experimental` is `0.16.0-experimental.0` while `latest` still names `0.14.0-experimental.0`; needs an owner `npm dist-tag add` decision.
 - Section: Further Actions
 - Priority: P3
 - Source: plans/240-Phase-11-Part-AK-Release-0.14.0-Session-Memory-STM-As-The-Default-Compaction.md
@@ -2092,6 +2093,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 
 ## Load-tolerant timing tests
 - Review (plan 219.3 Task 10, 2026-12-06): still open. `enrichment stays below two milliseconds per exchange` (`candidate-enrichment.test.ts`) failed in the memory package run at load average 46 and passed alone; add it to this item.
+- Review (plan 260.1 Task 10, 2026-12-15): the 0.16.0 release added `hard_deny_decision_budget` (51.1 ms against `<50`) and `native HTML conversion conversion_does_not_block_the_event_loop` (100 ms gap against `<100`), which failed `verify` on the `@arnilo/prism-extensions@0.16.0` run and passed on a rerun of the same commit; add them. Locally the same release hit `manifest_load_time_with_shared_tree`, work `envelope`, `dead-export evidence table`, `long_session_turn_overhead_stays_flat` and `per_run_cost_growth_is_bounded` under a 19–25 load average on 16 cores.
 - Section: Further Actions
 - Priority: P3
 - Source: plans/240-Phase-11-Part-AK-Release-0.14.0-Session-Memory-STM-As-The-Default-Compaction.md
@@ -2900,6 +2902,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Why: each flaked once on GitHub Actions `ubuntu-latest` during Task 9's release workflow runs.
 
 ## Drop stale experimental dist-tag on @arnilo/prism-memory-system
+- Review (plan 260.1 Task 10, 2026-12-15): still present; `latest` is now `0.16.0` and `experimental` still names `0.13.0-experimental.0`.
 - Section: Further Actions
 - Priority: P4
 - Source: plans/252-Phase-20-Part-L-Front-Door-Package-Example-Dependency-Advisories-And-The-0.15.0-Release.md
@@ -2996,3 +2999,17 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Source: plans/256-Phase-21-Part-D-Kernel-Plumbing-Package-Isolation-Disabled-Packages-Bounded-Schemas-Manifest-Install-And-Driver-Kit-Robustness.md
 - What: `packages.redactor(base)` adds the run `secrets` array whenever it is non-empty, not only when a package declares `credentials`.
 - Why: A secret stored via `askSecret` with no `credentials` package is masked in package prompts but not in the kernel ask confirm, events or the store (plan 256 Task 5).
+
+## Preset golden depends on the clone's git remote name
+- Section: Further Actions
+- Priority: P3
+- Source: plans/260.1-Release-0.16.0.md
+- What: Normalize the project slug and `id8` inside `packages/memory/system/src/ltm/__tests__/removal-byte-identical.test.ts` so its golden hashes stop depending on the clone's remote name.
+- Why: a clone of a clone resolves `prism-0-16-0--<id8>` instead of `prism--<id8>` and three preset hashes mismatch, which only shows up in a fresh-checkout verification (Task 8).
+
+## Decide the fate of the retired era gates
+- Section: Further Actions
+- Priority: P3
+- Source: plans/260.1-Release-0.16.0.md
+- What: Files matching `phase\d+-(freeze|release).test.mjs` are kept out of `bun run test` by convention, so either run them in one sweep or delete the ones whose contracts the live gate now owns.
+- Why: `scripts/phase30-release.test.mjs` still asserted plan 070's enumerated trigger list, retired by plan 215 Task 36, and failed on any run until plan 260.1 Task 9 fixed the assertion.

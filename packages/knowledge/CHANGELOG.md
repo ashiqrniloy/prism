@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [0.16.0-experimental.0] (release candidate)
+## [0.16.0-experimental.0] (2026-12-15)
 
 - **Breaking (plan 260.1 Task 5):** `./rag` and `./wiki` now target kernel API level **3** (`requires: { api: 3 }`).
 

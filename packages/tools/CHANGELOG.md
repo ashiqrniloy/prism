@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [0.16.0] (release candidate)
+## [0.16.0] (2026-12-15)
 
 - **Breaking (plan 260.1 Task 5):** migrated all first-party tool packages to kernel API level **3** (`requires: { api: 3 }`). See `docs/migration.md` for removed `./coding` exports (`assertPathInsideRoots`, `isPathInside`, `isPathInsideReal`, `createAllTools`, `hasShellMetacharacters`) and updated `evaluateCommandRules` signature.
 - **Fixed, behavior-changing (plan 258 Task 11):** `./coding` `GitOperations.apply` no longer discards changes it did not make. `action: "reverse"` now passes the same clean-tree gate as `"apply"` (a dirty tree without `createCheckpoint: true` throws `git apply reverse refused: worktree is dirty …`); before, a reverse that passed `--check` but failed to apply ran `git checkout -- .` and dropped every uncommitted change to tracked files. A failed apply without a checkpoint now restores only the tracked paths named in the patch headers (`checkout -- :(top,literal)<path>`, paths outside the worktree skipped); `restored` is `true` only when that restore ran and succeeded, and a failed restore (or failed checkpoint pop) is reported in `output` instead of swallowed.

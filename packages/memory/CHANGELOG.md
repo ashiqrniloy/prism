@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [0.16.0] (release candidate)
+## [0.16.0] (2026-12-15)
 
 - **Breaking (plan 260.1 Task 5):** `@arnilo/prism-memory-system` now targets kernel API level **3** (`requires: { api: 3 }`).
 - `@arnilo/prism-memory-system` (**Security, behavior-changing**, plan 253 Task 9): `ltm` is an `x-prism-authority` key (it holds the store root, tool root and trigger allow-list), refused from a project manifest (`config_scope_denied`).

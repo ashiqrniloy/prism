@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [0.16.0] (release candidate)
+## [0.16.0] (2026-12-15)
 
 - **Breaking (plan 260.1 Task 5):** migrated all first-party package definitions, host-builder skill references, and generated `host-builder/data/` indexes to kernel API level **3** (`requires: { api: 3 }`).
 - `./driver-process`: **Fixed (plan 256 Task 14, KP-8):** a host that exits normally or on `SIGINT`/`SIGTERM`/`SIGHUP` no longer orphans its live vendors. One process-wide `exit` handler and signal listeners, installed with the first live run and removed with the last, send SIGTERM to each live vendor process group; a signal listener that is the only one for its signal removes itself and re-raises the signal, so the host still stops (a host killed with SIGKILL still leaves the group). The driver's group ladder is the kit's `signalProcessGroupLadder`. The setup status note names the adapter, binary and version instead of a JSON inspection cut at 1,024 characters; the full inspection stays on the `driver-process:<name>` service. **Security (KP-S10), behavior-changing:** `LaunchPlan` gains `secretEnv` (the names of `env` entries that are secrets). The run's redactor masks the broker token, the served MCP env, the auth modes' protected env and the `secretEnv` values only; other `plan.env` values are no longer masked, so `FOO=1` no longer turns every `1` in activity, errors and the stored vendor session id into `[REDACTED]`. An adapter that relied on every env value being masked must list its secrets in `secretEnv`. A `secretEnv` name that `env` does not set fails the launch with `profile_invalid`. Stderr tails mask a secret split across chunks.
