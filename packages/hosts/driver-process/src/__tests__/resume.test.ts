@@ -242,7 +242,7 @@ test("archived_entries_are_redacted_before_storage", async () => {
     adapter: (base) => ({
       ...base,
       descriptor: { ...base.descriptor, controls: { ...base.descriptor.controls, resume: "store" } },
-      configure: () => ({ env: { SECRET: secret } }),
+      configure: () => ({ env: { SECRET: secret }, secretEnv: ["SECRET"] }),
       session: { strategy: "store", restore: async () => ({}), archive: async () => [{ transcript: "safe", secret }] },
     }),
   });

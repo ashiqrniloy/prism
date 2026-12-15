@@ -1,4 +1,5 @@
-import { UNTRUSTED_EXTERNAL_TRUST, type JsonObject, type SecretRedactor, type ToolExecutionContext, type ToolResult } from "@arnilo/prism";
+import { setTimeout as sleep } from "node:timers/promises";
+import { type JsonObject, type SecretRedactor, type ToolExecutionContext, type ToolResult, UNTRUSTED_EXTERNAL_TRUST } from "@arnilo/prism";
 import type { CompiledOperation } from "./compile.js";
 import { OpenApiToolError } from "./errors.js";
 import type { ResolvedOpenApiLimits } from "./limits.js";
@@ -173,28 +174,32 @@ export async function executeOpenApiOperation(options: ExecuteOpenApiOperationOp
     options.idempotencyKeyHeader === true ? context.idempotencyKey : undefined,
   );
   const body = buildBody(operation, options.args, limits.maxBodyBytes);
+  const canRetry =
+    operation.method === "GET" ||
+    operation.method === "HEAD" ||
+    operation.method === "OPTIONS" ||
+    Object.entries(headers).some(([name, value]) => name.toLowerCase() === "idempotency-key" && value.trim() !== "");
+  const maxRetries = canRetry ? limits.maxRetries : 0;
 
-  const fetchPage = async (pageUrl: string, pageHeaders: Record<string, string>, pageBody: string | undefined): Promise<Response> => {
+  const fetchPage = async (pageUrl: string): Promise<Response> => {
     for (let attempt = 0; ; attempt++) {
+      if (attempt > 0) await sleep(Math.min(250 * 2 ** (attempt - 1), 4_000), undefined, { signal: context.signal });
       let response: Response;
       try {
         response = await options.fetchImpl(pageUrl, {
           method: operation.method,
-          headers: pageHeaders,
-          body: pageBody,
+          headers,
+          body,
           signal: context.signal,
           redirect: "manual",
         });
       } catch (error) {
         if (context.signal?.aborted) throw error;
-        if (attempt < limits.maxRetries) continue;
-        throw new OpenApiToolError(
-          "ERR_PRISM_OPENAPI_RETRY_EXHAUSTED",
-          `request failed after ${limits.maxRetries} retries: ${String(error)}`,
-        );
+        if (attempt < maxRetries) continue;
+        throw new OpenApiToolError("ERR_PRISM_OPENAPI_RETRY_EXHAUSTED", `request failed after ${attempt} retries: ${String(error)}`);
       }
-      if (response.status >= 500 && attempt < limits.maxRetries) continue;
-      return response;
+      if (response.status < 500 || attempt >= maxRetries) return response;
+      void response.body?.cancel().catch(() => {});
     }
   };
 
@@ -211,7 +216,7 @@ export async function executeOpenApiOperation(options: ExecuteOpenApiOperationOp
       const pageUrl = new URL(url);
       if (token !== undefined) pageUrl.searchParams.set(pageParam, token);
       if (pageSizeParam !== undefined && pageSize !== undefined) pageUrl.searchParams.set(pageSizeParam, String(pageSize));
-      const response = await fetchPage(pageUrl.href, headers, body);
+      const response = await fetchPage(pageUrl.href);
       const text = await readBoundedText(response, limits.maxResponseBytes);
       const safe = options.redactor ? options.redactor.redact(text) : text;
       let parsed: unknown;
@@ -238,7 +243,7 @@ export async function executeOpenApiOperation(options: ExecuteOpenApiOperationOp
     }
   }
 
-  const response = await fetchPage(url, headers, body);
+  const response = await fetchPage(url);
   const text = await readBoundedText(response, limits.maxResponseBytes);
   const safe = options.redactor ? options.redactor.redact(text) : text;
   const contentType = response.headers.get("content-type") ?? "";

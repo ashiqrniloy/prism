@@ -51,13 +51,51 @@ const answer = await session.run("How does approval protect tool execution?");
 
 | Key | Meaning |
 | --- | --- |
-| `sources` | `{ path, glob?, maxFiles? }` local files or `{ url }` HTTP(S) pages. `maxFiles` (default 4,096) bounds one directory walk; reaching it fails the source. |
+| `sources` | `{ path, glob?, maxFiles? }` local files or `{ url }` HTTP(S) pages. `maxFiles` (default 4,096) bounds one directory walk; reaching it fails the source. Host or user scope only. |
 | `embeddings` | `{ model, dimensions?, batchSize? }` builds an `Embedder` over the model's kernel embeddings adapter, or `{ service }` consumes another package's `Embedder`. |
-| `store` | `"memory"` (default) or `{ postgres: { connection, schema?, table? } }`. `connection` is a ref. |
+| `store` | `"memory"` (default) or `{ postgres: { connection, schema?, table? } }`. `connection` is a ref. Host or user scope only. |
 | `context` | Register the `context.build` block. Default `false`. |
-| `scope` | `{ tenantId?, resourceId?, corpusId? }`; defaults `prism`/`rag`/`default`. |
+| `scope` | `{ tenantId?, resourceId?, corpusId?, tenantFrom? }`; defaults `prism`/`rag`/`default` and `tenantFrom: "config"`. With `tenantFrom: "session"`, retrieval uses `SessionContext.ownership.tenantId` and fails closed when absent. Host or user scope only (`x-prism-authority`). |
 | `topK` | Hits per retrieval. |
-| `reranker` | `{ kind: "none" \| "fake" \| "local" \| "tei" \| "openai-compatible" \| "voyage", … }`. A hosted `apiKey` is a ref. |
+| `reranker` | `{ kind: "none" \| "fake" \| "local" \| "tei" \| "openai-compatible" \| "voyage", … }`. A hosted `apiKey` is a ref. Host or user scope only. |
+
+## Multi-tenant retrieval and ACLs
+
+By default (`scope.tenantFrom: "config"`), every `rag_search` call and `context.build` retrieval queries the configured `scope`.
+
+On a multi-tenant agent, set `scope.tenantFrom: "session"` so retrieval takes `tenantId` from the calling session's kernel-set `SessionContext.ownership.tenantId` while keeping the configured `resourceId` and `corpusId`. A session with no `ownership.tenantId` fails closed: `context.build` injects nothing, `rag_search` returns `"no knowledge scope for this session"`, and no embedding or store query runs.
+
+For document-level ACLs, use the named `memoryRag(config, options)` factory to pass a code-only `authorizationFor` callback (and optionally a shared `store` instance):
+
+```ts
+import { createAgent } from "@arnilo/prism";
+import { memoryRag, syncKnowledge } from "@arnilo/prism-knowledge/rag";
+
+const agent = await createAgent({
+  model: "hyper/hyper",
+  packages: [
+    memoryRag(
+      {
+        embeddings: { service: "embeddings" },
+        scope: { tenantFrom: "session", corpusId: "handbook" },
+      },
+      {
+        store,
+        authorizationFor: (session) => {
+          const tenantId = session.ownership?.tenantId;
+          const principalId = session.principal?.id;
+          if (!tenantId || !principalId) return undefined;
+          return { principalId, tenantId, groupIds: groupsOf(session.principal) };
+        },
+      },
+    ),
+  ],
+});
+```
+
+- **Fail closed at setup.** When `authorizationFor` is set, package setup throws a `RagValidationError` unless the vector store declares `authorization: "acl"` and implements `checkSourceAccess`.
+- **Fail closed per retrieval.** If `authorizationFor` returns `undefined`, throws, produces an invalid `RagAccessConstraint`, or returns a `tenantId` that differs from the effective retrieval scope, retrieval is denied with zero hits and no store or embedding call.
+- **Indexing scope.** Sources configured in `sources` still index under the configured `scope`. Hosts that index per tenant ingest with `syncKnowledge` or `indexChunks` against each tenant's scope (and grant document ACLs with `store.setSourceAccess`).
 
 ## Tools, services, hooks
 

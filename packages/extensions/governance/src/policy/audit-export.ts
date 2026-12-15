@@ -197,7 +197,7 @@ export interface AuditExporter {
   retryPendingSiem(input: { tenantId: string; batchId: string; artifactBytes: Uint8Array; signal?: AbortSignal }): Promise<void>;
 }
 
-interface AuditRecordEnvelope {
+export interface AuditRecordEnvelope {
   readonly sequence: number;
   readonly priorDigest: string;
   readonly digest: string;
@@ -315,127 +315,288 @@ export function createMemoryAuditCursorStore(): AuditCursorStore {
   };
 }
 
+/** A page the exporter holds between calls: `token` is the cursor it was read at. */
+export interface AuditHeldPage {
+  readonly token: string;
+  readonly page: AuditPage;
+  /** Set while a batch built from the page is in flight, so a retry rebuilds the same batch. */
+  readonly budgets?: AuditBatchBudgets;
+}
+
+/** One held page per tenant. Bounded: one page ≤ 1,000 records / 10 MiB per tenant. */
+export type AuditHeldPages = Map<string, AuditHeldPage>;
+
+export interface AuditBatchBudgets {
+  readonly maxRecords: number;
+  readonly maxBytes: number;
+}
+
+export interface AuditPageRead {
+  readonly cursor: AuditCursor;
+  readonly page: AuditPage;
+  /** Items of `page` already exported (from the cursor). */
+  readonly pageOffset: number;
+  /** The page's items still to export: `page.items` after `pageOffset`. */
+  readonly items: readonly AuditExportItem[];
+  /** The budgets to build with: the held batch's own, else this call's. */
+  readonly budgets: AuditBatchBudgets;
+}
+
+export interface AuditBuiltBatch {
+  readonly batchId: string;
+  readonly records: readonly AuditRecordEnvelope[];
+  readonly document: Buffer;
+  readonly firstSequence: number;
+  readonly lastSequence: number;
+  readonly nextDigest: string;
+}
+
+/**
+ * Step 1: load the cursor and the page to export. A held page (a failed batch,
+ * or the tail a budget cut) is reused instead of re-reading its one-shot token;
+ * a held page whose token is no longer the cursor's is stale and dropped.
+ */
+export async function readPage(
+  source: AuditPageSource,
+  cursorStore: AuditCursorStore,
+  held: AuditHeldPages,
+  input: { tenantId: string; maxRecords: number; maxBytes: number; signal?: AbortSignal },
+): Promise<AuditPageRead> {
+  const loaded = await cursorStore.load(input.tenantId);
+  const cursor: AuditCursor = loaded ?? {
+    tenantId: input.tenantId,
+    cursor: "",
+    lastSequence: 0,
+    lastDigest: GENESIS_DIGEST,
+    version: 0,
+    siemPending: [],
+  };
+  const pageOffset = cursor.pageOffset ?? 0;
+  if (!Number.isSafeInteger(pageOffset) || pageOffset < 0) {
+    throw new AuditExportError(`cursor pageOffset must be a non-negative integer`, "ERR_PRISM_POLICY_AUDIT_STATE");
+  }
+  let kept = held.get(input.tenantId);
+  // The cursor moved under the held page (another exporter): it is stale.
+  if (kept && kept.token !== cursor.cursor) {
+    held.delete(input.tenantId);
+    kept = undefined;
+  }
+  const page = kept
+    ? kept.page
+    : await source.read({ tenantId: input.tenantId, cursor: cursor.cursor, limit: input.maxRecords, signal: input.signal });
+  if (!kept && pageOffset > 0 && page.items.length <= pageOffset) {
+    // A restart mid-page: the source must re-serve the partly exported
+    // page. Skipping silently would drop its tail from the chain.
+    throw new AuditExportError(
+      `the source no longer serves a partly exported page (tenant ${input.tenantId}, ${pageOffset} of its items exported, ${page.items.length} served)`,
+      "ERR_PRISM_POLICY_AUDIT_STATE",
+    );
+  }
+  return {
+    cursor,
+    page,
+    pageOffset,
+    items: page.items.slice(pageOffset),
+    budgets: kept?.budgets ?? { maxRecords: input.maxRecords, maxBytes: input.maxBytes },
+  };
+}
+
+/**
+ * Step 2: chain the items after the cursor into envelopes and one canonical
+ * document. Stops at `maxRecords` or at the item that would pass `maxBytes`;
+ * the caller keeps the tail. `undefined` when no item fits (or none is given).
+ */
+export function buildBatch(
+  tenantId: string,
+  cursor: AuditCursor,
+  items: readonly AuditExportItem[],
+  budgets: AuditBatchBudgets,
+  redact?: AuditRedactionPolicy,
+): AuditBuiltBatch | undefined {
+  const { maxRecords, maxBytes } = budgets;
+  assertDigest(cursor.lastDigest, "cursor lastDigest");
+  const envelopes: AuditRecordEnvelope[] = [];
+  let previousDigest = cursor.lastDigest;
+  let bytes = 0;
+  const overhead = 320; // bounded manifest/record metadata text, well under 10 MiB
+  for (const [index, item] of items.entries()) {
+    // Both cuts (records and bytes) stop here; the caller keeps the tail.
+    if (envelopes.length >= maxRecords) break;
+    if (item.record === null || typeof item.record !== "object" || Array.isArray(item.record)) {
+      throw new AuditExportError("each audit export record must be a plain JSON object", "ERR_PRISM_POLICY_AUDIT_RECORD");
+    }
+    let record: Readonly<Record<string, unknown>> = item.record;
+    let redactions: readonly AuditRedaction[] | undefined;
+    if (redact) {
+      const applied = redact.apply(record);
+      if (applied.record === null || typeof applied.record !== "object" || Array.isArray(applied.record)) {
+        throw new AuditExportError("redaction policy must return a plain JSON object record", "ERR_PRISM_POLICY_AUDIT_RECORD");
+      }
+      record = applied.record;
+      redactions = applied.redactions;
+    }
+    const base: AuditRecordEnvelope = {
+      sequence: cursor.lastSequence + index + 1,
+      priorDigest: previousDigest,
+      digest: "",
+      ...(item.legalHold ? { legalHold: true } : {}),
+      ...(redactions?.length ? { redactions } : {}),
+      record,
+    };
+    // Envelope bytes include tenant and sequence, so a cross-tenant record
+    // can never be smuggled into another tenant's chain.
+    const envelope: AuditRecordEnvelope = { ...base, digest: sha256(envelopeBytes(tenantId, base).toString("utf8")) };
+    const envelopeSize = envelope.digest.length + envelopeBytes(tenantId, envelope).length + overhead;
+    if (envelopes.length > 0 && bytes + envelopeSize > maxBytes) break;
+    if (bytes + envelopeSize > maxBytes) {
+      throw new AuditExportError(`a single audit record exceeds the ${maxBytes}-byte batch budget`, "ERR_PRISM_POLICY_AUDIT_CAP");
+    }
+    envelopes.push(envelope);
+    bytes += envelopeSize;
+    previousDigest = envelope.digest;
+  }
+  if (envelopes.length === 0) return undefined;
+  const firstSequence = envelopes[0]!.sequence;
+  const lastSequence = envelopes[envelopes.length - 1]!.sequence;
+  const nextDigest = envelopes[envelopes.length - 1]!.digest;
+  const batchId = sha256(canonicalJson({ tenantId, firstSequence, lastSequence, previousDigest: cursor.lastDigest }));
+  const document = documentBytes(tenantId, batchId, firstSequence, lastSequence, cursor.lastDigest, nextDigest, envelopes);
+  if (document.byteLength > maxBytes) {
+    throw new AuditExportError(
+      `batch document is ${document.byteLength} bytes, over the ${maxBytes}-byte budget`,
+      "ERR_PRISM_POLICY_AUDIT_CAP",
+    );
+  }
+  return { batchId, records: envelopes, document, firstSequence, lastSequence, nextDigest };
+}
+
+/**
+ * Step 3: sign the document and write the artifact to WORM. Returns only once
+ * the sink acknowledged the exact batch id and artifact digest.
+ */
+export async function signAndWrite(
+  signer: AuditSigner,
+  wormSink: AuditWormSink,
+  tenantId: string,
+  built: AuditBuiltBatch,
+): Promise<{ artifactBytes: Buffer; digest: string }> {
+  const signature = await signer.sign(built.document);
+  if (!(signature instanceof Uint8Array) || signature.byteLength === 0) {
+    throw new AuditExportError("signer must return non-empty signature bytes", "ERR_PRISM_POLICY_AUDIT_SIGNER");
+  }
+  const artifactBytes = signedArtifactBytes(built.document, {
+    algorithm: signer.algorithm ?? "sha256",
+    ...(signer.keyId ? { keyId: signer.keyId } : {}),
+    value: Buffer.from(signature).toString("base64"),
+  });
+  const digest = digestOfBytes(artifactBytes);
+  // Required acknowledgement before any cursor movement: the WORM sink must
+  // name the batch and confirm the exact artifact digest.
+  let ack: AuditWormAck;
+  try {
+    ack = await wormSink.write({ tenantId, batchId: built.batchId, digest, artifactBytes });
+  } catch (error) {
+    throw new AuditExportError(`worm sink rejected batch ${built.batchId}: ${errorMessage(error)}`, "ERR_PRISM_POLICY_AUDIT_WORM");
+  }
+  if (ack.batchId !== built.batchId || ack.digest !== digest) {
+    throw new AuditExportError(
+      `worm acknowledgement mismatch for batch ${built.batchId}: expected ${digest}, got ${ack.digest}`,
+      "ERR_PRISM_POLICY_AUDIT_WORM",
+    );
+  }
+  return { artifactBytes, digest };
+}
+
+/**
+ * Step 4: mirror a WORM-acknowledged batch to SIEM. A SIEM failure never fails
+ * the export: the batch joins the bounded replay list (newest first).
+ */
+export async function deliver(
+  siemSink: AuditSiemSink | undefined,
+  maxPendingSiemBatches: number,
+  pending: readonly AuditSiemPending[],
+  write: AuditSiemWrite,
+): Promise<{ siemStatus: AuditSiemStatus; siemPending: AuditSiemPending[] }> {
+  if (!siemSink) return { siemStatus: "disabled", siemPending: [...pending] };
+  try {
+    await siemSink.write(write);
+    return { siemStatus: "sent", siemPending: [...pending] };
+  } catch {
+    // Durable WORM acknowledgement already obtained; record a replayable
+    // pending status without duplicating chain entries on a later retry.
+    const entry: AuditSiemPending = {
+      batchId: write.batchId,
+      digest: write.digest,
+      firstSequence: write.firstSequence,
+      lastSequence: write.lastSequence,
+    };
+    return { siemStatus: "pending", siemPending: [entry, ...pending].slice(0, maxPendingSiemBatches) };
+  }
+}
+
+/**
+ * Step 5: advance the CAS cursor past a durable batch. The page's nextCursor is
+ * saved only once its last item is exported; until then the cursor stays on
+ * the page's token with the offset, and the unexported tail stays held.
+ */
+export async function commitCursor(
+  cursorStore: AuditCursorStore,
+  held: AuditHeldPages,
+  read: AuditPageRead,
+  built: AuditBuiltBatch,
+  siemPending: readonly AuditSiemPending[],
+): Promise<void> {
+  const { cursor, page } = read;
+  const exported = read.pageOffset + built.records.length;
+  const pageDone = exported >= page.items.length;
+  try {
+    await cursorStore.save({
+      tenantId: cursor.tenantId,
+      cursor: pageDone ? (page.nextCursor ?? cursor.cursor) : cursor.cursor,
+      pageOffset: pageDone ? 0 : exported,
+      lastSequence: built.lastSequence,
+      lastDigest: built.nextDigest,
+      version: cursor.version,
+      siemPending,
+    });
+  } catch (error) {
+    // The batch is already durable on WORM; a re-export would duplicate the
+    // chain. Drop the held page so a caller retry cannot re-sign it.
+    held.delete(cursor.tenantId);
+    throw new AuditExportError(
+      `cursor advance raced for tenant ${cursor.tenantId}: ${errorMessage(error)}`,
+      "ERR_PRISM_POLICY_AUDIT_CURSOR",
+    );
+  }
+  // A cut page keeps its tail held as the next page (next call's budgets).
+  if (pageDone) held.delete(cursor.tenantId);
+  else held.set(cursor.tenantId, { token: cursor.cursor, page });
+}
+
 export function createAuditExporter(options: AuditExporterOptions): AuditExporter {
   const { source, cursorStore, signer, wormSink, siemSink, redact } = options;
-  // One held page per tenant: keeps one-shot source tokens honest. A failed
-  // batch replays the same page (with the budgets it was built with, so the
-  // batch id is stable); a page cut by a budget keeps its unexported tail here
-  // as the next page. `token` is the cursor the page was read at. Bounded: one
-  // page ≤ 1,000 records / 10 MiB per tenant.
-  const uncommitted = new Map<string, { token: string; page: AuditPage; budgets?: { maxRecords: number; maxBytes: number } }>();
-
-  async function buildBatch(
-    tenantId: string,
-    cursor: AuditCursor,
-    items: readonly AuditExportItem[],
-    maxRecords: number,
-    maxBytes: number,
-  ): Promise<{ records: AuditRecordEnvelope[]; document: Buffer; batchId: string } | undefined> {
-    assertDigest(cursor.lastDigest, "cursor lastDigest");
-    const envelopes: AuditRecordEnvelope[] = [];
-    let previousDigest = cursor.lastDigest;
-    let bytes = 0;
-    const overhead = 320; // bounded manifest/record metadata text, well under 10 MiB
-    for (const [index, item] of items.entries()) {
-      // Both cuts (records and bytes) stop here; the caller keeps the tail.
-      if (envelopes.length >= maxRecords) break;
-      if (item.record === null || typeof item.record !== "object" || Array.isArray(item.record)) {
-        throw new AuditExportError("each audit export record must be a plain JSON object", "ERR_PRISM_POLICY_AUDIT_RECORD");
-      }
-      let record: Readonly<Record<string, unknown>> = item.record;
-      let redactions: readonly AuditRedaction[] | undefined;
-      if (redact) {
-        const applied = redact.apply(record);
-        if (applied.record === null || typeof applied.record !== "object" || Array.isArray(applied.record)) {
-          throw new AuditExportError("redaction policy must return a plain JSON object record", "ERR_PRISM_POLICY_AUDIT_RECORD");
-        }
-        record = applied.record;
-        redactions = applied.redactions;
-      }
-      const base: AuditRecordEnvelope = {
-        sequence: cursor.lastSequence + index + 1,
-        priorDigest: previousDigest,
-        digest: "",
-        ...(item.legalHold ? { legalHold: true } : {}),
-        ...(redactions?.length ? { redactions } : {}),
-        record,
-      };
-      // Envelope bytes include tenant and sequence, so a cross-tenant record
-      // can never be smuggled into another tenant's chain.
-      const envelope: AuditRecordEnvelope = { ...base, digest: sha256(envelopeBytes(tenantId, base).toString("utf8")) };
-      const envelopeSize = envelope.digest.length + envelopeBytes(tenantId, envelope).length + overhead;
-      if (envelopes.length > 0 && bytes + envelopeSize > maxBytes) break;
-      if (bytes + envelopeSize > maxBytes) {
-        throw new AuditExportError(`a single audit record exceeds the ${maxBytes}-byte batch budget`, "ERR_PRISM_POLICY_AUDIT_CAP");
-      }
-      envelopes.push(envelope);
-      bytes += envelopeSize;
-      previousDigest = envelope.digest;
-    }
-    if (envelopes.length === 0) return undefined;
-    const firstSequence = envelopes[0]!.sequence;
-    const lastSequence = envelopes[envelopes.length - 1]!.sequence;
-    const batchId = sha256(canonicalJson({ tenantId, firstSequence, lastSequence, previousDigest: cursor.lastDigest }));
-    const document = documentBytes(
-      tenantId,
-      batchId,
-      firstSequence,
-      lastSequence,
-      cursor.lastDigest,
-      envelopes[envelopes.length - 1]!.digest,
-      envelopes,
-    );
-    if (document.byteLength > maxBytes) {
-      throw new AuditExportError(
-        `batch document is ${document.byteLength} bytes, over the ${maxBytes}-byte budget`,
-        "ERR_PRISM_POLICY_AUDIT_CAP",
-      );
-    }
-    return { records: envelopes, document, batchId };
-  }
+  const maxPendingSiemBatches = options.maxPendingSiemBatches ?? AUDIT_EXPORT_LIMITS.maxPendingSiemBatches;
+  // One held page per tenant keeps one-shot source tokens honest: a failed
+  // batch replays the same page with the budgets it was built with (so the
+  // batch id is stable), and a page cut by a budget keeps its unexported tail.
+  const held: AuditHeldPages = new Map();
 
   return {
     async exportNext(input) {
       input.signal?.throwIfAborted();
-      const maxRecords = input.maxRecords ?? AUDIT_EXPORT_LIMITS.maxRecordsPerBatch;
-      const maxBytes = input.maxBytes ?? AUDIT_EXPORT_LIMITS.maxBytesPerBatch;
-      const loaded = await cursorStore.load(input.tenantId);
-      const cursor: AuditCursor = loaded ?? {
-        tenantId: input.tenantId,
-        cursor: "",
-        lastSequence: 0,
-        lastDigest: GENESIS_DIGEST,
-        version: 0,
-        siemPending: [],
-      };
-      const pageOffset = cursor.pageOffset ?? 0;
-      if (!Number.isSafeInteger(pageOffset) || pageOffset < 0) {
-        throw new AuditExportError(`cursor pageOffset must be a non-negative integer`, "ERR_PRISM_POLICY_AUDIT_STATE");
-      }
-      let held = uncommitted.get(input.tenantId);
-      // The cursor moved under the held page (another exporter): it is stale.
-      if (held && held.token !== cursor.cursor) {
-        uncommitted.delete(input.tenantId);
-        held = undefined;
-      }
-      const page = held
-        ? held.page
-        : await source.read({ tenantId: input.tenantId, cursor: cursor.cursor, limit: maxRecords, signal: input.signal });
-      if (!held && pageOffset > 0 && page.items.length <= pageOffset) {
-        // A restart mid-page: the source must re-serve the partly exported
-        // page. Skipping silently would drop its tail from the chain.
-        throw new AuditExportError(
-          `the source no longer serves a partly exported page (tenant ${input.tenantId}, ${pageOffset} of its items exported, ${page.items.length} served)`,
-          "ERR_PRISM_POLICY_AUDIT_STATE",
-        );
-      }
-      const budgets = held?.budgets ?? { maxRecords, maxBytes };
-      const items = page.items.slice(pageOffset);
-      const built = await buildBatch(input.tenantId, cursor, items, budgets.maxRecords, budgets.maxBytes);
+      const { tenantId } = input;
+      const read = await readPage(source, cursorStore, held, {
+        tenantId,
+        maxRecords: input.maxRecords ?? AUDIT_EXPORT_LIMITS.maxRecordsPerBatch,
+        maxBytes: input.maxBytes ?? AUDIT_EXPORT_LIMITS.maxBytesPerBatch,
+        signal: input.signal,
+      });
+      const { cursor, page } = read;
+      const built = buildBatch(tenantId, cursor, read.items, read.budgets, redact);
       if (!built) {
         // An empty page is done; a non-empty one (a `maxRecords` below 1) stays held.
-        if (items.length === 0) uncommitted.delete(input.tenantId);
-        else uncommitted.set(input.tenantId, { token: cursor.cursor, page });
+        if (read.items.length === 0) held.delete(tenantId);
+        else held.set(tenantId, { token: cursor.cursor, page });
         return {
           firstSequence: cursor.lastSequence,
           lastSequence: cursor.lastSequence,
@@ -446,80 +607,18 @@ export function createAuditExporter(options: AuditExporterOptions): AuditExporte
         };
       }
       // Retain the page until the batch durably lands; a failed batch replays it.
-      uncommitted.set(input.tenantId, { token: cursor.cursor, page, budgets });
-      const signature = await signer.sign(built.document);
-      if (!(signature instanceof Uint8Array) || signature.byteLength === 0) {
-        throw new AuditExportError("signer must return non-empty signature bytes", "ERR_PRISM_POLICY_AUDIT_SIGNER");
-      }
-      const artifactBytes = signedArtifactBytes(built.document, {
-        algorithm: signer.algorithm ?? "sha256",
-        ...(signer.keyId ? { keyId: signer.keyId } : {}),
-        value: Buffer.from(signature).toString("base64"),
+      held.set(tenantId, { token: cursor.cursor, page, budgets: read.budgets });
+      const { artifactBytes, digest } = await signAndWrite(signer, wormSink, tenantId, built);
+      const { firstSequence, lastSequence } = built;
+      const { siemStatus, siemPending } = await deliver(siemSink, maxPendingSiemBatches, cursor.siemPending, {
+        tenantId,
+        batchId: built.batchId,
+        digest,
+        firstSequence,
+        lastSequence,
+        artifactBytes,
       });
-      const digest = digestOfBytes(artifactBytes);
-      // Required acknowledgement before any cursor movement: the WORM sink must
-      // name the batch and confirm the exact artifact digest.
-      let ack: AuditWormAck;
-      try {
-        ack = await wormSink.write({ tenantId: input.tenantId, batchId: built.batchId, digest, artifactBytes });
-      } catch (error) {
-        throw new AuditExportError(`worm sink rejected batch ${built.batchId}: ${errorMessage(error)}`, "ERR_PRISM_POLICY_AUDIT_WORM");
-      }
-      if (ack.batchId !== built.batchId || ack.digest !== digest) {
-        throw new AuditExportError(
-          `worm acknowledgement mismatch for batch ${built.batchId}: expected ${digest}, got ${ack.digest}`,
-          "ERR_PRISM_POLICY_AUDIT_WORM",
-        );
-      }
-      const firstSequence = built.records[0]!.sequence;
-      const lastSequence = built.records[built.records.length - 1]!.sequence;
-      let siemStatus: AuditSiemStatus = "disabled";
-      let siemPending = [...cursor.siemPending];
-      if (siemSink) {
-        try {
-          await siemSink.write({
-            tenantId: input.tenantId,
-            batchId: built.batchId,
-            digest,
-            firstSequence,
-            lastSequence,
-            artifactBytes,
-          });
-          siemStatus = "sent";
-        } catch {
-          // Durable WORM acknowledgement already obtained; record a replayable
-          // pending status without duplicating chain entries on a later retry.
-          const entry: AuditSiemPending = { batchId: built.batchId, digest, firstSequence, lastSequence };
-          siemPending = [entry, ...siemPending].slice(0, options.maxPendingSiemBatches ?? AUDIT_EXPORT_LIMITS.maxPendingSiemBatches);
-          siemStatus = "pending";
-        }
-      }
-      // The page's nextCursor is saved only once its last item is exported;
-      // until then the cursor stays on the page's token with the offset.
-      const exported = pageOffset + built.records.length;
-      const pageDone = exported >= page.items.length;
-      try {
-        await cursorStore.save({
-          tenantId: input.tenantId,
-          cursor: pageDone ? (page.nextCursor ?? cursor.cursor) : cursor.cursor,
-          pageOffset: pageDone ? 0 : exported,
-          lastSequence,
-          lastDigest: built.records[built.records.length - 1]!.digest,
-          version: cursor.version,
-          siemPending,
-        });
-      } catch (error) {
-        // The batch is already durable on WORM; a re-export would duplicate the
-        // chain. Drop the held page so a caller retry cannot re-sign it.
-        uncommitted.delete(input.tenantId);
-        throw new AuditExportError(
-          `cursor advance raced for tenant ${input.tenantId}: ${errorMessage(error)}`,
-          "ERR_PRISM_POLICY_AUDIT_CURSOR",
-        );
-      }
-      // A cut page keeps its tail held as the next page (next call's budgets).
-      if (pageDone) uncommitted.delete(input.tenantId);
-      else uncommitted.set(input.tenantId, { token: cursor.cursor, page });
+      await commitCursor(cursorStore, held, read, built, siemPending);
       return {
         batchId: built.batchId,
         firstSequence,
@@ -527,7 +626,7 @@ export function createAuditExporter(options: AuditExporterOptions): AuditExporte
         recordCount: built.records.length,
         wormAcked: true,
         siemStatus,
-        nextDigest: built.records[built.records.length - 1]!.digest,
+        nextDigest: built.nextDigest,
         artifactBytes,
       };
     },
@@ -584,6 +683,12 @@ export interface VerifyAuditBatchInput {
   readonly maxRecords?: number;
   /** Largest batch document accepted, in bytes. Default 10 MiB. */
   readonly maxBytes?: number;
+  /**
+   * Hash the signature must use. Default `"sha256"` (the exporter's default). The
+   * artifact's own `signature.algorithm` must equal it; the verifier never takes
+   * the hash from the artifact, so a rewritten artifact cannot downgrade it.
+   */
+  readonly signatureAlgorithm?: string;
 }
 
 export interface VerifyAuditBatchResult {
@@ -655,16 +760,18 @@ export function verifyAuditBatch(input: VerifyAuditBatchInput): VerifyAuditBatch
   }
   if (canonicalDocument !== documentText) return fail("document is not in canonical form");
 
-  // 2. Signature over the exact canonical document bytes.
+  // 2. Signature over the exact canonical document bytes, under the hash the
+  // caller pinned (never the one the artifact names).
+  const signatureAlgorithm = input.signatureAlgorithm ?? "sha256";
+  if (artifact.signature.algorithm !== signatureAlgorithm) {
+    return fail(
+      `signature algorithm mismatch: the artifact names ${JSON.stringify(artifact.signature.algorithm ?? null)}, the verifier expects ${JSON.stringify(signatureAlgorithm)}`,
+    );
+  }
   const key = typeof input.publicKey === "string" ? createPublicKey(input.publicKey) : input.publicKey;
   const signatureValid = (() => {
     try {
-      return verifySignature(
-        artifact.signature.algorithm ?? "sha256",
-        Buffer.from(documentText, "utf8"),
-        key,
-        Buffer.from(artifact.signature.value, "base64"),
-      );
+      return verifySignature(signatureAlgorithm, Buffer.from(documentText, "utf8"), key, Buffer.from(artifact.signature.value, "base64"));
     } catch {
       return false;
     }

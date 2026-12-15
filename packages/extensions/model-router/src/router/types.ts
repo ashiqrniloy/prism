@@ -40,9 +40,9 @@ export interface ModelRouterLimits {
   readonly maxAttempts?: number;
   readonly maxCircuitKeys?: number;
   readonly maxDiagnosticsBytes?: number;
-  /** Hard cap on tracked rate keys (owner x provider x model x window); LRU eviction on insert. */
+  /** Hard cap on tracked rate keys (owner x provider x model x window); a new key evicts only an expired window, else fails closed. */
   readonly maxRateKeys?: number;
-  /** Hard cap on tracked budget keys; LRU eviction on insert never drops a held reservation's row. */
+  /** Hard cap on tracked budget keys; a new key evicts only an expired window without a live reservation, else fails closed. */
   readonly maxBudgetKeys?: number;
 }
 
@@ -89,14 +89,14 @@ export interface ModelRouterStateStore {
     readonly maxRequests: number;
     readonly windowMs: number;
     readonly now: number;
-    /** Hard cap on tracked rate keys; LRU eviction on new-key insert. */
+    /** Hard cap on tracked rate keys; a new key evicts only an expired window, else fails `ERR_PRISM_MODEL_ROUTER_STATE`. */
     readonly maxRateKeys?: number;
   }): Promise<{ readonly admitted: boolean; readonly retryAfterMs?: number }>;
   readBudget(input: {
     readonly key: ModelRouterStateKey;
     readonly windowMs: number;
     readonly now: number;
-    /** Hard cap on tracked budget keys; LRU eviction on new-key insert. */
+    /** Hard cap on tracked budget keys; a new key evicts only an expired window without a live reservation, else fails `ERR_PRISM_MODEL_ROUTER_STATE`. */
     readonly maxBudgetKeys?: number;
   }): Promise<{
     readonly tokens: number;
@@ -111,7 +111,7 @@ export interface ModelRouterStateStore {
     readonly costUsd?: number;
     readonly windowMs: number;
     readonly now: number;
-    /** Hard cap on tracked budget keys; LRU eviction on new-key insert. */
+    /** Hard cap on tracked budget keys; a new key evicts only an expired window without a live reservation, else fails `ERR_PRISM_MODEL_ROUTER_STATE`. */
     readonly maxBudgetKeys?: number;
   }): Promise<void>;
   /**
@@ -128,7 +128,7 @@ export interface ModelRouterStateStore {
     readonly windowMs: number;
     readonly reservationTtlMs: number;
     readonly now: number;
-    /** Hard cap on tracked budget keys; LRU eviction on new-key insert. */
+    /** Hard cap on tracked budget keys; a new key evicts only an expired window without a live reservation, else fails `ERR_PRISM_MODEL_ROUTER_STATE`. */
     readonly maxBudgetKeys?: number;
   }): Promise<{
     readonly admitted: boolean;
@@ -138,8 +138,11 @@ export interface ModelRouterStateStore {
   }>;
   /**
    * Apply the actual usage delta versus the reserved amount and release the
-   * reservation. A reservation that expired before commit charges the reserved
-   * amount and reports `unknownUsage: true`; a missing/stale reservation throws
+   * reservation, charging the current window. A window roll carries every live
+   * reservation (`expiresAt > now`) into the new window, where it still counts
+   * against capacity and a later commit still finds it. A reservation that
+   * expired before commit charges the reserved amount and reports
+   * `unknownUsage: true`; a missing/stale reservation throws
    * `ERR_PRISM_MODEL_ROUTER_STATE` (outcome unknown, fail loud).
    */
   commitBudget(input: {

@@ -498,3 +498,70 @@ test("delegate_activity_becomes_a_bounded_span_event", () => {
   assert.equal(events[1]?.attributes["prism.event.kind"], "text");
   assert.doesNotMatch(JSON.stringify(memory.spans), /child-text-canary/);
 });
+
+/** A run with one open chat span and one open tool span, then suspended on a pending decision. */
+function suspendRun(telemetry: ReturnType<typeof createOpenTelemetryInstrumentation>) {
+  telemetry.handleAgentEvent({ type: "run.started", sessionId: "s1", runId: "r1" });
+  telemetry.handleAgentEvent({
+    type: "turn.started",
+    sessionId: "s1",
+    runId: "r1",
+    turn: 1,
+    metadata: { providerId: "mock", model: { provider: "mock", model: "demo" } },
+  });
+  telemetry.handleAgentEvent({
+    type: "tool.started",
+    sessionId: "s1",
+    runId: "r1",
+    call: { id: "c1", name: "shell", arguments: {} },
+  } as AgentEvent);
+  telemetry.handleAgentEvent({
+    type: "run.suspended",
+    sessionId: "s1",
+    runId: "r1",
+    interruption: { pendingDecisions: [] },
+    version: 1,
+  } as unknown as AgentEvent);
+}
+
+test("suspended_run_span_is_ok_with_attribute", () => {
+  const memory = createInMemoryTelemetry();
+  const telemetry = createOpenTelemetryInstrumentation({ tracer: memory.tracer, meter: memory.meter });
+  suspendRun(telemetry);
+  assert.equal(memory.spans.length, 3);
+  for (const span of memory.spans) {
+    assert.equal(span.ended, true, span.name);
+    assert.equal(span.status?.code, "ok", span.name);
+    assert.equal(span.attributes["prism.run.suspended"], true, span.name);
+  }
+  // Resolving the decisions ends nothing more: the resumed run opens its own span.
+  telemetry.handleAgentEvent({ type: "decision.resolved", sessionId: "s1", runId: "r1", decisions: [] } as unknown as AgentEvent);
+  assert.equal(memory.spans.length, 3);
+  assert.ok(memory.spans.every((span) => span.status?.code === "ok"));
+});
+
+test("suspended_run_records_duration", () => {
+  const memory = createInMemoryTelemetry();
+  const telemetry = createOpenTelemetryInstrumentation({ tracer: memory.tracer, meter: memory.meter });
+  suspendRun(telemetry);
+  const samples = memory.metrics.filter((metric) => metric.name === "gen_ai.invoke_agent.duration");
+  assert.equal(samples.length, 1);
+  assert.equal(samples[0]?.attributes["prism.run.outcome"], "suspended");
+  assert.equal(samples[0]?.attributes["gen_ai.operation.name"], "invoke_agent");
+});
+
+test("finish_reasons_is_an_array", () => {
+  const memory = createInMemoryTelemetry();
+  const telemetry = createOpenTelemetryInstrumentation({ tracer: memory.tracer, meter: memory.meter, includeUsage: true });
+  const metadata = { providerId: "mock", model: { provider: "mock", model: "demo" } };
+  telemetry.handleAgentEvent({ type: "turn.started", sessionId: "s1", runId: "r1", turn: 1, metadata });
+  telemetry.handleAgentEvent({
+    type: "turn.completed",
+    sessionId: "s1",
+    runId: "r1",
+    turn: 1,
+    metadata: { ...metadata, stopReason: "end_turn" },
+  } as AgentEvent);
+  const span = memory.spans.find((item) => item.name === "chat demo");
+  assert.deepEqual(span?.attributes["gen_ai.response.finish_reasons"], ["end_turn"]);
+});

@@ -1,9 +1,11 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mockProvider, providerDone } from "@arnilo/prism/testing";
+import { type AgentEvent, createAgent, PackageLoadError, type ProviderRequest } from "@arnilo/prism";
+import { bindManifestInstance, mockProvider, providerDone, providerTextDelta } from "@arnilo/prism/testing";
+import memorySystem from "@arnilo/prism-memory-system";
 import { createCodingWorker } from "../host/coding.js";
 import type { HostConfig } from "../host/config.js";
 import { loadHostConfig } from "../host/config.js";
@@ -327,5 +329,197 @@ test("reference_host_llm_compaction_is_opt_in", async () => {
     }
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("host_memory_opt_in_is_explicit", async () => {
+  // 1. Default reference-host workers (no `memory`, no `compaction`) compact with session memory and perform zero LTM
+  // writes, zero rehearsal/LTM model calls, and zero experimental activations across turns, compaction, resume, and dispose.
+  const defaultRoot = mkdtempSync(join(tmpdir(), "pa-memory-explicit-default-"));
+  mkdirSync(join(defaultRoot, "workspace"));
+  try {
+    const cfg = config(defaultRoot);
+    const memoryDir = join(defaultRoot, "memory");
+    const wikiDir = join(defaultRoot, "workspace", ".prism", "wiki");
+    const skillsDir = join(defaultRoot, "workspace", ".prism", "skills");
+
+    for (const [label, create] of [
+      ["coding", createCodingWorker],
+      ["research", createResearchWorker],
+    ] as const) {
+      const requests: ProviderRequest[] = [];
+      const events: AgentEvent[] = [];
+      const script = [
+        [providerTextDelta("understood"), providerDone()],
+        [providerTextDelta("noted"), providerDone()],
+        [providerTextDelta("covered"), providerDone()],
+        [providerTextDelta("still here"), providerDone()],
+      ];
+      const first = await create(cfg, {
+        packages: [mockProvider(script, { onRequest: (request) => requests.push(request) })],
+      });
+      const firstEvents = (async () => {
+        for await (const event of first.subscribe()) events.push(event);
+      })();
+      try {
+        const inspect = first.inspect();
+        assert.equal(inspect.slots.compaction, "@arnilo/prism-memory-system", `${label} defaults to session compaction`);
+        assert.deepEqual(
+          inspect.tools.filter((tool) => tool.name.startsWith("memory.")).map((tool) => tool.name),
+          ["memory.recall"],
+          `${label} default registers only session-tier memory.recall`,
+        );
+        assert.equal(
+          inspect.tools.some((tool) => tool.name.startsWith("wiki.") || tool.name === "rag_search"),
+          false,
+          `${label} default exposes no experimental knowledge tools`,
+        );
+        assert.equal(
+          inspect.packages.some((entry) => entry.name === "@prism-agent/skill-graduation"),
+          false,
+          `${label} default does not activate skill graduation`,
+        );
+
+        const session = await first.session({ id: `default-${label}`, create: true });
+        await session.run("From now on always run bun test before pushing; my favourite colour is cerulean.");
+        await session.run("Remember that canary rollouts go first on staging deploys.");
+        const compacted = await session.compact();
+        assert.ok(compacted.summary.length > 0, `${label} session compaction works without LTM`);
+        await session.close();
+      } finally {
+        const beforeDispose = requests.length;
+        await first.dispose();
+        await firstEvents;
+        assert.equal(requests.length, beforeDispose, `${label} dispose triggers no LTM/rehearsal model call`);
+      }
+
+      // Resume over the same SQLite store and dispose.
+      const beforeResume = requests.length;
+      const resumedWorker = await create(cfg, {
+        packages: [mockProvider([[providerTextDelta("resumed"), providerDone()]], { onRequest: (request) => requests.push(request) })],
+      });
+      const resumedEvents = (async () => {
+        for await (const event of resumedWorker.subscribe()) events.push(event);
+      })();
+      try {
+        const resumed = await resumedWorker.session({ id: `default-${label}` });
+        assert.equal(requests.length, beforeResume, `${label} resume triggers no extra model call`);
+        await resumed.run("continue after resume");
+        await resumed.close();
+      } finally {
+        const beforeSecondDispose = requests.length;
+        await resumedWorker.dispose();
+        await resumedEvents;
+        assert.equal(requests.length, beforeSecondDispose, `${label} second dispose triggers no model call`);
+      }
+
+      for (const request of requests) {
+        const fabricBlocks = (request.context ?? []).filter((block) => block.id?.startsWith("fabric-"));
+        assert.deepEqual(fabricBlocks, [], `${label} default injects no fabric-* blocks`);
+        const tools = (request.tools ?? []).map((tool) => tool.name);
+        assert.equal(
+          tools.some((name) => name === "write_note" || name === "write_episode" || name === "judge"),
+          false,
+          `${label} default never invokes rehearsal worker tools`,
+        );
+      }
+      assert.equal(
+        events.some((event) => event.type === "package.event" && event.name === "memory.rehearsal.completed"),
+        false,
+        `${label} default emits no rehearsal event`,
+      );
+      assert.equal(existsSync(memoryDir), false, `${label} default never creates an LTM store directory`);
+      assert.equal(existsSync(wikiDir), false, `${label} default never creates a wiki directory`);
+      assert.equal(existsSync(skillsDir), false, `${label} default never creates a graduated skills directory`);
+    }
+  } finally {
+    rmSync(defaultRoot, { recursive: true, force: true });
+  }
+
+  // 2. Explicit preset opt-in activates LTM while preserving the reference host's explicit `rehearsal: false` override.
+  const optInRoot = mkdtempSync(join(tmpdir(), "pa-memory-explicit-optin-"));
+  mkdirSync(join(optInRoot, "workspace"));
+  try {
+    const coding = await createCodingWorker(
+      { ...config(optInRoot), memory: "coding" },
+      { packages: [mockProvider([[providerTextDelta("saved"), providerDone()]])] },
+    );
+    try {
+      const inspect = coding.inspect();
+      const memPkg = inspect.packages.find((entry) => entry.name === "@arnilo/prism-memory-system");
+      const memCfg = memPkg?.config as { ltm?: { preset?: string }; rehearsal?: unknown } | undefined;
+      assert.equal(memCfg?.ltm?.preset, "coding");
+      assert.equal(memCfg?.rehearsal, false, "reference host preserves explicit rehearsal: false override");
+      assert.equal(inspect.slots.compaction, "@arnilo/prism-memory-system");
+      assert.ok(inspect.tools.some((tool) => tool.name === "memory.insert"));
+      assert.ok(inspect.tools.some((tool) => tool.name === "memory.recall"));
+      assert.equal(
+        inspect.packages.some((entry) => entry.name === "@arnilo/prism-knowledge/wiki"),
+        false,
+        "ontology stays off without explicit ontology: true",
+      );
+      const session = await coding.session({ id: "optin-coding", create: true });
+      await session.run("Note our coding preset check.");
+      await session.close();
+      assert.equal(existsSync(join(optInRoot, "memory")), true, "explicit opt-in initializes the host LTM root");
+    } finally {
+      await coding.dispose();
+    }
+  } finally {
+    rmSync(optInRoot, { recursive: true, force: true });
+  }
+
+  // 3. Project manifest supplying the `ltm` authority key is refused fail-closed (`config_scope_denied`) before setup.
+  const projectRoot = mkdtempSync(join(tmpdir(), "pa-memory-project-denied-"));
+  try {
+    const projectMemoryDir = join(projectRoot, "memory");
+    const projectInstance = bindManifestInstance(
+      memorySystem().definition,
+      { ltm: { preset: "coding", tools: { root: projectMemoryDir } } },
+      { optional: false, source: { kind: "manifest", scope: "project", scopes: { ltm: "project" } } },
+    );
+    await assert.rejects(
+      createAgent({ model: MODEL, packages: [projectInstance] }),
+      (error: unknown) => error instanceof PackageLoadError && error.code === "config_scope_denied" && error.path === "/ltm",
+    );
+    assert.equal(existsSync(projectMemoryDir), false, "refused project override creates no LTM store");
+  } finally {
+    rmSync(projectRoot, { recursive: true, force: true });
+  }
+
+  // 4. LLM compaction opt-in (`compaction: "llm"`): without `memory`, no memory package loads; with `memory`, LTM loads
+  // with `context.compaction: false` and `rehearsal: false` while LLM compaction owns the slot.
+  const llmRoot = mkdtempSync(join(tmpdir(), "pa-memory-explicit-llm-"));
+  mkdirSync(join(llmRoot, "workspace"));
+  try {
+    const llmOnly = await createCodingWorker({ ...config(llmRoot), compaction: "llm" }, { packages: [mockProvider([[providerDone()]])] });
+    try {
+      assert.equal(llmOnly.inspect().slots.compaction, "@arnilo/prism-extensions/compaction");
+      assert.equal(
+        llmOnly.inspect().packages.some((entry) => entry.name === "@arnilo/prism-memory-system"),
+        false,
+      );
+      assert.equal(existsSync(join(llmRoot, "memory")), false);
+    } finally {
+      await llmOnly.dispose();
+    }
+
+    const llmWithLtm = await createCodingWorker(
+      { ...config(llmRoot), compaction: "llm", memory: "coding" },
+      { packages: [mockProvider([[providerDone()]])] },
+    );
+    try {
+      assert.equal(llmWithLtm.inspect().slots.compaction, "@arnilo/prism-extensions/compaction");
+      const memPkg = llmWithLtm.inspect().packages.find((entry) => entry.name === "@arnilo/prism-memory-system");
+      const memCfg = memPkg?.config as { context?: { compaction?: boolean }; ltm?: { preset?: string }; rehearsal?: unknown } | undefined;
+      assert.equal(memCfg?.context?.compaction, false);
+      assert.equal(memCfg?.rehearsal, false);
+      assert.equal(memCfg?.ltm?.preset, "coding");
+      assert.equal(existsSync(join(llmRoot, "memory")), true);
+    } finally {
+      await llmWithLtm.dispose();
+    }
+  } finally {
+    rmSync(llmRoot, { recursive: true, force: true });
   }
 });

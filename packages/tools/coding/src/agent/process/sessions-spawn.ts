@@ -395,6 +395,7 @@ export async function startSession(host: SessionsHost, request: ProcessStartRequ
     maxLines: 100_000,
     maxTotalOutputBytes: host.limits.maxTotalOutputBytes,
     tempFilePrefix: "prism-proc",
+    ...(host.spillFilePath !== undefined ? { tempFilePath: () => host.spillFilePath!(owner) } : {}),
   });
 
   const record: SessionRecord = {

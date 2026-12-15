@@ -27,6 +27,8 @@ import { runKeychainOperation } from "../keychain-store.js";
 import { parseVault } from "../vault.js";
 
 const tempDirs: string[] = [];
+/** Store-behavior tests use the weakest accepted cost; the default (2^17) is covered in envelope-v2.test.ts. */
+const TEST_SCRYPT = { N: 16_384 };
 
 afterEach(() => {
   while (tempDirs.length > 0) {
@@ -74,7 +76,7 @@ describe("encrypted credential envelope", () => {
   it("rejects malformed envelope shapes and base64 before KDF", async () => {
     const envelope = await encryptBytes(Buffer.from("payload"), "pass");
     const malformed = [
-      { ...envelope, version: 2 },
+      { ...envelope, version: 3 },
       { ...envelope, extra: true },
       { ...envelope, kdf: { ...envelope.kdf, extra: true } },
       { ...envelope, kdf: { ...envelope.kdf, salt: "not-base64" } },
@@ -116,11 +118,11 @@ describe("encrypted credential envelope", () => {
 describe("createEncryptedCredentialStore", () => {
   it("persists credentials across reopen", async () => {
     const path = tempCredentialPath("roundtrip");
-    const first = await openEncryptedCredentialStore({ path, getPassphrase: () => "phase-4-pass" });
+    const first = await openEncryptedCredentialStore({ path, getPassphrase: () => "phase-4-pass", scrypt: TEST_SCRYPT });
     await first.set({ name: "apiKey", provider: "demo", credential: { type: "api_key", value: "secret-value" } });
     await first.setOAuth("demo", { access: "access-token", refresh: "refresh-token", accountId: "acct-1" }, "acct-1");
 
-    const second = await openEncryptedCredentialStore({ path, getPassphrase: () => "phase-4-pass" });
+    const second = await openEncryptedCredentialStore({ path, getPassphrase: () => "phase-4-pass", scrypt: TEST_SCRYPT });
     const credential = await second.get({ name: "apiKey", provider: "demo" });
     assert.equal(credential?.value, "secret-value");
     const oauth = await second.getOAuth("demo", "acct-1");
@@ -130,7 +132,7 @@ describe("createEncryptedCredentialStore", () => {
 
   it("isolates namespaces by provider and account", async () => {
     const path = tempCredentialPath("namespace");
-    const store = await openEncryptedCredentialStore({ path, getPassphrase: () => "pass" });
+    const store = await openEncryptedCredentialStore({ path, getPassphrase: () => "pass", scrypt: TEST_SCRYPT });
     await store.set({ name: "apiKey", provider: "alpha", credential: { type: "api_key", value: "alpha-key" } });
     await store.set({ name: "apiKey", provider: "beta", credential: { type: "api_key", value: "beta-key" } });
     await store.setOAuth("alpha", { access: "alpha-access" }, "one");
@@ -144,7 +146,7 @@ describe("createEncryptedCredentialStore", () => {
 
   it("deletes credentials and oauth rows", async () => {
     const path = tempCredentialPath("delete");
-    const store = await openEncryptedCredentialStore({ path, getPassphrase: () => "pass" });
+    const store = await openEncryptedCredentialStore({ path, getPassphrase: () => "pass", scrypt: TEST_SCRYPT });
     await store.set({ name: "apiKey", provider: "demo", credential: { type: "api_key", value: "secret" } });
     await store.setOAuth("demo", { access: "token" });
     assert.equal(await store.delete({ name: "apiKey", provider: "demo" }), true);
@@ -155,7 +157,7 @@ describe("createEncryptedCredentialStore", () => {
 
   it("resolves credentials through createStoredCredentialResolver", async () => {
     const path = tempCredentialPath("resolver");
-    const store = await openEncryptedCredentialStore({ path, getPassphrase: () => "pass" });
+    const store = await openEncryptedCredentialStore({ path, getPassphrase: () => "pass", scrypt: TEST_SCRYPT });
     await store.set({ name: "apiKey", credential: { type: "api_key", value: "resolved" } });
     const resolver = createStoredCredentialResolver(store);
     const credential = await resolver.resolve("apiKey", {});
@@ -164,7 +166,7 @@ describe("createEncryptedCredentialStore", () => {
 
   it("integrates with OAuth credential sink via OAuth adapter", async () => {
     const path = tempCredentialPath("oauth");
-    const store = await openEncryptedCredentialStore({ path, getPassphrase: () => "pass" });
+    const store = await openEncryptedCredentialStore({ path, getPassphrase: () => "pass", scrypt: TEST_SCRYPT });
     const oauthStore = createOAuthCredentialStoreAdapter(store);
     await oauthStore.set("demo", { access: "old", refresh: "refresh" });
     const sink = createOAuthCredentialSink(oauthStore, "demo");
@@ -182,24 +184,28 @@ describe("createEncryptedCredentialStore", () => {
 
   it("rotates passphrase while preserving records", async () => {
     const path = tempCredentialPath("rotate");
-    const first = await openEncryptedCredentialStore({ path, getPassphrase: () => "old-pass" });
+    const first = await openEncryptedCredentialStore({ path, getPassphrase: () => "old-pass", scrypt: TEST_SCRYPT });
     await first.set({ name: "apiKey", provider: "demo", credential: { type: "api_key", value: "kept" } });
 
     await rotateEncryptedCredentialStorePassphrase({
       path,
       getCurrentPassphrase: () => "old-pass",
       getNewPassphrase: () => "new-pass",
+      scrypt: TEST_SCRYPT,
     });
 
-    await assert.rejects(() => openEncryptedCredentialStore({ path, getPassphrase: () => "old-pass" }), CredentialDecryptError);
-    const reopened = await openEncryptedCredentialStore({ path, getPassphrase: () => "new-pass" });
+    await assert.rejects(
+      () => openEncryptedCredentialStore({ path, getPassphrase: () => "old-pass", scrypt: TEST_SCRYPT }),
+      CredentialDecryptError,
+    );
+    const reopened = await openEncryptedCredentialStore({ path, getPassphrase: () => "new-pass", scrypt: TEST_SCRYPT });
     assert.equal((await reopened.get({ name: "apiKey", provider: "demo" }))?.value, "kept");
   });
 
   it("writes credential files with restrictive permissions on unix", async () => {
     if (process.platform === "win32") return;
     const path = tempCredentialPath("mode");
-    const store = await openEncryptedCredentialStore({ path, getPassphrase: () => "pass", fileMode: 0o600 });
+    const store = await openEncryptedCredentialStore({ path, getPassphrase: () => "pass", scrypt: TEST_SCRYPT, fileMode: 0o600 });
     await store.set({ name: "apiKey", provider: "demo", credential: { type: "api_key", value: "secret" } });
     assertRestrictiveFileMode(path);
     const mode = statSync(path).mode & 0o777;
@@ -208,7 +214,7 @@ describe("createEncryptedCredentialStore", () => {
 
   it("does not write plaintext secrets to disk", async () => {
     const path = tempCredentialPath("plaintext-scan");
-    const store = await openEncryptedCredentialStore({ path, getPassphrase: () => "pass" });
+    const store = await openEncryptedCredentialStore({ path, getPassphrase: () => "pass", scrypt: TEST_SCRYPT });
     await store.set({ name: "apiKey", provider: "demo", credential: { type: "api_key", value: "super-secret-token" } });
     const raw = readFileSync(path, "utf8");
     assert.equal(raw.includes("super-secret-token"), false);
@@ -217,18 +223,18 @@ describe("createEncryptedCredentialStore", () => {
 
   it("survives crash-safe atomic rewrite pattern", async () => {
     const path = tempCredentialPath("atomic");
-    const store = createEncryptedCredentialStore({ path, getPassphrase: () => "pass" });
+    const store = createEncryptedCredentialStore({ path, getPassphrase: () => "pass", scrypt: TEST_SCRYPT });
     await store.set({ name: "one", provider: "demo", credential: { type: "api_key", value: "first" } });
     await store.set({ name: "two", provider: "demo", credential: { type: "api_key", value: "second" } });
-    const reopened = await openEncryptedCredentialStore({ path, getPassphrase: () => "pass" });
+    const reopened = await openEncryptedCredentialStore({ path, getPassphrase: () => "pass", scrypt: TEST_SCRYPT });
     assert.deepEqual((await reopened.list()).map((row) => row.name).sort(), ["one", "two"]);
   });
 
   it("rejects reopen with wrong passphrase", async () => {
     const path = tempCredentialPath("wrong-key");
-    const store = await openEncryptedCredentialStore({ path, getPassphrase: () => "good" });
+    const store = await openEncryptedCredentialStore({ path, getPassphrase: () => "good", scrypt: TEST_SCRYPT });
     await store.set({ name: "apiKey", provider: "demo", credential: { type: "api_key", value: "secret" } });
-    await assert.rejects(openEncryptedCredentialStore({ path, getPassphrase: () => "bad" }), CredentialDecryptError);
+    await assert.rejects(openEncryptedCredentialStore({ path, getPassphrase: () => "bad", scrypt: TEST_SCRYPT }), CredentialDecryptError);
   });
 
   it("rejects oversized files before parse or passphrase retrieval", async () => {

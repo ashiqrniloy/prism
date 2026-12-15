@@ -12,7 +12,7 @@ export interface LayaProviderOptions {
   readonly path?: string;
   readonly apiKey?: SecretSource;
   readonly fetch?: typeof fetch;
-  /** Retries after the first attempt; forwarded to the shared System One client (default 2). */
+  /** Retries inside the shared System One client after the first attempt: decisions default 2, model turns default 0 (the kernel retry policy owns them). */
   readonly maxRetries?: number;
   readonly warn?: (message: string) => void;
 }

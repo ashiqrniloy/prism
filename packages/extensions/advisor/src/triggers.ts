@@ -1,5 +1,5 @@
-import type { PackageAPI } from "@arnilo/prism";
-import { callKey, consultPrompt, generateText, renderSlice, sliceOf, type AdvisorRuntime } from "./consult.js";
+import { type PackageAPI, renderTranscript } from "@arnilo/prism";
+import { callKey, consultPrompt, generateText, sliceOf, type AdvisorRuntime } from "./consult.js";
 import type { AdvisorConfig } from "./config.js";
 import { ADVICE_JSON_INSTRUCTION, eventData, parseAdviceVerdict } from "./verdict.js";
 import { isChildSession } from "./child.js";
@@ -24,7 +24,7 @@ export function registerBeforeTools(prism: PackageAPI<AdvisorConfig>, runtime: A
     }
     try {
       const entries = context.session === undefined ? [] : await context.session.entries();
-      const transcript = renderSlice(sliceOf(entries, runtime.context));
+      const transcript = renderTranscript(sliceOf(entries, runtime.context));
       const args = JSON.stringify(payload.args).slice(0, 2_000);
       const question = `The agent is about to call the tool "${payload.name}" with these arguments:\n${args}\n\nShould it proceed, or change approach first? ${ADVICE_JSON_INSTRUCTION}`;
       const answer = await generateText(runtime.client, consultPrompt(runtime.instructions, transcript, question), {
@@ -69,7 +69,7 @@ export function registerBeforeFinish(prism: PackageAPI<AdvisorConfig>, runtime: 
       return undefined;
     }
     try {
-      const transcript = renderSlice(sliceOf(payload.history, runtime.context));
+      const transcript = renderTranscript(sliceOf(payload.history, runtime.context));
       const question = `The agent is about to finish. Its final answer is the last message. Review the work against the task: is anything important unfinished or wrong? ${ADVICE_JSON_INSTRUCTION}`;
       const answer = await generateText(runtime.client, consultPrompt(runtime.instructions, transcript, question), {
         maxChars: runtime.adviceMaxChars,

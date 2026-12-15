@@ -57,7 +57,7 @@ async function runWithTool(packs: Parameters<typeof guardrailPacks>[0], tool: To
   const providerPkg = definePackage({
     name: "@test/bounds-provider",
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       prism.providers.register(provider);
     },

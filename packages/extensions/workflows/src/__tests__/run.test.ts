@@ -1,6 +1,7 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import { createAgent, createSecretRedactor, providerDone, providerTextDelta } from "@arnilo/prism";
+import { createAgent, createSecretRedactor, type ModelProvider, type PackageAPI, providerDone, providerTextDelta } from "@arnilo/prism";
+import { providerPackage } from "@arnilo/prism/provider-kit";
 import { mockProvider } from "@arnilo/prism/testing";
 import { CheckpointRestoreError } from "../checkpoint-restore.js";
 import {
@@ -1220,6 +1221,344 @@ describe("runWorkflow", () => {
         ),
       /ownership|tenant|No checkpoint for workflow/i,
     );
+  });
+
+  it("node_timeout_is_enforced_when_signal_is_ignored", async () => {
+    // Probe P6: functionNode({ timeoutMs: 50, execute: () => sleep 600 then "finished anyway" })
+    let lateResolved = false;
+    const slow = functionNode({
+      timeoutMs: 50,
+      execute: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        lateResolved = true;
+        return "finished anyway";
+      },
+    });
+    const workflow = defineWorkflow({ revision: "1", id: "timeout-ignored", nodes: { slow } });
+    const startedAt = Date.now();
+    await assert.rejects(
+      () => runWorkflow(workflow, null),
+      (error: unknown) =>
+        error instanceof WorkflowRuntimeError &&
+        error.code === "ERR_PRISM_WORKFLOW_NODE_TIMEOUT" &&
+        error.message === "node slow timed out after 50 ms",
+    );
+    const elapsed = Date.now() - startedAt;
+    assert.ok(elapsed < 350, `expected timeout around 50 ms, took ${elapsed} ms`);
+    assert.equal(lateResolved, false);
+
+    // Detached attempt's late result and late throw are ignored and logged once at debug.
+    const debugLogs: Array<{ message: string; data?: Readonly<Record<string, unknown>> }> = [];
+    const stubPrism = {
+      log: {
+        debug: (message: string, data?: Readonly<Record<string, unknown>>) => {
+          debugLogs.push({ message, data });
+        },
+        info: () => {},
+        warn: () => {},
+        error: () => {},
+      },
+      services: { consume: () => undefined },
+    } as unknown as PackageAPI;
+
+    const lateResolveWorkflow = defineWorkflow({
+      revision: "1",
+      id: "timeout-late-resolve",
+      nodes: {
+        n1: functionNode({
+          timeoutMs: 30,
+          execute: async () => {
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            return "late-value";
+          },
+        }),
+      },
+    });
+    await assert.rejects(
+      () => runWorkflow(lateResolveWorkflow, null, { prism: stubPrism }),
+      (error: unknown) => error instanceof WorkflowRuntimeError && error.code === "ERR_PRISM_WORKFLOW_NODE_TIMEOUT",
+    );
+
+    const lateRejectWorkflow = defineWorkflow({
+      revision: "1",
+      id: "timeout-late-reject",
+      nodes: {
+        n2: functionNode({
+          timeoutMs: 30,
+          execute: async () => {
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            throw new Error("late-boom");
+          },
+        }),
+      },
+    });
+    await assert.rejects(
+      () => runWorkflow(lateRejectWorkflow, null, { prism: stubPrism }),
+      (error: unknown) => error instanceof WorkflowRuntimeError && error.code === "ERR_PRISM_WORKFLOW_NODE_TIMEOUT",
+    );
+
+    // Wait for both detached attempts to settle; neither may cause an unhandled rejection and each logs once.
+    await new Promise((resolve) => setTimeout(resolve, 160));
+    const n1Logs = debugLogs.filter((entry) => entry.data?.nodeId === "n1");
+    const n2Logs = debugLogs.filter((entry) => entry.data?.nodeId === "n2");
+    assert.equal(n1Logs.length, 1);
+    assert.equal(n1Logs[0]?.data?.outcome, "resolved");
+    assert.equal(n2Logs.length, 1);
+    assert.equal(n2Logs[0]?.data?.outcome, "rejected");
+  });
+
+  it("node_timeout_is_retried", async () => {
+    // 1. Signal-ignoring node times out on attempt 1, succeeds on attempt 2.
+    let ignoredAttempts = 0;
+    const ignoredWorkflow = defineWorkflow({
+      revision: "1",
+      id: "timeout-retry-ignored",
+      nodes: {
+        flaky: functionNode({
+          timeoutMs: 30,
+          retries: 1,
+          retryBackoff: { stepMs: 5, maxMs: 10 },
+          execute: async () => {
+            ignoredAttempts += 1;
+            if (ignoredAttempts === 1) {
+              await new Promise((resolve) => setTimeout(resolve, 150));
+              return "too-late";
+            }
+            return "recovered";
+          },
+        }),
+      },
+    });
+    const ignoredResult = await runWorkflow(ignoredWorkflow, null);
+    assert.equal(ignoredResult.status, "succeeded");
+    assert.equal(ignoredResult.outputs.flaky, "recovered");
+    assert.equal(ignoredAttempts, 2);
+
+    // 2. Signal-honouring node throws AbortError on timeout signal, still retries instead of aborting the run.
+    let signalAttempts = 0;
+    const signalWorkflow = defineWorkflow({
+      revision: "1",
+      id: "timeout-retry-signal",
+      nodes: {
+        flaky: functionNode({
+          timeoutMs: 30,
+          retries: 1,
+          retryBackoff: { stepMs: 5, maxMs: 10 },
+          execute: async (ctx) => {
+            signalAttempts += 1;
+            if (signalAttempts === 1) {
+              await new Promise<void>((resolve, reject) => {
+                const timer = setTimeout(resolve, 200);
+                ctx.signal?.addEventListener(
+                  "abort",
+                  () => {
+                    clearTimeout(timer);
+                    reject(new DOMException("Aborted", "AbortError"));
+                  },
+                  { once: true },
+                );
+              });
+              return "too-late";
+            }
+            return "recovered-signal";
+          },
+        }),
+      },
+    });
+    const signalResult = await runWorkflow(signalWorkflow, null);
+    assert.equal(signalResult.status, "succeeded");
+    assert.equal(signalResult.outputs.flaky, "recovered-signal");
+    assert.equal(signalAttempts, 2);
+
+    // 3. Exhausting retries fails with ERR_PRISM_WORKFLOW_NODE_TIMEOUT (not WorkflowAbortError).
+    const checkpoints = createMemoryWorkflowCheckpoints();
+    let exhaustAttempts = 0;
+    const exhaustWorkflow = defineWorkflow({
+      revision: "1",
+      id: "timeout-exhaust",
+      nodes: {
+        hung: functionNode({
+          timeoutMs: 25,
+          retries: 1,
+          retryBackoff: { stepMs: 5, maxMs: 10 },
+          execute: async (ctx) => {
+            exhaustAttempts += 1;
+            await new Promise<void>((resolve, reject) => {
+              const timer = setTimeout(resolve, 200);
+              ctx.signal?.addEventListener(
+                "abort",
+                () => {
+                  clearTimeout(timer);
+                  reject(new DOMException("Aborted", "AbortError"));
+                },
+                { once: true },
+              );
+            });
+            return "never";
+          },
+        }),
+      },
+    });
+    await assert.rejects(
+      () => runWorkflow(exhaustWorkflow, null, { checkpoints, runId: "r-timeout-exhaust" }),
+      (error: unknown) =>
+        error instanceof WorkflowRuntimeError &&
+        error.code === "ERR_PRISM_WORKFLOW_NODE_TIMEOUT" &&
+        error.message === "node hung timed out after 25 ms",
+    );
+    assert.equal(exhaustAttempts, 2);
+    const saved = await getWorkflowRun(checkpoints, { workflowId: "timeout-exhaust", runId: "r-timeout-exhaust" });
+    assert.equal(saved?.value.status, "failed");
+    assert.equal(saved?.value.nodes.hung?.status, "failed");
+    assert.equal(saved?.value.nodes.hung?.error?.code, "ERR_PRISM_WORKFLOW_NODE_TIMEOUT");
+  });
+
+  it("dag_failure_aborts_running_function_node_signal", async () => {
+    let markSlowStarted!: () => void;
+    const slowStarted = new Promise<void>((resolve) => {
+      markSlowStarted = resolve;
+    });
+    let abortReason: unknown;
+    let aborted = false;
+
+    const slow = functionNode({
+      execute: async (ctx) => {
+        markSlowStarted();
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(resolve, 2_000);
+          ctx.signal?.addEventListener(
+            "abort",
+            () => {
+              clearTimeout(timer);
+              aborted = true;
+              abortReason = ctx.signal?.reason;
+              reject(ctx.signal?.reason ?? new DOMException("Aborted", "AbortError"));
+            },
+            { once: true },
+          );
+        });
+        return "should-not-finish";
+      },
+    });
+    const failFast = functionNode({
+      execute: async () => {
+        await slowStarted;
+        throw new WorkflowRuntimeError("failFast boom", "ERR_FAIL_FAST");
+      },
+    });
+    const workflow = defineWorkflow({
+      revision: "1",
+      id: "dag-sibling-abort",
+      nodes: { slow, failFast },
+      limits: { maxConcurrency: 2 },
+    });
+
+    const startedAt = Date.now();
+    await assert.rejects(
+      () => runWorkflow(workflow, null, { concurrency: 2 }),
+      (error: unknown) => error instanceof WorkflowRuntimeError && error.code === "ERR_FAIL_FAST" && error.message === "failFast boom",
+    );
+    const elapsed = Date.now() - startedAt;
+    assert.equal(aborted, true);
+    assert.ok(elapsed < 500, `expected sibling to abort promptly, took ${elapsed} ms`);
+    assert.ok(abortReason instanceof WorkflowRuntimeError);
+    assert.equal(abortReason.code, "ERR_PRISM_WORKFLOW_SIBLING_FAILED");
+    assert.equal(abortReason.message, "sibling failed: failFast");
+  });
+
+  it("siblings_stopped_by_failure_are_aborted_not_failed", async () => {
+    for (const mode of ["dag", "supersteps"] as const) {
+      const checkpoints = createMemoryWorkflowCheckpoints();
+      let markFnStarted!: () => void;
+      const fnStarted = new Promise<void>((resolve) => {
+        markFnStarted = resolve;
+      });
+      let markAgentStarted!: () => void;
+      const agentStarted = new Promise<void>((resolve) => {
+        markAgentStarted = resolve;
+      });
+      let agentSignalAborted = false;
+
+      const slowProvider: ModelProvider = {
+        id: "mock",
+        async *generate(request) {
+          markAgentStarted();
+          await new Promise<void>((resolve) => {
+            if (request.signal?.aborted) {
+              agentSignalAborted = true;
+              return resolve();
+            }
+            const timer = setTimeout(resolve, 2_000);
+            request.signal?.addEventListener(
+              "abort",
+              () => {
+                clearTimeout(timer);
+                agentSignalAborted = true;
+                resolve();
+              },
+              { once: true },
+            );
+          });
+          if (request.signal?.aborted) throw request.signal.reason ?? new DOMException("Aborted", "AbortError");
+          yield providerTextDelta("never");
+          yield providerDone();
+        },
+      };
+      const agent = await createAgent({
+        packages: [providerPackage(`slow-provider-${mode}`, [slowProvider])],
+        model: { provider: "mock", model: "test-model" },
+      });
+
+      // Place siblings BEFORE z_fail so insertion order would find them first if wrongly marked "failed".
+      const a_slow = functionNode({
+        execute: async (ctx) => {
+          markFnStarted();
+          await new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(resolve, 2_000);
+            ctx.signal?.addEventListener(
+              "abort",
+              () => {
+                clearTimeout(timer);
+                reject(new DOMException("Aborted", "AbortError"));
+              },
+              { once: true },
+            );
+          });
+          return "late";
+        },
+      });
+      const b_agent = agentNode({
+        agent,
+        input: () => "wait",
+      });
+      const z_fail = functionNode({
+        execute: async () => {
+          await Promise.all([fnStarted, agentStarted]);
+          throw new WorkflowRuntimeError("root cause", "ERR_ROOT");
+        },
+      });
+
+      const workflow = defineWorkflow({
+        revision: "1",
+        id: `siblings-aborted-${mode}`,
+        nodes: { a_slow, b_agent, z_fail },
+        limits: { maxConcurrency: 3, ...(mode === "supersteps" ? { maxSupersteps: 5 } : {}) },
+      });
+
+      const runId = `r-siblings-${mode}`;
+      await assert.rejects(
+        () => runWorkflow(workflow, null, { checkpoints, runId, concurrency: 3 }),
+        (error: unknown) => error instanceof WorkflowRuntimeError && error.code === "ERR_ROOT" && error.message === "root cause",
+      );
+      assert.equal(agentSignalAborted, true, `${mode}: agent sibling signal should abort`);
+      const saved = await getWorkflowRun(checkpoints, { workflowId: `siblings-aborted-${mode}`, runId });
+      assert.equal(saved?.value.status, "failed", `${mode}: run status should be failed`);
+      assert.equal(saved?.value.nodes.z_fail?.status, "failed", `${mode}: failing node should be failed`);
+      assert.equal(saved?.value.nodes.a_slow?.status, "aborted", `${mode}: function sibling should be aborted, not failed`);
+      assert.equal(saved?.value.nodes.a_slow?.error?.code, "ERR_PRISM_WORKFLOW_SIBLING_FAILED");
+      assert.equal(saved?.value.nodes.b_agent?.status, "aborted", `${mode}: agent sibling should be aborted, not failed`);
+      assert.equal(saved?.value.nodes.b_agent?.error?.code, "ERR_PRISM_WORKFLOW_SIBLING_FAILED");
+    }
   });
 });
 

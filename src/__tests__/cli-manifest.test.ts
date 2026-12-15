@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { Writable } from "node:stream";
+import { Readable, Writable } from "node:stream";
 import { runManifestCommand } from "../cli-manifest.js";
 import { scopeDirs } from "../manifest/index.js";
 
@@ -23,13 +23,20 @@ function sink(): { stream: Writable; text: () => string } {
   return { stream, text: () => text };
 }
 
-async function run(argv: string[], cwd: string, home: string): Promise<{ code: number; out: string; err: string }> {
+/** A stdin that is not a terminal unless `tty` is set, so a test never depends on how it was launched. */
+function input(lines: readonly string[] = [], tty = false): Readable & { isTTY?: boolean } {
+  const stream = Readable.from(lines.map((text) => `${text}\n`)) as Readable & { isTTY?: boolean };
+  if (tty) stream.isTTY = true;
+  return stream;
+}
+
+async function run(argv: string[], cwd: string, home: string, stdin = input()): Promise<{ code: number; out: string; err: string }> {
   const out = sink();
   const err = sink();
   const previous = process.env.PRISM_HOME;
   process.env.PRISM_HOME = home;
   try {
-    const code = await runManifestCommand(argv, { stdout: out.stream, stderr: err.stream, cwd });
+    const code = await runManifestCommand(argv, { stdout: out.stream, stderr: err.stream, cwd, stdin });
     return { code, out: out.text(), err: err.text() };
   } finally {
     if (previous === undefined) delete process.env.PRISM_HOME;
@@ -49,7 +56,7 @@ async function project(): Promise<{ root: string; home: string }> {
 describe("prism manifest cli", () => {
   it("cli_add_prints_capabilities_then_records_entry", async () => {
     const { root, home } = await project();
-    const result = await run(["add", `file:${FIXTURE}`], root, home);
+    const result = await run(["add", `file:${FIXTURE}`, "--yes"], root, home);
     assert.equal(result.code, 0, result.err);
     const declared = result.out.indexOf("declares capabilities: host-ui");
     const added = result.out.indexOf("Added @acme/hello");
@@ -69,11 +76,11 @@ describe("prism manifest cli", () => {
 
   it("cli_config_rejects_literal_secret_without_echoing_it", async () => {
     const { root, home } = await project();
-    assert.equal((await run(["add", `file:${FIXTURE}`], root, home)).code, 0);
+    assert.equal((await run(["add", `file:${FIXTURE}`, "--yes"], root, home)).code, 0);
     const path = scopeDirs({ scope: "project", root, home }).manifestPath;
     const before = await readFile(path, "utf8");
 
-    const refused = await run(["config", "@acme/hello", `apiKey=${SECRET}`], root, home);
+    const refused = await run(["config", "@acme/hello", `apiKey=${SECRET}`, "--trust-project"], root, home);
     assert.equal(refused.code, 1);
     assert.match(refused.err, /apiKey/);
     assert.match(refused.err, /env:/);
@@ -82,7 +89,7 @@ describe("prism manifest cli", () => {
     assert.equal(refused.out.includes(SECRET), false);
     assert.equal(await readFile(path, "utf8"), before);
 
-    assert.equal((await run(["config", "@acme/hello", "apiKey=env:HELLO_KEY", "greeting=hi"], root, home)).code, 0);
+    assert.equal((await run(["config", "@acme/hello", "apiKey=env:HELLO_KEY", "greeting=hi", "--trust-project"], root, home)).code, 0);
     const after = JSON.parse(await readFile(path, "utf8"));
     assert.deepEqual(after.packages[0].config, { apiKey: "env:HELLO_KEY", greeting: "hi" });
   });
@@ -102,7 +109,7 @@ describe("prism manifest cli", () => {
 
   it("cli_list_and_verify_never_spawn_bun", async () => {
     const { root, home } = await project();
-    assert.equal((await run(["add", `file:${FIXTURE}`], root, home)).code, 0);
+    assert.equal((await run(["add", `file:${FIXTURE}`, "--yes"], root, home)).code, 0);
     const { runManifestCommand } = await import("../cli-manifest.js");
     const bun = join(root, "no-such-bun");
     const out = sink();
@@ -115,6 +122,49 @@ describe("prism manifest cli", () => {
     // A host that is not Bun fails closed before touching anything.
     assert.equal(await runManifestCommand(["list"], { ...base, isBun: false }), 1);
     assert.match(err.text(), /bun_required/);
+  });
+
+  it("cli_config_on_project_entry_needs_trust_project", async () => {
+    const { root, home } = await project();
+    assert.equal((await run(["add", `file:${FIXTURE}`, "--yes"], root, home)).code, 0);
+    const path = scopeDirs({ scope: "project", root, home }).manifestPath;
+    const before = await readFile(path, "utf8");
+    const refused = await run(["config", "@acme/hello", "greeting=hi"], root, home);
+    assert.equal(refused.code, 1);
+    assert.match(refused.err, /--trust-project/);
+    assert.match(refused.err, /\(trust_required\)/);
+    assert.equal(await readFile(path, "utf8"), before);
+    assert.equal((await run(["config", "@acme/hello", "greeting=hi", "--trust-project"], root, home)).code, 0);
+    assert.deepEqual(JSON.parse(await readFile(path, "utf8")).packages[0].config, { greeting: "hi" });
+  });
+
+  it("add_without_tty_needs_yes", async () => {
+    const { root, home } = await project();
+    const refused = await run(["add", `file:${FIXTURE}`], root, home);
+    assert.equal(refused.code, 2);
+    assert.match(refused.err, /--yes/);
+    // Refused before anything ran: no managed directory, no manifest.
+    assert.equal(existsSync(scopeDirs({ scope: "project", root, home }).packagesDir), false);
+    assert.equal(existsSync(scopeDirs({ scope: "project", root, home }).manifestPath), false);
+  });
+
+  it("add_prompts_on_a_tty_and_a_no_rolls_back", async () => {
+    const { root, home } = await project();
+    const dirs = scopeDirs({ scope: "project", root, home });
+    const declined = await run(["add", `file:${FIXTURE}`], root, home, input(["n"], true));
+    assert.equal(declined.code, 1, declined.err);
+    assert.match(declined.out, /Add @acme\/hello \^1\.2\.3 with capabilities: host-ui\? \[y\/N\]/);
+    assert.match(declined.err, /declined/);
+    assert.equal(existsSync(dirs.manifestPath), false);
+    assert.deepEqual(JSON.parse(await readFile(join(dirs.packagesDir, "package.json"), "utf8")).dependencies ?? {}, {});
+
+    // End of input is a no as well.
+    assert.equal((await run(["add", `file:${FIXTURE}`], root, home, input([], true))).code, 1);
+    assert.equal(existsSync(dirs.manifestPath), false);
+
+    const accepted = await run(["add", `file:${FIXTURE}`], root, home, input(["y"], true));
+    assert.equal(accepted.code, 0, accepted.err);
+    assert.equal(JSON.parse(await readFile(dirs.manifestPath, "utf8")).packages[0].name, "@acme/hello");
   });
 
   it("init_and_providers_add_are_unknown_subcommands", async () => {
@@ -142,7 +192,7 @@ describe("prism new package", () => {
     assert.deepEqual(pkg.exports, { ".": "./src/index.ts" });
     const source = await readFile(join(dir, "src", "index.ts"), "utf8");
     assert.match(source, /definePackage/);
-    assert.match(source, /requires: \{ api: 2 \}/);
+    assert.match(source, /requires: \{ api: 3 \}/);
     assert.equal(source.includes("{{"), false);
     assert.match(await readFile(join(dir, "src", "__tests__", "package.test.ts"), "utf8"), /packageConformance/);
 

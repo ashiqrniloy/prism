@@ -2,6 +2,7 @@ import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { splitFrontmatter } from "../contribution-parsing.js";
 import { parseAgentFile, parseSkillFile } from "../index.js";
 
 const FIXTURE_DIR = join(import.meta.dirname, "fixtures", "frontmatter");
@@ -202,5 +203,43 @@ describe("parseAgentFile", () => {
     assert.equal(decl.name, "agent-y");
     assert.equal(decl.resource, "/p/agent-y/AGENT.md");
     assert.equal(decl.instructions, "just body");
+  });
+});
+
+describe("quoted scalars (plan 256 Task 18: one decoder)", () => {
+  // `splitFrontmatter` reaches the decoder from a block value and from a flow-sequence item.
+  const decode = (raw: string) => {
+    const block = splitFrontmatter(`---\nk: ${raw}\n---\n`, "/p/SKILL.md").front.get("k");
+    const flow = splitFrontmatter(`---\nk: [${raw}]\n---\n`, "/p/SKILL.md").front.get("k") as unknown[];
+    return { block, flow: flow[0] };
+  };
+
+  it("quoted_scalar_decoding_table", () => {
+    const table: [string, string][] = [
+      ["'plain'", "plain"],
+      ["'it''s'", "it's"],
+      ['"a\\"b"', 'a"b'],
+      ['"\\u00e9"', "é"],
+      ['"tab\\there"', "tab\there"],
+      ['"back\\\\slash"', "back\\slash"],
+      ["'no \\n escape'", "no \\n escape"],
+    ];
+    for (const [raw, expected] of table) {
+      const { block, flow } = decode(raw);
+      assert.equal(block, expected, `block ${raw}`);
+      assert.equal(flow, expected, `flow ${raw}`);
+    }
+  });
+
+  it("rejects the same malformed scalars at both call sites", () => {
+    for (const raw of ['"\\u12"', "'open", '"open']) {
+      assert.throws(() => splitFrontmatter(`---\nk: [${raw}]\n---\n`, "/p/SKILL.md"), `flow ${raw}`);
+      assert.throws(() => splitFrontmatter(`---\nk: ${raw}\n---\n`, "/p/SKILL.md"), `block ${raw}`);
+    }
+  });
+
+  it("folds a multi-line quoted block scalar once (it used to repeat the continuation line)", () => {
+    assert.equal(splitFrontmatter('---\nk: "one\n  two"\n---\n', "/p/SKILL.md").front.get("k"), "one two");
+    assert.equal(splitFrontmatter("---\nk: 'one\n\n  two'\n---\n", "/p/SKILL.md").front.get("k"), "one\ntwo");
   });
 });

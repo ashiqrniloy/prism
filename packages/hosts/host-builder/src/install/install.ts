@@ -20,8 +20,9 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { resolveContainedPathSync } from "@arnilo/prism";
 import { HostBuilderError } from "../errors.js";
 import { INSTALL_TARGETS, type InstallTarget, type InstallTargetName, SERVER_ENTRY, SERVER_NAME, SKILL_NAME } from "./targets.js";
 
@@ -81,39 +82,21 @@ const fail = (code: HostBuilderError["code"], message: string): never => {
   throw new HostBuilderError(code, message);
 };
 
-function isInside(root: string, path: string): boolean {
-  const rel = relative(root, path);
-  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
-}
-
 /**
- * The absolute path of `rel` under `rootReal` with every existing component resolved through symlinks. Each
- * resolved component must stay inside the root; a dangling link is refused, since a write would follow it.
+ * The path to operate on for project-relative `rel`, resolved through its symlinks by the kernel resolver; it must stay
+ * inside `rootReal`. With `final: "nofollow"` a link as the last component is kept as the link (a removal acts on the
+ * link). A dangling link is refused, since a write would follow it.
  */
-function containedPath(rootReal: string, rel: string): string {
-  let current = rootReal;
-  const parts = rel.split("/").filter(Boolean);
-  for (let index = 0; index < parts.length; index++) {
-    let next = join(current, parts[index] as string);
-    let stat: ReturnType<typeof lstatSync>;
-    try {
-      stat = lstatSync(next);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      return join(next, ...parts.slice(index + 1));
-    }
-    if (stat.isSymbolicLink()) {
-      try {
-        next = realpathSync(next);
-      } catch {
-        return fail("ERR_PRISM_HOST_BUILDER_INSTALL_ROOT", `${rel} passes through a symbolic link that does not resolve`);
-      }
-    }
-    if (!isInside(rootReal, next))
-      return fail("ERR_PRISM_HOST_BUILDER_INSTALL_ROOT", `${rel} resolves outside the project root ${rootReal}`);
-    current = next;
-  }
-  return current;
+function contain(rootReal: string, rel: string, final: "follow" | "nofollow" = "follow"): string {
+  const result = resolveContainedPathSync(rel, { roots: [rootReal], final });
+  if (result.ok) return result.path;
+  const why =
+    result.reason === "dangling_link"
+      ? "passes through a symbolic link that does not resolve"
+      : result.reason === "outside_roots"
+        ? `resolves outside the project root ${rootReal}`
+        : `cannot be resolved inside the project root ${rootReal} (${result.reason})`;
+  return fail("ERR_PRISM_HOST_BUILDER_INSTALL_ROOT", `${rel} ${why}`);
 }
 
 /** Regular files under `dir`, sorted, as project-relative POSIX paths; symbolic links and other entries are skipped. */
@@ -151,9 +134,9 @@ function packageVersion(): string {
   return typeof parsed.version === "string" ? parsed.version : "0.0.0";
 }
 
-function readStamp(dir: string): Stamp | undefined {
+function readStamp(file: string): Stamp | undefined {
   try {
-    const parsed = JSON.parse(readFileSync(join(dir, STAMP_FILE), "utf8")) as Partial<Stamp>;
+    const parsed = JSON.parse(readFileSync(file, "utf8")) as Partial<Stamp>;
     if (
       parsed.package === PACKAGE_NAME &&
       typeof parsed.version === "string" &&
@@ -168,12 +151,15 @@ function readStamp(dir: string): Stamp | undefined {
   return undefined;
 }
 
-/** The hash of the files a stamp lists, as they are on disk now. A missing or unreadable file never matches. */
-function diskHash(dir: string, stamp: Stamp): string | undefined {
+/**
+ * The hash of the files a stamp lists, as they are on disk now. A missing or unreadable file, or a link, never matches;
+ * a listed path whose directory resolves outside the root fails the install.
+ */
+function diskHash(rootReal: string, skillRel: string, stamp: Stamp): string | undefined {
   const files: SkillFile[] = [];
   for (const path of stamp.files) {
+    const file = contain(rootReal, `${skillRel}/${path}`, "nofollow");
     try {
-      const file = join(dir, path);
       if (!lstatSync(file).isFile()) return undefined;
       files.push({ path, bytes: readFileSync(file) });
     } catch {
@@ -185,31 +171,51 @@ function diskHash(dir: string, stamp: Stamp): string | undefined {
 
 interface SkillPlan {
   readonly status: SkillStatus;
-  readonly dir: string;
   readonly write: boolean;
-  readonly stale: readonly string[];
+  /** Resolved, contained paths: every file the apply step writes (the stamp last) and removes. */
+  readonly writes: readonly { readonly path: string; readonly bytes: string | Buffer }[];
+  readonly removes: readonly string[];
 }
 
-function planSkill(dir: string, shown: string, files: readonly SkillFile[], hash: string, version: string, force: boolean): SkillPlan {
+/**
+ * Decides what to do with the skill copy at `skillRel` and resolves every path the apply step will touch, so a path
+ * that resolves outside the root fails the install before anything is written or removed.
+ */
+function planSkill(rootReal: string, skillRel: string, files: readonly SkillFile[], stamp: Stamp, force: boolean): SkillPlan {
+  const dir = contain(rootReal, skillRel);
   const conflict = (why: string): never =>
-    fail("ERR_PRISM_HOST_BUILDER_INSTALL_CONFLICT", `${shown} ${why}. Re-run with --force to overwrite it.`);
-  if (!existsSync(dir)) return { status: "installed", dir, write: true, stale: [] };
-  if (!statSync(dir).isDirectory()) return fail("ERR_PRISM_HOST_BUILDER_INSTALL_CONFLICT", `${shown} exists and is not a directory`);
-  const stamp = readStamp(dir);
-  if (stamp === undefined) {
-    if (readdirSync(dir).length === 0) return { status: "installed", dir, write: true, stale: [] };
-    if (!force) conflict("holds a skill this installer did not write");
-    return { status: "overwritten", dir, write: true, stale: [] };
-  }
-  const modified = diskHash(dir, stamp) !== stamp.contentHash;
-  const stale = stamp.files.filter((path) => !files.some((file) => file.path === path));
-  if (stamp.version === version && stamp.contentHash === hash) {
-    return modified && force ? { status: "overwritten", dir, write: true, stale } : { status: "unchanged", dir, write: false, stale: [] };
-  }
-  if (modified && !force) conflict(`was edited since version ${stamp.version} was installed`);
-  return { status: modified ? "overwritten" : "upgraded", dir, write: true, stale };
+    fail("ERR_PRISM_HOST_BUILDER_INSTALL_CONFLICT", `${skillRel} ${why}. Re-run with --force to overwrite it.`);
+  const decide = (): { status: SkillStatus; write: boolean; stale: readonly string[] } => {
+    if (!existsSync(dir)) return { status: "installed", write: true, stale: [] };
+    if (!statSync(dir).isDirectory()) return fail("ERR_PRISM_HOST_BUILDER_INSTALL_CONFLICT", `${skillRel} exists and is not a directory`);
+    const old = readStamp(contain(rootReal, `${skillRel}/${STAMP_FILE}`));
+    if (old === undefined) {
+      if (readdirSync(dir).length === 0) return { status: "installed", write: true, stale: [] };
+      if (!force) conflict("holds a skill this installer did not write");
+      return { status: "overwritten", write: true, stale: [] };
+    }
+    const modified = diskHash(rootReal, skillRel, old) !== old.contentHash;
+    const stale = old.files.filter((path) => !files.some((file) => file.path === path));
+    if (old.version === stamp.version && old.contentHash === stamp.contentHash) {
+      return modified && force ? { status: "overwritten", write: true, stale } : { status: "unchanged", write: false, stale: [] };
+    }
+    if (modified && !force) conflict(`was edited since version ${old.version} was installed`);
+    return { status: modified ? "overwritten" : "upgraded", write: true, stale };
+  };
+  const { status, write, stale } = decide();
+  if (!write) return { status, write, writes: [], removes: [] };
+  return {
+    status,
+    write,
+    removes: stale.map((path) => contain(rootReal, `${skillRel}/${path}`, "nofollow")),
+    writes: [
+      ...files.map((file) => ({ path: contain(rootReal, `${skillRel}/${file.path}`), bytes: file.bytes })),
+      { path: contain(rootReal, `${skillRel}/${STAMP_FILE}`), bytes: `${JSON.stringify(stamp, null, 2)}\n` },
+    ],
+  };
 }
 
+/** Writes `file` (an already contained path) through a temp file in the same directory. */
 function writeAtomic(file: string, text: string | Buffer): void {
   mkdirSync(dirname(file), { recursive: true });
   const temp = `${file}.${process.pid}.tmp`;
@@ -217,10 +223,9 @@ function writeAtomic(file: string, text: string | Buffer): void {
   renameSync(temp, file);
 }
 
-function applySkill(plan: SkillPlan, files: readonly SkillFile[], stamp: Stamp): void {
-  for (const path of plan.stale) rmSync(join(plan.dir, path), { force: true });
-  for (const file of files) writeAtomic(join(plan.dir, file.path), file.bytes);
-  writeAtomic(join(plan.dir, STAMP_FILE), `${JSON.stringify(stamp, null, 2)}\n`);
+function applySkill(plan: SkillPlan): void {
+  for (const path of plan.removes) rmSync(path, { force: true });
+  for (const file of plan.writes) writeAtomic(file.path, file.bytes);
 }
 
 type Json = Record<string, unknown>;
@@ -309,8 +314,9 @@ function duplicateNote(rootReal: string, own: string, target: InstallTarget): st
   for (const other of Object.values(INSTALL_TARGETS)) {
     if (other.skillDir === target.skillDir) continue;
     try {
-      const dir = containedPath(rootReal, `${other.skillDir}/${SKILL_NAME}`);
-      if (dir !== own && readStamp(dir) !== undefined)
+      const rel = `${other.skillDir}/${SKILL_NAME}`;
+      const dir = contain(rootReal, rel);
+      if (dir !== own && readStamp(contain(rootReal, `${rel}/${STAMP_FILE}`)) !== undefined)
         return `${other.skillDir}/${SKILL_NAME} also holds a copy; an agent that reads both directories (Cursor) will list the skill twice. Keep one.`;
     } catch {
       // A sibling that does not resolve inside the root is not our business here.
@@ -331,7 +337,7 @@ export function installHostBuilder(options: InstallOptions): InstallResult {
   const dryRun = options.dryRun === true;
   let rootReal: string;
   try {
-    rootReal = realpathSync(options.root);
+    rootReal = realpathSync.native(options.root);
     if (!statSync(rootReal).isDirectory()) throw new Error("not a directory");
   } catch {
     return fail("ERR_PRISM_HOST_BUILDER_INSTALL_ROOT", `${options.root} is not a directory`);
@@ -341,7 +347,8 @@ export function installHostBuilder(options: InstallOptions): InstallResult {
   const hash = hashFiles(files);
   const version = packageVersion();
   const skillRel = `${target.skillDir}/${SKILL_NAME}`;
-  const skill = planSkill(containedPath(rootReal, skillRel), skillRel, files, hash, version, force);
+  const stamp: Stamp = { package: PACKAGE_NAME, version, contentHash: hash, files: files.map((file) => file.path) };
+  const skill = planSkill(rootReal, skillRel, files, stamp, force);
   const notes: string[] = [];
 
   let config: ConfigPlan | undefined;
@@ -360,14 +367,14 @@ export function installHostBuilder(options: InstallOptions): InstallResult {
         snippet,
       );
     } else {
-      config = planJsonConfig(containedPath(rootReal, target.config.file), target.config.file, target.config.key, force);
+      config = planJsonConfig(contain(rootReal, target.config.file), target.config.file, target.config.key, force);
     }
   }
-  const duplicate = duplicateNote(rootReal, skill.dir, target);
+  const duplicate = duplicateNote(rootReal, contain(rootReal, skillRel), target);
   if (duplicate !== undefined) notes.push(duplicate);
 
   if (!dryRun) {
-    if (skill.write) applySkill(skill, files, { package: PACKAGE_NAME, version, contentHash: hash, files: files.map((file) => file.path) });
+    if (skill.write) applySkill(skill);
     if (config?.text !== undefined) writeAtomic(config.file, config.text);
   }
 

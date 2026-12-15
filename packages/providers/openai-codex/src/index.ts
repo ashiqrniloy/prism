@@ -125,8 +125,9 @@ function definitionFor(options: OpenAICodexProviderPackageOptions) {
         id,
         baseUrl,
         apiKey,
-        // A model call reads the grant with its request, so the slot sees the call's session and principal.
-        resolveApiKey: (request) => apiKey(undefined, request),
+        // A model call reads the grant with its request, so the slot sees the call's session and principal, and
+        // the call's abort ends a wait on a stalled refresh.
+        resolveApiKey: (request) => apiKey(request.signal, request),
         fetch: options.fetch,
       });
       const configured = prism.config.models;
@@ -185,6 +186,7 @@ export {
   OPENAI_CODEX_EXPIRY_MARGIN_MS,
   OPENAI_CODEX_REGISTRATION_MARKER,
   OPENAI_CODEX_SCOPE,
+  OPENAI_CODEX_TOKEN_TIMEOUT_MS,
   OpenAICodexAuthError,
   type OpenAICodexAuthMethod,
   type OpenAICodexCredentialRecord,

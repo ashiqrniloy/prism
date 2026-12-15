@@ -17,6 +17,7 @@ import type {
   SessionSeedEntry,
   Skill,
   ToolDefinition,
+  ToolExecutionContext,
 } from "../contracts.js";
 import type { HookRegistrar } from "../hooks/index.js";
 import type { HostPort, Logger } from "../host/types.js";
@@ -26,6 +27,9 @@ import type { SlotContracts, SlotName } from "../slots/index.js";
 import type { Capability } from "./capabilities.js";
 import type { PackageConfigSource } from "./config.js";
 import type { JsonSchema } from "./schema.js";
+
+/** The live provider request or tool context a package received from the kernel. */
+export type CredentialCaller = ProviderRequest | ToolExecutionContext;
 
 /** A slot a package can claim: `prism.slots.loop.provide(impl)`. Needs `"slot:<name>"`. */
 export interface SlotRegistrarEntry<N extends SlotName> {
@@ -139,7 +143,11 @@ export interface PackageAPI<C = Readonly<Record<string, never>>> {
   readonly ceilings: Readonly<ResolvedAgentCeilings>;
   /** Loaded package inspection and dependency instances. */
   readonly packages: {
-    /** Returns named loaded packages as PackageInstances in load order. Throws state_not_ready during setup. */
+    /**
+     * Returns named loaded packages as deep-frozen copies in load order; mutating one changes nothing the loader
+     * holds. `config` (secret fields show their refs) is set only when the caller declares the `packages`
+     * capability, otherwise `undefined`. Throws state_not_ready during setup.
+     */
     instances(names: readonly string[]): readonly PackageInstance[];
   };
   /** Registers hooks under this package's name. The owner is bound by the loader, never chosen here. */
@@ -215,28 +223,19 @@ export interface PackageAPI<C = Readonly<Record<string, never>>> {
   /** Needs `"credentials"`. */
   readonly credentials: {
     /**
-     * Resolves a `env:`/`keyring:` ref through the `credentials` slot. The value joins the agent's secret
-     * set, so it is redacted from events, notes, logs, and errors from then on.
+     * Resolves an `env:`/`keyring:` ref through the credentials slot and adds its value to the agent's redactor.
+     * Pass the live tool context unchanged, or the provider request (which supports spread copies), to include the
+     * kernel-set session, principal and signal. Without a live caller the slot receives only the package name.
      */
-    resolve(ref: string): Promise<Secret | undefined>;
+    resolve(ref: string, caller?: CredentialCaller): Promise<Secret | undefined>;
     /**
-     * The same, for a model call: pass the `request` the provider's `generate` received (or a spread copy). When the
-     * kernel built it, the slot's `CredentialContext` carries its `sessionId` and `principal`. An object a package
-     * built gives the context only the package, so a package cannot name a session or principal.
+     * Writes through the slot and adds the value to the agent's redactor. Needs `credentials:write` as well as
+     * `credentials`; otherwise both write members are undefined. `env:` refs are never writable, and a slot
+     * without `store` fails closed. The caller follows the same rules as for `resolve`.
      */
-    resolve(ref: string, request: ProviderRequest | undefined): Promise<Secret | undefined>;
-    /**
-     * Writes a ref through the `credentials` slot, for a package that declares `credentials:write` as
-     * well as `credentials`; without that capability both members are `undefined` rather than throwing.
-     * `env:` refs are never writable, and a slot without `store` fails closed. The written value joins
-     * the agent's secret set, so it is redacted from then on. Pass the `request` a model call is serving (as for
-     * `resolve`) and the slot's `CredentialContext` names its `sessionId` and `principal` when the kernel built it, so a
-     * slot that keeps one record per principal writes it back for the principal it was read for. Without a request, or
-     * with an object a package built, the context names only the package.
-     */
-    store?(ref: string, secret: Secret, request?: ProviderRequest): Promise<void>;
-    /** Deletes a stored ref through the slot. Same gates, refs and `request` context as `store`. */
-    delete?(ref: string, request?: ProviderRequest): Promise<void>;
+    store?(ref: string, secret: Secret, caller?: CredentialCaller): Promise<void>;
+    /** Deletes a stored ref through the slot. Same gates, refs and caller rules as `store`. */
+    delete?(ref: string, caller?: CredentialCaller): Promise<void>;
   };
   readonly state: {
     /**

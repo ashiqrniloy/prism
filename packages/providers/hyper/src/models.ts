@@ -23,6 +23,8 @@ export interface HyperModelConfig extends Omit<ModelConfig, "provider" | "compat
 }
 
 export interface ListHyperModelsOptions {
+  /** The catalog body ceiling (`transport.maxCatalogBytes`); defaults to the transport's non-streamed body bound (64 KiB). */
+  readonly maxBodyBytes?: number;
   readonly apiKey?: SecretSource;
   readonly fetch?: typeof fetch;
   /** Defaults to official `https://hyper.charm.land/v1`. */
@@ -129,7 +131,9 @@ export async function listHyperModels(options: ListHyperModelsOptions = {}): Pro
     const body = await readBoundedResponseText(response, { secrets: [token] });
     throw new Error(`Hyper model discovery failed: ${response.status} ${redactSecrets(body, [token])}`);
   }
-  const payload = await readBoundedResponseJson<HyperModelsResponse>(response);
+  const payload = await readBoundedResponseJson<HyperModelsResponse>(response, {
+    ...(options.maxBodyBytes === undefined ? {} : { maxResponseBodyBytes: options.maxBodyBytes }),
+  });
   if (!Array.isArray(payload.data)) throw new Error("Hyper model discovery response missing data array");
   return payload.data.map((entry) => mapHyperModel(entry, { provider }));
 }

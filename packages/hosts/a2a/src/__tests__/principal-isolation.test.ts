@@ -7,10 +7,12 @@ import {
   createMemorySessionStore,
   providerDone,
   providerTextDelta,
+  providerToolCall,
   type SessionStore,
   toolCallContent,
 } from "@arnilo/prism";
 import { providerPackage } from "@arnilo/prism/provider-kit";
+import { principalIsolationConformance } from "@arnilo/prism/testing";
 import { type A2AAgentCard, type A2AAuthorization, PRISM_DECISIONS_EXTENSION, type ServeA2AOptions, serveA2A } from "../index.js";
 
 // Plan 247 Task 7 (HP-S2): `authorize` returns principals only, and no `ownershipFor` is set.
@@ -175,5 +177,147 @@ describe("serveA2A principal-derived ownership", () => {
     assert.equal(adopt.error, undefined);
     assert.equal(adopt.result.task.status.state, "TASK_STATE_COMPLETED");
     await handle.close();
+  });
+
+  it("principal_isolation_a2a", async () => {
+    const store = createMemorySessionStore();
+    const executed: string[] = [];
+    let callSeq = 0;
+    const agent = await createAgent({
+      id: "a2a-principal-isolation",
+      model: { provider: "mock", model: "mock" },
+      slots: { store },
+      hooks: askEveryTool("approval required"),
+      packages: [
+        providerPackage("test-pi-a2a", [
+          {
+            id: "mock",
+            async *generate(request) {
+              const last = request.messages.at(-1);
+              if (last?.role === "tool") {
+                yield providerTextDelta("published");
+                yield providerDone();
+                return;
+              }
+              const text =
+                last?.role === "user"
+                  ? last.content
+                      .filter((p): p is { readonly type: "text"; readonly text: string } => p.type === "text")
+                      .map((p) => p.text)
+                      .join(" ")
+                  : "";
+              if (text.startsWith("suspend:")) {
+                yield providerToolCall(toolCallContent(`a2a-call-${++callSeq}`, "publish_draft", { text }));
+                yield providerDone();
+                return;
+              }
+              yield providerTextDelta(`reply:${text}`);
+              yield providerDone();
+            },
+          },
+        ]),
+      ],
+      tools: {
+        add: [
+          {
+            name: "publish_draft",
+            parameters: { type: "object" },
+            execute: (_args, context) => {
+              executed.push(context.toolCallId);
+              return { toolCallId: context.toolCallId, name: "publish_draft", value: "published" };
+            },
+          },
+        ],
+      },
+    });
+
+    const handle = serve(agent);
+    const approvalByTaskId = new Map<string, string>();
+    const contextByTaskId = new Map<string, string>();
+
+    const rpcError = (err: { code: number; message: string }) => Object.assign(new Error(err.message), { code: err.code });
+
+    try {
+      const result = await principalIsolationConformance(
+        {
+          surface: "a2a",
+          isNotFound: (error) => (error as { code?: unknown }).code === -32001,
+          snapshot: async (taskId) => {
+            const contextId = contextByTaskId.get(taskId);
+            return contextId ? await store.list(contextId) : [];
+          },
+          skipReasons: {
+            list: "A2A wire does not support ListTasks (-32004)",
+            search: "A2A wire exposes no session search method",
+            fork: "A2A wire exposes no session fork method",
+            delete: "A2A wire exposes no session delete method",
+          },
+          open: (principal) => ({
+            async create({ marker }) {
+              const contextId = `ctx-${principal.id}-${++seq}`;
+              const reply = await body(await handle(rpc("SendMessage", send(`hello ${marker}`, contextId), principal.id)));
+              if (reply.error) throw rpcError(reply.error);
+              const taskId: string = reply.result.task.id;
+              contextByTaskId.set(taskId, contextId);
+              return taskId;
+            },
+            async createSuspended({ marker }) {
+              const contextId = `ctx-${principal.id}-susp-${++seq}`;
+              const reply = await body(await handle(rpc("SendMessage", send(`suspend:${marker}`, contextId), principal.id)));
+              if (reply.error) throw rpcError(reply.error);
+              const task = reply.result.task;
+              const approvalId: string | undefined = task?.status?.message?.parts?.[0]?.data?.approvalId;
+              if (task?.status?.state !== "TASK_STATE_INPUT_REQUIRED" || !approvalId) {
+                throw new Error(`expected suspended A2A task; got ${JSON.stringify(task?.status)}`);
+              }
+              approvalByTaskId.set(task.id, approvalId);
+              contextByTaskId.set(task.id, contextId);
+              return task.id;
+            },
+            async read(id) {
+              const reply = await body(await handle(rpc("GetTask", { id, historyLength: 10 }, principal.id)));
+              if (reply.error) throw rpcError(reply.error);
+              return reply.result;
+            },
+            async resume(id) {
+              const approvalId = approvalByTaskId.get(id) ?? "missing-approval";
+              const reply = await body(
+                await handle(
+                  rpc(
+                    "SendMessage",
+                    {
+                      message: {
+                        messageId: `m-${++seq}`,
+                        role: "ROLE_USER",
+                        taskId: id,
+                        extensions: [PRISM_DECISIONS_EXTENSION],
+                        parts: [{ data: { decisions: [{ approvalId, outcome: "allow_once" }] } }],
+                      },
+                    },
+                    principal.id,
+                  ),
+                ),
+              );
+              if (reply.error) throw rpcError(reply.error);
+              return reply.result.task.status.state;
+            },
+          }),
+        },
+        {
+          principals: [
+            { kind: "user", id: "alice" },
+            { kind: "user", id: "bob" },
+          ],
+        },
+      );
+
+      assert.equal(result.ok, true, JSON.stringify(result.failures));
+      assert.deepEqual(result.failures, []);
+      assert.equal(executed.length, 2);
+      assert.deepEqual([...new Set(result.skipped.map((c) => c.operation))].sort(), ["delete", "fork", "list", "search"]);
+    } finally {
+      await handle.close();
+      await agent.dispose();
+    }
   });
 });

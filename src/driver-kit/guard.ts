@@ -1,7 +1,7 @@
 import type { DriverBinary } from "./define.js";
 import type { AuthMode } from "./descriptor.js";
 import { DriverError } from "./errors.js";
-import { isInside, resolveProtected, type ProfileRecord, type Profiles } from "./profiles.js";
+import { isInside, type ProfileRecord, type Profiles, resolveProtected } from "./profiles.js";
 
 const DEFAULT_MAX_CONCURRENT_RUNS = 2;
 
@@ -55,7 +55,9 @@ export interface PolicyGuard {
   acquire(request: RunRequest): Promise<RunLease>;
   /**
    * The driver reports a vendor limit it saw. The guard never retries: `stop` ends the run,
-   * `defer` carries when the host may start another. A sign-in loss clears the cached status.
+   * `defer` carries when the host may start another. A sign-in loss is written to the profile record
+   * (`Profiles.markSignedOut`), so the next `acquire` here or in another process runs the status command and fails
+   * `auth_required` before the vendor spawns.
    */
   noteLimit(profile: string, signal: LimitSignal): { readonly action: "stop" | "defer"; readonly deferUntil?: string };
   inspect(): readonly InspectedProfile[];
@@ -80,6 +82,10 @@ export function createPolicyGuard(options: PolicyGuardOptions): PolicyGuard {
   const acknowledgements = options.acknowledgements ?? [];
   const protectedEnv = new Set(options.modes.flatMap((mode) => mode.protected.env));
   const seen = new Map<string, { record: ProfileRecord; max: number }>();
+  /** Profiles this guard saw sign out. Forces a status check even if the record write failed. */
+  const signedOut = new Set<string>();
+  /** The sign-out write per profile; `acquire` waits for it so it never reads the record from before. */
+  const signingOut = new Map<string, Promise<unknown>>();
 
   const rejectCredentials = (config: unknown, home: string): void => {
     for (const text of leaves(config)) {
@@ -103,7 +109,7 @@ export function createPolicyGuard(options: PolicyGuardOptions): PolicyGuard {
     if (mode.kind !== "account") return record;
     let current = record;
     // Status runs only when nothing is cached, or on recovery from a signed-out result.
-    if (current.auth?.signedIn !== true) current = await options.profiles.status(record.name);
+    if (current.auth?.signedIn !== true || signedOut.has(record.name)) current = await options.profiles.status(record.name);
     if (current.auth?.signedIn !== true) {
       const how = mode.login === undefined ? "sign in with the vendor's own tool" : `run: ${mode.login.join(" ")}`;
       throw new DriverError("auth_required", `profile "${record.name}" is signed out; ${how}`);
@@ -114,6 +120,7 @@ export function createPolicyGuard(options: PolicyGuardOptions): PolicyGuard {
   return {
     async acquire(request) {
       const { profile } = request;
+      await signingOut.get(profile);
       const stored = await options.profiles.read(profile);
       if (stored === undefined) throw new DriverError("auth_required", `profile "${profile}" does not exist; create it first`);
       const mode = options.profiles.modeOf(stored);
@@ -154,6 +161,7 @@ export function createPolicyGuard(options: PolicyGuardOptions): PolicyGuard {
       };
       try {
         const record = await checkAuth(stored, mode);
+        signedOut.delete(profile);
         seen.set(profile, { record, max });
         return { profile, home, record, mode, release };
       } catch (error) {
@@ -166,6 +174,13 @@ export function createPolicyGuard(options: PolicyGuardOptions): PolicyGuard {
         const entry = seen.get(profile);
         if (entry !== undefined)
           seen.set(profile, { ...entry, record: { ...entry.record, auth: { signedIn: false, checkedAt: new Date().toISOString() } } });
+        signedOut.add(profile);
+        // A failed write still leaves `signedOut` set, so this guard checks status on the next acquire.
+        const write = options.profiles.markSignedOut(profile).catch(() => undefined);
+        signingOut.set(profile, write);
+        void write.finally(() => {
+          if (signingOut.get(profile) === write) signingOut.delete(profile);
+        });
         return { action: "stop" };
       }
       if (signal.deferUntil !== undefined) {

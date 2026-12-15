@@ -47,6 +47,19 @@ export {
   type PackageConformanceResult,
   packageConformance,
 } from "./package-conformance.js";
+export {
+  PRINCIPAL_ISOLATION_OPERATIONS,
+  type PrincipalIsolationAdapter,
+  type PrincipalIsolationCheck,
+  type PrincipalIsolationCheckStatus,
+  type PrincipalIsolationClient,
+  type PrincipalIsolationCreateContext,
+  type PrincipalIsolationCreated,
+  type PrincipalIsolationOperation,
+  type PrincipalIsolationOptions,
+  type PrincipalIsolationResult,
+  principalIsolationConformance,
+} from "./principal-isolation-conformance.js";
 export { assertPersistenceSearchQueryParity } from "./query-conformance.js";
 export {
   createScriptedCli,

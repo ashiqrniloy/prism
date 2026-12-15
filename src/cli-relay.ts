@@ -14,7 +14,8 @@ import {
 
 /** The streams the relay uses. `prism` passes its own process streams. */
 export interface RelayRuntime {
-  readonly stdin: AsyncIterable<Uint8Array | string>;
+  /** `destroy`, when present (a `Readable`), releases stdin once the broker is gone, so the process can exit. */
+  readonly stdin: AsyncIterable<Uint8Array | string> & { destroy?(): unknown };
   readonly stdout: { write(chunk: string): unknown };
   readonly stderr: { write(chunk: string): unknown };
 }
@@ -101,12 +102,17 @@ function parseAnswer(line: string): RelayAnswer | undefined {
 function relayMcp(descriptor: RelayDescriptor, runtime: RelayRuntime): Promise<number> {
   return new Promise((resolve) => {
     const socket = connect(descriptor.socket);
+    // Stops the stdin loop once the broker is gone, so the process can exit while the vendor holds stdin open.
+    const stdinDone = new AbortController();
     let buffered = "";
     let ended = false;
+    let stdinFinished = false;
     socket.setEncoding("utf8");
     socket.on("connect", () => {
       socket.write(relayHeader("mcp"));
-      void pipeStdin(runtime.stdin, socket);
+      void pipeStdin(runtime.stdin, socket, stdinDone.signal).then((finished) => {
+        stdinFinished = finished;
+      });
     });
     socket.on("data", (chunk: string) => {
       buffered += chunk;
@@ -127,13 +133,44 @@ function relayMcp(descriptor: RelayDescriptor, runtime: RelayRuntime): Promise<n
     socket.on("error", () => {
       runtime.stderr.write("relay: the broker is unreachable\n");
     });
-    socket.on("close", () => resolve(ended ? 0 : 2));
+    // A clean run: the client closed stdin and then the broker ended. A broker that hangs up while stdin is still
+    // open (EOF looks like `end` on a Unix socket) has gone away, so the relay exits 2.
+    socket.on("close", () => {
+      stdinDone.abort();
+      resolve(ended && stdinFinished ? 0 : 2);
+    });
   });
 }
 
-async function pipeStdin(stdin: AsyncIterable<Uint8Array | string>, socket: import("node:net").Socket): Promise<void> {
-  for await (const chunk of stdin) socket.write(chunk);
-  socket.end();
+/**
+ * Copies stdin to the socket until stdin ends or `signal` aborts. On abort the pending read is abandoned and stdin
+ * is destroyed (a `Readable`) or its iterator returned, so the open handle no longer keeps the process alive.
+ * (`return()` alone waits for the pending read, so a `Readable` is destroyed directly.) Resolves `true` when stdin
+ * ended (or failed) on its own and the socket was ended, `false` when the broker went away first.
+ */
+async function pipeStdin(stdin: RelayRuntime["stdin"], socket: import("node:net").Socket, signal: AbortSignal): Promise<boolean> {
+  const iterator = stdin[Symbol.asyncIterator]();
+  const aborted = new Promise<undefined>((resolve) => {
+    if (signal.aborted) resolve(undefined);
+    else signal.addEventListener("abort", () => resolve(undefined), { once: true });
+  });
+  try {
+    while (!signal.aborted) {
+      const next = await Promise.race([iterator.next(), aborted]);
+      if (next === undefined || next.done) break;
+      socket.write(next.value);
+    }
+  } catch {
+    // A stdin read error ends the loop like end-of-input.
+  } finally {
+    if (signal.aborted) {
+      if (typeof stdin.destroy === "function") stdin.destroy();
+      else void Promise.resolve(iterator.return?.()).catch(() => undefined);
+    } else {
+      socket.end();
+    }
+  }
+  return !signal.aborted;
 }
 
 function parseFrame(line: string): { status: number; body: string } | undefined {

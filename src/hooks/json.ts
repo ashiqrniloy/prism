@@ -1,4 +1,5 @@
 import type { JsonObject, JsonValue } from "../contracts.js";
+import { deepFreeze } from "../json-safe.js";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -17,13 +18,6 @@ export function jsonEqual(a: JsonValue, b: JsonValue): boolean {
     );
   }
   return false;
-}
-
-function deepFreeze<T>(value: T): T {
-  if (value === null || typeof value !== "object") return value;
-  Object.freeze(value);
-  for (const entry of Object.values(value as Record<string, unknown>)) deepFreeze(entry);
-  return value;
 }
 
 /** A deep-frozen copy, so an in-place mutation of a hook payload throws instead of reaching execution. */

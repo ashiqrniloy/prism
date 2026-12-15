@@ -54,10 +54,10 @@ function errorMessage(error: unknown): string {
 function createHeaderResolver(prism: PackageAPI<ToolsOpenapiConfig>, spec: ToolsOpenapiSpecConfig): OpenApiCredentialResolver | undefined {
   const entries = Object.entries(spec.headers ?? {});
   if (entries.length === 0) return undefined;
-  return async () => {
+  return async (_request, context) => {
     const headers: Record<string, string> = {};
     for (const [name, ref] of entries) {
-      const secret = await prism.credentials.resolve(ref);
+      const secret = await prism.credentials.resolve(ref, context);
       if (secret === undefined) {
         throw new OpenApiToolError("ERR_PRISM_OPENAPI_DOCUMENT_BOUNDS", `unresolved credential ref for header ${name}`);
       }
@@ -72,7 +72,7 @@ const definition = definePackage<ToolsOpenapiConfig>({
   version: manifest.version,
   description:
     "OpenAPI 3.1 operation compiler: pinned-origin, allow-listed, schema-bounded tools with per-method effects and ref-only header credentials.",
-  requires: { api: 2 },
+  requires: { api: 3 },
   capabilities: ["credentials"],
   config: toolsOpenapiConfigSchema,
   setup: async (prism) => {
@@ -83,6 +83,10 @@ const definition = definePackage<ToolsOpenapiConfig>({
     }
     const limits = resolveOpenApiLimits(prism.config.limits);
     for (const spec of specs) {
+      if (spec.headers !== undefined && spec.baseUrl === undefined) {
+        prism.status.note("warn", `openapi: spec ${spec.id} sets headers but no baseUrl; credentials are sent only to a host-named server`);
+        continue;
+      }
       let tools: readonly ToolDefinition[];
       try {
         const document = await loadSpecDocument(spec, limits);
@@ -102,6 +106,7 @@ const definition = definePackage<ToolsOpenapiConfig>({
           namePrefix: `${spec.id}_`,
           limits,
           credentials: createHeaderResolver(prism, spec),
+          idempotencyKeyHeader: spec.idempotencyKeyHeader,
         });
       } catch (error) {
         prism.status.note("warn", `openapi: spec ${spec.id} skipped: ${errorMessage(error)}`);

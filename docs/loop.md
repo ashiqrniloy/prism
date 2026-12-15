@@ -198,8 +198,9 @@ A loop that drives an external agent never calls `turn()`; it reports what the a
   `metadata.approvalPending`. A throwing `tool.call` hook denies only its own call. When `executeTools` returns or
   throws, every call it was given has one appended result (see [tools.md](tools.md) "A call always has a result"):
   calls that never started get `tool_call_not_dispatched` (a call that ran keeps its result, or gets
-  `tool_call_outcome_unknown` when that cannot be written), the serial path checks the abort signal before each call,
-  and the `agent_disposed` results of a dispose are appended. The kernel also answers the calls of a `turn()` a loop
+  `tool_call_outcome_unknown` when that cannot be written), a call that threw keeps its own error, the serial path
+  checks the abort signal before each call, and on both paths the `agent_disposed` / `session_closed` results of a
+  dispose or close are appended per call. The kernel also answers the calls of a `turn()` a loop
   drops, at the loop's next `turn()`, at the tool-round ceiling and at the run's end; `assertToolRoundSettlement`
   from `@arnilo/prism/testing` holds a custom loop to it. `maxToolRounds` is checked in `turn()`, so
   concurrent rounds only increment the counter.

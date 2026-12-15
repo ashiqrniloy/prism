@@ -21,7 +21,7 @@ const SECRET = "sk-live-0123456789abcdef";
 
 type Loose = PackageDefinitionInput<any>;
 const pkg = (name: string, setup: Loose["setup"] = () => {}, extra: Partial<Loose> = {}) =>
-  definePackage<any>({ name, version: "1.0.0", requires: { api: 2 }, setup, ...extra });
+  definePackage<any>({ name, version: "1.0.0", requires: { api: 3 }, setup, ...extra });
 
 const provider: ModelProvider = {
   id: "mock",
@@ -38,6 +38,19 @@ const tool = (name: string): ToolDefinition => ({
 const skill = (name: string): Skill => ({ name, description: name, instructions: name });
 
 describe("agent.inspect()", () => {
+  it("inspect_counts_open_handles", async () => {
+    const agent = await createAgent({ model: MODEL, packages: [providerPackage("test-provider", [provider])] });
+    assert.deepEqual(agent.inspect().sessions, { open: 0 });
+    const first = await agent.session({ id: "shared", create: true });
+    const second = await agent.session({ id: "shared", create: true });
+    assert.equal(agent.inspect().sessions.open, 2);
+    await first.close();
+    assert.equal(agent.inspect().sessions.open, 1);
+    await second.close();
+    assert.equal(agent.inspect().sessions.open, 0);
+    await agent.dispose();
+  });
+
   it("inspect_lists_everything_in_execution_order", async () => {
     const audit = pkg(
       "@acme/audit",
@@ -88,7 +101,7 @@ describe("agent.inspect()", () => {
       { name: "audit-skill", package: "@acme/audit" },
     ]);
     assert.deepEqual(view.commands, [{ name: "audit", package: "@acme/audit" }]);
-    assert.deepEqual(view.disabled, { tools: ["shell", "audit_drop"], skills: [], commands: [], hooks: [] });
+    assert.deepEqual(view.disabled, { tools: ["shell", "audit_drop"], skills: [], commands: [], hooks: [], packages: [] });
     // Same priority: package order, host last. A higher priority runs first.
     assert.deepEqual(
       view.hooks["tool.call"]?.map((hook) => hook.id),

@@ -95,7 +95,9 @@ discards stdout. A throwing `parseStatus` gives `auth_required` with no output i
 `createProfiles({ root, driver, host })` stores one directory per profile at `<root>/<driver>/<name>/` (default root
 `~/.prism/profiles`) with a `profile.json` record that holds no secret, and a `home/` directory the vendor is pointed at
 through the mode's `homeEnv`. Methods: `create(name, { mode, principal, maxConcurrentRuns })`, `ensure(name)` (create if
-missing, check status, sign in if signed out), `login(name)`, `status(name)`, `bind(name, principal)`, `remove(name)`.
+missing, check status, sign in if signed out), `login(name)`, `status(name)`, `markSignedOut(name)` (records a sign-in
+loss without running the status command), `bind(name, principal)`, `remove(name)`. Every record write is a temp file and
+a rename, so a reader never sees a torn `profile.json`.
 `login` sends a `terminal` request to `host.ui`; with `unavailable` it sends a `notify` naming the exact command and
 fails with `auth_required`. All file access goes through one join that rejects `..`, absolute paths, and any path inside
 a protected entry.
@@ -115,16 +117,17 @@ the driver as `context.lease` and is released when the run settles. It fails clo
   no signed-in result is cached.
 
 The driver reports vendor limits with `guard.noteLimit(profile, { code, deferUntil? })`; it returns `stop` or `defer` and
-the kit never retries. The guard and the profile store are the `driver-kit:<package name>` service;
+the kit never retries. An `auth` limit writes `signedIn: false` to the profile record (`markSignedOut`), so the next
+`acquire`, in this process or another, runs the status command and fails `auth_required` before the vendor spawns. The guard and the profile store are the `driver-kit:<package name>` service;
 `guard.inspect()` lists the binary path and version, the auth method, the bound principal, deployment,
 acknowledgements, and `maxConcurrentRuns`, with no secret. A driver's author owns the vendor's terms: the kit enforces
 what the descriptor declares and nothing more.
 
 ## Isolation and materialization
 
-`createRunDirectory(profileHome, runId)` makes a private (`0700`) directory at `<profileHome>/runs/<runId>`. `writeFile(rel, content)` writes `0600` files and throws `profile_invalid` for absolute or `..` paths. `overlay(worktree, files)` writes files into a worktree and lists each in the worktree's `info/exclude` once, so `git status` stays clean. `resolveGitExclude(worktree)` returns that file: `<worktree>/.git/info/exclude` for a main worktree, or the git **common** directory's `info/exclude` for a linked worktree (its `.git` is a file naming a per-worktree git directory whose `commondir` points at the common directory, so the exclude lives outside the worktree). `overlay` writes its lines as one marked block per run directory (`# prism-overlay <id> begin` … `end`) through `writeExcludeBlock(worktree, id, paths)`, the one writer it shares with the coding `workspace` service; lines inside another owner's block and unmarked user lines are never touched. Because the common exclude file is shared, an overlay in a linked worktree also excludes the path in the main worktree — harmless for tracked files. `dispose()` removes the overlay files, its own block, and the directory; it is idempotent and should run on run end, abort, and agent dispose. A `.git` file whose `gitdir`/`commondir` does not resolve to a git directory fails with `worktree_not_git` before anything is written.
+`createRunDirectory(profileHome, runId)` makes a private (`0700`) directory at `<profileHome>/runs/<runId>`. `writeFile(rel, content, { mode }?)` writes a string or bytes as given to a `0600` file (`mode: 0o700` for an executable; any other mode fails with `profile_invalid`) and throws `profile_invalid` for absolute or `..` paths and for a path through a symbolic link. `overlay(worktree, files)` writes files into a worktree and lists each in the worktree's `info/exclude` once, so `git status` stays clean. `resolveGitExclude(worktree)` returns that file: `<worktree>/.git/info/exclude` for a main worktree, or the git **common** directory's `info/exclude` for a linked worktree (its `.git` is a file naming a per-worktree git directory whose `commondir` points at the common directory, so the exclude lives outside the worktree). `overlay` writes its lines as one marked block per run directory (`# prism-overlay <id> begin` … `end`) through `writeExcludeBlock(worktree, id, paths)`, the one writer it shares with the coding `workspace` service; lines inside another owner's block and unmarked user lines are never touched. Every write and every block removal takes an exclusive lock file beside the exclude file (`info/exclude.prism-lock`, created with `O_CREAT|O_EXCL`; not git's `.lock` name, which would block git), re-reads the file under the lock, and replaces it through a temp file plus `rename` (mode `0644`), so runs in linked worktrees of one repository writing at the same time never lose a block. A lock older than 30 s is stale and taken over; one not acquired within 2 s fails with `profile_invalid` (`exclude file busy`) rather than dropping a block. Because the common exclude file is shared, an overlay in a linked worktree also excludes the path in the main worktree — harmless for tracked files. Every path is resolved with the kernel's contained-path resolver with links refused: a symbolic link anywhere between the worktree (or run directory) and the file fails with `profile_invalid` (`overlay path passes through a symbolic link: <path>`) before anything is written, so a worktree cannot redirect an overlay outside itself. An overlay never replaces a file it did not create: a path that already exists in the worktree — a tracked file, or another live run's overlay (one live overlay per path per worktree) — fails with `overlay_conflict` naming the path; untrack the path or give the run its own worktree. The same run directory re-overlaying a path it created rewrites it. A failed overlay removes the files it wrote and adds no exclude block. `dispose()` removes only the overlay files this run created, its own block, and the directory; it is idempotent and should run on run end, abort, and agent dispose. A `.git` file whose `gitdir`/`commondir` does not resolve to a git directory fails with `worktree_not_git` before anything is written.
 
-`materializeSkills(dir, registry, "all" | names, layout?)` copies the selected skills (resources included, never symlinks) to the neutral `skills/<name>/SKILL.md` layout and returns `{ root, pathToSkill, extra }`. An unknown name fails with `unknown_skill`. The optional `layout` callback receives `{ root, pathToSkill }` and returns extra files, for example a plugin manifest.
+`materializeSkills(dir, registry, "all" | names, layout?)` copies the selected skills (resources included, never symlinks or special files) to the neutral `skills/<name>/SKILL.md` layout and returns `{ root, pathToSkill, extra }`. Resources are copied as bytes, so binary assets arrive byte-identical; a file with the owner exec bit set is written `0700` and every other file `0600` (group and other bits are never copied). A skill holds at most 256 resource files, 16 MiB per file and 64 MiB in total; over any cap fails with `profile_invalid` naming the skill. An unknown name fails with `unknown_skill`. The optional `layout` callback receives `{ root, pathToSkill }` and returns extra files, for example a plugin manifest.
 
 `assertIsolation(descriptor, { isolation, worktree })` fails with `worktree_required` when `isolation` is `"strict"` (the default), the descriptor's `controls.isolation` is `"workspace-files"`, and there is no worktree. `"inherit"` is allowed and reported.
 
@@ -132,17 +135,31 @@ what the descriptor declares and nothing more.
 
 Small, bounded, vendor-neutral helpers for driving a child process. None holds driver state.
 
-- `readJsonl(stream, { maxLineBytes, maxLines?, redact? })` is an async iterator of `{ kind: "value", value }` or
-  `{ kind: "invalid", raw }` items. A malformed line is reported (redacted, truncated to 256 characters), never thrown. A line over
-  `maxLineBytes` fails with `jsonl_line_too_long`. Memory is one line plus the current chunk.
-- `createJsonRpcPeer({ readable, writable, onRequest, onNotification, onUnhandled })` speaks JSON-RPC 2.0 over JSONL:
-  `request` and `notify` go out, server requests are answered through `onRequest`. With no `onRequest`, a server request is
-  answered with a `-32601` error and `onUnhandled(method)` fires so the driver can fail the run. `onNotification` may return a
-  promise: the peer awaits it before reading the next line, so a handler that waits for room pauses the readable and, through the
-  pipe, the vendor. A rejected handler ends the read loop: pending requests reject and `closed` rejects.
+- `readJsonl(stream, { maxLineBytes, oversize?, maxLines?, redact?, formatOversizeError? })` is an async iterator of
+  `{ kind: "value", value }` or `{ kind: "invalid", raw }` items. A malformed line is reported (redacted, truncated to 256
+  characters), never thrown. A line over `maxLineBytes` (counted in UTF-8 bytes across chunks, including unterminated input)
+  fails with `jsonl_line_too_long` (`oversize: "fail"`, the default; `formatOversizeError(prefix)` receives a bounded 512-char
+  prefix to format a safe error message); with `oversize: "skip"` it is discarded up to its newline without being kept and
+  reported as `{ kind: "invalid", raw: "<line over N bytes>" }`, and reading continues. Memory is one line plus the current
+  chunk.
+- `createJsonRpcPeer({ readable, writable, onRequest, onNotification, onUnhandled, maxConcurrentRequests?, maxLineBytes?, oversize?, formatOversizeError? })`
+  speaks JSON-RPC 2.0 over JSONL: `request` and `notify` go out, server requests are answered through `onRequest`. Every server
+  request is handled off the read loop, so an `onRequest` that awaits `peer.request()` back to the vendor, or a slow approval,
+  never stops replies from being read; a request beyond `maxConcurrentRequests` (default 1) is answered with a `-32000 too many
+  concurrent requests` error. For standalone callers, a line over `maxLineBytes` (default 1 MiB) is skipped (`oversize: "skip"`,
+  the default) and reported through `onInvalid`. Passing `oversize: "fail"` fails the read loop with `jsonl_line_too_long` and
+  propagates the original failure to `closed` and pending `request()` waiters instead of a generic peer-close error.
+  `@arnilo/prism-hosts/driver-process` runs both transports in fail mode with host-only (`x-prism-authority`) `maxLineBytes`
+  (1,024–67,108,864 bytes; defaults 8 MiB for `json-rpc`, 1 MiB for `jsonl-stream`) and `maxBufferedFrameBytes` (default 8 MiB,
+  validated `>= maxLineBytes` before probing or spawning): raise both together (for example `{ maxLineBytes: 16_777_216, maxBufferedFrameBytes: 16_777_216 }`) when a coding agent emits large RPC frames, keeping in mind that `maxBufferedFrameBytes`
+  bounds aggregate queued frame headroom during opening/drain and raises peak per-run memory. With no `onRequest`, a server
+  request is answered with a `-32601` error and `onUnhandled(method)` fires so the driver can fail the run. `onNotification` may
+  return a promise: the peer awaits it before reading the next line, so a handler that waits for room pauses the readable and,
+  through the pipe, the vendor. A rejected handler ends the read loop: pending requests reject and `closed` rejects.
 - `createStdinWriter(writable)` serializes writes and waits for `drain` on backpressure; `close()` ends stdin.
-- `signalLadder(child, { graceMs })` sends SIGINT, then SIGTERM after `graceMs`, then SIGKILL after `2 * graceMs`, and resolves with the exit.
-- `redactedStderr(stream, redactor, { maxBytes })` keeps a bounded tail, redacted before it is stored.
+- `signalLadder(child, { graceMs })` sends SIGINT, then SIGTERM after `graceMs`, then SIGKILL after `2 * graceMs`, to the child alone, and resolves with the exit. Its descendants are not signalled; use it for a child that shares the host's process group.
+- `signalProcessGroupLadder(child, { graceMs })` is the same ladder for a child spawned `detached` (the leader of its own process group): each signal goes to the whole group (`process.kill(-pid)`), and once the leader exits whatever is left in the group gets SIGKILL, so shell tools the vendor started stop with it. `signalProcessGroup(child, signal)` sends one signal to the group. Both fall back to the child alone on Windows, where there are no process groups, or when the group is gone.
+- `redactedStderr(stream, redactor, { maxBytes, secrets? })` keeps a bounded tail, redacted before it is stored. Pass the redactor's `secrets`: the ring then holds back the longest secret's length minus one characters between chunks, so a secret split across two reads is still masked, and flushes that window, redacted, when the stream ends.
 - `buildChildEnv({ base?, allow?, paths?, apiKeys?, modes? })` builds an environment from an allow-list
   (`DEFAULT_ENV_ALLOWLIST`), non-secret paths, and resolved API-key refs. A name in any mode's `protected.env` is dropped from every source.
 - `probeBinary(binary, args?, { timeoutMs?, env? })` runs a version probe with that environment and returns the first stdout line.
@@ -180,19 +197,21 @@ Small, bounded, vendor-neutral helpers for driving a child process. None holds d
 
 A run whose `run.signal` aborts before the vendor's `turnEnd` ends `aborted` with its `abortReason`, as a native run does; the process driver keeps its abort ladder, grace and SIGKILL deadlines, signals the vendor's whole process group (POSIX), and archives no resume state. A turn that reached `turnEnd` before the abort arrived still completes.
 
+While a process-driver run is live, the driver keeps one process-wide `exit` handler and `SIGINT`/`SIGTERM`/`SIGHUP` listeners, installed with the first live run and removed with the last. When the host exits normally or on one of those signals, they send SIGTERM to every live vendor process group, so the vendor is not orphaned. A signal listener does not swallow the host's own shutdown: when it is the only listener for that signal, it removes itself and re-raises the signal; a host with its own listener runs its own shutdown. A host killed with SIGKILL cannot act, so its vendor group is left running.
+
 `relayCommand()` returns `[process.execPath, <the kernel's cli.js>]`, resolved from the module's own URL rather than `PATH` or `cwd`. Append `relay hook --run <dir>` or `relay mcp --run <dir>` to get the command a vendor's hook or MCP configuration runs. In the source layout, where only `cli.ts` exists, it falls back to that file and throws `driver_unavailable` unless the process is Bun.
 
 ## Callback broker and relay
 
-`createCallbackBroker(run, { runDir, hookCodec, failClosed, timeoutMs, askSupport?, maxBodyBytes? })` starts one broker per run. It listens on a per-run Unix socket (`relay.sock`, mode `0600`) and on loopback HTTP (`127.0.0.1`, a random per-run bearer token), and writes `relay.json` (socket path, timeout, fail-closed answer) into the run directory before it returns. The token is never written to `relay.json`, events, `inspect()`, or errors; give it to the vendor through the driver's own config.
+`createCallbackBroker(run, { runDir, hookCodec, failClosed, timeoutMs, decisionTimeoutMs?, askSupport?, maxBodyBytes? })` starts one broker per run. It listens on a per-run Unix socket (`relay.sock`, mode `0600`) and on loopback HTTP (`127.0.0.1`, a random per-run bearer token), and writes `relay.json` (socket path, timeout, fail-closed answer) into the run directory before it returns. The token is never written to `relay.json`, events, `inspect()`, or errors; give it to the vendor through the driver's own config.
 
-The broker routes three kinds of hook event through the codec. `hookCodec.decode(stdin)` returns `{ kind: "pre-tool", request }` (sent to `run.ask`), `{ kind: "stop" }` (sent to `run.end`), or `{ kind: "observe", activity }` (sent to `run.observe`). `hookCodec.encode(answer)` returns `{ exitCode, stdout }`, which the relay prints verbatim. An `approval_pending` deny reaches `encode` with a `message` that says approval is pending; a `non_interactive` deny says no interactive approver is available. Each callback is bounded by `timeoutMs`. Any failure (a throw from decode or encode, a timeout, a malformed answer, or a closed broker) answers the descriptor's `failClosed`. Callbacks run concurrently, with no lock.
+The broker routes three kinds of hook event through the codec. `hookCodec.decode(stdin)` returns `{ kind: "pre-tool", request }` (sent to `run.ask`), `{ kind: "stop" }` (sent to `run.end`), or `{ kind: "observe", activity }` (sent to `run.observe`). `hookCodec.encode(answer)` returns `{ exitCode, stdout }`, which the relay prints verbatim. An `approval_pending` deny reaches `encode` with a `message` that says approval is pending; a `non_interactive` deny says no interactive approver is available. Two bounds apply. `timeoutMs` is the transport bound: decode, `observe`, `stop`, encode. `decisionTimeoutMs` (default 600,000 ms) bounds a pre-tool decision, including any time `run.ask` waits in the driver's queue, so a person can answer an approval while a dead socket still fails closed fast. `relay.json` carries the larger bound plus `timeoutMs`, so the relay outwaits the broker; set the vendor's own hook timeout at least that long. Any failure (a throw from decode or encode, a timeout, a malformed answer, or a closed broker) answers the descriptor's `failClosed`. Callbacks run concurrently, with no lock.
 
 `broker.route("mcp", handler)` registers a web handler `(Request) => Promise<Response>` for MCP; `broker.route("mcp", undefined)` removes it, which is how `serveTools.close()` unregisters. Requests arrive over HTTP at `POST /mcp` and over the socket as relayed stdio frames. With no handler, an MCP request is refused with a JSON-RPC error. The kit does not import an MCP server; `serveTools` in `@arnilo/prism-hosts/mcp-server` supplies the handler. A notification gets no reply, whatever the handler returns.
 
 `broker.close()` stops both listeners, drops open connections, removes the socket, and refuses later callbacks. It is idempotent. The broker also closes when `run.signal` aborts. After an `approval_pending` deny, the broker refuses further callbacks because the run is suspended; call `close()` when the run settles.
 
-`prism relay hook --run <run-dir>` reads stdin, sends it to the socket, and prints the broker's answer with its exit code. If the descriptor is missing or unreadable, the exit code is `2` with empty stdout. If the socket is unreachable, the answer is late, or the answer is malformed, the relay prints the descriptor's `failClosed` stdout and exits with its `exitCode`. `prism relay mcp --run <run-dir>` bridges stdio JSON-RPC to the broker's MCP route, one response line per reply. The relay knows no vendor dialect and loads only its own module.
+`prism relay hook --run <run-dir>` reads stdin, sends it to the socket, and prints the broker's answer with its exit code. If the descriptor is missing or unreadable, the exit code is `2` with empty stdout. If the socket is unreachable, the answer is late, or the answer is malformed, the relay prints the descriptor's `failClosed` stdout and exits with its `exitCode`. `prism relay mcp --run <run-dir>` bridges stdio JSON-RPC to the broker's MCP route, one response line per reply. It exits `0` when the client closes stdin and the broker then ends the connection. If the broker closes the socket first, or is unreachable, the relay stops reading stdin and exits `2`, so the vendor does not wait on a server that will never answer. The relay knows no vendor dialect and loads only its own module.
 
 ## Tool bridge
 
@@ -230,5 +249,5 @@ dated, non-normative worked mappings for the three researched binaries. The thre
 ## Errors
 
 `DriverError` carries `code` (`driver_unavailable`, `driver_revision_mismatch`, `driver_capability_missing`,
-`driver_definition_invalid`, `jsonl_line_too_long`, `credential_required`, `plan_login_not_permitted`, `profile_principal_mismatch`, `auth_required`, `profile_busy`, `profile_invalid`, `worktree_required`, `worktree_not_git`, `unknown_skill`, `unknown_tool`, `broker_unavailable`) and the `control` involved. Its message names the rule, never a config value. A failure at
+`driver_definition_invalid`, `jsonl_line_too_long`, `credential_required`, `plan_login_not_permitted`, `profile_principal_mismatch`, `auth_required`, `profile_busy`, `profile_invalid`, `worktree_required`, `overlay_conflict`, `worktree_not_git`, `unknown_skill`, `unknown_tool`, `broker_unavailable`) and the `control` involved. Its message names the rule, never a config value. A failure at
 `setup` surfaces through the package loader as `setup_failed` with the driver code in the message.

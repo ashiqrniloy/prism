@@ -8,10 +8,12 @@ export interface ToolsOpenapiSpecConfig {
   readonly id: string;
   /** Path to a local JSON document, or an `https:` URL fetched once at setup through pinned fetch. */
   readonly source: string;
-  /** Pinned origin for the compiled operations. Defaults to the document's first absolute `servers[0].url`. */
+  /** Pinned base URL. Required with headers. Otherwise falls back to the document's first absolute server URL. */
   readonly baseUrl?: string;
   /** Header name → `env:NAME` or `keyring:NAME`. Resolved per request; a literal fails config validation. */
   readonly headers?: Readonly<Record<string, string>>;
+  /** Send the core Idempotency-Key on mutating requests when available. Default false. */
+  readonly idempotencyKeyHeader?: boolean;
   /** Allow-listed operationIds. Omit to compile every operation the document declares. */
   readonly include?: readonly string[];
   /** operationIds to skip when `include` is absent. */
@@ -55,6 +57,8 @@ export const toolsOpenapiConfigSchema: JsonSchema = {
   type: "object",
   properties: {
     specs: {
+      "x-prism-authority": true,
+      examples: [[]],
       type: "array",
       items: {
         type: "object",
@@ -63,6 +67,7 @@ export const toolsOpenapiConfigSchema: JsonSchema = {
           source: { type: "string", minLength: 1, maxLength: 4096 },
           baseUrl: { type: "string", minLength: 1, maxLength: 4096 },
           headers: { type: "object", additionalProperties: secretString },
+          idempotencyKeyHeader: { type: "boolean" },
           include: { type: "array", items: { type: "string", minLength: 1 } },
           exclude: { type: "array", items: { type: "string", minLength: 1 } },
         },

@@ -1,4 +1,4 @@
-import type { JsonObject, Message, SecretRedactor } from "@arnilo/prism";
+import type { HookContext, JsonObject, Message, SecretRedactor } from "@arnilo/prism";
 import type { Embedder, MemoryVectorRecord, RagAccessConstraint, VectorStore } from "@arnilo/prism-memory-system/core";
 
 export type { RagAccessConstraint, SourceAccessGrant } from "@arnilo/prism-memory-system/core";
@@ -277,12 +277,23 @@ export interface AccessDenial {
   readonly error?: string;
 }
 
+/** Per-turn scope and optional ACL constraint resolved for a `context.build` retrieval. */
+export interface RagContextTarget {
+  readonly scope: RagScope;
+  readonly authorization?: RagAccessConstraint;
+}
+
 export interface RagContextProviderOptions extends Omit<RetrieveContextOptions, "signal"> {
   readonly name?: string;
   readonly title?: string;
   readonly query?: string | ((context: { readonly messages: readonly Message[] }) => string | undefined);
   /** Awaited before retrieval, with the turn signal — the package's lazy index runs here. */
   readonly prepare?: (signal?: AbortSignal) => Promise<void>;
+  /**
+   * Optional per-turn scope/authorization resolver evaluated before `prepare` and retrieval.
+   * Returning `undefined` skips retrieval (fail closed) and injects no block.
+   */
+  readonly resolve?: (context: HookContext) => RagContextTarget | undefined | Promise<RagContextTarget | undefined>;
 }
 
 /** A `context.build` handler projected from the retrieved RAG context for one turn. */

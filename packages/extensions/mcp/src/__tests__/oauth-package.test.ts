@@ -19,6 +19,8 @@ import { createScriptedHostUi, mockProvider } from "@arnilo/prism/testing";
 import { McpServer, WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { type McpPackageConfig, mcp } from "../index.js";
+import { openMcpOAuthCallbackListener } from "../oauth-callback.js";
+import { loadMcpOAuthSessionState } from "../oauth-state.js";
 
 const TOKENS_REF = "keyring:mcp-tracker";
 const ACCESS_PREFIX = "oauth-access-canary-";
@@ -226,7 +228,7 @@ async function startAgent(config: McpPackageConfig, slot: CredentialResolver, ui
   const collector = definePackage({
     name: "oauth-event-collector",
     version: "1.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       prism.hooks.on("package.event", (event) => void events.push(event));
     },
@@ -388,21 +390,95 @@ describe("@arnilo/prism-extensions/mcp OAuth sign-in (plan 234 Task 3)", () => {
     await agent.dispose();
   });
 
-  it("callback_rejects_a_wrong_state", async () => {
+  it("oauth_callback_ignores_wrong_state_and_keeps_listening", async () => {
     const fixture = await startOAuthFixture();
-    const callbacks: Response[] = [];
-    const { agent, status } = await startAgent(
-      oauthConfig(fixture),
-      memorySlot().resolver,
-      signingInUi(fixture, { state: "forged", callbacks }),
+    const callbacks: Array<{ state: string; status: number }> = [];
+    // The browser of a stray local page hits the port first with a forged state, then the real redirect lands.
+    const ui = createScriptedHostUi((request: HostUiRequest) => {
+      if (request.kind !== "open-url") return { status: "unavailable" };
+      fixture.expect(new URL(request.url));
+      const forged = callbackUrl(request.url, "forged");
+      const real = callbackUrl(request.url);
+      setTimeout(async () => {
+        callbacks.push({ state: "forged", status: (await fetch(forged)).status });
+        callbacks.push({ state: "real", status: (await fetch(real)).status });
+      }, 0);
+      return { status: "answered", value: undefined };
+    });
+    const { agent, status } = await startAgent(oauthConfig(fixture), memorySlot().resolver, ui);
+    assert.equal((await status()).state, "connected");
+    assert.deepEqual(callbacks, [
+      { state: "forged", status: 400 },
+      { state: "real", status: 200 },
+    ]);
+    assert.deepEqual(
+      fixture.tokenRequests.map((request) => request.grantType),
+      ["authorization_code"],
+      "only the real callback reaches the token endpoint",
     );
-    const server = await status();
-    assert.equal(server.state, "failed");
-    assert.match(server.error ?? "", /state/);
-    // The browser's response settles after the listener has already refused the callback.
-    for (let i = 0; i < 100 && callbacks.length === 0; i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
-    assert.equal(callbacks[0]?.status, 400);
-    assert.equal(fixture.tokenRequests.length, 0, "a forged callback never reaches the token endpoint");
+    await agent.dispose();
+  });
+
+  it("oauth_callback_before_sign_in_started_is_refused_and_listening_continues", async () => {
+    const listener = await openMcpOAuthCallbackListener(undefined);
+    try {
+      const early = await fetch(`${listener.redirectUri}?code=c&state=s1`);
+      assert.equal(early.status, 400);
+      listener.expect("s1");
+      const wrong = await fetch(`${listener.redirectUri}?code=c&state=other`);
+      assert.equal(wrong.status, 400);
+      const denied = await fetch(`${listener.redirectUri}?error=access_denied&state=s1`);
+      assert.equal(denied.status, 200);
+      const params = await listener.result;
+      assert.equal(params.get("error"), "access_denied");
+    } finally {
+      listener.close();
+    }
+  });
+
+  it("oauth_write_failure_does_not_poison_later_writes", async () => {
+    const values = new Map<string, Secret>();
+    let stores = 0;
+    let warnings = 0;
+    const slot = {
+      resolve: async (ref: string) => values.get(ref),
+      store: async (ref: string, secret: Secret) => {
+        stores += 1;
+        if (stores === 1) throw new Error("keychain locked");
+        values.set(ref, secret);
+      },
+      delete: async (ref: string) => void values.delete(ref),
+    };
+    const session = await loadMcpOAuthSessionState(TOKENS_REF, slot, () => {
+      warnings += 1;
+    });
+    const first = { access_token: `${ACCESS_PREFIX}1`, token_type: "Bearer", refresh_token: `${REFRESH_PREFIX}1` };
+    const second = { access_token: `${ACCESS_PREFIX}2`, token_type: "Bearer", refresh_token: `${REFRESH_PREFIX}2` };
+    const failed = session.state.saveTokens(first);
+    const landed = session.state.saveTokens(second);
+    await assert.rejects(failed, /keychain locked/);
+    await landed;
+    assert.equal(values.get(TOKENS_REF)?.value, `${ACCESS_PREFIX}2`, "the rotated token is stored after the earlier failure");
+    assert.equal(warnings, 1);
+    // `clear("all")` runs on the same chain and is not blocked by the earlier failure either.
+    await session.state.clear("all");
+    assert.equal(values.has(TOKENS_REF), false);
+  });
+
+  it("oauth_write_failure_notes_a_warning_without_the_token", async () => {
+    const fixture = await startOAuthFixture();
+    const memory = memorySlot();
+    const failing: CredentialResolver = {
+      ...memory.resolver,
+      store: () => {
+        throw new Error(`store refused ${ACCESS_PREFIX}leak`);
+      },
+    };
+    const { agent } = await startAgent(oauthConfig(fixture), failing, signingInUi(fixture));
+    const notes = agent.inspect().statusNotes.filter((note) => note.message.includes("ERR_PRISM_MCP_OAUTH_TOKEN_STORE"));
+    assert.ok(notes.length > 0, "a warn note names the error code");
+    assert.ok(notes.every((note) => note.level === "warn" && note.message.includes('"tracker"')));
+    assert.equal(JSON.stringify(notes).includes(ACCESS_PREFIX), false);
     await agent.dispose();
   });
 

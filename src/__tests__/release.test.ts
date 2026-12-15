@@ -13,6 +13,7 @@ import {
   incrementVersion,
   loadRelease,
   publishArgs,
+  releaseTag,
   runRelease,
   satisfiesInternalRange,
   validateRelease,
@@ -45,6 +46,26 @@ function fixture() {
 }
 
 const missing = async () => new Response("not found", { status: 404 });
+
+test("release_matrix_resolves", () => {
+  const release = loadRelease(process.cwd());
+  assert.equal(release.packages.length, 7);
+  for (const pkg of release.packages) {
+    const { name, version, peerDependencies } = pkg.manifest;
+    const experimental = name === "@arnilo/prism-knowledge";
+    assert.equal(version, experimental ? "0.16.0-experimental.0" : "0.16.0", name);
+    assert.equal(releaseTag(pkg, version), experimental ? "experimental" : "latest", name);
+    if (name !== "@arnilo/prism") assert.equal(peerDependencies["@arnilo/prism"], "^0.16.0", name);
+    for (const field of ["dependencies", "optionalDependencies", "peerDependencies", "devDependencies"]) {
+      for (const [dependency, range] of Object.entries(pkg.manifest[field] ?? {})) {
+        const installed = release.byName.get(dependency)?.manifest.version;
+        if (installed && range !== "workspace:*" && !String(range).startsWith("file:")) {
+          assert.ok(satisfiesInternalRange(range, installed), `${name} ${dependency}@${range} rejects ${installed}`);
+        }
+      }
+    }
+  }
+});
 
 test("0.3.0 release graph is independent, publishable, and documented", () => {
   const release = loadRelease(process.cwd());

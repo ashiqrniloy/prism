@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
 import { lstat, open } from "node:fs/promises";
 import type { JsonObject, ToolEffectDeclaration, ToolEffectRecord, ToolResult } from "@arnilo/prism";
-import { resolveContainedMutationPath } from "./mutation-path.js";
+import { resolveToolPath } from "../paths.js";
 
 /** Largest write a crash reconciliation compares byte for byte; a larger one is reported `unknown`. */
 const MAX_RECONCILE_WRITE_BYTES = 64 * 1024 * 1024;
@@ -35,13 +35,18 @@ export async function reconcileCodingToolEffect(input: CodingEffectReconciliatio
     },
   });
 
+  // The same resolver the tools act through: a refusal is not proof that an effect did not happen.
+  const resolveArg = (name: string, value: string) =>
+    resolveToolPath(name, value, input.cwd, { links: "follow" }, name === "write" ? {} : { final: "nofollow" });
   try {
     if (input.record.toolName === "write") {
       const path = stringArg(input.args, "path");
       const content = stringArg(input.args, "content");
       if (path === undefined || content === undefined || Buffer.byteLength(content, "utf8") > MAX_RECONCILE_WRITE_BYTES)
         return { status: "unknown" };
-      const target = await resolveContainedMutationPath(input.cwd, path);
+      const resolved = await resolveArg("write", path);
+      if (!resolved.ok || !resolved.exists) return { status: "unknown" };
+      const target = resolved.path;
       const expected = Buffer.from(content, "utf8");
       const handle = await open(target, "r");
       try {
@@ -63,28 +68,18 @@ export async function reconcileCodingToolEffect(input: CodingEffectReconciliatio
     if (input.record.toolName === "delete") {
       const path = stringArg(input.args, "path");
       if (path === undefined) return { status: "unknown" };
-      await resolveContainedMutationPath(input.cwd, path, { allowMissing: true });
-      return (await missing(input.cwd, path)) ? completed() : { status: "unknown" };
+      const resolved = await resolveArg("delete", path);
+      return resolved.ok && !resolved.exists ? completed() : { status: "unknown" };
     }
     if (input.record.toolName === "move") {
       const from = stringArg(input.args, "from");
       const to = stringArg(input.args, "to");
       if (from === undefined || to === undefined) return { status: "unknown" };
-      await Promise.all([
-        resolveContainedMutationPath(input.cwd, from, { allowMissing: true }),
-        resolveContainedMutationPath(input.cwd, to, { allowMissing: true }),
-      ]);
-      if (await missing(input.cwd, from)) {
-        try {
-          await resolveContainedMutationPath(input.cwd, to);
-          return completed();
-        } catch {
-          return { status: "unknown" };
-        }
-      }
+      const [source, destination] = await Promise.all([resolveArg("move", from), resolveArg("move", to)]);
+      if (source.ok && !source.exists && destination.ok && destination.exists) return completed();
     }
   } catch {
-    // Containment/read failure is not proof that an effect did not happen.
+    // A read failure is not proof that an effect did not happen.
   }
   return { status: "unknown" };
 }
@@ -92,13 +87,4 @@ export async function reconcileCodingToolEffect(input: CodingEffectReconciliatio
 function stringArg(args: JsonObject, name: string): string | undefined {
   const value = args[name];
   return typeof value === "string" ? value : undefined;
-}
-
-async function missing(cwd: string, path: string): Promise<boolean> {
-  try {
-    await resolveContainedMutationPath(cwd, path);
-    return false;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT" || (error as NodeJS.ErrnoException).code === "ENOTDIR";
-  }
 }

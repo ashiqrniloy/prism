@@ -1,7 +1,7 @@
 import type { JsonObject, OwnershipScope } from "@arnilo/prism";
 import { buildGraph } from "./define.js";
 import { WorkflowCheckpointError, WorkflowRuntimeError } from "./errors.js";
-import { DEFAULT_MAX_REPLAY_DEPTH, WORKFLOW_CHECKPOINT_SCHEMA_VERSION } from "./limits.js";
+import { DEFAULT_MAX_REPLAY_DEPTH, DEFAULT_MAX_STATE_HISTORY, WORKFLOW_CHECKPOINT_SCHEMA_VERSION } from "./limits.js";
 import { resumeWorkflow } from "./run.js";
 import type {
   RunWorkflowOptions,
@@ -88,7 +88,15 @@ export async function replayWorkflow(
   }
 
   const stateVersion = targetIteration?.stateVersionBefore ?? selected.stateVersionBefore ?? 0;
-  let restoredState = source.value.stateHistory?.[String(stateVersion)] ?? source.value.state ?? {};
+  const history = source.value.stateHistory;
+  if (history && !Object.hasOwn(history, String(stateVersion))) {
+    const maxHistory = workflow.limits?.maxStateHistory ?? DEFAULT_MAX_STATE_HISTORY;
+    throw new WorkflowCheckpointError(
+      `state version ${stateVersion} is no longer kept (maxStateHistory ${maxHistory})`,
+      "ERR_PRISM_WORKFLOW_STATE_EVICTED",
+    );
+  }
+  let restoredState = history?.[String(stateVersion)] ?? source.value.state ?? {};
   if (input.injectState !== undefined) {
     if (typeof input.injectState !== "object" || input.injectState === null || Array.isArray(input.injectState)) {
       throw new WorkflowCheckpointError("Replay injectState must be a plain object");

@@ -1,5 +1,7 @@
-import assert from "node:assert/strict";
 import { describe, it } from "bun:test";
+import assert from "node:assert/strict";
+import { createAgent, createDefaultRetryPolicy, definePackage, type ModelClient } from "../index.js";
+import { providerPackage } from "../provider-kit/index.js";
 import {
   DEFAULT_SYSTEMONE_MAX_RETRIES,
   isRetryableSystemOneStatus,
@@ -12,6 +14,7 @@ import {
   SystemOneRetryExhaustedError,
   warnIfPlaintextRemote,
 } from "../provider-kit/systemone.js";
+import { createSystemOneDecisionProvider } from "../provider-kit/systemone-provider.js";
 
 interface FakeCall {
   readonly url: string;
@@ -219,5 +222,95 @@ describe("@arnilo/prism/provider-kit (systemone)", () => {
     assert.doesNotMatch(seen[0]!, /super-secret-password/);
     assert.doesNotMatch(seen[0]!, /user/);
     assert.doesNotMatch(seen[0]!, /path\/to\/resource/);
+  });
+});
+
+describe("System One retry ownership (plan 257 Task 3)", () => {
+  const MODEL = { provider: "jev", model: "jev-latest", capabilities: { structuredOutput: "json_schema" } } as const;
+  const SCHEMA = {
+    type: "object",
+    properties: { verdict: { type: "string", enum: ["allow", "deny"], description: "Select a verdict" } },
+    required: ["verdict"],
+  };
+  /** Four kernel attempts, no wait. */
+  const retry = { policy: createDefaultRetryPolicy({ maxAttempts: 4, baseDelayMs: 0, jitter: 0 }) };
+
+  async function throttledAgent(maxRetries?: number) {
+    const { impl, calls } = fakeFetch(() => jsonResponse({ error: { message: "slow down" } }, 429));
+    let client: ModelClient | undefined;
+    const caller = definePackage<any>({
+      name: "@acme/caller",
+      version: "1.0.0",
+      requires: { api: 3 },
+      capabilities: ["models"],
+      setup: ({ models }: any) => {
+        client = models.client();
+      },
+    });
+    const provider = createSystemOneDecisionProvider({
+      id: "jev",
+      label: "TypeSafe Jev",
+      baseUrl: "https://api.typesafe.ai",
+      models: [MODEL],
+      apiKey: async () => "sk-secret",
+      fetch: impl,
+      ...(maxRetries === undefined ? {} : { maxRetries }),
+    });
+    const agent = await createAgent({ model: MODEL, packages: [providerPackage("jev-provider", [provider]), caller], retry });
+    return { agent, calls, client: () => client! };
+  }
+
+  it("systemone_model_turn_makes_one_request_per_kernel_attempt", async () => {
+    const { agent, calls } = await throttledAgent();
+    try {
+      const session = await agent.session();
+      const result = await session.run("decide", { providerOptions: { structuredOutput: { name: "decision", schema: SCHEMA } } });
+      assert.equal(result.status, "failed");
+      assert.equal(calls.length, 4, "4 kernel attempts × 1 request, not 4 × 3");
+    } finally {
+      await agent.dispose();
+    }
+  });
+
+  it("systemone_package_model_call_makes_one_request_per_kernel_attempt", async () => {
+    const { agent, calls, client } = await throttledAgent();
+    try {
+      const drain = async () => {
+        for await (const _event of client().generate({
+          messages: [{ role: "user", content: [{ type: "text", text: "decide" }] }],
+          options: { structuredOutput: { name: "decision", schema: SCHEMA } },
+        }));
+      };
+      await assert.rejects(drain());
+      assert.equal(calls.length, 4, "prism.model.call runs inside the kernel retry too");
+    } finally {
+      await agent.dispose();
+    }
+  });
+
+  it("systemone_model_turn_honors_an_explicit_max_retries", async () => {
+    const { agent, calls } = await throttledAgent(1);
+    try {
+      const session = await agent.session();
+      await session.run("decide", { providerOptions: { structuredOutput: { name: "decision", schema: SCHEMA } } });
+      assert.equal(calls.length, 8, "the host asked for client retries: 4 × 2");
+    } finally {
+      await agent.dispose();
+    }
+  });
+
+  it("systemone_decisions_keep_their_own_retries", async () => {
+    const { impl, calls } = fakeFetch(() => jsonResponse({ error: { message: "slow down" } }, 429));
+    const provider = createSystemOneDecisionProvider({
+      id: "jev",
+      label: "TypeSafe Jev",
+      baseUrl: "https://api.typesafe.ai",
+      apiKey: async () => "sk-secret",
+      fetch: impl,
+    });
+    await assert.rejects(
+      provider.decisions!().decide({ model: "jev-latest", questions: { risky: { type: "noul", instructions: "Is this destructive?" } } }),
+    );
+    assert.equal(calls.length, 1 + DEFAULT_SYSTEMONE_MAX_RETRIES, "decisions run outside the kernel loop: 3 requests");
   });
 });

@@ -47,6 +47,7 @@ no change to the request bytes.
 | `fold.minBytes` | `4096` | Results smaller than this are never folded. |
 | `fold.maxSummaryBytes` | `512` | Cap on the stub body. |
 | `fold.summarize` | `"truncate"` | `"truncate"` keeps the head of the payload with no model call; `{ model }` summarizes with one model call per newly folded result. |
+| `fold.summaryConcurrency` | `4` | Maximum simultaneous summaries per build. Set to `1` for serial calls. |
 | `fold.keepLast` | `3` | Newest tool results batch mode never folds. Ignored when `clearAtLeastTokens` is `0`. |
 | `fold.excludeTools` | `[]` | Tool names whose results are never folded. |
 | `fold.clearAtLeastTokens` | `0` | `0` folds every eligible result per turn; a positive value clears in batches of at least that many tokens. |
@@ -72,7 +73,10 @@ mutually exclusive with `budget`, because both drop context blocks from the fina
 **Fold.** Old tool-result messages are rewritten in the provider view only. `"truncate"` keeps the
 head of the payload, capped at `fold.maxSummaryBytes`; `{ model }` calls the model once per newly
 folded result and caches the body per session by tool-call id, so a result is summarized once.
-Neither touches the store: `session.messages()` still holds the full result. The stub names the
+Concurrency increases peak provider load without adding calls. If a summary fails, the fold log
+records the failure and the model sees a stub without a summary, even after reopening the session.
+The fold caches text and size estimates by call ID until the session closes.
+`session.messages()` still holds the full result. The stub names the
 tool, the call id, and the original size (`[folded: read [call_1], 18,240 bytes — re-run the tool
 to see it again] …`), so the model can choose to re-run it.
 

@@ -25,7 +25,7 @@ Create one agent per configured model/tool/package composition, then create sess
 | `limits` | Agent-wide policy limits; `RunOptions.limits` narrows each axis. Defaults: 50 turns, 49 tool rounds, 200 tool calls, 15 minutes, no token cap (see [the limits table](#limits)). |
 | `sessionLimits?: SessionLimits` | Default session-wide budget across runs (`maxCost`, `maxTotalTokens`, `maxRuns`, `deadline`); `SessionOptions.limits` narrows each axis by `min`. |
 | `ceilings?: AgentCeilings` | Host-only process-safety ceilings: request/response bytes, durable run state, pending and sticky decisions, steers, the snapshot-cache TTL bound, skill bytes, package and external state, branch-read pages, tool concurrency. Each is a positive integer; omitted keys keep the shipped value. No run option, package, manifest, tool or model can set one (see [Ceilings](#ceilings)). |
-| `compaction?: false \| CompactionOptions` | Sizes and times compaction (the implementation is the `compaction` slot). Omitted, the kernel compacts at 80% of the model's input cap (`DEFAULT_COMPACTION_TRIGGER`) when every `compaction.when` handler abstains; `trigger` or `thresholdEntries` replaces that; `false` turns the kernel trigger off but not overflow recovery. The deterministic compactor is replaced by installing one compaction system: session memory (`@arnilo/prism-memory-system`, `enabled: true`) or LLM compaction (`@arnilo/prism-extensions/compaction`); an agent runs one. See [slots.md](slots.md#when-the-compaction-slot-runs). |
+| `compaction?: false \| CompactionOptions` | Sizes and times compaction (the implementation is the `compaction` slot). Omitted, the kernel compacts at 80% of the model's input cap (`DEFAULT_COMPACTION_TRIGGER`) when every `compaction.when` handler abstains. A model with no `limits.contextWindow` (none from the host and none from the provider catalog) has no input cap, so the default sets no trigger. The agent posts one `info` kernel note, and the branch grows until a provider overflow makes recovery compact it. Set `trigger` or `thresholdEntries` for such a model; `trigger` or `thresholdEntries` replaces that; `false` turns the kernel trigger off but not overflow recovery. The deterministic compactor is replaced by installing one compaction system: session memory (`@arnilo/prism-memory-system`, `enabled: true`) or LLM compaction (`@arnilo/prism-extensions/compaction`); an agent runs one. See [slots.md](slots.md#when-the-compaction-slot-runs). |
 | `retry?: false \| RetryOptions` | Provider-turn retry. Omitted means the default policy (4 attempts, 500 ms base doubling to a 30 s cap, ±25% jitter, `Retry-After` honored up to `maxRetryAfterMs`, default 60 s); `false` turns it off; `RunOptions.retry` overrides it per run. Only failures classified transient are retried. See [models.md](models.md#retry). |
 | `ownership` | Persistence scope. Independent of principal; never inferred from it. Narrow-only at agent → session → run (see [Ownership scope](#ownership-scope)). |
 
@@ -109,7 +109,7 @@ child run too. The ancestor's own `chargeTo` applies in turn, so a tree is charg
 `AgentConfig.limits` sets each policy axis and `RunOptions.limits` narrows it (`min`); a run may also set
 an axis the agent leaves unset, up to the agent's ceiling.
 `backgroundSettleMs` is agent-wide only: a per-run value is ignored, because a session outlives a
-run.
+run. `close()` uses it twice, once to wait for an aborted live run and once to settle background tasks.
 
 An axis neither layer sets takes its default (`DEFAULT_RUN_LIMITS`). `null` disables a policy axis.
 
@@ -175,6 +175,7 @@ fails closed, and the error names the ceiling, never the value.
 | `externalStateEntries`, `externalStateBytes` | 10,000, 8 MiB | one external-state key per branch |
 | `branchReadPages` | 64 | pages a paged branch read follows; past it the read throws `SessionBranchReadLimitError` (`code: "branch_read_limit"`) instead of returning a short branch |
 | `toolConcurrency` | 16 | `tools.concurrency` at either layer |
+| `askPreviewChars` | 32,768 | characters of the redacted argument preview in a kernel `host.ui` confirm; a longer call is not prompted and suspends (or is denied under `approvals: "deny"`) |
 
 ```ts
 createAgent({ model, ceilings: { maxResponseBytes: 128 * 1024 * 1024, runStateBytes: 4 * 1024 * 1024 }, limits: { maxResponseBytes: 100 * 1024 * 1024 } });
@@ -285,6 +286,13 @@ them. To branch from an earlier entry on purpose, call `session.checkout(leafId)
 a branch, not a conflict. `agent.session({ id, leafId })` alone is a tip-checked writer at that leaf. A store
 that does not declare `tipCheck` keeps the old behavior: a stale-tip append silently starts a branch.
 
+`RunOptions.idempotencyKey` (or `AgentConfig.idempotencyKey` for every run) rides each of the run's session
+appends and its ledger rows. Every bundled store, and store conformance, rejects a second append with the same
+key at the same parent (`expectedParentId`) as a duplicate: the conflict carries `idempotencyDuplicate: true`,
+the run fails, and no tip conflict is recorded. Appends at different parents with one key are distinct, so a
+run's linear appends never collide. The ledger correlates run records by the key. The memory and JSONL stores
+remember the newest 4,096 keys.
+
 ### Ownership scope
 
 `AgentConfig.ownership` (`tenantId`, `accountId`, `userId`) scopes the sessions an agent may read and
@@ -303,6 +311,12 @@ resume re-checks the branch against the run's effective scope before the first w
 entry outside it is `SessionNotFoundError` and writes nothing. `agent.sessions.list/get/delete/search`
 apply the agent's scope to a query the same way, except a conflicting query field keeps the agent's value
 instead of throwing: a filter is not an identity claim.
+
+Package hooks, tools and commands can read `SessionContext.ownership`. The kernel supplies the frozen
+session scope, including any narrowing from the active run. Outside a run the view returns the scope
+the session was opened with. An unscoped session returns `undefined` unless its active run supplies a
+scope. A managed child exposes its own scope, which inherits the parent session's base scope and may
+narrow it further.
 
 The session store is always the resolved `store` slot: a direct `slots.store`, a package's
 `slots.store.provide`, or the kernel's in-memory default. The slot is resolved once per `session()`
@@ -335,6 +349,22 @@ const slice = selectTranscript(await session.entries(), { lastTurns: 6, maxChars
 - **`pinned`** messages are rendered by the same rules and always included: charged against `maxChars`
   first and cut last, and a pinned message that also falls inside the selected turns is not repeated.
 
+Three pure helpers turn messages and slices into prompt text, so every package renders a conversation
+the same way:
+
+```ts
+import { finalAssistantMessage, messageText, renderTranscript, selectTranscript } from "@arnilo/prism";
+
+const transcript = renderTranscript(selectTranscript(entries, { lastTurns: 4, maxChars: 24_000 }));
+const answer = finalAssistantMessage(await session.messages()).text;
+```
+
+| Helper | Returns |
+| --- | --- |
+| `messageText(message, { separator?, imagePlaceholder? })` | The message's text blocks joined by `separator` (default `"\n"`), each image as `imagePlaceholder` (default `"[image omitted]"`), other blocks dropped, trimmed. |
+| `renderTranscript(slice)` | Each summary as `Summary of earlier conversation:\n<summary>`, then pinned and selected messages as `<role>: <text>`, separated by a blank line. A message with no text is skipped. |
+| `finalAssistantMessage(history)` | `{ message?, content, text }` for the newest assistant message; `text` joins its text blocks with no separator. `RunResult.text` is this `text`. |
+
 ### When `session.opened` fires
 
 `session.opened` fires once, as `agent.session()` resolves, so it is eager: `session()` awaits it,
@@ -366,7 +396,7 @@ kernel member):
 | `commands` | `list()` and `run(name, args, { session })`. The command sees `session` as its owning package does. |
 | `models` | `list()` and `resolve(ref)` over the registered providers. |
 | `tools`, `skills` | Frozen `ToolInfo { name, description, effects, package }` and `SkillInfo { name, description, package }` lists. |
-| `inspect()` | What loaded: packages, hooks in execution order, slot owners. Reads the same tool and skill view. |
+| `inspect()` | What loaded: packages (status `loaded`, `skipped`, or `disabled`), hooks in execution order, slot owners, and `disabled` (the ids `disable` named, `packages` included). Reads the same tool and skill view. `sessions.open` counts open session handles (not distinct ids); a closing handle counts until its run settles. |
 | `subscribe(options?)` | Agent-scoped events until `dispose()`. |
 | `reload()` | Re-assembles skills, packages, and hooks in place without replacing the agent or its open sessions. See [`reload()`](#reload). |
 | `dispose()` | Aborts active runs, closes open sessions, then disposes packages in reverse load order and ends every `subscribe()` stream. See [dispose()](#dispose). |
@@ -403,15 +433,57 @@ await agent.session();          // throws AgentDisposedError (code "ERR_PRISM_AG
 ```
 
 `dispose()` fails closed. It marks the agent disposed, aborts every active run with reason
-`agent_disposed`, closes every open session (each `close()` settles background tasks within
-`limits.backgroundSettleMs`, then aborts the rest), removes the kernel's hooks, disposes packages in
-reverse load order, and closes agent subscribers. It is idempotent: a second call awaits the first, and a
-later call is a no-op.
+`agent_disposed`, closes every open session together (see [A closed handle](#a-closed-handle): each
+`close()` waits for its aborted run, then settles background tasks, each within
+`limits.backgroundSettleMs`), removes the kernel's hooks, disposes packages in reverse load order, and closes
+agent subscribers. Sessions close concurrently, so dispose waits for the slowest session, not the sum. It is
+idempotent: a second call awaits the first, and a later call is a no-op.
 
-After it starts, `agent.session()` and `agent.commands.run()` throw `AgentDisposedError`, `tools` and
-`skills` list nothing, and an active run ends as `run.failed` with `error.code: "agent_disposed"` (status
-`aborted`). A loop that ignores its abort signal is still denied: `RunController.executeTools` returns a
-denied result for every call once the run's signal has aborted, so no tool executes after `dispose()` begins.
+After it starts, `agent.session()`, `agent.commands.run()` and `session.fork()` throw `AgentDisposedError`,
+`tools` and `skills` list nothing, and an active run ends as `run.failed` with `error.code: "agent_disposed"`
+(status `aborted`). A run's stored writes and ledger records come before `dispose()` resolves. A loop that
+ignores its abort signal is still denied: `RunController.executeTools` returns a denied result for every call
+once the run's signal has aborted, so no tool executes after `dispose()` begins, including on handles the host
+closed first. Because `dispose()` waits for every live run, a hook or tool that calls it from inside a run
+should not await it: that run cannot settle until the hook returns, so the wait lasts the full bound.
+
+### Session lifetime
+
+```ts
+async function handle(request: Request) {
+  await using session = await agent.session({ id: request.threadId, create: true });
+  return session.run(await request.text());
+}
+agent.inspect().sessions.open; // 0 after every request
+```
+
+Every handle stays in memory (its history snapshot and package state) until `close()`. A host that opens a
+handle per request closes it in `finally`, or with `await using`: `Session` is `AsyncDisposable`, and
+`[Symbol.asyncDispose]()` calls `close()` when the scope ends, a throw included. `agent.inspect().sessions.open`
+shows handles the host forgot. The kernel has no idle timer: it cannot know whether a host still holds a handle,
+so idle eviction of long-lived handles belongs to the host (a session registry with an idle TTL).
+
+### A closed handle
+
+```ts
+const run = session.run("go");
+await session.close();          // aborts; the run settles as aborted / session_closed (bounded by backgroundSettleMs)
+await session.run("again");     // throws SessionClosedError (code "ERR_PRISM_SESSION_CLOSED")
+```
+
+`session.close()` ends the handle's live run first: it aborts it with reason `session_closed` and waits for it
+within `limits.backgroundSettleMs`. The run ends as `run.failed` with `error.code: "session_closed"` (status
+`aborted`), and a loop that ignores its signal gets `session_closed` denials, never execution. An abort that came
+first keeps its code (`AbortController` keeps the first reason), so a run `dispose()` aborted still ends
+`agent_disposed`. Then `close()` settles background tasks within the same bound and aborts the rest (an async
+delegation tracked as background work keeps this grace), closes child sessions, leaves the agent's open
+sessions, emits `session.closed` for the id's last handle, and closes every subscriber. A run that outlives the
+bound keeps the handle open: `close()` resolves at the bound, and the handle leaves the agent's open sessions
+(and `session.closed` fires) when the run settles.
+
+From the moment `close()` starts, `run`, `stream`, `resume`, `continue`, `continueStream`, `steer`, `compact` and
+`checkout` throw `SessionClosedError`, and `subscribe()` returns an iterator that is already done. Reads stay
+allowed: `entries()`, `messages()`, `leafId`, `contextMeter()`, `limits()`, and `fork()`, which opens a new handle.
 
 ### Session links
 
@@ -511,7 +583,8 @@ it from `inspect().statusNotes`.
 | `resume(decisions, options?)` | Continues this session's suspended run and yields its events. See [RunResult and session.resume](#runresult-and-sessionresume). |
 | `continue(options?)` / `continueStream(options?)` | Starts a run with no new input on a branch that stopped partway (a crash, a provider failure, a limit, an abort). See [Continuing a run](#continuing-a-run). |
 | `limits()` | Returns `{ limits, counters, remaining, exhausted, breach? }` for the session's cross-run budget. |
-| `close()` | Closes subscribers and settles background tasks; a second call is a no-op. |
+| `close()` | Aborts and awaits a live run (`session_closed`), settles background tasks, closes children and subscribers; after it starts, new work throws `SessionClosedError`. A second call awaits the first. See [A closed handle](#a-closed-handle). |
+| `[Symbol.asyncDispose]()` | Calls `close()`, so `await using session = await agent.session()` closes the handle at scope end. See [Session lifetime](#session-lifetime). |
 
 ### Kernel members kept beyond the core
 
@@ -520,7 +593,7 @@ These members stay because a host in this repo reads them:
 | Member | Why it stays | Used by |
 | --- | --- | --- |
 | `entries()` | The raw branch, for hosts that project or render the transcript — messages plus the `package_state` entries a package's `state.log` appended and the `external_state` entries a driver loop's `run.state(key)` archived. `messages()` derives from the same snapshot. | Prism Agent, AG-UI, observational memory |
-| `checkout(leafId?)` | Re-points a live session at another leaf of its own branch tree. | host branching UIs, `@arnilo/prism-memory-system` (long-term memory), the RPC `checkout` command |
+| `checkout(leafId?)` | Re-points a live session at another leaf of its own branch tree. Throws "Agent session already has an active run" while a run (or a `resume()` that has not yet started its run) holds the session, as `compact()` does; the leaf is unchanged. | host branching UIs, `@arnilo/prism-memory-system` (long-term memory), the RPC `checkout` command |
 | `contextMeter()` | The context-fill read. | Prism Agent's status line |
 | `subscribe(options?)` | A session's live events, run-scoped or `acrossRuns`. | Prism Agent headless, AG-UI |
 | `leafId` | The current leaf; advances on every append. | `checkout`, `fork({ at })`, durable handles |
@@ -589,6 +662,12 @@ event listing every decision, keyed by tool call id), then the resumed run from
   not widen the original call;
 - a drifted agent: the fingerprint covers the model, tools, skills, instructions, hook ids and the loop
   name and revision, and a mismatch is `Agent definition revision or fingerprint mismatch on resume`.
+- a malformed stored state: a missing, negative, non-finite or (except `cost`) fractional counter, or a
+  `deadlineAt` that does not parse, is `AgentRunStateError`. Opening the session already parses its pending
+  suspension, so the open fails the same way. No claim is written, and a handle refused this way still takes new runs.
+
+A resumed run's `wallTimeMs` counter continues from the stored value; the stored `deadlineAt` still decides
+when the wall limit breaches.
 
 Every resumed call is re-gated: `tool.call` runs again on the arguments that will execute (including a
 `modifiedArguments` rewrite), then `tool.execute` and `tool.result`, then the transcript append — the same
@@ -620,6 +699,12 @@ another process, gets a tip conflict and fails with `ERR_PRISM_DECISION_STALE`; 
   claim and continues under the suspended run's id; otherwise it starts a new run. Either way the approved
   call that has no result is answered, never re-executed: `tool_call_outcome_unknown` when the run's
   effect store recorded its dispatch, `tool_call_interrupted` otherwise.
+- A refused `resume()` changes nothing. Every check the resumed run would make before it starts (an active run
+  or a reload in flight, a closing handle, `RunOptions.model` / `effectStore` on a durable run, a loop that cannot
+  be durable, session limits, `chargeTo`, `skills.only`, fingerprint drift) runs before the claim is written and
+  before the stored loaded skills are restored. The suspension stays resumable. From its first check until its run
+  starts, the resume holds the session: a concurrent `run()`, `checkout()` or `compact()` is refused, and
+  `agent.reload()` waits for it as for a run.
 
 ### Nested pending decisions
 
@@ -794,8 +879,8 @@ Pinned member names:
 | Type | Members |
 | --- | --- |
 | `Agent` | `id`, `config`, `commands`, `tools`, `skills`, `sessions`, `models`, `session`, `reload`, `subscribe`, `dispose`, `inspect` |
-| `AgentInspection` | `packages`, `tools`, `skills`, `commands`, `hooks`, `slots`, `store`, `disabled`, `statusNotes` |
-| `Session` | `id`, `run`, `stream`, `steer`, `abort`, `resume`, `continue`, `continueStream`, `messages`, `fork`, `compact`, `limits`, `close`, plus the kernel members `leafId`, `entries`, `checkout`, `contextMeter`, `subscribe`, `getLoadedSkillNames`, `restoreLoadedSkills` |
+| `AgentInspection` | `packages`, `tools`, `skills`, `commands`, `hooks`, `slots`, `store`, `disabled`, `statusNotes`, `sessions` |
+| `Session` | `id`, `run`, `stream`, `steer`, `abort`, `resume`, `continue`, `continueStream`, `messages`, `fork`, `compact`, `limits`, `close`, plus the kernel members `leafId`, `entries`, `checkout`, `contextMeter`, `subscribe`, `getLoadedSkillNames`, `restoreLoadedSkills`, and `[Symbol.asyncDispose]` |
 | `RunResult` | `sessionId`, `runId`, `status`, `leafId`, `text`, `content`, `message`, `messages`, `usage`, `limit`, `attribution`, `error`, `abortReason`, `stopReason`, `stopDetail`, `pending`, `runState`, `output`, `outputError` |
 | `RunOptions` | the per-run overrides (`signal`, `model`, `limits`, `metadata`, `tools`, `principal`, `skills`, `chargeTo`, …); the test lists all 25 |
 | `HostUi` | `request` |

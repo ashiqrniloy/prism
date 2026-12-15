@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ToolExecutionContext } from "@arnilo/prism";
 import { ArtifactBodyStore } from "@arnilo/prism/artifacts";
+import { createLocalWorkFilesystem } from "../../tools/local-filesystem.js";
 import { createWorkHttpClient } from "../http.js";
 import { AgentIdentity } from "../identity.js";
 import {
@@ -176,11 +177,20 @@ describe("createGoogleWorkspaceHttpAdapter", () => {
     assert.equal(calls, 1);
   });
 
-  it("paginates Drive only when pageAll is enabled", async () => {
+  it("paginates Drive with one credential lookup per operation", async () => {
     const urls: URL[] = [];
+    const caller = context();
+    let lookups = 0;
     const adapter = createGoogleWorkspaceHttpAdapter({
       identity,
-      tokenProvider,
+      tokenProvider: {
+        tokenEnv(_identity, signal, receivedCaller) {
+          assert.equal(signal, caller.signal);
+          assert.equal(receivedCaller, caller);
+          lookups += 1;
+          return tokenProvider.tokenEnv();
+        },
+      },
       accessEnvVar: "GOOGLE_ACCESS_TOKEN",
       allowedOps: ["file.list"],
       fetch: async (input) => {
@@ -194,10 +204,11 @@ describe("createGoogleWorkspaceHttpAdapter", () => {
       },
     });
 
-    const pages = await adapter.runOp("file.list", { pageAll: "true" });
+    const pages = await adapter.runOp("file.list", { pageAll: "true" }, caller.signal, caller);
     assert.equal(Array.isArray(pages), true);
     assert.equal((pages as readonly unknown[]).length, 2);
     assert.equal(urls.length, 2);
+    assert.equal(lookups, 1);
     assert.equal(urls[1]?.searchParams.get("pageToken"), "next");
   });
 
@@ -213,7 +224,7 @@ describe("createGoogleWorkspaceHttpAdapter", () => {
         calls += 1;
         return Response.json({});
       },
-    });
+    })();
 
     await assert.rejects(
       () => request({ url: new URL("https://evil.example/messages") }),
@@ -379,7 +390,7 @@ describe("createGoogleWorkspaceHttpAdapter", () => {
     assert.equal(calls.length, count);
   });
 
-  it("uploads a host-local file as bounded multipart content", async () => {
+  it("uploads a file contained in the filesystem root as bounded multipart content", async () => {
     const dir = await mkdtemp(join(tmpdir(), "prism-gws-http-"));
     const filePath = join(dir, "note.txt");
     await writeFile(filePath, "host file");
@@ -390,6 +401,7 @@ describe("createGoogleWorkspaceHttpAdapter", () => {
         tokenProvider,
         accessEnvVar: "GOOGLE_ACCESS_TOKEN",
         allowedOps: ["file.add"],
+        filesystem: createLocalWorkFilesystem(dir),
         fetch: async (_input, init) => {
           body = Buffer.from(init?.body as Uint8Array).toString("utf8");
           return Response.json({ id: "f1" });

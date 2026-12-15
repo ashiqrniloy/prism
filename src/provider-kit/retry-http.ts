@@ -8,7 +8,7 @@
  */
 import type { ProviderFailureClass } from "../contracts.js";
 import { redactSecrets } from "../redaction.js";
-import { classifyProviderFailure } from "./transport.js";
+import { classifyProviderFailure, parseRetryAfterMs } from "./transport.js";
 
 /** Upstream statuses every classifier retries: 429 rate limits and 5xx upstream failures. */
 export const RETRYABLE_STATUSES: ReadonlySet<number> = new Set([429, 500, 502, 503]);
@@ -68,4 +68,53 @@ export function providerHttpError(
     configurable: false,
   });
   return error;
+}
+
+/** A status hint: fixed text, or text chosen from the raw response body (`""` adds nothing). */
+export type ProviderHttpHint = string | ((bodyText: string) => string);
+
+/** Hints by HTTP status; `default` answers any status without its own entry. */
+export interface ProviderHttpHints {
+  readonly [status: number]: ProviderHttpHint;
+  readonly default?: ProviderHttpHint;
+}
+
+/** The `mapHttpError` shape `createRoutedProvider` and `createOpenAICompatibleProvider` take. */
+export type ProviderHttpErrorMapping = (response: Response, bodyText: string, secrets: readonly (string | undefined)[]) => Error;
+
+export interface ProviderHttpErrorMapperSpec {
+  /** Provider name at the head of the message (`<name> request failed: <status>`). */
+  readonly name: string;
+  /** Remediation put in front of the body; hints read the raw body. */
+  readonly hints?: ProviderHttpHints;
+  /** Rewrites the body text after the hint is chosen (strip a link, normalize a phrase). */
+  readonly body?: (bodyText: string, status: number) => string;
+  /**
+   * Decision fields the package sets itself: a parsed `errorCode`, a `retryAfterMs` it overrides
+   * (`undefined` drops the header's), or its own `failureClass`.
+   */
+  readonly decide?: (
+    response: Response,
+    bodyText: string,
+  ) => Partial<Pick<RetryDecisionFields, "errorCode" | "retryAfterMs" | "failureClass">>;
+}
+
+/**
+ * Builds a provider's `mapHttpError` from a hints table (plan 257 Task 7): the status hint (or
+ * `default`) goes in front of the body, `Retry-After` is read from the headers, and the result is
+ * built by `providerHttpError`, so the body still meets `redactSecrets` in one place.
+ */
+export function providerHttpErrorMapper(spec: ProviderHttpErrorMapperSpec): ProviderHttpErrorMapping {
+  return (response, bodyText, secrets) => {
+    const status = response.status;
+    const entry = spec.hints?.[status] ?? spec.hints?.default;
+    const hint = entry === undefined ? "" : typeof entry === "string" ? entry : entry(bodyText);
+    const body = spec.body ? spec.body(bodyText, status) : bodyText;
+    return providerHttpError(
+      spec.name,
+      { status, code: status, retryAfterMs: parseRetryAfterMs(response.headers), ...spec.decide?.(response, bodyText) },
+      hint + body,
+      secrets,
+    );
+  };
 }

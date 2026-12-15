@@ -97,6 +97,38 @@ describe("tool result content on provider wire", () => {
     );
   });
 
+  it("trusted_text_beside_a_value_reaches_every_codec", async () => {
+    // Plan 220.1 Task 12: a status value used to hide the tool's text (stdout, diagnostics, a wiki body) from the model.
+    const message = toToolResultMessage({
+      toolCallId: "c1",
+      name: "bash",
+      value: { returnCode: 0 },
+      content: [{ type: "text", text: "exit code 0\nhello from stdout" }],
+    });
+    const block = message.content.find((part) => part.type === "tool_result");
+    assert.deepEqual(block?.type === "tool_result" ? block.result : undefined, { returnCode: 0 });
+    const request = {
+      model: { provider: "mock", model: "demo" },
+      messages: [
+        { role: "assistant", content: [{ type: "tool_call", id: "c1", name: "bash", arguments: {} }] },
+        message,
+      ] as ProviderMessage[],
+    };
+    const wire = [
+      JSON.stringify(openAIChatBody(request)),
+      JSON.stringify(openAIResponsesBody(request)),
+      JSON.stringify(await anthropicMessagesBody(request)),
+    ];
+    for (const body of wire) assert.ok(body.includes("hello from stdout"), body);
+    // Text the value already carries (its JSON, or a string inside it) is not sent twice.
+    for (const [value, text] of [
+      [{ ok: true }, '{"ok":true}'],
+      [{ text: "line one\nline two", hits: 2 }, "line one\nline two"],
+      ["same", "same"],
+    ] as const)
+      assert.equal(toToolResultMessage({ toolCallId: "c2", name: "t", value, content: [{ type: "text", text }] }).content.length, 1);
+  });
+
   it("serializes an all-empty tool result as the non-empty sentinel", () => {
     const message = toToolResultMessage({ toolCallId: "c1", name: "shell" });
     const block = message.content.find((part) => part.type === "tool_result");
@@ -385,5 +417,14 @@ describe("tool-result images and the request capability gate", () => {
         ]),
       /image/,
     );
+  });
+
+  it("serialize_chat_message_requires_options", () => {
+    const message: ProviderMessage = { role: "user", content: [{ type: "text", text: "hi" }] };
+    // The legacy `(message, capabilities)` form is gone (plan 257 Task 17).
+    // @ts-expect-error ModelCapabilities is not OpenAIChatCodecOptions
+    const typeOnly = () => serializeOpenAIChatMessage(message, { input: ["text"] }, true);
+    void typeOnly;
+    assert.deepEqual(serializeOpenAIChatMessage(message, { reasoningReplay: "drop" }), { role: "user", content: "hi" });
   });
 });

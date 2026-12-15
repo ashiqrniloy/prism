@@ -187,6 +187,8 @@ interface FoldState {
   content: TimelineContentPolicy;
   redactor: SecretRedactor | undefined;
   maxSteps: number;
+  /** Steps not added because the timeline already held `maxSteps`. */
+  droppedSteps: number;
   maxIoBytes: number;
   traceId?: string;
   instrumentation?: { traceId(runId: string): string | undefined };
@@ -219,6 +221,7 @@ function createFoldState(options: TimelineProjectionOptions = {}): FoldState {
     content,
     redactor,
     maxSteps: resolveMaxSteps(options.maxSteps),
+    droppedSteps: 0,
     maxIoBytes: resolveMaxIoBytes(options.maxStepIoBytes),
     traceId: options.traceId,
     instrumentation: options.instrumentation,
@@ -226,8 +229,11 @@ function createFoldState(options: TimelineProjectionOptions = {}): FoldState {
 }
 
 function addStep(state: FoldState, step: MutableStep): MutableStep {
+  // Past the bound the step is counted, not kept: a long run keeps its timeline instead of failing it.
+  // The caller still gets the step to fill in; it is just never projected.
   if (state.steps.length >= state.maxSteps) {
-    throw new TimelineError(`Timeline exceeded maxSteps (${state.maxSteps})`, "ERR_PRISM_TIMELINE_BOUNDS");
+    state.droppedSteps += 1;
+    return step;
   }
   if (state.currentOrigin && !step.origin) step.origin = state.currentOrigin;
   state.steps.push(step);
@@ -724,6 +730,7 @@ function buildTimeline(state: FoldState): ExecutionTimeline {
     ...(cacheHitRate === undefined ? {} : { cacheHitRate }),
     ...(state.restore ? { restore: state.restore } : {}),
     steps: Object.freeze(state.steps.map(freezeStep)),
+    ...(state.droppedSteps > 0 ? { truncated: true as const, droppedSteps: state.droppedSteps } : {}),
     ...(groupByOrigin(state.steps) ? { byOrigin: groupByOrigin(state.steps) } : {}),
     ...(turns ? { turns } : {}),
     ...(exhaustion ? { exhaustion } : {}),
@@ -1001,6 +1008,7 @@ export function projectWorkflowTimeline(
     ...(state.totalUsage ? { usage: state.totalUsage } : {}),
     ...(state.restore ? { restore: state.restore } : {}),
     steps: Object.freeze(state.steps.map(freezeStep)),
+    ...(state.droppedSteps > 0 ? { truncated: true as const, droppedSteps: state.droppedSteps } : {}),
     ...(groupByOrigin(state.steps) ? { byOrigin: groupByOrigin(state.steps) } : {}),
     redacted: state.anyRedacted,
     content: state.content,

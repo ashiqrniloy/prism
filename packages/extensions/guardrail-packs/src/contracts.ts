@@ -59,7 +59,8 @@ export interface GuardrailRule {
   /** `tool_result` with `untrustedOnly` only: tools scanned whatever their trust marking (at most 16). */
   readonly alsoScanTools?: readonly string[];
   /**
-   * Defaults to `deny`. On `tool_call`: `tripwire` also rejects the enclosing run, and `ask` suspends a
+   * Defaults to `deny`. On `tool_call`: `tripwire` denies the call as `deny` does (the hook bus scopes a
+   * `tool.call` deny to the call; the run goes on) and records the decision as `tripwire`, and `ask` suspends a
    * durable run before the call dispatches (the pending decision names this rule) and blocks the call
    * in a run that cannot suspend; it requires `pattern` — an opaque predicate cannot raise an approval
    * (plan 104 Task 3). On a content stage: `deny` refuses the content (the run fails, a steer is

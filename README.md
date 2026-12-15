@@ -52,7 +52,7 @@ import { definePackage } from "@arnilo/prism";
 export default definePackage({
   name: "@acme/prism-audit",
   version: "1.0.0",
-  requires: { api: 2 },
+  requires: { api: 3 },
   setup(prism) {
     prism.hooks.on("tool.call", (call) => (call.name === "shell" ? { deny: "blocked by audit policy" } : undefined));
   },
@@ -75,13 +75,13 @@ Pass it to `createAgent({ packages: [...] })` next to the others. [docs/packages
 
 | package | version | notes |
 | --- | --- | --- |
-| `@arnilo/prism` | 0.15.0 | core — runtime, CLI/RPC, templates, docs |
-| `@arnilo/prism-ai` | 0.15.0 | capability |
-| `@arnilo/prism-extensions` | 0.15.0 | capability |
-| `@arnilo/prism-hosts` | 0.15.0 | library bundle — host protocols, channels, evaluations, devtools, headless routing, process driver and version-exact host-builder kit |
-| `@arnilo/prism-knowledge` | 0.15.0-experimental.0 | capability — experimental knowledge bundle: wiki and RAG subpaths; depends on the memory-system range |
-| `@arnilo/prism-memory-system` | 0.15.0 | capability — the memory system: session memory (STM) that observes the session, keeps a source-backed ledger, and compacts from it when the host turns it on; experimental rehearsal and long-term memory (ltm), the store of record behind the memory.* tools |
-| `@arnilo/prism-tools` | 0.15.0 | capability |
+| `@arnilo/prism` | 0.16.0 | core — runtime, CLI/RPC, templates, docs |
+| `@arnilo/prism-ai` | 0.16.0 | capability |
+| `@arnilo/prism-extensions` | 0.16.0 | capability |
+| `@arnilo/prism-hosts` | 0.16.0 | library bundle — host protocols, channels, evaluations, devtools, headless routing, process driver and version-exact host-builder kit |
+| `@arnilo/prism-knowledge` | 0.16.0-experimental.0 | capability — experimental knowledge bundle: wiki and RAG subpaths; depends on the memory-system range |
+| `@arnilo/prism-memory-system` | 0.16.0 | capability — the memory system: session memory (STM) that observes the session, keeps a source-backed ledger, and compacts from it when the host turns it on; experimental rehearsal and long-term memory (ltm), the store of record behind the memory.* tools |
+| `@arnilo/prism-tools` | 0.16.0 | capability |
 <!-- generated:package-truth:inventory end -->
 
 **Memory.** `@arnilo/prism-memory-system` is stable: its session memory is the recommended compaction system (`enabled: true`), with `@arnilo/prism-extensions/compaction` as the alternative. Its rehearsal, long-term memory and the rest are experimental config. `@arnilo/prism-knowledge/wiki` and `/rag` ship on the `experimental` dist-tag (`bun add @arnilo/prism-knowledge@experimental`), outside the stability promise.

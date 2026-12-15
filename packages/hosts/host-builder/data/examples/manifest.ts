@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createAgent, providerDone, providerTextDelta, toolCallContent } from "@arnilo/prism";
-import { mockProvider } from "@arnilo/prism/testing";
 import { configure, install, installedPackageDir, loadManifest, ManifestError, scopeDirs, setEnabled } from "@arnilo/prism/manifest";
+import { mockProvider } from "@arnilo/prism/testing";
 
 /**
  * The manifest cycle (roadmap Phase 4): install a local package, load it into an agent, disable it,
@@ -82,9 +82,11 @@ export async function demo(): Promise<Record<string, unknown>> {
     // 5. A literal in a secret field is refused; the file is unchanged.
     const manifestPath = scopeDirs({ scope: "project", root, home }).manifestPath;
     const before = await readFile(manifestPath, "utf8");
-    const literal = await codeOf(() => configure(entry.name, { apiKey: "a-literal-key-0123" }, { scope: "project", root, home }));
+    const literal = await codeOf(() =>
+      configure(entry.name, { apiKey: "a-literal-key-0123" }, { scope: "project", root, home, trustProject: () => true }),
+    );
     const unchanged = (await readFile(manifestPath, "utf8")) === before;
-    await configure(entry.name, { apiKey: "env:DEMO_HELLO_KEY" }, { scope: "project", root, home });
+    await configure(entry.name, { apiKey: "env:DEMO_HELLO_KEY" }, { scope: "project", root, home, trustProject: () => true });
 
     // 6. Tamper with one installed file: the load fails closed.
     const file = join(installedPackageDir(scopeDirs({ scope: "project", root, home }).packagesDir, entry.name), "index.js");

@@ -23,7 +23,7 @@ prism add @arnilo/prism-extensions/store-jsonl
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `dir` | `string` | none (required) | Directory holding the session files. A relative path resolves against the process cwd. Missing `dir` fails the package load with a field-naming error. |
+| `dir` | `string` | none (required) | Directory holding the session files. A relative path resolves against the process cwd. Missing `dir` fails the package load with a field-naming error. Host or user scope only. |
 | `queryLimits` | `object` | kernel defaults | Store query limits: `maxListLimit` (100), `maxSearchLimit` (100), `maxSearchQueryBytes`, `maxSearchCursorBytes`, `searchSnippetBytes` (512), `ftsCandidates` (1,000). Host-only; a list or search page above the store's limit is refused. |
 
 ## What it changes

@@ -140,3 +140,40 @@ describe("@arnilo/prism-ai/ollama-cloud package", () => {
     }
   });
 });
+
+// Plan 257 Task 6: `transport.maxCatalogBytes` bounds discovery, and a failed discovery answers the offline catalog.
+describe("ollama-cloud catalog fallback", () => {
+  it("max_catalog_bytes_bounds_discovery", async () => {
+    const previous = process.env.PRISM_TEST_T6_CATALOG_KEY;
+    process.env.PRISM_TEST_T6_CATALOG_KEY = "prism-test-catalog-key";
+    const urls: string[] = [];
+    const big = JSON.stringify({ data: [], models: [], padding: "x".repeat(4096) });
+    const catalogFetch = (async (input: Parameters<typeof fetch>[0]) => {
+      urls.push(String(input));
+      return new Response(big, { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+    const agent = await createAgent({
+      model: { provider: "ollama-cloud", model: "probe" },
+      packages: [
+        ollamaCloud({
+          id: "ollama-cloud-t6",
+          apiKey: "env:PRISM_TEST_T6_CATALOG_KEY",
+          transport: { maxCatalogBytes: 64 },
+          fetch: catalogFetch,
+        }),
+      ],
+    });
+    try {
+      const listed = (await agent.models.list()).filter((entry) => entry.provider === "ollama-cloud-t6");
+      assert.ok(urls.length > 0, "discovery ran");
+      assert.deepEqual(
+        listed.map((entry) => entry.model),
+        ollamaCloudModels.map((entry) => entry.model),
+      );
+    } finally {
+      await agent.dispose();
+      if (previous === undefined) delete process.env.PRISM_TEST_T6_CATALOG_KEY;
+      else process.env.PRISM_TEST_T6_CATALOG_KEY = previous;
+    }
+  });
+});

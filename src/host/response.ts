@@ -53,3 +53,22 @@ export async function requestHostUi<K extends HostUiRequestKind>(
   if (!ui) return UNAVAILABLE;
   return validateHostUiResponse(request, await ui.request(request));
 }
+
+/**
+ * Pass a request's display text — `title`, `detail`, `message`, `placeholder`, each option `label` — through
+ * `redact` (plan 256 Task 5). Data the host acts on (`url`, `command`, `env`, `cwd`, `ref`, `value`, option
+ * `value`, `level`, `multiple`) is kept as is: redacting it would break what the host must do.
+ */
+export function redactUiText<R extends HostUiRequest>(request: R, redact: (text: string) => string): R {
+  const out: Record<string, unknown> = { ...request };
+  for (const field of ["title", "detail", "message", "placeholder"] as const) {
+    const text = out[field];
+    if (typeof text === "string") out[field] = redact(text);
+  }
+  if (request.kind === "select" && Array.isArray(request.options)) {
+    out.options = request.options.map((option) =>
+      typeof option?.label === "string" ? { ...option, label: redact(option.label) } : option,
+    );
+  }
+  return out as R;
+}

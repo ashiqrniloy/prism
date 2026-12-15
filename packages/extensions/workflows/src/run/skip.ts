@@ -83,10 +83,10 @@ export async function skipNode(
     reason,
     timestamp: nowIso(),
   });
-  releaseSuccessors(state, nodeId, emit);
+  releaseSuccessors(state, nodeId);
 }
 
-export function releaseSuccessors(state: SchedulerState, nodeId: string, emit: (event: WorkflowEventInput) => Promise<void>): void {
+export function releaseSuccessors(state: SchedulerState, nodeId: string): void {
   for (const next of state.successors.get(nodeId) ?? []) {
     if (state.skipped.has(next) || state.completed.has(next)) continue;
     const degree = Math.max(0, (state.remainingIndegree.get(next) ?? 0) - 1);
@@ -102,7 +102,6 @@ export function releaseSuccessors(state: SchedulerState, nodeId: string, emit: (
       }
     }
   }
-  void emit;
 }
 
 export function markRemaining(state: SchedulerState, status: "aborted" | "skipped"): void {

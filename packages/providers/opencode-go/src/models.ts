@@ -23,6 +23,8 @@ export interface OpenCodeGoModelConfig extends Omit<ModelConfig, "provider" | "c
 }
 
 export interface ListOpenCodeGoModelsOptions {
+  /** The catalog body ceiling (`transport.maxCatalogBytes`); defaults to the transport's non-streamed body bound (64 KiB). */
+  readonly maxBodyBytes?: number;
   readonly apiKey?: SecretSource;
   readonly fetch?: typeof fetch;
   /** Defaults to official `https://opencode.ai/zen/go/v1`. */
@@ -66,6 +68,9 @@ export function openCodeGoThinkingLevels(modelId: string): readonly string[] | u
   if (id.startsWith("glm-5.2")) return ["low", "medium", "high", "xhigh", "max"]; // ZAI_GLM_5_2_THINKING_LEVELS
   if (id.startsWith("grok-4.6")) return ["low", "medium", "high", "xhigh"]; // XAI_THINKING_LEVELS
   if (id.startsWith("grok-4.5")) return ["low", "medium", "high"];
+  // SubQ (Responses route): every effort but `none` ("Thinking cannot be disabled for this model", probed on Go
+  // 2026-12-10), so a `none` request (STM's retry after an output-cap miss) snaps to `minimal` instead of a 400.
+  if (id.startsWith("subq-")) return ["minimal", "low", "medium", "high", "xhigh", "max"];
   return undefined;
 }
 
@@ -146,7 +151,9 @@ export async function listOpenCodeGoModels(options: ListOpenCodeGoModelsOptions 
     const body = await readBoundedResponseText(response, { secrets: [token] });
     throw new Error(`OpenCode Go model discovery failed: ${response.status} ${redactSecrets(body, [token])}`);
   }
-  const payload = await readBoundedResponseJson<OpenCodeGoModelsResponse>(response);
+  const payload = await readBoundedResponseJson<OpenCodeGoModelsResponse>(response, {
+    ...(options.maxBodyBytes === undefined ? {} : { maxResponseBodyBytes: options.maxBodyBytes }),
+  });
   if (!Array.isArray(payload.data)) throw new Error("OpenCode Go model discovery response missing data array");
   return payload.data.map((entry) => mapOpenCodeGoModel(entry, { provider }));
 }

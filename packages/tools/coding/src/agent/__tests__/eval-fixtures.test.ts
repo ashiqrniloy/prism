@@ -245,6 +245,8 @@ describe("coding adversarial eval fixtures", () => {
         ].join("\n");
         const gitOps = await createGitOperations({ cwd, gitPath: "/usr/bin/git" });
         const applied = await gitOps.apply({ action: "apply", patch });
+        // `reverse` refuses a dirty tree like `apply` (plan 258 Task 11): commit the applied change first.
+        git(cwd, ["commit", "-q", "-am", "injected"]);
         const reversed = await gitOps.apply({ action: "reverse", patch });
         const after = await readFile(join(cwd, "README.md"), "utf8");
         const observed = {

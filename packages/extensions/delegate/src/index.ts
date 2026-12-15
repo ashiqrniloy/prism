@@ -88,7 +88,7 @@ function definitionFor(supplied: Readonly<Record<string, DelegateAgentSource>>) 
     name: DELEGATE_PACKAGE,
     version: manifest.version,
     description: "Sub-agents as a tool: a delegate tool whose child is a linked session limited to the tools of chosen packages.",
-    requires: { api: 2 },
+    requires: { api: 3 },
     capabilities: ["models", "background", "session-state", "sessions"],
     config: delegateConfigSchema,
     setup(prism) {

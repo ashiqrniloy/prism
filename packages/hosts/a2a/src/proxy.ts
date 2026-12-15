@@ -476,6 +476,9 @@ export function createA2ASession(env: A2AProxyEnv, state: A2AContextState, onClo
       closeSubscribers(false);
       onClose();
     },
+    [Symbol.asyncDispose]() {
+      return session.close();
+    },
     async messages() {
       return [...state.messages];
     },

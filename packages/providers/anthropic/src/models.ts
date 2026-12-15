@@ -61,6 +61,8 @@ export interface ListAnthropicModelsOptions {
   readonly baseUrl?: string;
   readonly signal?: AbortSignal;
   readonly provider?: string;
+  /** Byte ceiling for each `/models` page body (the package's `transport.maxCatalogBytes`); defaults to the transport's 64 KiB. */
+  readonly maxBodyBytes?: number;
 }
 
 const EFFORT_LADDER = ["low", "medium", "high", "xhigh", "max"] as const;
@@ -144,7 +146,10 @@ export async function listAnthropicModels(options: ListAnthropicModelsOptions = 
       const body = await readBoundedResponseText(response, { secrets: [token] });
       throw new Error(`Anthropic model discovery failed: ${response.status} ${redactSecrets(body, [token])}`);
     }
-    const payload = await readBoundedResponseJson<{ data?: AnthropicModelEntry[]; has_more?: boolean; last_id?: string | null }>(response);
+    const payload = await readBoundedResponseJson<{ data?: AnthropicModelEntry[]; has_more?: boolean; last_id?: string | null }>(
+      response,
+      options.maxBodyBytes === undefined ? undefined : { maxResponseBodyBytes: options.maxBodyBytes },
+    );
     if (!Array.isArray(payload.data)) throw new Error("Anthropic model discovery response missing data array");
     for (const entry of payload.data) {
       if (entry.lifecycle !== "retired") models.push(mapAnthropicModel(entry, { provider: options.provider }));

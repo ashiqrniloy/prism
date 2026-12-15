@@ -180,17 +180,41 @@ function isBlockedIpv6(address: string): boolean {
   if ((words[0]! & 0xffc0) === 0xfe80 || (words[0]! & 0xffc0) === 0xfec0) return true;
   if ((words[0]! & 0xff00) === 0xff00) return true;
   if (words[0] === 0x2001 && words[1] === 0x0db8) return true;
+  const embedded = embeddedIpv4(words);
+  return embedded !== undefined && isBlockedIpv4(embedded);
+}
+
+/**
+ * The IPv4 address an IPv6 address carries, for the forms a network can translate or relay
+ * to it: mapped/compatible `::ffff:0:0/96` and `::/96`, NAT64 `64:ff9b::/96` (RFC 6052) and
+ * `64:ff9b:1::/48` (RFC 8215, last 32 bits), and 6to4 `2002::/16` (RFC 3056, bits 16–47).
+ * Teredo (`2001::/32`) is not decoded: its client address is obfuscated.
+ */
+function embeddedIpv4(words: readonly number[]): string | undefined {
+  const dotted = (high: number, low: number) => `${high >> 8}.${high & 0xff}.${low >> 8}.${low & 0xff}`;
   const mapped = words.slice(0, 5).every((word) => word === 0) && (words[5] === 0 || words[5] === 0xffff);
-  return mapped && isBlockedIpv4(`${words[6]! >> 8}.${words[6]! & 0xff}.${words[7]! >> 8}.${words[7]! & 0xff}`);
+  const nat64 = words[0] === 0x64 && words[1] === 0xff9b && (words.slice(2, 6).every((word) => word === 0) || words[2] === 1);
+  if (mapped || nat64) return dotted(words[6]!, words[7]!);
+  if (words[0] === 0x2002) return dotted(words[1]!, words[2]!);
+  return undefined;
 }
 
 function parseIpv6Words(address: string): number[] | undefined {
+  const tail = address.slice(address.lastIndexOf(":") + 1);
+  if (tail.includes(".")) {
+    // Dotted IPv4 tail (`::ffff:127.0.0.1`, `64:ff9b::10.0.0.1`): rewrite it as two hex words.
+    if (isIP(tail) !== 4) return undefined;
+    const [a, b, c, d] = tail.split(".").map(Number) as [number, number, number, number];
+    address = `${address.slice(0, address.length - tail.length)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
   const parts = address.split("::");
   if (parts.length > 2) return undefined;
   const left = parts[0] ? parts[0].split(":") : [];
   const right = parts[1] ? parts[1].split(":") : [];
   const missing = 8 - left.length - right.length;
   if (missing < 0 || (parts.length === 1 && missing !== 0)) return undefined;
-  const words = [...left, ...Array.from({ length: missing }, () => "0"), ...right].map((part) => Number.parseInt(part, 16));
+  const words = [...left, ...Array.from({ length: missing }, () => "0"), ...right].map((part) =>
+    /^[0-9a-f]{1,4}$/i.test(part) ? Number.parseInt(part, 16) : Number.NaN,
+  );
   return words.length === 8 && words.every((word) => Number.isInteger(word) && word >= 0 && word <= 0xffff) ? words : undefined;
 }

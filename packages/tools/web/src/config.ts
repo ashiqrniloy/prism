@@ -149,6 +149,7 @@ export const toolsWebConfigSchema: JsonSchema = {
     backend: { type: "string", enum: ["brave", "exa", "firecrawl", "native", "obscura", "searxng", "tavily", "kagi"] },
     apiKey: secretString,
     fetch: {
+      "x-prism-authority": true,
       type: "object",
       properties: {
         backend: { type: "string", enum: ["native", "firecrawl", "off"], default: "native" },
@@ -177,6 +178,7 @@ export const toolsWebConfigSchema: JsonSchema = {
       },
     },
     obscura: {
+      "x-prism-authority": true,
       type: "object",
       properties: {
         binary: { type: "string", minLength: 1, maxLength: 4096 },
@@ -185,6 +187,8 @@ export const toolsWebConfigSchema: JsonSchema = {
       },
     },
     searxng: {
+      "x-prism-authority": true,
+      examples: [{ origin: "http://localhost:8080" }],
       type: "object",
       properties: {
         origin: { type: "string", minLength: 1, maxLength: 4096 },
@@ -193,6 +197,8 @@ export const toolsWebConfigSchema: JsonSchema = {
       required: ["origin"],
     },
     domains: {
+      "x-prism-authority": true,
+      examples: [{}],
       type: "object",
       properties: { allow: domainList, block: domainList },
     },

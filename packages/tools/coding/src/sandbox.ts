@@ -13,10 +13,15 @@ import type { ToolDefinition } from "@arnilo/prism";
 import type { ProcessSandboxBackend } from "./agent/process/types.js";
 import type { RepositoryLimitOptions, RepositoryPathSkip } from "./agent/repository/types.js";
 import type { ShellConfig } from "./agent/shell.js";
+import type { ShellSpillDir } from "./agent/shell-spill.js";
 import { type CreateE2BSandboxOptions, createE2BSandbox } from "./security/e2b-sandbox.js";
 import { createNativeSandbox } from "./security/native-sandbox.js";
-import type { SandboxAdapter } from "./security/sandbox.js";
-import { createSandboxCodingComposition, createSandboxReadOnlyComposition } from "./security/sandbox-coding-operations.js";
+import type { SandboxAdapter, SandboxCapabilities } from "./security/sandbox.js";
+import {
+  createSandboxCodingComposition,
+  createSandboxReadOnlyComposition,
+  type SandboxCodingToolsOptions,
+} from "./security/sandbox-coding-operations.js";
 
 export type CodingSandboxKind = "none" | "native" | "docker" | "e2b";
 
@@ -40,6 +45,16 @@ export interface SelectCodingSandboxOptions {
    * ({@link PACKAGE_SANDBOX_MAX_COMMANDS}). Hand-built adapters keep the library default of 100.
    */
   readonly limits?: { readonly maxCommands?: number };
+  /**
+   * Where the backend's `shell` spills full output on the host (plan 258 Task 2): the package's
+   * per-session store, so the files are deleted with the session. Default: `os.tmpdir()`.
+   */
+  readonly spillDir?: ShellSpillDir;
+  /**
+   * Options for the backend's file tools (plan 258 Task 4): the package's event listener and the
+   * read-before-write guard. Operations stay the backend's.
+   */
+  readonly fileTools?: Pick<SandboxCodingToolsOptions, "read" | "write" | "edit" | "delete" | "move">;
 }
 
 /**
@@ -49,6 +64,8 @@ export interface SelectCodingSandboxOptions {
 export const PACKAGE_SANDBOX_MAX_COMMANDS = Number.MAX_SAFE_INTEGER;
 
 export interface SelectedCodingSandbox {
+  /** Validated backend capabilities when the sandbox was wired. */
+  readonly capabilities?: Readonly<SandboxCapabilities>;
   /** Sandbox-backed tools, or absent when the backend could not be built. */
   readonly tools?: readonly ToolDefinition[];
   /** The cwd the tools operate in (`/workspace` for container backends, the host root for native). */
@@ -132,18 +149,21 @@ export async function selectCodingSandbox(
           sandbox: adapter,
           ...(workspaceRoot ? { workspaceRoot } : {}),
           repository: options.repository,
+          ...(options.fileTools?.read !== undefined ? { read: options.fileTools.read } : {}),
         })
       : createSandboxCodingComposition(options.root, {
           workspaceMode: "sandbox",
           sandbox: adapter,
           ...(workspaceRoot ? { workspaceRoot } : {}),
           repository: options.repository,
-          shell: { shellFamily },
+          shell: { shellFamily, ...(options.spillDir !== undefined ? { spillDir: options.spillDir } : {}) },
+          ...(options.fileTools ?? {}),
         });
     const processes =
       typeof (adapter as ProcessSandboxBackend).startProcess === "function" ? (adapter as ProcessSandboxBackend) : undefined;
     return {
       tools: composition.tools,
+      capabilities: composition.composition.capabilities,
       toolRoot: workspaceRoot ?? "/workspace",
       containment: workspaceRoot === undefined ? "sandbox" : "host",
       ...(close !== undefined ? { close } : {}),

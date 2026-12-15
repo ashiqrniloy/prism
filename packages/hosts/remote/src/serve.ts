@@ -27,7 +27,7 @@ import { RemoteError } from "./errors.js";
 import { bindRemoteHostUi, bindRemoteHostUiOwner, decisionFromAnswer, requestForPending } from "./host-ui.js";
 import { type RemoteLimitOptions, type ResolvedRemoteLimits, resolveRemoteLimits } from "./limits.js";
 import { pendingDecisionsOf } from "./pending.js";
-import type { HostUiRequestParams, InitializeResult, RemoteCapabilities } from "./protocol.js";
+import type { HostUiRequestParams, InitializeResult, RemoteCapabilities, RemoteClientMethod } from "./protocol.js";
 import { type RemoteTransport, stdioTransport } from "./transport.js";
 
 import { type Authenticate, type NetworkTransport, serveNetwork } from "./transports/network.js";
@@ -57,10 +57,29 @@ export interface RemoteResumeAuthority {
   resume(id: string, decisions: readonly Decision[], options?: RunOptions): AsyncIterable<AgentEvent>;
 }
 
+/** Input passed to `ServeAgentOptions.authorize` before dispatching a method, projecting `initialize` inspection, or auto-resuming pending decisions. */
+export interface RemoteAuthorizeInput {
+  readonly principal?: Principal;
+  readonly method: RemoteClientMethod;
+  readonly params: JsonObject;
+  readonly sessionId?: string;
+}
+
+/** Per-method authorizer for `serveAgent`. Returning `false` or throwing fails closed. */
+export type RemoteAuthorize = (input: RemoteAuthorizeInput) => boolean | Promise<boolean>;
+
 export interface ServeAgentOptions {
   readonly resumeAuthority?: RemoteResumeAuthority;
   readonly transport: ServeTransport;
   readonly authenticate?: Authenticate;
+  /**
+   * Optional per-method authorizer checked before every dispatched RPC request, before `initialize` includes
+   * `agent.inspection` (checked with `method: "inspect"`), and before reconnect/reopen pending-decision
+   * auto-resume (checked with `method: "sessions.resume"`). Returning `false` or throwing fails closed:
+   * dispatched requests answer `forbidden` (`-32016`) and run nothing, `initialize` omits `inspection`, and
+   * auto-resume leaves pending decisions unresumed. Session visibility boundaries stay `session_not_found`.
+   */
+  readonly authorize?: RemoteAuthorize;
   /**
    * Derives the kernel `OwnershipScope` for an authenticated connection. Default: `{ userId: principalKeyOf(principal) }`
    * (no `userId` when the agent's own `ownership` sets one), so each principal sees only its own stored sessions.
@@ -116,6 +135,7 @@ export interface ServerState {
   readonly idle: { timer?: ReturnType<typeof setTimeout>; closed: boolean };
   /** The host's `ownershipFor`, else the principal-derived scope. Applied only to authenticated connections. */
   readonly ownershipFor: (principal: Principal) => OwnershipScope;
+  readonly authorize?: RemoteAuthorize;
   readonly operator?: (principal: Principal) => boolean;
   readonly allowModifiedArguments?: boolean;
   readonly resumeAuthority?: RemoteResumeAuthority;
@@ -157,7 +177,10 @@ function routerOf(state: ServerState): EventRouter {
 
 export function createServerState(
   agent: Agent,
-  options: Pick<ServeAgentOptions, "hostUi" | "limits" | "endpointId" | "resumeAuthority">,
+  options: Pick<
+    ServeAgentOptions,
+    "hostUi" | "limits" | "endpointId" | "resumeAuthority" | "authorize" | "ownershipFor" | "operator" | "allowModifiedArguments"
+  >,
 ): ServerState {
   const full = options as Partial<ServeAgentOptions>;
   const sessionOwners = new Map<string, string>();
@@ -170,6 +193,7 @@ export function createServerState(
     lastUsed: new Map(),
     idle: { closed: false },
     ownershipFor: full.ownershipFor ?? ((principal) => principalOwnership(agent, principal)),
+    ...(full.authorize ? { authorize: full.authorize } : {}),
     ...(full.operator ? { operator: full.operator } : {}),
     ...(full.allowModifiedArguments !== undefined ? { allowModifiedArguments: full.allowModifiedArguments } : {}),
     resuming: new Set(),
@@ -326,6 +350,23 @@ function projectResult(session: Session, runId: string, events: readonly AgentEv
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 
 const TERMINAL = new Set(["run.completed", "run.failed", "run.suspended"]);
+const SESSION_PARAM_METHODS: ReadonlySet<RemoteClientMethod> = new Set([
+  "sessions.close",
+  "sessions.messages",
+  "sessions.resume",
+  "sessions.continue",
+  "run",
+  "steer",
+  "abort",
+  "commands.run",
+]);
+
+function sessionIdFromParams(method: RemoteClientMethod, params: JsonObject): string | undefined {
+  if (method === "sessions.open") return typeof params.id === "string" && params.id !== "" ? params.id : undefined;
+  if (SESSION_PARAM_METHODS.has(method))
+    return typeof params.sessionId === "string" && params.sessionId !== "" ? params.sessionId : undefined;
+  return undefined;
+}
 
 export interface ConnectionOptions {
   /** The principal `authenticate` returned for this connection (Task 5). Carried on every run and resume. */
@@ -414,9 +455,25 @@ export function serveConnection(state: ServerState, transport: RemoteTransport, 
   const ownership = principal ? state.ownershipFor(principal) : undefined;
   let detach: (() => void) | undefined;
   let canHostUi = false;
+  let closed = false;
   const delivering = new Set<string>();
   let dispatcher!: Dispatcher;
   let stopAgentEvents: (() => void) | undefined;
+
+  const authorizeMethod = async (method: RemoteClientMethod, params: JsonObject, sessionId?: string): Promise<boolean> => {
+    if (!state.authorize) return true;
+    try {
+      const input: RemoteAuthorizeInput = {
+        ...(principal !== undefined ? { principal } : {}),
+        method,
+        params,
+        ...(sessionId !== undefined ? { sessionId } : {}),
+      };
+      return (await state.authorize(input)) === true;
+    } catch {
+      return false;
+    }
+  };
 
   const session = (id: string): Session => {
     const ownerKey = state.sessionOwners.get(id);
@@ -540,6 +597,7 @@ export function serveConnection(state: ServerState, transport: RemoteTransport, 
     try {
       const pending: readonly PendingDecision[] = pendingDecisionsOf(await target.entries(), state.runStateBounds);
       if (pending.length === 0) return;
+      if (!(await authorizeMethod("sessions.resume", { sessionId: target.id }, target.id))) return;
       const decisions: Decision[] = [];
       for (const item of pending) {
         const params: HostUiRequestParams = {
@@ -552,6 +610,9 @@ export function serveConnection(state: ServerState, transport: RemoteTransport, 
         if (!decision) return;
         decisions.push(decision);
       }
+      if (!(await authorizeMethod("sessions.resume", { sessionId: target.id, decisions: decisions as unknown as JsonValue }, target.id))) {
+        return;
+      }
       await resume(target, decisions, {
         ...(principal ? { principal } : {}),
         ...(ownership ? { ownership } : {}),
@@ -563,7 +624,7 @@ export function serveConnection(state: ServerState, transport: RemoteTransport, 
     }
   }
 
-  const requests: Record<string, RemoteHandler> = {
+  const rawRequests: Record<Exclude<RemoteClientMethod, "initialize">, RemoteHandler> = {
     async "sessions.open"(params) {
       if (params.id !== undefined && typeof params.id !== "string") throw invalid("id must be a string");
       if (params.create !== undefined && typeof params.create !== "boolean") throw invalid("create must be a boolean");
@@ -720,6 +781,16 @@ export function serveConnection(state: ServerState, transport: RemoteTransport, 
     },
   };
 
+  const requests: Record<string, RemoteHandler> = {};
+  for (const [method, handler] of Object.entries(rawRequests) as [Exclude<RemoteClientMethod, "initialize">, RemoteHandler][]) {
+    requests[method] = async (params, context) => {
+      if (!(await authorizeMethod(method, params, sessionIdFromParams(method, params)))) {
+        throw new RemoteError("forbidden", "forbidden");
+      }
+      return await handler(params, context);
+    };
+  }
+
   const offered: RemoteCapabilities = { hostUi: true, "hostUi.secret": true, agentEvents: true, "settled.compact": true };
   dispatcher = createDispatcher({
     transport,
@@ -727,25 +798,31 @@ export function serveConnection(state: ServerState, transport: RemoteTransport, 
     capabilities: offered,
     limits,
     requests,
-    onInitialize: (_params, negotiated): Omit<InitializeResult, "protocol" | "capabilities"> => {
-      canHostUi = negotiated.hostUi === true;
-      if (negotiated.hostUi && state.hostUi) {
-        bindRemoteHostUiOwner(state.hostUi, (sessionId) => state.sessionOwners.get(sessionId));
-        detach = bindRemoteHostUi(state.hostUi, {
-          canSecret: negotiated["hostUi.secret"] === true,
-          principalKey,
-          operator: isOperator,
-          ask: async (params) => (await dispatcher.request("hostUi.request", params as unknown as JsonObject)) as unknown as HostUiResponse,
-        });
-        const owned = state.sessions.get(principalKey);
-        if (owned) {
-          for (const open of owned.values()) void deliverPending(open);
+    onInitialize: async (_params, negotiated): Promise<Omit<InitializeResult, "protocol" | "capabilities">> => {
+      const canInspect = await authorizeMethod("inspect", {});
+      if (!closed) {
+        canHostUi = negotiated.hostUi === true;
+        if (negotiated.hostUi && state.hostUi) {
+          detach?.();
+          bindRemoteHostUiOwner(state.hostUi, (sessionId) => state.sessionOwners.get(sessionId));
+          detach = bindRemoteHostUi(state.hostUi, {
+            canSecret: negotiated["hostUi.secret"] === true,
+            principalKey,
+            operator: isOperator,
+            ask: async (params) =>
+              (await dispatcher.request("hostUi.request", params as unknown as JsonObject)) as unknown as HostUiResponse,
+          });
+          const owned = state.sessions.get(principalKey);
+          if (owned) {
+            for (const open of owned.values()) void deliverPending(open);
+          }
         }
-      }
-      if (negotiated.agentEvents) {
-        stopAgentEvents = subscribeAgentEvents(state, principalKey, isOperator, async (event) => {
-          await dispatcher.notify("agent.event", { event: event as unknown as JsonValue }).catch(() => undefined);
-        });
+        if (negotiated.agentEvents) {
+          stopAgentEvents?.();
+          stopAgentEvents = subscribeAgentEvents(state, principalKey, isOperator, async (event) => {
+            await dispatcher.notify("agent.event", { event: event as unknown as JsonValue }).catch(() => undefined);
+          });
+        }
       }
       return {
         endpointId: state.endpointId,
@@ -754,12 +831,13 @@ export function serveConnection(state: ServerState, transport: RemoteTransport, 
           name: agent.config.name ?? agent.id,
           tools: agent.tools as unknown as JsonObject[],
           skills: agent.skills as unknown as JsonObject[],
-          inspection: agent.inspect(),
+          ...(canInspect ? { inspection: agent.inspect() } : {}),
         },
       };
     },
   });
   void dispatcher.closed.then(() => {
+    closed = true;
     detach?.();
     stopAgentEvents?.();
   });

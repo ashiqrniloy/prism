@@ -25,14 +25,6 @@ import { type LlmCompactionPreparation, type PrepareLlmCompactionOptions, prepar
 import { SUMMARIZATION_SYSTEM_PROMPT, TURN_PREFIX_SYSTEM_PROMPT } from "./prompts.js";
 import { type SerializeCompactionConversationOptions, serializeCompactionConversation, truncate } from "./serialize.js";
 
-/** A synchronous or asynchronous rewrite of the summarization request. */
-/**
- * @deprecated No replacement: nothing reads it since the 0.13 split, no compat baseline tracks it,
- * and no package subpath exports it. Removed at the next breaking cut
- * (docs/_evidence/dead-export-verification-2026-09-03.md).
- */
-export type ProviderRequestTransform = (request: ProviderRequest) => ProviderRequest | Promise<ProviderRequest>;
-
 /**
  * The summary model call for one compaction. `maxTokens` is the output budget the compactor computed for
  * this call; return a client whose model carries at most that budget, clamped to the model's own limit.
@@ -78,8 +70,10 @@ export function createLlmCompactor(options: LlmCompactorOptions): Compactor {
       throwIfAborted(context.signal);
       const prep = prepareLlmCompaction(context, options);
       const secrets = context.secrets ?? [];
-      const summary = await summarizeHistory(context, prep, options, secrets, limits);
-      const turnPrefix = prep.turnPrefixEntries.length ? await summarizeTurnPrefix(context, prep, options, secrets, limits) : "";
+      const [summary, turnPrefix] = await Promise.all([
+        summarizeHistory(context, prep, options, secrets, limits),
+        prep.turnPrefixEntries.length ? summarizeTurnPrefix(context, prep, options, secrets, limits) : "",
+      ]);
       const fileOps = options.includeFileOperations === false ? "" : formatFileOperations(prep.fileOperations);
       const combined = capSummary(
         redactSecrets(

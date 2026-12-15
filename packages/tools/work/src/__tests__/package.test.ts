@@ -86,7 +86,7 @@ function hostServices(services: Record<string, unknown>) {
   return definePackage({
     name: "test-work-host-services",
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup: (prism) => {
       for (const [name, service] of Object.entries(services)) prism.services.provide(name, service);
       listTools = () => prism.tools.list();
@@ -449,7 +449,7 @@ describe("@arnilo/prism-tools/work work_exec config (plan 251 Task 6)", () => {
     const host = definePackage({
       name: "test-work-sandbox-host",
       version: "0.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       setup: (prism) => {
         prism.services.provide("work.sandbox", sandbox);
         listTools = () => prism.tools.list();

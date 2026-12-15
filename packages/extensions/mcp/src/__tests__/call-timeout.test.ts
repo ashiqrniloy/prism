@@ -71,7 +71,7 @@ describe("MCP call timeouts (plan 234 Task 2)", () => {
     const transports = definePackage({
       name: "raw-transport-service",
       version: "1.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       setup(prism) {
         prism.services.provide("mcp.transport", { slow: fixture.clientTransport });
       },

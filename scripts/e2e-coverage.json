@@ -852,7 +852,6 @@
           "packages/tools/coding/src/agent/__tests__/todo.test.ts",
           "packages/tools/coding/src/agent/__tests__/truncate.test.ts",
           "packages/tools/coding/src/agent/__tests__/write.test.ts",
-          "packages/tools/coding/src/security/__tests__/approval.test.ts",
           "packages/tools/coding/src/security/__tests__/docker-sandbox.test.ts",
           "packages/tools/coding/src/security/__tests__/e2b-sandbox-live.test.ts",
           "packages/tools/coding/src/security/__tests__/e2b-sandbox.test.ts",

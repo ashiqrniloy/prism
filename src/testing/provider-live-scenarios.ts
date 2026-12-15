@@ -265,7 +265,8 @@ function terminalErrorSuffix(events: readonly ProviderEvent[], secrets: readonly
   const last = events.at(-1);
   if (last?.type !== "error") return "";
   let message = last.error.message;
-  for (const secret of secrets) if (secret) message = message.split(secret).join("[redacted]");
+  // Longest first, so a secret that is a prefix of another does not leave the longer one's tail.
+  for (const secret of [...secrets].sort((a, b) => b.length - a.length)) if (secret) message = message.split(secret).join("[redacted]");
   return ` (provider error: ${message.slice(0, 500)})`;
 }
 

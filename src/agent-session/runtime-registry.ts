@@ -19,9 +19,11 @@ export interface AgentRuntime {
   packages: LoadedPackages;
   /** Set for the duration of `agent.reload()`: a run that starts now would see a half-swapped runtime. */
   reloading?: boolean;
+  /** Plan 255 Task 4: set when `dispose()` starts, so `fork()` refuses to register a session on a disposed agent. */
+  disposed?: boolean;
   /**
-   * Plan 177 Task 5: sessions open on this agent, added when a session opens and dropped by its
-   * `close()`. `dispose()` aborts and closes each one. Structural type keeps this leaf session-free.
+   * Plan 177 Task 5: sessions open on this agent, added when a session opens and dropped once its
+   * `close()` began and its live run settled (plan 255 Task 4). `dispose()` aborts and closes each one. Structural type keeps this leaf session-free.
    */
   readonly openSessions: OpenSessionRegistry<OpenSessionHandle>;
   emitAgentEvent?(event: AgentEvent): void;

@@ -26,14 +26,15 @@ const agent = await createAgent({
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `root` | — (required) | Workspace root. `AGENTS.md` is searched from here up to the enclosing trusted root; `SYSTEM.md` is read here. A missing `root` fails the load naming the field. |
+| `root` | — (required) | Workspace root. `AGENTS.md` is searched from here up to the enclosing trusted root; `SYSTEM.md` is read here. A missing `root` fails the load naming the field. Host or user scope only. |
 | `agentsMd` | `true` | Load the `AGENTS.md` layers. |
 | `systemMd` | `true` | Load the `SYSTEM.md` layer under `root` (and under `globalRoot` when set). |
-| `globalRoot` | none | Reads `<globalRoot>/.prism/agent/SYSTEM.md`. **No home-directory scan without it.** |
-| `trustedRoots` | `[root]` | Extra trusted roots for the file trust gate. |
+| `globalRoot` | none | Reads `<globalRoot>/.prism/agent/SYSTEM.md`. **No home-directory scan without it.** Host or user scope only. |
+| `trustedRoots` | `[root]` | Extra trusted roots for the file trust gate. Host or user scope only. |
 | `files` | `[]` | Extra explicit instruction files, treated as project (`source: "app"`) layers and trusted by being named. |
+| `maxLayerBytes` | `65536` | Positive byte limit per root, ancestor, global or explicit instruction file. Only host or user configuration can set it. |
 | `nested` | `true` | Load a subtree's `AGENTS.md` / `CLAUDE.md` after a tool result first touches it. `false` restores root-only behavior; an object accepts `maxFileBytes` (default 16,384) and `maxFiles` (default 16); the host's values are the caps. |
-| `skills.enabled` | `true` | Discover and register `SKILL.md` files at setup. |
+| `skills.enabled` | `true` | Discover and register `SKILL.md` files at setup. The whole `skills` key is host or user scope only. |
 | `skills.roots` | standard roots | Skill roots, relative to `root` unless absolute. **Replaces** the default roots. |
 
 ## Layers and order
@@ -120,13 +121,15 @@ read only when `globalRoot` names them — there is no home-directory scan by de
 
 ## Caching
 
+Root layers read at most `maxLayerBytes + 1` bytes each. If the file exceeds the limit, the prompt keeps complete lines through the last newline within the limit and adds `[truncated: <n> bytes omitted from <file>]`. If no line fits, only the marker appears. The agent warns once per path and file size. Nested instructions keep their own skip limits.
+
 Prompt files are read once per session and cached in agent state keyed by path and mtime. A new run
 re-checks the mtimes (one `stat` per candidate path, no read); a changed file re-reads, an unchanged
 one keeps the cached layers. The `AGENTS.md` / `CLAUDE.md` pair also re-checks both mtimes, so a new
 `AGENTS.md` takes over from a `CLAUDE.md` on the next run. Nested files use the same path+mtime
 cache per session, but only when a new tool result first touches their directory; a frozen insertion
 is re-applied without reading. Skills are discovered once at setup and do not participate in the
-per-run cache check. There is no filesystem read per turn after the first.
+per-run cache check. There is no filesystem read per turn after the first. Both caches release the session on `session.closed`.
 
 ## Libraries
 

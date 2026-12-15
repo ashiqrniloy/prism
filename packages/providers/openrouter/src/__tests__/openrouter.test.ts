@@ -282,7 +282,9 @@ describe("OpenRouter", () => {
       const session = await agent.session();
       seen.length = 0; // the setup probe has no request, so no session
       assert.equal((await session.run("hi")).status, "completed");
-      assert.deepEqual(seen, [{ package: "@arnilo/prism-ai/openrouter", sessionId: session.id, principal }]);
+      const signal = seen[0]?.signal;
+      assert.ok(signal instanceof AbortSignal);
+      assert.deepEqual(seen, [{ package: "@arnilo/prism-ai/openrouter", sessionId: session.id, principal, signal }]);
     } finally {
       await agent.dispose();
     }

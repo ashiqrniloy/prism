@@ -215,6 +215,7 @@ describe("createMicrosoft365HttpAdapter", () => {
         scanAttachment: () => undefined,
         filesystem: {
           root: "/sandbox",
+          rootKind: "remote",
           async readFile() {
             return Buffer.alloc(0);
           },

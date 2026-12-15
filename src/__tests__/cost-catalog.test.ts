@@ -20,8 +20,10 @@ function ctxFixture(catalog?: CostCatalog) {
   const session = {
     id: "session-1",
     agent: { config: { costCatalog: catalog } },
-    activeLedger: ledgerOf(records),
-    activeOwnership: { tenantId: "tenant-a", accountId: "account-a", userId: "user-a" },
+    runScope: {
+      ledger: ledgerOf(records),
+      ownership: { tenantId: "tenant-a", accountId: "account-a", userId: "user-a" },
+    },
   } as unknown as SessionHost;
   const runUsage = createUsageAccumulator();
   const ctx = {

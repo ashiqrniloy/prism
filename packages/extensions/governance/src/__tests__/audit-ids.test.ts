@@ -70,7 +70,7 @@ function providerPackageFor(provider: ModelProvider) {
   return definePackage({
     name: "@test/governance-ids-provider",
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       prism.providers.register(provider);
     },
@@ -83,7 +83,7 @@ function captureAuditPackage() {
   return definePackage({
     name: "@test/governance-ids-capture",
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       capturedAudit = prism.services.consume<{ store: PolicyDecisionStore }>("governance.audit");
     },
@@ -95,7 +95,7 @@ function rewriterPackage() {
   return definePackage({
     name: "@test/governance-ids-rewriter",
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       prism.hooks.on("tool.call", (payload) =>
         payload.args.path === "a.txt" ? { rewrite: { ...payload.args, path: "/abs/a.txt" } } : undefined,

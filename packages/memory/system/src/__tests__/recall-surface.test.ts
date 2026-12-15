@@ -272,4 +272,27 @@ describe("one recall surface (plan 219 Task 4)", () => {
     const offValue = (await off.execute({ ids: [active.id] } as JsonObject, contextFor(session))).value as { unknown: readonly string[] };
     assert.deepEqual(offValue.unknown, [active.id]);
   });
+
+  it("omitted_ltm_keeps_session_only_recall_valid_and_ltm_tier_unavailable", async () => {
+    for (const config of [{ enabled: true }, { enabled: true, ltm: false }] as readonly MemorySystemConfig[]) {
+      const agent = await createAgent({ model: MODEL, packages: [memorySystem(config)] });
+      try {
+        const memoryTools = agent.inspect().tools.filter((tool) => tool.name.startsWith("memory."));
+        assert.deepEqual(
+          memoryTools.map((tool) => tool.name),
+          ["memory.recall"],
+          `only session-tier memory.recall is registered for ${JSON.stringify(config)}`,
+        );
+      } finally {
+        await agent.dispose();
+      }
+    }
+    const tool = createSessionRecallTool(createSessionRecall({ enabled: () => true }));
+    const session = fakeSession(branch);
+    const hit = await tool.execute({ query: "blue cluster" } as JsonObject, contextFor(session));
+    assert.equal((hit.value as { found: boolean }).found, true);
+    assert.match(text(hit), /blue cluster/);
+    const deniedLtm = await tool.execute({ query: "blue cluster", tier: "ltm" } as JsonObject, contextFor(session));
+    assert.equal((deniedLtm.value as { reason: string }).reason, "tier_unavailable");
+  });
 });

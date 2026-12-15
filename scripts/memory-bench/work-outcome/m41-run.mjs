@@ -516,7 +516,7 @@ function m41Observer(record) {
   return definePackage({
     name: "m41-observer",
     version: "0.13.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(api) {
       api.hooks.on("model.request", (request) => {
         if (!(request.tools ?? []).some((tool) => tool.name === "run_command")) return;
@@ -933,7 +933,7 @@ async function proposeSkills({ persona, model, providers, ltm, skillsDir, gradua
   const accept = definePackage({
     name: "m41-host-skills",
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       prism.services.provide(MEMORY_SKILL_ACCEPT_SERVICE, async (draft) => {
         if (lastAnswer === false) out.writesAfterRefusal += 1;

@@ -1,12 +1,18 @@
+import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, it } from "bun:test";
+import { fileURLToPath } from "node:url";
+import { providerError } from "../models/events.js";
+import { createDefaultRetryPolicy } from "../models/retry.js";
+import { providerHttpError } from "../provider-kit/retry-http.js";
 import {
   classifyProviderFailure,
   DEFAULT_MAX_BUFFER_BYTES,
   DEFAULT_MAX_EVENT_BYTES,
   DEFAULT_MAX_RESPONSE_BODY_BYTES,
+  fetchWithStreamTimeouts,
   httpStatusError,
   ProviderTransportError,
   parseJsonObjectArguments,
@@ -17,9 +23,6 @@ import {
   readSseEvents,
   tryParseJsonObjectArguments,
 } from "../provider-kit/transport.js";
-import { providerHttpError } from "../provider-kit/retry-http.js";
-import { providerError } from "../models/events.js";
-import { createDefaultRetryPolicy } from "../models/retry.js";
 
 function stream(chunks: readonly (string | Uint8Array)[]): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
@@ -69,6 +72,17 @@ describe("provider transport primitives", () => {
       [new Error("unclassified"), "unknown"],
     ] as const) {
       assert.equal(classifyProviderFailure(error), expected);
+    }
+  });
+
+  it("status_408_and_425_are_transient", async () => {
+    // Plan 257 Task 3: OpenRouter answers 408 for an upstream timeout; the `>= 400` rule made both permanent.
+    const policy = createDefaultRetryPolicy({ jitter: 0 });
+    for (const status of [408, 425]) {
+      const error = Object.assign(new Error(`request failed: ${status}`), { code: status });
+      assert.equal(classifyProviderFailure(error), "transient", String(status));
+      const decision = await policy.decide({ sessionId: "s", runId: "r", attempt: 1, error: providerError(error).error });
+      assert.deepEqual(decision, { retry: true, delayMs: 500 }, `${status} backs off`);
     }
   });
 
@@ -486,3 +500,101 @@ function deepEqualShape(actual: unknown, expected: unknown): boolean {
     deepEqualShape((actual as Record<string, unknown>)[key], (expected as Record<string, unknown>)[key]),
   );
 }
+
+describe("stream readers cancel the body before releasing it (plan 257 Task 2)", () => {
+  /** A source that reports whether it was cancelled and never closes on its own. */
+  function trackedSource(chunks: readonly string[]): { body: ReadableStream<Uint8Array>; state: { cancelled: boolean } } {
+    const state = { cancelled: false };
+    const encoder = new TextEncoder();
+    let index = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (index < chunks.length) controller.enqueue(encoder.encode(chunks[index++] as string));
+        // Past the last chunk the stream stays open, like a socket still waiting on the provider.
+      },
+      cancel() {
+        state.cancelled = true;
+      },
+    });
+    return { body, state };
+  }
+
+  /** Counts abort listeners attached to `signal` that are still live. */
+  function countedSignal(signal: AbortSignal): { live: () => number } {
+    let live = 0;
+    const add = signal.addEventListener.bind(signal);
+    const remove = signal.removeEventListener.bind(signal);
+    signal.addEventListener = ((type: string, listener: EventListenerOrEventListenerObject, opts?: unknown) => {
+      if (type === "abort") live++;
+      add(type, listener, opts as AddEventListenerOptions);
+    }) as typeof signal.addEventListener;
+    signal.removeEventListener = ((type: string, listener: EventListenerOrEventListenerObject, opts?: unknown) => {
+      if (type === "abort") live--;
+      remove(type, listener, opts as EventListenerOptions);
+    }) as typeof signal.removeEventListener;
+    return { live: () => live };
+  }
+
+  it("early_break_cancels_the_source_body", async () => {
+    const { body, state } = trackedSource(["data: one\n\n", "data: two\n\n"]);
+    for await (const _event of readSseEvents(body)) break;
+    assert.equal(state.cancelled, true);
+    assert.equal(body.locked, false);
+  });
+
+  it("wrapped_body_cancel_removes_the_abort_listener_and_timer", async () => {
+    const { body: upstream, state } = trackedSource(["data: one\n\n", "data: two\n\n"]);
+    const run = new AbortController();
+    const counter = countedSignal(run.signal);
+    const response = await fetchWithStreamTimeouts(
+      "https://provider.test/stream",
+      { signal: run.signal },
+      { fetch: (async () => new Response(upstream)) as unknown as typeof fetch, timeouts: { idleMs: 60_000 } },
+    );
+    assert.equal(counter.live(), 1);
+    for await (const _event of readSseEvents(response.body as ReadableStream<Uint8Array>)) break;
+    assert.equal(state.cancelled, true);
+    assert.equal(counter.live(), 0);
+  });
+
+  it("event_overflow_cancels_the_body", async () => {
+    const { body, state } = trackedSource([`data: ${"x".repeat(64)}\n\n`]);
+    await assert.rejects(collectEvents(body, { maxEventBytes: 16 }), (error: unknown) => {
+      return error instanceof ProviderTransportError && error.code === "sse_event_overflow";
+    });
+    assert.equal(state.cancelled, true);
+  });
+
+  it("oversize_error_body_cancels_the_body", async () => {
+    const { body, state } = trackedSource(["x".repeat(64)]);
+    await assert.rejects(
+      readBoundedResponseText(new Response(body, { status: 500 }), { maxResponseBodyBytes: 16 }),
+      (error: unknown) => error instanceof ProviderTransportError && error.code === "response_body_overflow",
+    );
+    assert.equal(state.cancelled, true);
+  });
+
+  it("idle_timer_does_not_hold_the_process", async () => {
+    const script = `
+      import { fetchWithStreamTimeouts } from ${JSON.stringify(fileURLToPath(new URL("../provider-kit/transport.ts", import.meta.url)))};
+      const upstream = new ReadableStream({ pull() {} });
+      const response = await fetchWithStreamTimeouts("https://provider.test/stream", {}, {
+        fetch: async () => new Response(upstream),
+        timeouts: { idleMs: 300_000 },
+      });
+      const reader = response.body.getReader();
+      reader.read();
+    `;
+    const started = Date.now();
+    const child = spawn(process.execPath, ["-e", script], { stdio: ["ignore", "ignore", "pipe"] });
+    let stderr = "";
+    child.stderr?.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
+    const timer = setTimeout(() => child.kill(), 5_000);
+    const code = await new Promise<number | null>((resolve) => child.on("exit", resolve));
+    clearTimeout(timer);
+    assert.equal(code, 0, stderr);
+    assert.ok(Date.now() - started < 3_000, `child took ${Date.now() - started} ms`);
+  });
+});

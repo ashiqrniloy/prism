@@ -143,7 +143,9 @@ export interface AgentConfig {
   /**
    * Removes contributions by id after every package has run `setup`, so a package cannot re-add one:
    * tool and skill names (package or host), command names, and hook registration ids
-   * (`<package>:<hook>[#id]`). An id nothing carries fails the load with `unknown_disable_id`.
+   * (`<package>:<hook>[#id]`). `packages` names listed packages that never load: their `setup` does
+   * not run, so they register, claim and provide nothing, and a package that requires one fails the
+   * load as if it were missing. An id nothing carries fails the load with `unknown_disable_id`.
    */
   readonly disable?: AgentDisable;
   /** Host capabilities (UI, …). A host without `ui` answers every request `unavailable`. */
@@ -248,6 +250,21 @@ export class AgentDisposedError extends Error {
   constructor(message = "Agent has been disposed") {
     super(message);
     this.name = "AgentDisposedError";
+  }
+}
+
+export const SESSION_CLOSED_CODE = "ERR_PRISM_SESSION_CLOSED";
+
+/**
+ * Raised by a session's `run`, `stream`, `resume`, `continue`, `continueStream`, `steer`, `compact` and
+ * `checkout` once its `close()` has started (plan 255 Task 4). A run live at `close()` is aborted with the
+ * lowercase code `session_closed` instead, which is also the code a tool round gets after that abort.
+ */
+export class SessionClosedError extends Error {
+  readonly code = SESSION_CLOSED_CODE;
+  constructor(message = "Session has been closed") {
+    super(message);
+    this.name = "SessionClosedError";
   }
 }
 
@@ -371,6 +388,12 @@ export interface AgentCeilings {
   readonly branchReadPages?: number;
   /** Upper bound for `tools.concurrency` [`MAX_TOOL_CONCURRENCY`, 16]. */
   readonly toolConcurrency?: number;
+  /**
+   * Characters of the redacted, sorted, indented argument JSON a kernel `host.ui` confirm shows. A longer call is
+   * not prompted: it suspends with the full call in its pending decision, or is denied under `approvals: "deny"`
+   * [32,768].
+   */
+  readonly askPreviewChars?: number;
 }
 
 /** Every ceiling resolved: the host's value, or the shipped default. */

@@ -1,34 +1,97 @@
 import { afterEach, test } from "bun:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { HostConfig } from "../host/index.js";
 import { loadHostConfig } from "../host/index.js";
 import { createResearchWorker } from "../host/research.js";
 
 const MODEL = { provider: "mock", model: "m", limits: { contextWindow: 64_000, maxOutputTokens: 0 } };
 const KEY_ENV = "PRISM_TEST_HOST_BRAVE_KEY";
+const BIN = fileURLToPath(new URL("../../bin/prism-agent.ts", import.meta.url));
 
 afterEach(() => {
   delete process.env[KEY_ENV];
 });
 
-function configFile(web: Record<string, unknown>): { path: string; root: string } {
-  const root = mkdtempSync(join(tmpdir(), "prism-agent-config-"));
+function configFile(web: Record<string, unknown>, workspaceField?: string) {
+  const root = mkdtempSync(join(realpathSync(tmpdir()), "prism-agent-config-"));
   const path = join(root, "prism-agent.json");
+  const workspace = join(root, "workspace");
+  mkdirSync(workspace);
   writeFileSync(
     path,
     JSON.stringify({
       models: { orchestrator: MODEL, coding: MODEL, research: MODEL },
       storePath: join(root, "sessions.db"),
-      workspace: join(root, "workspace"),
+      workspace: workspaceField ?? workspace,
       approval: "ask",
       web,
     }),
   );
-  return { path, root };
+  return { path, root, workspace };
 }
+
+function cli(cwd: string, args: readonly string[]) {
+  const result = spawnSync(process.execPath, [BIN, ...args], {
+    cwd,
+    encoding: "utf8",
+    timeout: 15_000,
+    env: { ...process.env, PRISM_AGENT_MOCK: "text" },
+  });
+  if (result.error) throw result.error;
+  return result;
+}
+
+test("host_config_inside_workspace_is_refused", () => {
+  const { path, root, workspace } = configFile({ backend: "obscura" }, ".");
+  const inside = join(workspace, "prism-agent.json");
+  try {
+    renameSync(path, inside);
+    for (const args of [["run", "hello"], ["resume", "--session", "s"], ["recover"], ["schedule"], ["acp"]]) {
+      const result = cli(workspace, args);
+      assert.equal(result.status, 2, result.stderr);
+      assert.equal(result.stdout.trim(), '{"type":"prism-agent.exit","code":2}');
+      assert.equal(
+        result.stderr.trim(),
+        `prism-agent config ${inside} is inside the workspace .; the agent can write it. Keep the host config outside the workspace.`,
+      );
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 90_000);
+
+test("host_config_beside_workspace_starts", () => {
+  const { root } = configFile({ backend: "obscura" });
+  try {
+    const result = cli(root, ["run", "hello"]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim().split("\n").at(-1), '{"type":"prism-agent.exit","code":0}');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("linked_config_into_workspace_is_refused", () => {
+  const { path, root, workspace } = configFile({ backend: "obscura" });
+  try {
+    const inside = join(workspace, process.platform === "win32" ? "..settings.json" : "..host\\settings.json");
+    renameSync(path, inside);
+    symlinkSync(inside, path);
+    for (const config of ["prism-agent.json", inside]) {
+      const result = cli(root, ["run", "--config", config, "hello"]);
+      assert.equal(result.status, 2, result.stderr);
+      assert.equal(result.stdout.trim(), '{"type":"prism-agent.exit","code":2}');
+      assert.match(result.stderr, /is inside the workspace/);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test("host_config_accepts_web_fetch_domains_cache", () => {
   const { path, root } = configFile({

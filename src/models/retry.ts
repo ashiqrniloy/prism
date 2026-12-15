@@ -49,6 +49,8 @@ const TRANSIENT_CODES: ReadonlySet<string | number> = new Set<string | number>([
   "rate_limit",
   "overloaded",
   "temporarily_unavailable",
+  // `classifyProviderFailure` already calls 408/425 transient; these entries stay for custom providers
+  // that set a numeric `code` without a `failureClass`.
   408,
   425,
   429,
@@ -58,8 +60,11 @@ const TRANSIENT_CODES: ReadonlySet<string | number> = new Set<string | number>([
   504,
 ]);
 
-/** Failure classes no retry can fix: the same request meets the same answer until the caller acts. */
-const NEVER_RETRIED = new Set<ErrorInfo["failureClass"]>(["quota", "auth", "permanent", "context_overflow"]);
+/**
+ * Failure classes no retry can fix, whatever code a host lists: the same request meets the same answer
+ * until the caller acts. `permanent` is not here: a code the host lists explicitly can override it.
+ */
+const NEVER_RETRIED = new Set<ErrorInfo["failureClass"]>(["quota", "auth", "context_overflow"]);
 
 export function createDefaultRetryPolicy(options: DefaultRetryPolicyOptions = {}): RetryPolicy {
   const maxAttempts = Math.max(1, options.maxAttempts ?? DEFAULT_RETRY_MAX_ATTEMPTS);
@@ -68,11 +73,11 @@ export function createDefaultRetryPolicy(options: DefaultRetryPolicyOptions = {}
   const maxRetryAfterMs = Math.max(0, options.maxRetryAfterMs ?? DEFAULT_MAX_RETRY_AFTER_MS);
   const jitter = Math.min(1, Math.max(0, options.jitter ?? 0.25));
   const random = options.random ?? Math.random;
-  const transientCodes = new Set([...TRANSIENT_CODES, ...(options.transientCodes ?? [])]);
+  const hostCodes = new Set(options.transientCodes ?? []);
   return {
     name: options.name ?? "default-retry",
     decide(context) {
-      if (context.signal?.aborted || context.attempt >= maxAttempts || !isTransientErrorInfo(context.error, transientCodes))
+      if (context.signal?.aborted || context.attempt >= maxAttempts || !isTransientErrorInfo(context.error, TRANSIENT_CODES, hostCodes))
         return { retry: false };
       // The provider's backpressure hint is the delay, exactly, when it is within the bound; a longer
       // hint fails the turn now rather than pinning the run, so a hostile `Retry-After` costs nothing.
@@ -90,13 +95,23 @@ export function createDefaultRetryPolicy(options: DefaultRetryPolicyOptions = {}
 /**
  * Whether a failure is worth another attempt, from its structured fields only: `name`, `failureClass`
  * and `code`. Message text is never read, so wording ("connection aborted") cannot flip the answer.
+ * `transientCodes` is the default table and never overrides a `permanent` class; `hostCodes` are codes
+ * the caller listed explicitly, and they do (plan 257 Task 3). Neither overrides `auth`, `quota` or
+ * `context_overflow`.
  */
-export function isTransientErrorInfo(error: ErrorInfo, transientCodes: ReadonlySet<string | number> = TRANSIENT_CODES): boolean {
+export function isTransientErrorInfo(
+  error: ErrorInfo,
+  transientCodes: ReadonlySet<string | number> = TRANSIENT_CODES,
+  hostCodes?: ReadonlySet<string | number>,
+): boolean {
   if (error.name === "AbortError") return false;
   // A quota failure is a plan state, not congestion: the same attempt consumes the same allowance
   // and cannot succeed until the caller acts, so a 429 alone must not make it transient.
   if (NEVER_RETRIED.has(error.failureClass)) return false;
-  if (error.code !== undefined && transientCodes.has(typeof error.code === "string" ? normalizeCode(error.code) : error.code)) return true;
+  const code = error.code === undefined ? undefined : typeof error.code === "string" ? normalizeCode(error.code) : error.code;
+  if (code !== undefined && hostCodes?.has(code)) return true;
+  if (error.failureClass === "permanent") return false;
+  if (code !== undefined && transientCodes.has(code)) return true;
   return error.failureClass === "transient" || error.failureClass === "rate_limited";
 }
 

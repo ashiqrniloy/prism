@@ -27,21 +27,26 @@ import { createAskUserDecisionTool } from "./agent/ask-user-decision.js";
 import { createCodingCheckTool } from "./agent/checks.js";
 import { createDiagnosticsTool, type DiagnosticsToolHandle } from "./agent/diagnostics-tool.js";
 import type { ForgeCredentialResolverSource } from "./agent/forge/index.js";
+import { createGitAwareRepositoryOperations } from "./agent/git-aware-repository.js";
 import { type CommitIdentity, resolveCommitIdentity } from "./agent/git-identity.js";
 import { createGitTools } from "./agent/git-tools.js";
 import { createCodingTools, createReadOnlyTools, type ProcessSandboxBackend, type ToolsOptions } from "./agent/index.js";
+import { createReadPathSet, type ReadPathSet } from "./agent/read-path-set.js";
+import { findRipgrep } from "./agent/repository/ripgrep.js";
 import { getShellConfig, type ShellConfig } from "./agent/shell.js";
 import { createBackgroundProcesses } from "./agent/shell-background.js";
+import { createSessionSpillStore, type SessionSpillStore } from "./agent/shell-spill.js";
 import { createTodoContinuationDecision, createTodoWriteTool } from "./agent/todo.js";
 import { createAskUserHostHook } from "./ask-user-host.js";
 import { type ToolsCodingConfig, toolsCodingConfigSchema } from "./config.js";
 import { createHardDenyHook } from "./hard-deny.js";
+import { createCodingEventListener } from "./package-events.js";
 import { withDurablePrincipal } from "./principal-guard.js";
 import { compileProtectedPaths } from "./protected-paths.js";
 import { type CodingSandboxKind, selectCodingSandbox } from "./sandbox.js";
 import { compileCommandRules } from "./security/command-rules.js";
 import { createEgressPolicy } from "./security/egress/index.js";
-import { createCodingTargets } from "./targets.js";
+import { createCodingTargets, createSkillRoots } from "./targets.js";
 import { createWorkspaceService, createWorktreeRouting, type WorkspaceService, WorkspaceServiceError } from "./workspace/index.js";
 
 // The moved agent and security surfaces keep their names, now behind one entry point.
@@ -57,6 +62,7 @@ export type {
   ToolsCodingGitConfig,
   ToolsCodingLanguageConfig,
   ToolsCodingLanguageServerConfig,
+  ToolsCodingLimitsConfig,
   ToolsCodingPrincipalConfig,
   ToolsCodingRepositoryConfig,
   ToolsCodingSandboxLimitsConfig,
@@ -66,6 +72,8 @@ export type {
 } from "./config.js";
 export { toolsCodingConfigSchema } from "./config.js";
 export { createHardDenyHook, type HardDenyOptions, UNGUARDED_SHELL_ASK } from "./hard-deny.js";
+export { CODING_FILE_CHANGED_EVENT, CODING_PERMISSION_DENIED_EVENT } from "./package-events.js";
+export type { CodingToolRootsOptions, ReadRootsFn } from "./paths.js";
 export {
   compileProtectedPaths,
   DEFAULT_PROTECTED_READ,
@@ -80,7 +88,7 @@ export {
 
 /**
  * The service a policy package (`approval`, `governance`) provides to say it decides tool calls, so
- * the unsandboxed `shell` guard stands down. Its value is a marker `{ package: <name> }`.
+ * the host filesystem `shell` guard stands down. Its value is a marker `{ package: <name> }`.
  */
 export const TOOL_POLICY_SERVICE = "tool-policy";
 export {
@@ -116,7 +124,7 @@ const definition = definePackage<ToolsCodingConfig>({
   version: manifest.version,
   description:
     "File, search, shell, git, check, todo, and ask-user coding tools with declared effects, in-tool containment, and tool.call hard denies.",
-  requires: { api: 2 },
+  requires: { api: 3 },
   capabilities: ["host-ui", "credentials"],
   config: toolsCodingConfigSchema,
   setup: async (prism) => {
@@ -152,12 +160,16 @@ const definition = definePackage<ToolsCodingConfig>({
     const protectedPaths = compileProtectedPaths(prism.config.protectedPaths);
     const options: ToolsOptions = {};
     // `grep`/`glob` walking a directory skip read-protected files (a named file is the hook's call).
+    const { ripgrep: ripgrepMode, ...repositoryLimits } = prism.config.repository ?? {};
     options.repository = {
-      ...(prism.config.repository ?? {}),
+      ...repositoryLimits,
       skipPath: (relativePath) => protectedPaths.read.match(relativePath) !== undefined,
     };
     if (prism.config.ceilings !== undefined) options.ceilings = prism.config.ceilings;
     if (prism.config.shell?.timeoutMs !== undefined) options.shell = { timeout: prism.config.shell.timeoutMs / 1000 };
+
+    // Resolved once, never from the model; host tools only (a sandbox searches inside its backend).
+    const ripgrepPath = ripgrepMode === "off" ? undefined : findRipgrep();
 
     let toolRoot = resolve(root);
     let shellAvailable = prism.config.shell?.enabled !== false;
@@ -172,6 +184,52 @@ const definition = definePackage<ToolsCodingConfig>({
       }
       options.shell = { ...(options.shell ?? {}), shell: hostShell };
     }
+    // Spilled shell output (plan 258 Task 2): one directory per agent, one per session, made on the
+    // first spill, readable by that session's `read`/`grep`, removed with the session and the agent.
+    let spill: SessionSpillStore | undefined;
+    if (shellAvailable && !readOnly) {
+      const store = createSessionSpillStore({
+        ...(prism.config.limits?.maxSpillBytesPerSession !== undefined
+          ? { maxBytesPerSession: prism.config.limits.maxSpillBytesPerSession }
+          : {}),
+      });
+      spill = store;
+      options.shell = { ...(options.shell ?? {}), spillDir: store };
+      prism.onDispose(() => store.dispose());
+      prism.hooks.on("session.closed", (event) => store.removeSession(event.sessionId), { id: "shell-spill" });
+    }
+    // The file tools' lifecycle events become package events with root-relative paths, and
+    // `requireReadBeforeWrite` keeps one read set per session, dropped with it (plan 258 Task 4).
+    const requireReadBeforeWrite = prism.config.requireReadBeforeWrite === true;
+    let readPathSet: ((sessionId: string) => ReadPathSet) | undefined;
+    if (requireReadBeforeWrite) {
+      const readPaths = new Map<string, ReadPathSet>();
+      readPathSet = (sessionId) => {
+        let set = readPaths.get(sessionId);
+        if (set === undefined) {
+          set = createReadPathSet();
+          readPaths.set(sessionId, set);
+        }
+        return set;
+      };
+      prism.hooks.on("session.closed", (event) => void readPaths.delete(event.sessionId), { id: "read-before-write" });
+    }
+    const fileToolOptions = (cwd: () => string): Pick<ToolsOptions, "read" | "write" | "edit" | "delete" | "move"> => {
+      const onEvent = createCodingEventListener(
+        (name, data) => prism.events.emit(name, data),
+        () => [cwd(), ...(options.roots ?? [])],
+      );
+      const guarded = requireReadBeforeWrite ? { requireReadBeforeWrite, readPathSet } : {};
+      return {
+        ...(readPathSet !== undefined ? { read: { readPathSet } } : {}),
+        write: { onEvent, ...guarded },
+        edit: { onEvent, ...guarded },
+        delete: { onEvent },
+        move: { onEvent },
+      };
+    };
+
+    let filesystemIsolated = false;
     let sandboxTools: readonly ToolDefinition[] | undefined;
     let processBackend: ProcessSandboxBackend | undefined;
     // A container backend's root exists only inside it, so the hook checks paths lexically (plan 242 Task 5).
@@ -193,6 +251,8 @@ const definition = definePackage<ToolsCodingConfig>({
         readOnly,
         ...(hostShell !== undefined ? { shell: hostShell } : {}),
         ...(prism.config.sandboxLimits !== undefined ? { limits: prism.config.sandboxLimits } : {}),
+        ...(spill !== undefined ? { spillDir: spill } : {}),
+        fileTools: fileToolOptions(() => toolRoot),
         ...(sandbox === "e2b"
           ? {
               e2b: {
@@ -210,6 +270,7 @@ const definition = definePackage<ToolsCodingConfig>({
       }
       if (selected.tools !== undefined) {
         sandboxTools = selected.tools;
+        filesystemIsolated = selected.capabilities?.filesystemIsolated === true;
         toolRoot = selected.toolRoot;
         processBackend = selected.processes;
         containment = selected.containment;
@@ -221,6 +282,31 @@ const definition = definePackage<ToolsCodingConfig>({
 
     // `delete`/`move` are the no-shell substitutes (plan 189 Task 8), so the set depends on this.
     options.shellAvailable = shellAvailable;
+    // Each host tool contains its own paths against the same roots the hook checks (plan 253 Task 4):
+    // the extra roots for every tool, and each skill's directory for `read`. A container sees only
+    // its own root, so neither is offered there.
+    if (containment === "host" && sandboxTools === undefined) {
+      if (prism.config.roots !== undefined && prism.config.roots.length > 0)
+        options.roots = prism.config.roots.map((extra) => resolve(extra));
+      const skillRoots = createSkillRoots(() => prism.skills.list());
+      const store = spill;
+      options.readRoots =
+        store === undefined
+          ? skillRoots
+          : (context) => {
+              const dir = store.sessionDir(context?.sessionId);
+              return dir === undefined ? skillRoots() : [...skillRoots(), dir];
+            };
+    }
+    // The hook lets `read`/`grep` into the calling session's spill directory, only where the host tools run.
+    const spillStore = containment === "host" && sandboxTools === undefined ? spill : undefined;
+    const sessionReadRoots =
+      spillStore === undefined
+        ? undefined
+        : (sessionId: string | undefined) => {
+            const dir = spillStore.sessionDir(sessionId);
+            return dir === undefined ? [] : [dir];
+          };
 
     // Background processes (plan 189 Task 9): one lazy runtime shared by every worktree's tool set.
     // Nothing is constructed in the process library until the first background call.
@@ -232,9 +318,14 @@ const definition = definePackage<ToolsCodingConfig>({
             // A container backend runs its own image's `/bin/sh`, not the host's shell.
             shell: processBackend !== undefined || hostShell === undefined ? { shell: "/bin/sh", args: ["-c"], family: "sh" } : hostShell,
             ...(processBackend !== undefined ? { sandbox: processBackend } : {}),
+            ...(spill !== undefined ? { spillDir: spill } : {}),
           })
         : undefined;
-    if (background !== undefined) options.shell = { ...(options.shell ?? {}), background };
+    if (background !== undefined) {
+      options.shell = { ...(options.shell ?? {}), background };
+      const runtime = background;
+      prism.onDispose(() => runtime.dispose());
+    }
 
     // `diagnostics` (plan 189 Task 10): opt-in, one language workspace per cwd, servers start on the
     // first call. Handles stay in the map so a disposed tool can start its servers again.
@@ -284,7 +375,14 @@ const definition = definePackage<ToolsCodingConfig>({
       if (sandboxTools !== undefined) {
         return diagnosticsEnabled ? [...sandboxTools, diagnosticsTool(cwd)] : sandboxTools;
       }
-      let set = readOnly ? createReadOnlyTools(cwd, options) : createCodingTools(cwd, options);
+      // Host `grep` (plan 258 Task 9): `rg` when found at setup; otherwise, and for a search `rg`
+      // cannot run, the JS scan, which enumerates through `git ls-files` in a git work tree.
+      const grep = {
+        operations: createGitAwareRepositoryOperations(cwd, { limits: repositoryLimits }),
+        ...(ripgrepPath !== undefined ? { ripgrepPath } : {}),
+      };
+      const cwdOptions: ToolsOptions = { ...options, ...fileToolOptions(() => cwd), grep };
+      let set = readOnly ? createReadOnlyTools(cwd, cwdOptions) : createCodingTools(cwd, cwdOptions);
       // Git and checks can mutate, so read-only mode keeps exactly the four read tools.
       if (!readOnly) {
         if (gitToolsEnabled) {
@@ -361,14 +459,14 @@ const definition = definePackage<ToolsCodingConfig>({
       },
     );
     prism.services.provide("coding.targets", targets);
-    // The unsandboxed default asks unless a policy package decides (plan 233 Task 3). The service is
+    // A shell with host filesystem access asks unless a policy package decides (plan 233 Task 3). The service is
     // read per call, so a policy package listed after this one still takes over.
     // A `shell` the host removed (`disable.tools`) never runs, so it is never asked about: the effective
     // tool list is fixed after setup and read once, on the first gated call.
     const guard = prism.config.guard ?? "auto";
     let shellActive: boolean | undefined;
     const shouldAsk =
-      guard === "auto" && sandbox === "none"
+      guard === "auto" && !filesystemIsolated
         ? () => {
             shellActive ??= prism.tools.list().some((tool) => tool.name === "shell" && tool.package === "@arnilo/prism-tools/coding");
             return shellActive && prism.services.consume<unknown>(TOOL_POLICY_SERVICE) === undefined;
@@ -376,7 +474,15 @@ const definition = definePackage<ToolsCodingConfig>({
         : undefined;
     prism.hooks.on(
       "tool.call",
-      createHardDenyHook({ targets, readOnly, commandRules, protectedPaths, containment, ...(shouldAsk ? { shouldAsk } : {}) }),
+      createHardDenyHook({
+        targets,
+        readOnly,
+        commandRules,
+        protectedPaths,
+        containment,
+        ...(shouldAsk ? { shouldAsk } : {}),
+        ...(sessionReadRoots ? { sessionReadRoots } : {}),
+      }),
       {
         id: "hard-deny",
       },
@@ -435,12 +541,19 @@ const definition = definePackage<ToolsCodingConfig>({
     if (shellRegistered && hostShell !== undefined && sandbox !== "e2b" && sandbox !== "docker") {
       prism.status.note("info", `shell runs commands in ${hostShell.shell} (POSIX shell, ${hostShell.family ?? "sh"})`);
     }
-    if (sandbox === "none" && shellRegistered) {
+    if (shellRegistered && !filesystemIsolated && sandbox !== "none") {
+      prism.status.note(
+        "warn",
+        guard === "off"
+          ? "shell runs with network isolation only and guard is off; no ask unless a policy package decides"
+          : "shell runs with network isolation only; it asks before each command unless a policy package decides",
+      );
+    } else if (sandbox === "none" && shellRegistered) {
       prism.status.note(
         "warn",
         guard === "off"
           ? "shell runs on the host without a sandbox and guard is off; no ask unless a policy package decides"
-          : "shell asks before each command; add @arnilo/prism-extensions/approval or a sandbox to change that",
+          : "shell asks before each command; add @arnilo/prism-extensions/approval or a filesystem-isolating sandbox to change that",
       );
     }
   },

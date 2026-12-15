@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { type JsonObject } from "@arnilo/prism";
+import { type JsonObject, type ToolExecutionContext } from "@arnilo/prism";
 import { type ArtifactBodyStore } from "@arnilo/prism/artifacts";
 import type { CheckpointStore } from "@arnilo/prism-extensions/workflows";
+import type { WorkSandboxFilesystem } from "../tools/filesystem.js";
 import { createCheckpointWorkDraftStore, createMemoryWorkDraftStore } from "./drafts.js";
 import { WorkToolError } from "./errors.js";
 import { assertContentHash, readUploadBytes } from "./file-bytes.js";
 import { DEFAULT_GWS_OPS, googleWorkspaceUpdate } from "./google-workspace.js";
-import { createWorkHttpClient } from "./http.js";
+import { createWorkHttpClient, type WorkHttpClient } from "./http.js";
 import { type AgentIdentity, assertIdentityActive } from "./identity.js";
 import { resolveWorkLimits } from "./limits.js";
 import type { GoogleWorkspaceAdapter, GoogleWorkspaceOp, WorkDraftStore, WorkLimits, WorkTokenProvider } from "./types.js";
@@ -35,6 +36,8 @@ export interface GoogleWorkspaceHttpAdapterOptions {
   readonly draftStore?: WorkDraftStore;
   readonly checkpoints?: CheckpointStore;
   readonly bodies?: ArtifactBodyStore;
+  /** The contained filesystem an upload's `filePath` is re-resolved and read through; without it `filePath` is refused. */
+  readonly filesystem?: WorkSandboxFilesystem;
   readonly ephemeralDrafts?: boolean;
 }
 
@@ -52,7 +55,7 @@ export function createGoogleWorkspaceHttpAdapter(options: GoogleWorkspaceHttpAda
   assertIdentityActive(options.identity);
   const limits = resolveWorkLimits(options.limits);
   const allowedOps = new Set<GoogleWorkspaceOp>(options.allowedOps ?? [...DEFAULT_GWS_OPS, "file.get"]);
-  const request = createWorkHttpClient({
+  const requestsFor = createWorkHttpClient({
     identity: options.identity,
     tokenProvider: options.tokenProvider,
     accessEnvVar: options.accessEnvVar,
@@ -70,12 +73,13 @@ export function createGoogleWorkspaceHttpAdapter(options: GoogleWorkspaceHttpAda
   const assertAllowed = (op: GoogleWorkspaceOp) => {
     if (!allowedOps.has(op)) throw new WorkToolError("ERR_PRISM_WORK_CAPABILITY", `Operation ${op} not allowed for this identity`);
   };
-  const ensureReady = async (signal?: AbortSignal): Promise<string> => {
-    if (readyVersion) return readyVersion;
+  const ensureReady = async (signal?: AbortSignal, caller?: ToolExecutionContext): Promise<string> => {
+    if (!caller && readyVersion) return readyVersion;
     assertAllowed("version");
-    const profile = asRecord(await request({ url: new URL("https://gmail.googleapis.com/gmail/v1/users/me/profile"), signal }));
-    readyVersion = string(profile?.emailAddress) ?? "google-workspace";
-    return readyVersion;
+    const profile = asRecord(await requestsFor(caller)({ url: new URL("https://gmail.googleapis.com/gmail/v1/users/me/profile"), signal }));
+    const account = string(profile?.emailAddress) ?? "google-workspace";
+    if (!caller) readyVersion = account;
+    return account;
   };
 
   return {
@@ -84,11 +88,12 @@ export function createGoogleWorkspaceHttpAdapter(options: GoogleWorkspaceHttpAda
     allowedOps,
     draftStore,
     ensureReady,
-    async runOp(op, args, signal) {
+    async runOp(op, args, signal, caller) {
       assertAllowed(op);
+      const request = requestsFor(caller);
       switch (op) {
         case "version":
-          return ensureReady(signal);
+          return ensureReady(signal, caller);
         case "mail.list":
           return request({ url: gmailUrl("messages", args, limits.maxItemsPerPage), signal });
         case "mail.get":
@@ -125,7 +130,7 @@ export function createGoogleWorkspaceHttpAdapter(options: GoogleWorkspaceHttpAda
             signal,
           });
         case "file.add":
-          return uploadFile(request, args, limits, options.bodies, signal);
+          return uploadFile(request, args, limits, options.bodies, options.filesystem, signal);
         case "file.share":
           return createDrivePermission(request, args, signal);
         case "task.list":
@@ -246,12 +251,7 @@ function tasksUrl(path: string, args: JsonObject, maxItems?: number): URL {
   return url;
 }
 
-async function listFiles(
-  request: ReturnType<typeof createWorkHttpClient>,
-  args: JsonObject,
-  limits: ReturnType<typeof resolveWorkLimits>,
-  signal?: AbortSignal,
-) {
+async function listFiles(request: WorkHttpClient, args: JsonObject, limits: ReturnType<typeof resolveWorkLimits>, signal?: AbortSignal) {
   const pageAll = args.pageAll === true || args.pageAll === "true";
   const pages: unknown[] = [];
   let pageToken: string | undefined;
@@ -277,13 +277,14 @@ async function listFiles(
 }
 
 async function uploadFile(
-  request: ReturnType<typeof createWorkHttpClient>,
+  request: WorkHttpClient,
   args: JsonObject,
   limits: ReturnType<typeof resolveWorkLimits>,
   bodies: ArtifactBodyStore | undefined,
+  filesystem: WorkSandboxFilesystem | undefined,
   signal?: AbortSignal,
 ): Promise<unknown> {
-  const source = await readUploadBytes(args, bodies, limits.maxFileBytes, signal);
+  const source = await readUploadBytes(args, bodies, limits.maxFileBytes, signal, filesystem);
   assertContentHash(args, source.contentHash);
   const parentId = optString(args, "parentId");
   const multipart = multipartUpload(
@@ -299,11 +300,7 @@ async function uploadFile(
   });
 }
 
-async function createDrivePermission(
-  request: ReturnType<typeof createWorkHttpClient>,
-  args: JsonObject,
-  signal?: AbortSignal,
-): Promise<unknown> {
+async function createDrivePermission(request: WorkHttpClient, args: JsonObject, signal?: AbortSignal): Promise<unknown> {
   const type = reqString(args, "type");
   if (type === "anyone") throw new WorkToolError("ERR_PRISM_WORK_POLICY", "Anonymous share denied");
   if (type !== "domain" && type !== "user") throw new WorkToolError("ERR_PRISM_WORK_INPUT", "type must be domain or user");

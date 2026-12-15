@@ -1,5 +1,12 @@
 import manifest from "../../package.json" with { type: "json" };
-import { definePackage, type JsonValue, type LoopStrategy, type Message, type PackageDefinition, type RunController } from "@arnilo/prism";
+import {
+  definePackage,
+  finalAssistantMessage,
+  type JsonValue,
+  type LoopStrategy,
+  type PackageDefinition,
+  type RunController,
+} from "@arnilo/prism";
 import { defineWorkflow } from "./define.js";
 import { WorkflowDefinitionError, WorkflowRuntimeError } from "./errors.js";
 import { validateWorkflowLimit } from "./limits.js";
@@ -53,15 +60,6 @@ function assertNoForeignAgents(workflow: WorkflowDefinition, path: string): void
   }
 }
 
-function lastAssistantText(messages: readonly Message[]): string {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const message = messages[i];
-    if (message?.role !== "assistant") continue;
-    return message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
-  }
-  return "";
-}
-
 async function agentStep(
   run: RunController,
   config: LoopAgentStepConfig,
@@ -86,7 +84,7 @@ async function agentStep(
     if (round >= maxRounds) throw new WorkflowRuntimeError(`Loop step exceeded ${maxRounds} tool rounds`, "loop_tool_rounds");
     await run.executeTools(turn.toolCalls);
   }
-  return lastAssistantText(await run.session.messages());
+  return finalAssistantMessage(await run.session.messages()).text;
 }
 
 export interface WorkflowLoopOptions {
@@ -109,7 +107,7 @@ export function workflowLoop(definition: WorkflowDefinition, options: WorkflowLo
     version: manifest.version,
     description: `Runs the "${definition.id}" workflow inside one agent's run.`,
     capabilities: ["slot:loop"],
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup: (prism) => prism.slots.loop.provide(strategy),
   });
 }

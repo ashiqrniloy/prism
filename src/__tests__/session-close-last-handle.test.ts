@@ -26,7 +26,7 @@ async function watched(options: { loop?: LoopStrategy; extra?: Loose["setup"] } 
   const watch = definePackage<any>({
     name: "@acme/watch",
     version: "1.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     capabilities: ["sessions"],
     setup: (api) => {
       for (const name of ["session.opened", "session.closed"] as const) {

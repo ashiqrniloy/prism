@@ -6,8 +6,24 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createAgent, definePackage, PackageLoadError, validateJsonSchema } from "@arnilo/prism";
+import {
+  type AgentEvent,
+  createAgent,
+  createMemorySessionStore,
+  definePackage,
+  type ModelProvider,
+  PackageLoadError,
+  type ProviderRequest,
+  type SessionEntry,
+  type SessionStore,
+  validateJsonSchema,
+} from "@arnilo/prism";
+import { providerPackage } from "@arnilo/prism/provider-kit";
+import { bindManifestInstance, providerDone, providerTextDelta } from "@arnilo/prism/testing";
 import memoryCompaction from "@arnilo/prism-extensions/compaction";
 import memorySystem, {
   MEMORY_LTM_SERVICE,
@@ -40,7 +56,7 @@ function serviceProbe() {
   const probe = definePackage({
     name: "@test/memory-system-probe",
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       prism.hooks.on("session.opened", () => {
         seen.system = prism.services.consume<MemorySystemService>(MEMORY_SYSTEM_SERVICE);
@@ -264,5 +280,324 @@ describe("memory-system loads only listed components", () => {
       stmOnly.session.some((key) => key.includes("session/setup")),
       "the probe sees the session tiers",
     );
+  });
+});
+
+/** Wraps a `SessionStore` and records every appended entry for STM vs LTM separation checks. */
+function spyingStore(inner: SessionStore = createMemorySessionStore()): {
+  readonly store: SessionStore;
+  readonly appended: SessionEntry[];
+} {
+  const appended: SessionEntry[] = [];
+  const store: SessionStore = {
+    ...inner,
+    async append(entry, options) {
+      appended.push(entry);
+      return inner.append(entry, options);
+    },
+    ...(inner.appendMany
+      ? {
+          async appendMany(entries, options) {
+            appended.push(...entries);
+            return inner.appendMany?.(entries, options);
+          },
+        }
+      : {}),
+  };
+  return { store, appended };
+}
+
+const LTM_ONLY_TOOLS = new Set(["memory.insert", "memory.replace", "memory.forget", "memory.read", "memory.view"]);
+const LTM_ONLY_COMMANDS = new Set([
+  "memory",
+  "memory:status",
+  "memory:reindex",
+  "memory:export",
+  "memory:import",
+  "memory:archive",
+  "memory:maintain",
+  "memory:share",
+  "memory:lifecycle",
+  "memory:skills:propose",
+]);
+const REHEARSAL_WORKER_TOOLS = new Set(["write_note", "write_episode", "judge", "skip", "strengthen", "correct", "flag"]);
+const STM_WORKER_TOOLS = new Set(["record_event", "record_task_state"]);
+
+function classifyRequest(request: ProviderRequest): "main" | "stm" | "rehearsal_or_ltm" {
+  const toolNames = (request.tools ?? []).map((tool) => tool.name);
+  if (toolNames.some((name) => REHEARSAL_WORKER_TOOLS.has(name))) return "rehearsal_or_ltm";
+  if (toolNames.some((name) => STM_WORKER_TOOLS.has(name))) return "stm";
+  return "main";
+}
+
+function spyProvider(requests: ProviderRequest[]): ModelProvider {
+  return {
+    id: "mock",
+    async *generate(request) {
+      requests.push(request);
+      yield providerTextDelta("acknowledged");
+      yield providerDone();
+    },
+  };
+}
+
+function collectEvents(agent: { subscribe(): AsyncIterable<AgentEvent> }, out: AgentEvent[]): Promise<void> {
+  return (async () => {
+    for await (const event of agent.subscribe()) out.push(event);
+  })();
+}
+
+describe("session memory defaults and explicit opt-in (plan 260.1 Task 6)", () => {
+  it("defaults_do_no_ltm_io", async () => {
+    const model = { provider: "mock", model: "m", limits: { contextWindow: 64_000, maxOutputTokens: 0 } } as const;
+
+    // 1. Toggle-off defaults (both omitted LTM and explicit `ltm: false`): zero extra model calls, background workers,
+    // ledger writes, or LTM activity across startup, turns, resume, and disposal.
+    for (const cfg of [{}, { ltm: false }] as readonly MemorySystemConfig[]) {
+      const requests: ProviderRequest[] = [];
+      const events: AgentEvent[] = [];
+      const { store, appended } = spyingStore();
+      const { probe, seen } = serviceProbe();
+      const first = await createAgent({
+        model,
+        slots: { store },
+        packages: [providerPackage("mock-spy", [spyProvider(requests)]), memorySystem(cfg), probe],
+      });
+      const firstEvents = collectEvents(first, events);
+      try {
+        const inspect = first.inspect();
+        assert.equal(inspect.slots.compaction, PACKAGE);
+        assert.deepEqual(
+          inspect.tools.filter((tool) => tool.name.startsWith("memory.")).map((tool) => tool.name),
+          ["memory.recall"],
+        );
+        assert.deepEqual(
+          inspect.tools.filter((tool) => LTM_ONLY_TOOLS.has(tool.name)),
+          [],
+        );
+        assert.deepEqual(
+          inspect.commands.filter((command) => LTM_ONLY_COMMANDS.has(command.name)),
+          [],
+        );
+        assert.deepEqual(
+          (inspect.hooks["tool.call"] ?? []).filter((hook) => hook.owner === PACKAGE),
+          [],
+          "no trigger/sensitization tool.call hook when LTM is off",
+        );
+        assert.ok(
+          !inspect.packages.find((entry) => entry.name === PACKAGE)?.capabilities.includes("credentials"),
+          "no credentials capability without LTM",
+        );
+        const session = await first.session({ id: "s-off", create: true });
+        assert.equal(seen.ltm, undefined);
+        assert.deepEqual(seen.system?.status().components, { stm: true, rehearsal: false, ltm: false, sleep: false });
+        await session.run("Always run bun test before pushing and never force-push without my approval.");
+        await session.run("My favourite colour is cerulean.");
+        await session.close();
+      } finally {
+        await first.dispose();
+        await firstEvents;
+      }
+
+      const requestsAfterFirstDispose = requests.length;
+      assert.equal(requestsAfterFirstDispose, 2, `toggle-off ${JSON.stringify(cfg)} makes zero extra model calls`);
+
+      // Resume on a fresh agent over the same store and dispose.
+      const second = await createAgent({
+        model,
+        slots: { store },
+        packages: [providerPackage("mock-spy", [spyProvider(requests)]), memorySystem(cfg)],
+      });
+      const secondEvents = collectEvents(second, events);
+      try {
+        const resumed = await second.session({ id: "s-off" });
+        assert.equal(requests.length, requestsAfterFirstDispose, "resume makes zero model calls");
+        await resumed.run("follow-up after resume");
+        await resumed.close();
+      } finally {
+        await second.dispose();
+        await secondEvents;
+      }
+
+      assert.equal(requests.length, 3, "exact 1:1 main-turn requests; dispose adds zero calls");
+      assert.deepEqual(requests.map(classifyRequest), ["main", "main", "main"]);
+      assert.equal(
+        events.some(
+          (event) =>
+            event.type === "background.started" ||
+            event.type === "background.completed" ||
+            (event.type === "package.event" && event.name === "memory.rehearsal.completed"),
+        ),
+        false,
+        "no background worker or rehearsal pass on toggle-off default",
+      );
+      for (const request of requests) {
+        const fabricBlocks = (request.context ?? []).filter((block) => block.id?.startsWith("fabric-"));
+        assert.deepEqual(fabricBlocks, [], "no LTM fabric context blocks");
+      }
+      assert.equal(
+        appended.some((entry) => entry.kind === "package_state" && (entry.data as { key: string }).key === "memory.session.ledger"),
+        false,
+        "toggle-off writes no ledger entries",
+      );
+    }
+
+    // 2. Session-memory-on defaults (`enabled: true` with omitted LTM and `ltm: false`): normal STM recording and
+    // session compaction work, while LTM, Rehearsal, Sleep, Triggers, Procedures, Skills, Priming, and Archive stay off.
+    for (const cfg of [
+      { enabled: true, stm: { triggerTokens: 10_000 } },
+      { enabled: true, ltm: false, stm: { triggerTokens: 10_000 } },
+    ] as readonly MemorySystemConfig[]) {
+      const root = mkdtempSync(join(tmpdir(), "prism-mem-default-"));
+      try {
+        const requests: ProviderRequest[] = [];
+        const events: AgentEvent[] = [];
+        const { store, appended } = spyingStore();
+        const { probe, seen } = serviceProbe();
+        const first = await createAgent({
+          model,
+          slots: { store },
+          packages: [providerPackage("mock-spy", [spyProvider(requests)]), memorySystem(cfg), probe],
+        });
+        const firstEvents = collectEvents(first, events);
+        try {
+          const session = await first.session({ id: "s-stm", create: true });
+          assert.equal(seen.ltm, undefined);
+          assert.deepEqual(seen.system?.status().components, { stm: true, rehearsal: false, ltm: false, sleep: false });
+
+          await session.run("Always run bun test before pushing and never force-push without my approval.");
+          await session.run("Remember that canary rollouts go first on staging deploys.");
+
+          // Session compaction works with omitted / false LTM (no LTM store, no Rehearsal).
+          const compactResult = await session.compact();
+          assert.ok(compactResult.summary.length > 0, "session compaction renders a summary without LTM");
+
+          // Rehearsal and Sleep remain unavailable.
+          const rehearseCmd = (await first.commands.run("memory:rehearse", {}, { session })) as {
+            ok: boolean;
+            reason?: string;
+          };
+          assert.equal(rehearseCmd.ok, false);
+          assert.equal(rehearseCmd.reason, "component_off");
+          assert.ok(seen.system, "memory.system service is provided");
+          const systemService = seen.system;
+          await assert.rejects(
+            () => systemService.sleep(),
+            (error: unknown) => error instanceof MemorySystemError && error.code === "not_available_yet",
+          );
+
+          await session.close();
+        } finally {
+          const requestsBeforeDispose = requests.length;
+          await first.dispose();
+          await firstEvents;
+          assert.equal(requests.length, requestsBeforeDispose, "dispose makes zero model calls when LTM/rehearsal are off");
+        }
+
+        const requestsBeforeResume = requests.length;
+        const second = await createAgent({
+          model,
+          slots: { store },
+          packages: [providerPackage("mock-spy", [spyProvider(requests)]), memorySystem(cfg)],
+        });
+        const secondEvents = collectEvents(second, events);
+        try {
+          const resumed = await second.session({ id: "s-stm" });
+          assert.equal(requests.length, requestsBeforeResume, "resume makes zero model calls");
+          const status = (await second.commands.run("memory:session:status", {}, { session: resumed })) as {
+            enabled: boolean;
+            rehearsal: { enabled: boolean; passes: number };
+          };
+          assert.equal(status.enabled, true);
+          assert.equal(status.rehearsal.enabled, false);
+          assert.equal(status.rehearsal.passes, 0);
+          await resumed.run("status check after resume");
+          await resumed.close();
+        } finally {
+          const beforeSecondDispose = requests.length;
+          await second.dispose();
+          await secondEvents;
+          assert.equal(requests.length, beforeSecondDispose, "second dispose makes zero model calls");
+        }
+
+        // Separate normal STM activity from LTM: zero rehearsal/LTM worker calls, zero fabric context blocks,
+        // zero rehearsal events, and zero LTM/rehearsal/archive state entries or disk writes.
+        const kinds = requests.map(classifyRequest);
+        assert.equal(kinds.filter((kind) => kind === "main").length, 3, "exact 3 main turns");
+        assert.equal(kinds.filter((kind) => kind === "rehearsal_or_ltm").length, 0, "zero rehearsal or LTM model calls");
+        for (const request of requests) {
+          const fabricBlocks = (request.context ?? []).filter((block) => block.id?.startsWith("fabric-"));
+          assert.deepEqual(fabricBlocks, [], "no fabric-* LTM context blocks");
+        }
+        assert.equal(
+          events.some((event) => event.type === "package.event" && event.name === "memory.rehearsal.completed"),
+          false,
+          "no memory.rehearsal.completed event",
+        );
+        for (const event of events) {
+          if (event.type === "background.started" || event.type === "background.completed") {
+            assert.equal(event.name, "memory.session.observe");
+          }
+        }
+        const states = appended
+          .filter((entry) => entry.kind === "package_state")
+          .map((entry) => entry.data as { package: string; key: string; value: { type?: string } });
+        assert.ok(
+          states.some((state) => state.key === "memory.session.ledger"),
+          "STM writes its ledger",
+        );
+        for (const state of states) {
+          assert.equal(state.package, PACKAGE);
+          assert.ok(state.key === "memory.session" || state.key === "memory.session.ledger", `unexpected state key: ${state.key}`);
+          assert.notEqual(state.value.type, "memory.session.rehearsal.recorded");
+          assert.notEqual(state.value.type, "memory.session.notes.recalled");
+        }
+        assert.ok(
+          appended.some((entry) => entry.kind === "compaction"),
+          "session compaction entry was written",
+        );
+        assert.deepEqual(readdirSync(root), [], "no LTM directory or persisted note files created");
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it("ltm_authority_key_refused_from_project_manifest", async () => {
+    const root = mkdtempSync(join(tmpdir(), "prism-mem-auth-"));
+    try {
+      const def = memorySystem().definition;
+      // Project manifest setting `ltm` (even `false` or a preset) fails closed with `config_scope_denied` before setup.
+      for (const projectConfig of [{ ltm: { preset: "coding", tools: { root } } }, { ltm: false }] as const) {
+        const projectInstance = bindManifestInstance(def, projectConfig, {
+          optional: false,
+          source: { kind: "manifest", scope: "project", scopes: { ltm: "project" } },
+        });
+        await assert.rejects(
+          createAgent({ model: MODEL, packages: [projectInstance] }),
+          (error: unknown) => error instanceof PackageLoadError && error.code === "config_scope_denied" && error.path === "/ltm",
+        );
+      }
+      assert.deepEqual(readdirSync(root), [], "refused project manifest wrote nothing to the LTM root");
+
+      // User-scope manifest opt-in is accepted and provides the LTM service and tools.
+      const { probe, seen } = serviceProbe();
+      const userInstance = bindManifestInstance(
+        def,
+        { ltm: { preset: "conversational", tools: { root } } },
+        { optional: false, source: { kind: "manifest", scope: "user", scopes: { ltm: "user" } } },
+      );
+      const agent = await createAgent({ model: MODEL, packages: [userInstance, probe] });
+      try {
+        await agent.session({ id: "s-user", create: true });
+        assert.notEqual(seen.ltm, undefined, "user-scope opt-in initializes memory.ltm");
+        assert.ok(agent.inspect().tools.some((tool) => tool.name === "memory.insert"));
+        assert.ok(agent.inspect().tools.some((tool) => tool.name === "memory.recall"));
+      } finally {
+        await agent.dispose();
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

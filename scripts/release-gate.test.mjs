@@ -794,6 +794,92 @@ export * as ns from "./mod.js";
     }
   });
 
+  it("budget_overrun_rejected", () => {
+    const root = mkdtempSync(join(tmpdir(), "prism-budget-overrun-"));
+    try {
+      mkdirSync(join(root, "src"), { recursive: true });
+      mkdirSync(join(root, "scripts"), { recursive: true });
+      mkdirSync(join(root, "packages", "extensions"), { recursive: true });
+      writeFileSync(join(root, "src", "index.ts"), "export const alpha = 1;\nexport const beta = 2;\n");
+      writeFileSync(join(root, "package.json"), `${JSON.stringify({ name: "@arnilo/prism", version: "1.0.0", files: ["src"] })}\n`);
+      writeFileSync(
+        join(root, "packages", "extensions", "package.json"),
+        `${JSON.stringify({ name: "@arnilo/prism-extensions", version: "1.0.0" })}\n`,
+      );
+      writeFileSync(
+        join(root, "scripts", "bundles.json"),
+        `${JSON.stringify({
+          bundles: [{ name: "@arnilo/prism-extensions", dir: "packages/extensions", line: "independent", subpaths: [] }],
+        })}\n`,
+      );
+      const kernelPkg = { path: ".", manifest: JSON.parse(readFileSync(join(root, "package.json"), "utf8")) };
+      const extPkg = {
+        path: "packages/extensions",
+        manifest: JSON.parse(readFileSync(join(root, "packages", "extensions", "package.json"), "utf8")),
+      };
+      const release = {
+        root,
+        packages: [kernelPkg, extPkg],
+        byName: new Map([
+          [kernelPkg.manifest.name, kernelPkg],
+          [extPkg.manifest.name, extPkg],
+        ]),
+        validate: () => {},
+        validateIndependent: () => {},
+      };
+      const looseKernel = {
+        packedBytes: { ceiling: 1e9 },
+        unpackedBytes: { ceiling: 1e9 },
+        fileCount: { ceiling: 1e6 },
+        rootExports: { ceiling: 1e6 },
+        sourceLines: { ceiling: 1e6 },
+      };
+      const looseBundles = {
+        extensions: {
+          packedBytes: { baseline: 1e9, tolerance: 0.05 },
+          unpackedBytes: { baseline: 1e9, tolerance: 0.05 },
+        },
+      };
+      // Positive control: within every enforced bound passes.
+      assert.ok(runGates({ release, version: "1.0.0", kernelBudget: looseKernel, bundleBudgets: looseBundles }));
+      // Every one of the five kernel bounds fails closed when exceeded by 1.
+      for (const metric of ["packedBytes", "unpackedBytes", "fileCount", "rootExports", "sourceLines"]) {
+        assert.throws(
+          () =>
+            runGates({
+              release,
+              version: "1.0.0",
+              kernelBudget: { ...looseKernel, [metric]: { ceiling: 1 } },
+              bundleBudgets: looseBundles,
+            }),
+          new RegExp(`kernel ${metric} grew: measured \\d+ vs ceiling 1 \\(\\+\\d+\\)`),
+          `kernel ${metric} overrun must fail runGates`,
+        );
+      }
+      // Both bundle tarball bounds fail closed when exceeded past baseline * (1 + tolerance).
+      for (const field of ["packedBytes", "unpackedBytes"]) {
+        assert.throws(
+          () =>
+            runGates({
+              release,
+              version: "1.0.0",
+              kernelBudget: looseKernel,
+              bundleBudgets: {
+                extensions: {
+                  ...looseBundles.extensions,
+                  [field]: { baseline: 1, tolerance: 0.05 },
+                },
+              },
+            }),
+          new RegExp(`tarball: @arnilo/prism-extensions: ${field} \\d+ exceeds bundle budget`),
+          `bundle ${field} overrun must fail runGates`,
+        );
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("release_gate_reaches_the_kernel_budget_and_constraint_tests", () => {
     assert.match(repoScripts()["release:gate"], /release\.mjs gate/, "release:gate must reach runGates, whose step 4 is the kernel budget");
     const kernel = JSON.parse(readFileSync(join(REPO, "scripts", "budgets.json"), "utf8")).kernel;

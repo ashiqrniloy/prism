@@ -1,7 +1,6 @@
 /** Shared host/round types for runInternal phase split (plan 059). Internal only. */
 
 import type { ActiveDurableRun } from "../../agent-approval.js";
-import type { PendingToolCall } from "../../agent-run-state.js";
 
 import type {
   Agent,
@@ -10,31 +9,22 @@ import type {
   AgentRunStatus,
   ErrorInfo,
   EventOrigin,
-  JsonValue,
   Message,
   ModelConfig,
   ModelProvider,
-  NestedRunRef,
-  OwnershipScope,
-  PendingDecision,
-  PromptVersionRef,
   ProviderRequest,
   ResolvedRunOptions,
-  RunLedger,
   RunOptions,
   RunResult,
   SessionEntry,
   SessionStore,
   Skill,
   ToolCallContent,
-  ToolCallSummary,
   ToolDefinition,
-  ToolEffectStore,
   ToolRegistry,
   ToolResult,
   Usage,
 } from "../../contracts.js";
-import type { Principal } from "../../contracts-core/principal.js";
 import type { HookBus } from "../../hooks/index.js";
 import type { AgentInput } from "../../input.js";
 import type { LoopStrategy, RunController } from "../../loop/index.js";
@@ -44,7 +34,8 @@ import type { SessionContextSnapshot } from "../../session-stores.js";
 import type { LoadedSkillSet } from "../../skill-disclosure.js";
 import type { LoadedSkillBodiesEntry } from "../../skill-load.js";
 import type { SlotRegistry } from "../../slots/index.js";
-import type { RunToolCallIds } from "../tool-call-ids.js";
+import type { RequestPartSizes } from "../helpers.js";
+import type { RunScope } from "./run-scope.js";
 
 /** Live session bag phases mutate. Cast from RuntimeAgentSession (private fields). */
 export type SessionHost = {
@@ -59,58 +50,33 @@ export type SessionHost = {
    * instructions, rendered context blocks (a memory block, a host's retrieval) and tool declarations, less the
    * carried summaries the vote already counts. The vote adds it, so a trigger sees the request it guards.
    */
-  requestOverheadTokens?: number;
-  activeRun?: AbortController;
-  activeRunId?: string;
-  activeProviderTurnAbort?: AbortController;
-  pendingSoftInterrupt: boolean;
-  pendingSteers: Message[];
-  pendingSteerBytes: number;
-  activeRedactor?: SecretRedactor;
-  activeProvider?: ModelProvider;
-  activeLedger?: RunLedger;
-  activeEffectStore?: ToolEffectStore;
-  activeOwnership?: OwnershipScope;
-  activePrincipal?: Principal;
-  activeIdempotencyKey?: string;
-  activeRunMessages: Message[];
-  activeMetadata?: Readonly<Record<string, unknown>>;
-  activePromptVersion?: PromptVersionRef;
-  activeLimits?: RunLimitTracker;
-  /** Charges a package's model call to the active run; set with the run, cleared with its limits (plan 225 Task 5). */
-  activePackageUsage?: import("../../package-call-seam.js").PackageCallSeam["recordUsage"];
-  /** `RunOptions.chargeTo`'s seam: its `recordUsage` is the ancestor's active run, read per usage (plan 232 Task 2). */
-  activeChargeTo?: import("../../package-call-seam.js").PackageCallSeam;
+  requestOverheadTokens?: () => number;
+  /** The last request's part sizes, so the next `maxRequestBytes` charge reuses them by position (plan 255 Task 11). */
+  readonly requestPartSizes: RequestPartSizes;
+  /** Plan 255 Task 12: the run holding this session (`undefined` between runs); see `RunScope`. */
+  runScope?: RunScope;
+  /**
+   * Plan 255 Task 6: a `resume()` holds the session from its first check until its run claims it, so no other run,
+   * `checkout()` or `compact()` starts in between. A placeholder until the suspension is read, then the run id.
+   */
+  runReservation?: string;
+  /**
+   * The durable state of the run that resumed (or suspended) last. Set at each run start; kept after a suspension on
+   * purpose, so a history rebuild between runs leaves the suspended calls to the resume.
+   */
+  durable?: ActiveDurableRun;
   /** Plan 091 T2: input tokens of the latest provider turn plus whether the
-   *  provider reported them. Set by the usage seam; read by `contextMeter()`. */
-  activeInputMeter?: { readonly tokens: number; readonly source: "reported" | "estimated" };
-  /** Bounded last-N tool-call summaries of the active run (plan 087 T2): ids, names, arg hashes. */
-  activeRecentToolCalls?: ToolCallSummary[];
-  /** Plan 243 Task 2: the run's tool-call id set; provider calls are given ids unique against it. */
-  activeToolCallIds?: RunToolCallIds;
-  activeLimitOutputBuffer: boolean;
-  activeDurable?: ActiveDurableRun;
-  activeLoop?: LoopStrategy;
-  /** The running loop's latest `run.checkpoint` value (plan 231 Task 4), seeded from the restored state. */
-  activeLoopCheckpoint?: { readonly value: JsonValue };
-  activeGatedRound?: Map<string, { entry: PendingToolCall; decision: PendingDecision }>;
-  /** Nested suspensions of the current tool round (plan 232 Task 3), keyed by hosting call id. */
-  activeNestedRound?: Map<string, { entry: NestedRunRef; decisions: readonly PendingDecision[] }>;
-  activeLoopTurn: number;
+   *  provider reported them. Set by the usage seam; read by `contextMeter()`; cleared by `compact`. */
+  inputMeter?: { readonly tokens: number; readonly source: "reported" | "estimated" };
   readonly loadedSkills: LoadedSkillSet;
-  /** Run-owned monotonic prompt tail; cleared before each new run. */
-  readonly tailSegments: Map<string, Message>;
 
   restoredSkillBodies: readonly LoadedSkillBodiesEntry[];
-  activeRunSkills: readonly Skill[];
-  /** Names-only grant for this run; undefined means the full registered set. */
-  activeToolNames?: readonly string[];
   invalidateSnapshot(): void;
   /** Host hook bus for this agent (roadmap §2.4). */
   hooks(): HookBus;
   /** Slot registry for this agent (roadmap §2.5). */
   slots(): SlotRegistry;
-  resolveRunProvider(options: ResolvedRunOptions, skip?: boolean): void;
+  resolveRunProvider(options: ResolvedRunOptions, skip?: boolean): ModelProvider | undefined;
   emit(event: AgentEvent): void;
   rebuildHistory(): Promise<readonly string[]>;
   resolveRunSkills(tools: readonly ToolDefinition[], narrow?: RunOptions["skills"]): readonly Skill[];
@@ -126,8 +92,7 @@ export type SessionHost = {
   autoCompactTurn(runId: string, options: ResolvedRunOptions, signal: AbortSignal, turn: number): Promise<void>;
   /** Overflow recovery: compact regardless of `compaction.when`; a failure propagates (plan 194 Task 3). */
   compactOverflow(runId: string, options: ResolvedRunOptions, signal: AbortSignal, inputMessages: readonly Message[]): Promise<void>;
-  activeLoopHistory?: Message[];
-  applyPendingSteers(runId: string, metadata: Readonly<Record<string, unknown>>, signal: AbortSignal): Promise<boolean>;
+  applyPendingSteers(runId: string, signal: AbortSignal): Promise<boolean>;
   drainSteers(runId: string, signal: AbortSignal): Promise<readonly Message[]>;
   onSteer(listener: () => void): () => void;
   redactProviderRequest(request: ProviderRequest): ProviderRequest;
@@ -157,6 +122,8 @@ export type SessionHost = {
   readonly resolvedSessionLimits: Readonly<import("../../contracts.js").ResolvedSessionLimits>;
   readonly sessionLimitsTracker: import("../../run-limits.js").SessionLimitTracker;
   checkSessionLimitsForStart(): void;
+  /** Whether `close()` has started (plan 255 Task 4: a closing handle claims no run). */
+  isClosing(): boolean;
   recordSessionRunCompleted(): void;
   appendSessionLimits(runId?: string): Promise<void>;
 };
@@ -167,6 +134,8 @@ export function asSessionHost(session: unknown): SessionHost {
 
 export type RoundContext = {
   session: SessionHost;
+  /** The run's own state (plan 255 Task 12); the same object as `session.runScope` while the run holds the session. */
+  scope: RunScope;
   input: AgentInput;
   options: ResolvedRunOptions;
   runId: string;

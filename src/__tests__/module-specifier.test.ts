@@ -45,7 +45,7 @@ async function bundle(rootExport = false) {
   ]) {
     await writeFile(
       join(dir, `${file}.js`),
-      `export default {name: '@acme/bundle/${name}', version: '1.0.0', requires: {api: 2}, capabilities: [], setup() {}};`,
+      `export default {name: '@acme/bundle/${name}', version: '1.0.0', requires: {api: 3}, capabilities: [], setup() {}};`,
     );
   }
   await writeFile(join(dir, "library.js"), "globalThis.__prismUnlistedLibrary = true; export default 42;");
@@ -121,7 +121,7 @@ describe("module specifiers", () => {
     await writeFile(join(source, "package.json"), (await readFile(join(source, "package.json"), "utf8")).replace('"1.0.0"', '"2.0.0"'));
     await writeFile(
       join(source, "two.js"),
-      "export default {name: '@acme/bundle/nested/two', version: '2.0.0', requires: {api: 2}, setup() {}};",
+      "export default {name: '@acme/bundle/nested/two', version: '2.0.0', requires: {api: 3}, setup() {}};",
     );
     const second = await install("@acme/bundle/nested/two@^2.0.0", options);
     const manifest = (await readManifest(dirs))!;
@@ -230,12 +230,12 @@ describe("module specifiers", () => {
       `#!/bin/sh\nif [ "$1" = add ]; then\n  printf '%s\\n' "$@" > '${log}'\n  exec '${process.execPath}' add --ignore-scripts 'file:${packed}'\nfi\nexec '${process.execPath}' "$@"\n`,
     );
     await chmod(bun, 0o755);
-    const entry = await install("@acme/bundle/nested/two@latest", { root, scope: "project", bun });
+    const entry = await install("@acme/bundle/nested/two@^1.0.0", { root, scope: "project", bun });
     assert.deepEqual((await readFile(log, "utf8")).trim().split("\n"), [
       "add",
       "--ignore-scripts",
       "--backend=copyfile",
-      "@acme/bundle@latest",
+      "@acme/bundle@^1.0.0",
     ]);
     assert.equal(entry.name, "@acme/bundle/nested/two");
     assert.equal(entry.version, "^1.0.0");

@@ -5,6 +5,9 @@ import { estimateMessageTokens } from "./models/estimate.js";
 import { redactSecrets } from "./redaction.js";
 import { createSessionEntry } from "./session-stores.js";
 
+/** Defined in `session-stores.ts` (the store snapshot path reads it); re-exported here for the public barrel. */
+export { isCompactionEntryData } from "./session-stores.js";
+
 export interface DefaultCompactorOptions {
   readonly name?: string;
   /** Keep this many recent messages instead of a token budget. A context's `keepRecentEntries` wins. */
@@ -105,18 +108,6 @@ export function createDefaultCompactor(options: DefaultCompactorOptions = {}): C
       };
     },
   };
-}
-
-export function isCompactionEntryData(value: unknown): value is CompactionEntryData {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const data = value as Record<string, unknown>;
-  return (
-    (data.throughEntryId === undefined || typeof data.throughEntryId === "string") &&
-    (data.keepEntryIds === undefined ||
-      (Array.isArray(data.keepEntryIds) && data.keepEntryIds.every((item) => typeof item === "string"))) &&
-    (data.strategy === undefined || typeof data.strategy === "string") &&
-    (data.trigger === undefined || typeof data.trigger === "string")
-  );
 }
 
 /**

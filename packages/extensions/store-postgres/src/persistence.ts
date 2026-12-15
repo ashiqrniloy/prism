@@ -1,9 +1,5 @@
 import { createRequire } from "node:module";
 import {
-  type EvaluationQuery,
-  type EvaluationStore,
-  type ExperimentReportQuery,
-  type ExperimentReportStore,
   type AgentDefinitionQuery,
   type AgentEventQuery,
   type AgentEventRecord,
@@ -11,17 +7,22 @@ import {
   assertSessionLinkFilter,
   assertSessionMetadataKey,
   type BranchQuery,
+  type EvaluationQuery,
+  type EvaluationStore,
+  type ExperimentReportQuery,
+  type ExperimentReportStore,
   type MigrationQuery,
   type OwnershipScope,
   type PersistencePage,
   type ProductionPersistenceStore,
+  type ResolvedSessionQueryLimits,
   type RetentionPolicyQuery,
   type RunFeedbackQuery,
   type RunFeedbackStore,
   type RunLedger,
   type RunQuery,
   type RunRecord,
-  type ResolvedSessionQueryLimits,
+  redactSecrets,
   resolveSessionListLimit,
   resolveSessionQueryLimits,
   resolveSessionSearchQuery,
@@ -48,22 +49,22 @@ import {
   validateSessionAppendBatch,
 } from "@arnilo/prism";
 import {
-  prepareEvaluationRecord,
-  prepareExperimentReportRecord,
-  EvaluationStoreError,
   canonicalSessionTimestamp,
   clipSearchSnippet,
   createSessionRowMappers,
   decodeBranchCursor,
+  EvaluationStoreError,
   encodeBranchCursor,
   entrySearchFields,
   rowToRunFeedbackRecord as mapFeedbackRow,
   ownershipColumns,
   PersistenceLifecycleError,
   parseSessionMetadata,
+  prepareEvaluationRecord,
+  prepareExperimentReportRecord,
   prepareRunFeedback,
-  readBranchTail,
   RunFeedbackError,
+  readBranchTail,
   requireRunFeedbackOwnership,
   runFeedbackPageLimit,
   SESSION_ENTRIES_LINEAR_INDEX,
@@ -178,10 +179,9 @@ export function poolErrorLogger(
       // Not a URL (key=value form): the whole string is still replaced.
     }
   }
-  secrets.sort((a, b) => b.length - a.length);
   return function onPostgresPoolError(error: Error): void {
-    let message = typeof error?.message === "string" ? error.message : String(error);
-    for (const secret of secrets) message = message.split(secret).join("[redacted]");
+    // The kernel rule: longest secret first, short secrets only as whole tokens.
+    const message = redactSecrets(typeof error?.message === "string" ? error.message : String(error), secrets);
     const code = (error as { code?: unknown } | undefined)?.code;
     options.logger?.warn("store-postgres: an idle pool connection failed; pg replaces it", {
       ...(typeof code === "string" ? { code } : {}),

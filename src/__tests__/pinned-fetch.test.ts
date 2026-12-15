@@ -1,8 +1,9 @@
+import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { createServer, type RequestListener, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { describe, it } from "bun:test";
 import { MediaContentError } from "../content.js";
+import { isBlockedIp } from "../media-types.js";
 import { boundResponse, pinnedFetch, requestPinned, resolvePinnedAddress } from "../pinned-fetch.js";
 
 function listen(handler: RequestListener): Promise<{ origin: string; server: Server }> {
@@ -252,5 +253,43 @@ describe("pinned fetch (DNS pinning)", () => {
     } finally {
       server.close();
     }
+  });
+});
+
+describe("SSRF guard: IPv6 addresses that embed IPv4 (plan 257 Task 15)", () => {
+  it("nat64_embedded_private_address_is_blocked", async () => {
+    assert.equal(isBlockedIp("64:ff9b::a9fe:a9fe"), true); // 169.254.169.254
+    assert.equal(isBlockedIp("64:ff9b::10.0.0.1"), true);
+    assert.equal(isBlockedIp("[64:ff9b::7f00:1]"), true);
+    await assert.rejects(() => pinnedFetch(new URL("http://[64:ff9b::a9fe:a9fe]/latest/meta-data"), undefined), ssrfDenied);
+    await assert.rejects(
+      () =>
+        pinnedFetch(new URL("https://media.example.test/file"), undefined, {
+          resolver: async () => [{ address: "64:ff9b::c0a8:101", family: 6 as const }], // 192.168.1.1
+        }),
+      ssrfDenied,
+    );
+  });
+
+  it("nat64_local_use_prefix_is_decoded", () => {
+    assert.equal(isBlockedIp("64:ff9b:1::a00:1"), true); // 10.0.0.1
+    assert.equal(isBlockedIp("64:ff9b:1:abcd::a9fe:a9fe"), true);
+    assert.equal(isBlockedIp("64:ff9b:1::808:808"), false);
+  });
+
+  it("sixtofour_embedded_loopback_is_blocked", async () => {
+    assert.equal(isBlockedIp("2002:7f00:1::"), true); // 127.0.0.1
+    assert.equal(isBlockedIp("2002:a9fe:a9fe:1::1"), true); // 169.254.169.254
+    assert.equal(isBlockedIp("2002:808:808::1"), false); // 8.8.8.8
+    await assert.rejects(() => pinnedFetch(new URL("http://[2002:7f00:1::]/"), undefined), ssrfDenied);
+  });
+
+  it("nat64_public_address_is_allowed", () => {
+    assert.equal(isBlockedIp("64:ff9b::808:808"), false); // 8.8.8.8
+    assert.equal(isBlockedIp("64:ff9b::8.8.8.8"), false);
+    assert.equal(isBlockedIp("::ffff:93.184.216.34"), false);
+    assert.equal(isBlockedIp("::ffff:127.0.0.1"), true);
+    // Teredo is not decoded.
+    assert.equal(isBlockedIp("2001:0:4136:e378:8000:63bf:3fff:fdd2"), false);
   });
 });

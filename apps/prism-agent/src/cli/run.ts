@@ -1,6 +1,6 @@
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { Agent, AgentEvent, PackageInstance, RunLimits } from "@arnilo/prism";
+import { type Agent, type AgentEvent, type PackageInstance, type RunLimits, resolveContainedPathSync } from "@arnilo/prism";
 import { type HostConfig, loadHostConfig } from "../host/config.js";
 import { HostStartError, startAgent } from "../host/start.js";
 import { loadAgent, mockPackages } from "./agents.js";
@@ -21,11 +21,22 @@ export function configFile(args: { readonly config?: string }, cwd: string): str
 
 export function readHostConfig(path: string): HostConfig {
   if (!existsSync(path) || !statSync(path).isFile()) throw new HostStartError(`prism-agent config must name a file: ${path}`);
+  let config: HostConfig;
   try {
-    return loadHostConfig(path);
+    config = loadHostConfig(path);
   } catch (error) {
     throw new HostStartError(error instanceof Error ? error.message : String(error), { cause: error });
   }
+  const location = resolveContainedPathSync(path, { roots: [config.workspace], base: process.cwd(), mustExist: true });
+  if (location.ok) {
+    throw new HostStartError(
+      `prism-agent config ${path} is inside the workspace ${config.workspace}; the agent can write it. Keep the host config outside the workspace.`,
+    );
+  }
+  if (location.reason !== "outside_roots") {
+    throw new HostStartError(`prism-agent cannot verify config ${path} is outside the workspace ${config.workspace} (${location.reason})`);
+  }
+  return config;
 }
 
 function terminalOf(event: AgentEvent, current: TerminalStatus | undefined): TerminalStatus | undefined {

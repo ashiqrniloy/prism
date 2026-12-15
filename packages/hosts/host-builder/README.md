@@ -115,8 +115,13 @@ an object is refused with `ERR_PRISM_HOST_BUILDER_INSTALL_CONFIG` and left as it
   `--dry-run` runs the same checks and prints the result.
 - **One copy.** A `.claude/skills` symlink to `.agents/skills` resolves to one directory, so both targets share a copy.
   When the two are distinct directories, the second install warns that Cursor reads both and will list the skill twice.
-- **Boundaries.** Every destination is resolved through symlinks and must stay inside `--root`
-  (`ERR_PRISM_HOST_BUILDER_INSTALL_ROOT`); user-global directories (`~/.claude`, `~/.codex`) are never written because
+- **Boundaries.** Every path the installer writes, removes or reads (the skill directory, each skill file, the stamp,
+  each file a stamp lists, the MCP configuration) is resolved through symlinks by the kernel's
+  `resolveContainedPathSync` and must stay inside `--root`; otherwise the install fails with
+  `ERR_PRISM_HOST_BUILDER_INSTALL_ROOT` naming the path, before anything is written or removed. A link inside the
+  project (a skill directory linked to `vendor/skill`) is followed; a checked-in stamp plus a `references` link out of
+  the project cannot make the installer write there. A stale file that is itself a link is removed as the link, never
+  its target. User-global directories (`~/.claude`, `~/.codex`) are never written because
   the kit is version-exact per project. The installer runs no package manager and no network.
 
 ## MCP server

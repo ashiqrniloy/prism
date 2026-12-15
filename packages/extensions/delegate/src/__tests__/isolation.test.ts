@@ -78,10 +78,10 @@ interface Harness {
 }
 
 /** One provider plays both sides: a request that lists `delegate` is the parent's, the others the child's. */
-async function harness(options: HarnessOptions): Promise<Harness> {
-  const results: string[] = [];
-  let parentCalls = 0;
+async function isolationAgent(options: HarnessOptions, results: string[], store = createMemorySessionStore(), resumed = false) {
+  let parentCalls = resumed ? 1 : 0;
   const childTurns = new Map<string, number>();
+  if (resumed) childTurns.set("coder", 1);
   const provider: ModelProvider = {
     id: "mock",
     async *generate(request: ProviderRequest): AsyncIterable<ProviderEvent> {
@@ -127,13 +127,13 @@ async function harness(options: HarnessOptions): Promise<Harness> {
       yield providerDone({ inputTokens: 1, outputTokens: 1, totalTokens: 2 });
     },
   };
-  const agent = await createAgent({
+  return createAgent({
     id: "isolation-parent",
     model: { provider: "mock", model: "m" },
     // A coding tool's durable write needs a principal and an ownership scope; the child session inherits both.
     principal: { kind: "user", id: "tester" },
     ownership: { tenantId: "local" },
-    slots: { store: createMemorySessionStore() },
+    slots: { store },
     packages: [
       providerPackage("mock-provider", [provider]),
       ...(options.coding === false ? [] : [toolsCoding({ root: options.repo, workspace: { enabled: true } } as never)]),
@@ -143,6 +143,11 @@ async function harness(options: HarnessOptions): Promise<Harness> {
       ...((options.packages ?? []) as never[]),
     ],
   });
+}
+
+async function harness(options: HarnessOptions): Promise<Harness> {
+  const results: string[] = [];
+  const agent = await isolationAgent(options, results);
   const session = await agent.session();
   await session.run("go");
   for (const entry of await session.entries()) {
@@ -158,6 +163,53 @@ async function harness(options: HarnessOptions): Promise<Harness> {
 }
 
 describe("delegate worktree isolation", () => {
+  it("isolated_child_resumes_after_restart", async () => {
+    const repo = await fixture();
+    const store = createMemorySessionStore();
+    const ask = definePackage({
+      name: "ask-write",
+      version: "0.0.1",
+      requires: { api: 3 },
+      setup(prism) {
+        prism.hooks.on("tool.call", ({ name }) => (name === "write" ? { ask: "approve write" } : "allow"));
+      },
+    });
+    const options = { repo, packages: [ask()] };
+    const first = await isolationAgent(options, [], store);
+    const parent = await first.session();
+    const result = await parent.run("go", { interactive: false });
+    assert.equal(result.status, "suspended");
+    const [decision] = result.pending ?? [];
+    assert.ok(decision);
+    const [, checkout] = [...(await git(repo, ["worktree", "list", "--porcelain"])).matchAll(/^worktree (.+)$/gm)];
+    assert.ok(checkout?.[1]);
+    await writeFile(join(checkout[1], "pending.txt"), "uncommitted");
+    await first.dispose();
+
+    let isolated = false;
+    const results: string[] = [];
+    const second = await isolationAgent(
+      {
+        ...options,
+        duringChild: async () => {
+          isolated = !existsSync(join(repo, "coder.txt"));
+        },
+      },
+      results,
+      store,
+      true,
+    );
+    const reopened = await second.session({ id: parent.id });
+    for await (const _event of reopened.resume([{ approvalId: decision.approvalId, outcome: "allow_once" }], { interactive: false })) {
+    }
+    await second.dispose();
+    assert.match(results.join(" "), /child coder: completed.*merged/, results.join(" "));
+    assert.ok(isolated);
+    assert.equal(await readFile(join(repo, "pending.txt"), "utf8"), "uncommitted");
+    assert.equal(await readFile(join(repo, "coder.txt"), "utf8"), "from coder\n");
+    assert.equal((await git(repo, ["worktree", "list", "--porcelain"])).match(/^worktree /gm)?.length, 1);
+  });
+
   it("isolated_child_edits_only_its_worktree", async () => {
     const repo = await fixture();
     let sawParentTree = true;
@@ -280,7 +332,7 @@ describe("delegate worktree isolation", () => {
     const sandboxed = definePackage({
       name: "@prism-test/sandboxed-workspace",
       version: "0.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       setup: ({ services }) => {
         services.provide("workspace", {
           worktree: {

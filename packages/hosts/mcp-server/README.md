@@ -40,7 +40,16 @@ The returned handle carries `closed`, `close()`, and — for `{ http }` — a we
   server. An explicit `allowedHosts` replaces the default (exact `host[:port]` match).
 
 ```ts
-serveMcp(agent, { http: {}, authorize: ({ authInfo }) => (verify(authInfo) ? { allowed: true } : false), prompts: ["summarize"] });
+serveMcp(agent, {
+  http: {},
+  authorize: ({ authInfo }) => {
+    const claims = verify(authInfo);
+    return claims
+      ? { allowed: true, ownership: { tenantId: claims.tenantId, userId: claims.userId }, metadata: { clientId: authInfo?.clientId } }
+      : false;
+  },
+  prompts: ["summarize"],
+});
 ```
 
 `prompts` lists the agent commands served as MCP prompts. The default is none: a command is host
@@ -183,9 +192,14 @@ bypass `tool.call` — it only asks, so nothing runs without the gate's own answ
 
 ## Sessions and approvals
 
-One Prism session per MCP session: `ctx.sessionId` selects `agent.session({ id, create: true })`,
-and a transport without session ids (stdio, in-process) gets one anonymous session per connection.
-Concurrent calls on one MCP session share one handle.
+One Prism session per MCP session: `ctx.sessionId` selects `agent.session({ id, create: true, ownership })`,
+and a transport without session ids (stdio, in-process, stateless HTTP) opens `agent.session({ ownership })`
+using the `ownership` returned by `authorize`. Concurrent calls on one MCP session share one handle.
+Each stateful or connection-scoped transport session binds its cached handle and pending approvals to its
+first authorized ownership scope; a later request on the same transport whose authorized scope differs, or
+a persisted session owned by another scope, fails closed with `ERR_PRISM_MCP_SESSION_NOT_FOUND` without
+reusing the handle or consuming pending decisions. Returned `metadata` is forwarded as run metadata to
+`session.run` and `session.resume`.
 
 The library closes every handle it opens:
 
@@ -214,9 +228,12 @@ answers `unavailable` (a Phase 14+ gap).
 
 ## Security
 
-- `authorize` runs before any session is opened and before any run. It is required with `{ http }`;
-  on stdio or a host transport, absent allows the peer. A throwing callback denies. `PrismMcpAuthorization.ownership` is passed through unchanged — identity
-  enforcement belongs to the agent's own governance hooks.
+- `authorize` runs before any session is opened and before any run or prompt. It is required with `{ http }`;
+  on stdio or a host transport, absent allows the peer. A throwing callback denies. `PrismMcpAuthorization.ownership`
+  scopes the opened session (both stateful and stateless), and `PrismMcpAuthorization.metadata` reaches `session.run`
+  and `session.resume`. Each stateful or connection-scoped transport session stays bound to its first authorized scope;
+  a changed scope or foreign persisted session answers `ERR_PRISM_MCP_SESSION_NOT_FOUND`. Identity enforcement still
+  belongs to the agent's own governance hooks.
 - Results and errors are redacted with `options.redactor` (default `agent.config.redactor`) and
   truncated to `maxResultBytes` (default 1 MiB). `maxPromptBytes` bounds one prompt
   (default 64 KiB). The host's values are the caps.

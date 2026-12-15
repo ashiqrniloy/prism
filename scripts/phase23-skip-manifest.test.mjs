@@ -253,3 +253,40 @@ test("bundle evidence names every public coverage unit and blocks a missing subp
     if (missing) rmSync(missing.dir, { recursive: true, force: true });
   }
 });
+
+test("missing_provider_evidence_stays_blocked", () => {
+  const artifact = JSON.parse(readFileSync(join(ROOT, "scripts/coverage-summary.json"), "utf8"));
+  const env = { ...process.env, PRISM_TEST_POSTGRES_URL: DUMMY_POSTGRES_URL };
+  const dirs = [];
+  try {
+    // Omitting either Anthropic or Bedrock must mark that suite blocked and fail checkReleaseEvidence.
+    for (const provider of ["@arnilo/prism-ai/anthropic", "@arnilo/prism-ai/bedrock"]) {
+      const copy = structuredClone(artifact);
+      delete copy.packages[provider];
+      const tempDir = mkdtempSync(join(tmpdir(), "prism-provider-cov-"));
+      dirs.push(tempDir);
+      const incomplete = join(tempDir, "coverage-summary.json");
+      writeFileSync(incomplete, JSON.stringify(copy));
+      const emitted = runEmitter({ ...env, PRISM_COVERAGE_ARTIFACT: incomplete }, matchingPostgresEvidence());
+      dirs.push(emitted.dir);
+      const row = emitted.manifest.surfaces.find((surface) => surface.name === `${provider} suite`);
+      assert.ok(row, `${provider} suite row must be present even when omitted from coverage`);
+      assert.equal(row.state, "blocked");
+      assert.equal(row.reason, "missing from coverage artifact");
+      assert.equal(emitted.manifest.blocked, true);
+      assert.throws(() => checkReleaseEvidence({ manifestPath: emitted.manifestPath }), new RegExp(`${provider} suite`));
+    }
+    // Fresh suites populate both provider rows and pass the release-evidence check.
+    const fresh = runEmitter(env, matchingPostgresEvidence());
+    dirs.push(fresh.dir);
+    for (const provider of ["@arnilo/prism-ai/anthropic", "@arnilo/prism-ai/bedrock"]) {
+      assert.equal(artifact.packages[provider]?.pass, true, `fresh coverage must record ${provider} as passing`);
+      const row = fresh.manifest.surfaces.find((surface) => surface.name === `${provider} suite`);
+      assert.equal(row?.state, "pass", `fresh release evidence must record ${provider} suite as pass`);
+    }
+    assert.equal(fresh.manifest.blocked, false);
+    assert.doesNotThrow(() => checkReleaseEvidence({ manifestPath: fresh.manifestPath }));
+  } finally {
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -53,7 +53,7 @@ export interface OpenApiToolsOptions {
   readonly redactor?: SecretRedactor;
   /** Optional bounded cursor pagination. */
   readonly pagination?: OpenApiPagination;
-  /** Send `Idempotency-Key: <core idempotencyKey>` on mutating requests when the core provided one. Default false. */
+  /** Send the core idempotency key on mutating requests when available. Enable for APIs that honor `Idempotency-Key`. */
   readonly idempotencyKeyHeader?: boolean;
   readonly limits?: OpenApiLimits;
   /** Test seam; defaults to global fetch. */

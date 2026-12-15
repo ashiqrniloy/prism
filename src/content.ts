@@ -157,18 +157,25 @@ export function collectMessageContentBlocks(messages: readonly Message[]): Conte
 export function assertModelSupportsContentBlocks(model: ModelConfig, blocks: readonly ContentBlock[]): void {
   const supported = model.capabilities?.input;
   if (!supported?.length) return;
-  for (const block of blocks) {
-    const modality = contentBlockInputModality(block);
-    if (modality && !supported.includes(modality)) {
-      throw new UnsupportedModalityError(modality, model);
-    }
-  }
+  for (const block of blocks) assertBlockModality(model, supported, block);
+}
+
+function assertBlockModality(model: ModelConfig, supported: readonly string[], block: ContentBlock): void {
+  const modality = contentBlockInputModality(block);
+  if (modality && !supported.includes(modality)) throw new UnsupportedModalityError(modality, model);
 }
 
 export function assertMessagesSupportModelCapabilities(model: ModelConfig, messages: readonly Message[]): void {
-  // Tool-message media never reaches the wire as host media: each codec renders it as a text note
-  // when the model declares no support (plan 189 Task 2), so it must not fail the request gate.
-  assertModelSupportsContentBlocks(model, collectMessageContentBlocks(messages.filter((message) => message.role !== "tool")));
+  // Per request over the whole branch (plan 255 Task 11): nothing is walked when the model declares no
+  // input modalities, and the walk reads messages and blocks in place, with no copies.
+  const supported = model.capabilities?.input;
+  if (!supported?.length) return;
+  for (const message of messages) {
+    // Tool-message media never reaches the wire as host media: each codec renders it as a text note
+    // when the model declares no support (plan 189 Task 2), so it must not fail the request gate.
+    if (message.role === "tool") continue;
+    for (const block of message.content) assertBlockModality(model, supported, block);
+  }
 }
 
 export function assertMediaBlocksWithinBounds(blocks: readonly MediaContentBlock[], bounds: MediaContentBounds = {}): void {
@@ -237,17 +244,48 @@ export async function resolveMediaContentBlocks(
   const bounds = options.bounds ?? {};
   const maxRequestBytes = bounds.maxRequestBytes ?? DEFAULT_MAX_MEDIA_REQUEST_BYTES;
   assertMediaBlocksWithinBounds(blocks, bounds);
-  const resolved: ResolvedMediaContent[] = [];
+  const resolved: ResolvedMediaContent[] = new Array(blocks.length);
   let requestBytes = 0;
-  for (const block of blocks) {
-    const item = await resolveMediaBlock(block, options);
+  const keep = (index: number, item: ResolvedMediaContent): void => {
     requestBytes += item.bytes.byteLength;
     if (requestBytes > maxRequestBytes) {
       throw new MediaContentError("request_too_large", `Media request budget exceeded ${maxRequestBytes} bytes`);
     }
-    resolved.push(item);
+    resolved[index] = item;
+  };
+  // Data and resource blocks resolve inline, in order; URL blocks are fetched afterwards with a
+  // parallelism of MEDIA_URL_FETCH_CONCURRENCY (plan 257 Task 10). The first failure aborts the rest.
+  const urlIndexes: number[] = [];
+  for (let index = 0; index < blocks.length; index += 1) {
+    const block = blocks[index]!;
+    if (isUrlOnlySource(block)) urlIndexes.push(index);
+    else keep(index, await resolveMediaBlock(block, options));
+  }
+  if (urlIndexes.length === 0) return resolved;
+  const controller = new AbortController();
+  const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
+  const fetchOptions: ResolveMediaContentOptions = { ...options, signal };
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < urlIndexes.length && !controller.signal.aborted) {
+      const index = urlIndexes[next++]!;
+      keep(index, await resolveMediaBlock(blocks[index]!, fetchOptions));
+    }
+  };
+  try {
+    await Promise.all(Array.from({ length: Math.min(MEDIA_URL_FETCH_CONCURRENCY, urlIndexes.length) }, worker));
+  } catch (error) {
+    controller.abort();
+    throw error;
   }
   return resolved;
+}
+
+/** URL media fetches in flight at once for one request. */
+const MEDIA_URL_FETCH_CONCURRENCY = 4;
+
+function isUrlOnlySource(block: MediaContentBlock): boolean {
+  return !!readUrlField(block) && !readDataField(block) && !readResourceUri(block);
 }
 
 async function resolveMediaBlock(block: MediaContentBlock, options: ResolveMediaContentOptions): Promise<ResolvedMediaContent> {

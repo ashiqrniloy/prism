@@ -29,8 +29,15 @@ import {
   type PackageCommand,
   type PackageInstance,
   type Secret,
+  type SessionContext,
 } from "@arnilo/prism";
-import { createMemoryVectorStore, type Embedder } from "@arnilo/prism-memory-system/core";
+import {
+  assertAccessConstraint,
+  createMemoryVectorStore,
+  type Embedder,
+  type RagAccessConstraint,
+  type VectorStore,
+} from "@arnilo/prism-memory-system/core";
 import type { WebFetchService } from "@arnilo/prism-tools/web";
 import manifest from "../../package.json" with { type: "json" };
 
@@ -44,6 +51,7 @@ import {
 } from "./config.js";
 import { registerRagContext } from "./context.js";
 import { createProviderEmbedder, probeEmbedderDimensions } from "./embedder.js";
+import { RagValidationError } from "./errors.js";
 import { type IndexSourcesResult, indexSources } from "./index-sources.js";
 import { type RerankerConfig, resolveReranker } from "./reranker-config.js";
 import { retrieveContext } from "./retrieve.js";
@@ -61,6 +69,7 @@ export {
   type RagRerankerConfig,
   type RagScopeConfig,
   type RagSourceConfig,
+  type RagTenantSource,
   type ResolvedRagConfig,
   ragConfigSchema,
   resolveRagConfig,
@@ -77,115 +86,210 @@ export {
   resolveSourceFiles,
   type SourceFile,
 } from "./index-sources.js";
-export { createRagSearchTool, type RagSearchToolOptions } from "./tool.js";
+export { createRagSearchTool, type RagSearchDenied, type RagSearchToolOptions } from "./tool.js";
+
+/** Code-only host options passed to {@link memoryRag} beside JSON config. */
+export interface RagPackageOptions {
+  /**
+   * Host-provided ACL constraint evaluated before every `rag_search` and `context.build` retrieval.
+   * Requires a vector store declaring `authorization: "acl"` and `checkSourceAccess`; fails closed
+   * (no results) when it returns `undefined`, throws, is invalid, or mismatches the effective tenant.
+   */
+  readonly authorizationFor?: (session: SessionContext) => RagAccessConstraint | undefined | Promise<RagAccessConstraint | undefined>;
+  /**
+   * Code-only vector store instance (for example, a store shared with `syncKnowledge` or a custom
+   * host store). Overrides `config.store` when provided.
+   */
+  readonly store?: TransactionalVectorStore;
+}
 
 const RAG_TOOL_NAME = "rag_search";
 const RAG_CONTEXT_HOOK_ID = "memory-rag:context.build";
+const NO_SCOPE_MESSAGE = "no knowledge scope for this session";
+const ACCESS_DENIED_MESSAGE = "Knowledge access denied for this session.";
 /** Skip notes one index pass writes before it folds the rest into one summary note. */
 const MAX_SKIP_NOTES = 16;
 
-const definition = definePackage<RagConfig>({
-  name: "@arnilo/prism-knowledge/rag",
-  version: manifest.version,
-  description: "Retrieval over indexed sources: a rag_search tool, an opt-in context block, and the embeddings service.",
-  requires: { api: 2 },
-  capabilities: ["models", "credentials"],
-  config: ragConfigSchema,
-  setup: async (prism) => {
-    const config = resolveRagConfig(prism.config);
+type RetrievalTarget =
+  | { readonly ok: true; readonly scope: RagScope; readonly authorization?: RagAccessConstraint }
+  | { readonly ok: false; readonly reason: "no_scope" | "access_denied" };
 
-    const embedder = await resolveEmbedder(prism, config);
-    if (!embedder) return;
+function supportsAcl(store: VectorStore): boolean {
+  return store.authorization === "acl" && typeof store.checkSourceAccess === "function";
+}
 
-    const store = await resolveStore(prism, config);
-    if (!store) return;
+function definitionFor(options: RagPackageOptions) {
+  return definePackage<RagConfig>({
+    name: "@arnilo/prism-knowledge/rag",
+    version: manifest.version,
+    description: "Retrieval over indexed sources: a rag_search tool, an opt-in context block, and the embeddings service.",
+    requires: { api: 3 },
+    capabilities: ["models", "credentials"],
+    config: ragConfigSchema,
+    setup: async (prism) => {
+      const config = resolveRagConfig(prism.config);
 
-    const reranker = await resolveRerankerConfig(prism, config.reranker);
-    const scope: RagScope = config.scope;
-
-    // --- lazy indexing: one promise per agent, created on the first use, never in `createAgent`.
-    const indexing = prism.state.agent<Promise<IndexSourcesResult> | undefined>("rag.indexing", undefined);
-    const runIndex = async (signal?: AbortSignal): Promise<IndexSourcesResult> => {
-      await probeEmbedderDimensions(embedder, signal);
-      // Resolved per run: a package that provides `web.fetch` may load after this one.
-      const webFetch = prism.services.consume<WebFetchService>("web.fetch");
-      // A folder of bad files must not flood the status notes: the first few name the file, one summary counts the rest.
-      let notes = 0;
-      try {
-        return await indexSources({
-          sources: config.sources,
-          embedder,
-          store,
-          scope,
-          ...(webFetch ? { webFetch } : {}),
-          ...(signal ? { signal } : {}),
-          onSkip: (source, reason) => {
-            notes += 1;
-            if (notes <= MAX_SKIP_NOTES)
-              prism.status.note("warn", `rag source skipped: ${reason} (${source.url ?? source.path ?? "unnamed"})`);
-          },
-        });
-      } finally {
-        if (notes > MAX_SKIP_NOTES) prism.status.note("warn", `rag: ${notes - MAX_SKIP_NOTES} more files skipped`);
+      if (options.authorizationFor !== undefined && options.store !== undefined && !supportsAcl(options.store)) {
+        throw new RagValidationError('rag: authorizationFor requires a vector store declaring authorization: "acl" and checkSourceAccess');
       }
-    };
-    const ensureIndexed = (signal?: AbortSignal): Promise<IndexSourcesResult> => {
-      const pending = indexing.get();
-      if (pending) return pending;
-      const started = runIndex(signal).catch((error: unknown) => {
-        indexing.set(undefined);
-        throw error;
-      });
-      indexing.set(started);
-      return started;
-    };
 
-    // --- the embeddings service: other packages (fabric) consume it instead of configuring a model.
-    if (!isServiceConfig(config.embeddings)) prism.services.provide("embeddings", embedder);
+      const embedder = await resolveEmbedder(prism, config);
+      if (!embedder) return;
 
-    // --- tool: read-only retrieval, always visible; one embedding call per call.
-    prism.tools.register(
-      createRagSearchTool({
-        name: RAG_TOOL_NAME,
-        retrieve: async (query, signal) => {
-          await ensureIndexed(signal);
-          return retrieveContext(query, {
+      const store = options.store ?? (await resolveStore(prism, config));
+      if (!store) return;
+
+      if (options.authorizationFor !== undefined && !supportsAcl(store)) {
+        throw new RagValidationError('rag: authorizationFor requires a vector store declaring authorization: "acl" and checkSourceAccess');
+      }
+
+      const reranker = await resolveRerankerConfig(prism, config.reranker);
+      const indexScope: RagScope = {
+        tenantId: config.scope.tenantId,
+        resourceId: config.scope.resourceId,
+        corpusId: config.scope.corpusId,
+      };
+
+      const resolveRetrievalTarget = async (session: SessionContext | undefined, signal?: AbortSignal): Promise<RetrievalTarget> => {
+        let scope: RagScope;
+        if (config.scope.tenantFrom === "session") {
+          const tenantId = session?.ownership?.tenantId;
+          if (typeof tenantId !== "string" || !tenantId.trim()) return { ok: false, reason: "no_scope" };
+          scope = {
+            tenantId,
+            resourceId: config.scope.resourceId,
+            corpusId: config.scope.corpusId,
+          };
+        } else {
+          scope = indexScope;
+        }
+
+        if (options.authorizationFor === undefined) return { ok: true, scope };
+        if (!session) return { ok: false, reason: "access_denied" };
+
+        let raw: RagAccessConstraint | undefined;
+        try {
+          raw = await options.authorizationFor(session);
+        } catch (error) {
+          if (signal?.aborted) throw error;
+          return { ok: false, reason: "access_denied" };
+        }
+        if (!raw) return { ok: false, reason: "access_denied" };
+
+        let authorization: RagAccessConstraint;
+        try {
+          authorization = assertAccessConstraint(raw);
+        } catch {
+          return { ok: false, reason: "access_denied" };
+        }
+        if (authorization.tenantId !== scope.tenantId) return { ok: false, reason: "access_denied" };
+        return { ok: true, scope, authorization };
+      };
+
+      // --- lazy indexing: one promise per agent, created on the first use, never in `createAgent`.
+      const indexing = prism.state.agent<Promise<IndexSourcesResult> | undefined>("rag.indexing", undefined);
+      const runIndex = async (signal?: AbortSignal): Promise<IndexSourcesResult> => {
+        await probeEmbedderDimensions(embedder, signal);
+        // Resolved per run: a package that provides `web.fetch` may load after this one.
+        const webFetch = prism.services.consume<WebFetchService>("web.fetch");
+        // A folder of bad files must not flood the status notes: the first few name the file, one summary counts the rest.
+        let notes = 0;
+        try {
+          return await indexSources({
+            sources: config.sources,
             embedder,
             store,
-            scope,
-            ...(config.topK === undefined ? {} : { topK: config.topK }),
-            ...(reranker ? { reranker } : {}),
+            scope: indexScope,
+            ...(webFetch ? { webFetch } : {}),
             ...(signal ? { signal } : {}),
+            onSkip: (source, reason) => {
+              notes += 1;
+              if (notes <= MAX_SKIP_NOTES)
+                prism.status.note("warn", `rag source skipped: ${reason} (${source.url ?? source.path ?? "unnamed"})`);
+            },
           });
-        },
-      }),
-    );
+        } finally {
+          if (notes > MAX_SKIP_NOTES) prism.status.note("warn", `rag: ${notes - MAX_SKIP_NOTES} more files skipped`);
+        }
+      };
+      const ensureIndexed = (signal?: AbortSignal): Promise<IndexSourcesResult> => {
+        const pending = indexing.get();
+        if (pending) return pending;
+        const started = runIndex(signal).catch((error: unknown) => {
+          indexing.set(undefined);
+          throw error;
+        });
+        indexing.set(started);
+        return started;
+      };
 
-    // --- context: opt-in, one retrieval per turn, only the provider view changes.
-    if (config.context) {
-      registerRagContext(prism.hooks, {
-        name: RAG_CONTEXT_HOOK_ID,
-        title: "Retrieved context",
-        embedder,
-        store,
-        scope,
-        ...(config.topK === undefined ? {} : { topK: config.topK }),
-        ...(reranker ? { reranker } : {}),
-        prepare: (signal) => ensureIndexed(signal).then(() => {}),
-      });
-    }
+      // --- the embeddings service: other packages (fabric) consume it instead of configuring a model.
+      if (!isServiceConfig(config.embeddings)) prism.services.provide("embeddings", embedder);
 
-    // --- command: force a re-index (drops the cached promise, re-runs the sources).
-    prism.commands.register(createReindexCommand(() => runIndex()));
-  },
-});
+      // --- tool: read-only retrieval, always visible; one embedding call per call.
+      prism.tools.register(
+        createRagSearchTool({
+          name: RAG_TOOL_NAME,
+          retrieve: async (query, signal, context) => {
+            const target = await resolveRetrievalTarget(context?.session, signal);
+            if (!target.ok) {
+              return {
+                denied: true,
+                reason: target.reason,
+                message: target.reason === "no_scope" ? NO_SCOPE_MESSAGE : ACCESS_DENIED_MESSAGE,
+              };
+            }
+            await ensureIndexed(signal);
+            return retrieveContext(query, {
+              embedder,
+              store,
+              scope: target.scope,
+              ...(target.authorization ? { authorization: target.authorization } : {}),
+              ...(config.topK === undefined ? {} : { topK: config.topK }),
+              ...(reranker ? { reranker } : {}),
+              ...(signal ? { signal } : {}),
+            });
+          },
+        }),
+      );
+
+      // --- context: opt-in, one retrieval per turn, only the provider view changes.
+      if (config.context) {
+        registerRagContext(prism.hooks, {
+          name: RAG_CONTEXT_HOOK_ID,
+          title: "Retrieved context",
+          embedder,
+          store,
+          scope: indexScope,
+          resolve: async (context) => {
+            const target = await resolveRetrievalTarget(context.session, context.signal);
+            if (!target.ok) return undefined;
+            return {
+              scope: target.scope,
+              ...(target.authorization ? { authorization: target.authorization } : {}),
+            };
+          },
+          ...(config.topK === undefined ? {} : { topK: config.topK }),
+          ...(reranker ? { reranker } : {}),
+          prepare: (signal) => ensureIndexed(signal).then(() => {}),
+        });
+      }
+
+      // --- command: force a re-index (drops the cached promise, re-runs the sources).
+      prism.commands.register(createReindexCommand(() => runIndex()));
+    },
+  });
+}
+
+const definition = definitionFor({});
 
 /** The package definition. Pass config through `packageConfig` or use {@link memoryRag}. */
 export default definition;
 
-/** The package with config baked in, for `packages: [memoryRag({ ... })]`. */
-export function memoryRag(config: RagConfig): PackageInstance {
-  return definition(config);
+/** The package with config and optional code-only host callbacks baked in, for `packages: [memoryRag({ ... }, { ... })]`. */
+export function memoryRag(config: RagConfig, options?: RagPackageOptions): PackageInstance {
+  const target = options?.authorizationFor === undefined && options?.store === undefined ? definition : definitionFor(options);
+  return target(config);
 }
 
 function isServiceConfig(value: RagConfig["embeddings"]): value is RagEmbeddingsServiceConfig {

@@ -1,20 +1,20 @@
-import assert from "node:assert/strict";
 import { test } from "bun:test";
+import assert from "node:assert/strict";
 import {
   type AgentEvent,
-  type ProviderRequest,
   createAgent,
   createMemorySessionStore,
   createSessionEntry,
   definePackage,
+  type ProviderRequest,
   providerDone,
   providerError,
   providerTextDelta,
   rebuildSessionContext,
 } from "@arnilo/prism";
-import { mockProvider, createMockProvider } from "@arnilo/prism/testing";
-import { createLlmCompactor } from "../strategy.js";
+import { createMockProvider, mockProvider } from "@arnilo/prism/testing";
 import memoryCompaction from "../index.js";
+import { createLlmCompactor } from "../strategy.js";
 import { summaryClient } from "./helpers.js";
 
 const model = { provider: "mock", model: "demo" };
@@ -34,7 +34,7 @@ function eventObserver(seen: AgentEvent[]) {
   return definePackage({
     name: "@acme/event-observer",
     version: "1.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup: ({ hooks }) => {
       hooks.on("package.event", (event) => {
         seen.push(event);
@@ -119,16 +119,20 @@ test("llm_compaction_summary_call_reads_the_package_config_keep_budget", async (
       model,
       packages: [
         memoryCompaction({ keepRecentTokens: 0 }),
-        mockProvider([reply(), reply("compact summary")], { onRequest: (request) => requests.push(request) }),
+        mockProvider([reply(), reply("compact summary"), reply("compact summary")], { onRequest: (request) => requests.push(request) }),
       ],
     })
   ).session({ id: "s1", create: true });
   await session.run("old");
 
+  requests.length = 0;
   await session.compact();
 
-  const prompt = requests.at(-1)?.messages[1]?.content[0];
-  assert.equal(prompt?.type === "text" ? prompt.text.includes("old") : false, true, "the whole history is summarized");
+  const prompts = requests.map((request) => request.messages[1]?.content[0]);
+  assert.ok(
+    prompts.some((prompt) => prompt?.type === "text" && prompt.text.includes("old")),
+    "the user request is summarized",
+  );
 });
 
 test("memory_compaction_falls_back_on_model_error", async () => {

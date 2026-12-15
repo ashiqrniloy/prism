@@ -1,7 +1,8 @@
-import { readFile, stat } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { type FileHandle, open, stat } from "node:fs/promises";
+import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import type { PermissionPolicy, SystemPromptContribution, TrustPolicy } from "@arnilo/prism";
 import { assertPermission, isTrusted } from "@arnilo/prism";
+import { DEFAULT_MAX_LAYER_BYTES } from "./config.js";
 
 /** Options for the layer reader. `workspaceRoot` gates the `AGENTS.md` files (project source);
  *  `SYSTEM.md` files inside `workspaceRoot` are gated the same way, while a `globalRoot` file is
@@ -9,6 +10,9 @@ import { assertPermission, isTrusted } from "@arnilo/prism";
 export interface ContextFileLayerOptions {
   readonly workspaceRoot?: string;
   readonly globalRoot?: string;
+  /** Bytes per layer before truncation. Default 65,536. */
+  readonly maxLayerBytes?: number;
+  readonly onTruncate?: (path: string, size: number, omitted: number) => void;
   /** Single `AGENTS.md` override path (still `source: "app"`, still trust-gated). */
   readonly agentsMdPath?: string;
   /** Multiple `AGENTS.md` override paths, applied in order. */
@@ -40,16 +44,17 @@ export interface ContextFileLayersResult {
  * enforced by `composeSystemPrompt`'s source rank, so input order only breaks ties.
  *
  * No roots and no explicit paths returns `[]` without any filesystem access, so a standalone SDK
- * agent keeps working unchanged. Two reads per candidate path at most: no `readdir`, no scan, no
+ * agent keeps working unchanged. No `readdir`, no scan, no
  * `import()`.
  */
 export async function resolveContextFileLayers(options: ContextFileLayerOptions = {}): Promise<ContextFileLayersResult> {
+  const limit = options.maxLayerBytes ?? DEFAULT_MAX_LAYER_BYTES;
+  if (!Number.isSafeInteger(limit) || limit < 1) throw new RangeError("maxLayerBytes must be a positive integer");
   const mtimes = new Map<string, number | undefined>();
   const layers: SystemPromptContribution[] = [];
-  const read = async (path: string, options2: ReadOptions, id: string): Promise<SystemPromptContribution | undefined> => {
-    const layer = await readLayer(path, options2, id, mtimes);
+  const read = async (path: string, source: "user" | "app", id: string) => {
+    const layer = await readLayer(path, options, limit, source, id, mtimes);
     if (layer) layers.push(layer);
-    return layer;
   };
 
   const systemPaths =
@@ -60,18 +65,7 @@ export async function resolveContextFileLayers(options: ContextFileLayerOptions 
         ? [join(options.globalRoot, ".prism", "agent", "SYSTEM.md")]
         : []);
   for (const [index, path] of systemPaths.entries()) {
-    await read(
-      path,
-      {
-        workspaceRoot: options.workspaceRoot,
-        trust: options.trust,
-        permission: options.permission,
-        mode: options.systemMdMode ?? "append",
-        source: "user",
-        onSkip: options.onSkip,
-      },
-      `system-md${index === 0 ? "" : `-${index}`}`,
-    );
+    await read(path, "user", `system-md${index === 0 ? "" : `-${index}`}`);
   }
 
   const agentsPaths =
@@ -84,18 +78,7 @@ export async function resolveContextFileLayers(options: ContextFileLayerOptions 
   for (const [index, path] of agentsPaths.entries()) {
     const fallback = options.agentsMdFallbackPaths?.[index];
     const chosen = fallback === undefined ? path : await chooseAgentPath(path, fallback, mtimes);
-    await read(
-      chosen,
-      {
-        workspaceRoot: options.workspaceRoot,
-        trust: options.trust,
-        permission: options.permission,
-        mode: "append",
-        source: "app",
-        onSkip: options.onSkip,
-      },
-      `agents-md${index === 0 ? "" : `-${index}`}`,
-    );
+    await read(chosen, "app", `agents-md${index === 0 ? "" : `-${index}`}`);
   }
 
   return { layers, mtimes };
@@ -121,18 +104,11 @@ export async function readContextFileLayers(options: ContextFileLayerOptions = {
   return (await resolveContextFileLayers(options)).layers;
 }
 
-interface ReadOptions {
-  readonly workspaceRoot?: string;
-  readonly trust?: TrustPolicy;
-  readonly permission?: PermissionPolicy;
-  readonly mode: "append" | "replace";
-  readonly source: "user" | "app";
-  readonly onSkip?: (path: string) => void;
-}
-
 async function readLayer(
   path: string,
-  options: ReadOptions,
+  options: ContextFileLayerOptions,
+  limit: number,
+  source: "user" | "app",
   id: string,
   mtimes: Map<string, number | undefined>,
 ): Promise<SystemPromptContribution | undefined> {
@@ -146,9 +122,19 @@ async function readLayer(
   }
   mtimes.set(path, await mtime(path));
   await assertPermission(options.permission, { kind: "resource", action: "load", target: path });
-  const text = await readFileOrUndefined(path);
-  if (text === undefined) return undefined;
-  return { id, source: options.source, mode: options.mode, text };
+  const file = await readBounded(path, limit);
+  if (!file) return undefined;
+  let text: string;
+  if (file.size > limit) {
+    const end = file.bytes.lastIndexOf(10, limit - 1) + 1;
+    const omitted = file.size - end;
+    text = `${file.bytes.toString("utf8", 0, end)}[truncated: ${omitted} bytes omitted from ${basename(path)}]`;
+    options.onTruncate?.(path, file.size, omitted);
+  } else {
+    text = file.bytes.toString("utf8");
+  }
+  const mode = source === "user" ? (options.systemMdMode ?? "append") : "append";
+  return { id, source, mode, text };
 }
 
 function isInside(target: string, parent: string): boolean {
@@ -175,11 +161,28 @@ export async function readFileMtime(path: string): Promise<number | undefined> {
   return await mtime(path);
 }
 
-async function readFileOrUndefined(path: string): Promise<string | undefined> {
+/** Read one extra byte to detect overflow even if a file grows after the initial probe. */
+export async function readBounded(path: string, limit: number): Promise<{ bytes: Buffer; size: number } | undefined> {
+  let handle: FileHandle;
   try {
-    return await readFile(path, "utf8");
+    handle = await open(path, "r");
   } catch (error) {
     if (isEnoent(error)) return undefined;
     throw error;
+  }
+  try {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    while (total <= limit) {
+      const chunk = Buffer.allocUnsafe(Math.min(65_536, limit + 1 - total));
+      const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
+      if (!bytesRead) break;
+      chunks.push(chunk.subarray(0, bytesRead));
+      total += bytesRead;
+    }
+    const size = total > limit ? Math.max(total, (await handle.stat()).size) : total;
+    return { bytes: Buffer.concat(chunks, total), size };
+  } finally {
+    await handle.close();
   }
 }

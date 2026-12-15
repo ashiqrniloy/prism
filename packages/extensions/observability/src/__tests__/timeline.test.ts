@@ -252,28 +252,27 @@ test("workflow: 2-node DAG, checkpoint outputs appear only with checkpoint + red
   assert.equal(metadataTimeline.workflowMetadata, undefined, "no checkpoint = no workflow metadata");
 });
 
-// ─── Test 5: Bounds — 1,001st step fails closed ─────────────────────────────
+// ─── Test 5: Bounds — steps past maxSteps are dropped and counted ───────────
 
-test("1001st step fails closed with ERR_PRISM_TIMELINE_BOUNDS", () => {
+test("timeline_past_max_steps_truncates", () => {
   const events: AgentEvent[] = [agentEvent("run.started")];
-  // Generate 1,000 more tool start events (total 1,001 steps including the run step).
-  for (let i = 0; i < 1_000; i++) {
+  // 1,199 tool starts plus the run step: 1,200 steps.
+  for (let i = 0; i < 1_199; i++) {
     events.push(
       agentEvent("tool.started", {
         call: { id: `tc-${i}`, name: `tool-${i}`, arguments: {} },
       }),
     );
   }
+  const timeline = projectAgentTimeline(events, { maxSteps: 1_000 });
+  assert.equal(timeline.steps.length, 1_000);
+  assert.equal(timeline.truncated, true);
+  assert.equal(timeline.droppedSteps, 200);
+  assert.equal(timeline.steps[0]?.kind, "run");
 
-  assert.throws(
-    () => projectAgentTimeline(events, { maxSteps: 1_000 }),
-    (err: unknown) => {
-      assert.ok(err instanceof TimelineError);
-      assert.equal(err.code, "ERR_PRISM_TIMELINE_BOUNDS");
-      return true;
-    },
-    "must throw ERR_PRISM_TIMELINE_BOUNDS when exceeding maxSteps",
-  );
+  const short = projectAgentTimeline(events.slice(0, 10), { maxSteps: 1_000 });
+  assert.equal(short.truncated, undefined);
+  assert.equal(short.droppedSteps, undefined);
 });
 
 // ─── Test 6: Incremental folder snapshot matches one-shot project ─────────────

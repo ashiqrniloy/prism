@@ -1,9 +1,9 @@
-import assert from "node:assert/strict";
 import { describe, it } from "bun:test";
+import assert from "node:assert/strict";
 import { createAgent, type ModelConfig, type ProviderRequest } from "@arnilo/prism";
-import { packageConformance } from "@arnilo/prism/testing";
 import { providerConformance } from "@arnilo/prism/provider-kit";
-import hyperDefinition, { hyper, createHyperProvider, hyperModels, HYPER_DEFAULT_API_KEY_REF } from "../index.js";
+import { packageConformance } from "@arnilo/prism/testing";
+import hyperDefinition, { createHyperProvider, HYPER_DEFAULT_API_KEY_REF, hyper, hyperModels } from "../index.js";
 
 const UNSET_REF = "env:PRISM_TEST_UNSET_HYPER_KEY";
 
@@ -284,5 +284,37 @@ describe("@arnilo/prism-ai/hyper package", () => {
       },
       expect: { text: "hello" },
     });
+  });
+});
+
+// Plan 257 Task 6: `transport.maxCatalogBytes` bounds discovery, and a failed discovery answers the offline catalog.
+describe("hyper catalog fallback", () => {
+  it("max_catalog_bytes_bounds_discovery", async () => {
+    const previous = process.env.PRISM_TEST_T6_CATALOG_KEY;
+    process.env.PRISM_TEST_T6_CATALOG_KEY = "prism-test-catalog-key";
+    const urls: string[] = [];
+    const big = JSON.stringify({ data: [], models: [], padding: "x".repeat(4096) });
+    const catalogFetch = (async (input: Parameters<typeof fetch>[0]) => {
+      urls.push(String(input));
+      return new Response(big, { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+    const agent = await createAgent({
+      model: { provider: "hyper", model: "probe" },
+      packages: [
+        hyper({ id: "hyper-t6", apiKey: "env:PRISM_TEST_T6_CATALOG_KEY", transport: { maxCatalogBytes: 64 }, fetch: catalogFetch }),
+      ],
+    });
+    try {
+      const listed = (await agent.models.list()).filter((entry) => entry.provider === "hyper-t6");
+      assert.ok(urls.length > 0, "discovery ran");
+      assert.deepEqual(
+        listed.map((entry) => entry.model),
+        hyperModels.map((entry) => entry.model),
+      );
+    } finally {
+      await agent.dispose();
+      if (previous === undefined) delete process.env.PRISM_TEST_T6_CATALOG_KEY;
+      else process.env.PRISM_TEST_T6_CATALOG_KEY = previous;
+    }
   });
 });

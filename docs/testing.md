@@ -21,10 +21,13 @@ matrix of one `ToolRegistry`.
 
 `storeConformance(factory, { reopen?, capabilities? })` drives a `SessionStore` through the adapter
 contract as named legs: `append-and-read`, `branch-and-fork`, `package-state`, `suspended-run`,
-`search`, `title`, `list-and-delete`, `owner-scope` and `restart` (`STORE_CONFORMANCE_STEPS`). A failure
+`search`, `title`, `list-and-delete`, `owner-scope`, `principal-isolation` and `restart` (`STORE_CONFORMANCE_STEPS`). A failure
 names its leg. `owner-scope` writes kernel-stamped sessions (two tenants and one whose entries disagree)
 and checks that a tenant-scoped `searchSessions`, `listSessions`, `deleteSession` and, when the store has
 `lifecycle.applyRetention`, tenant retention see exactly the scope's sessions and never the mixed one.
+`principal-isolation` runs `principalIsolationConformance` over the full `Agent`/`Session` API with two
+ownership scopes (`create`, `list`, `read`, `resume`, `search`, `fork`, `delete`), omitting only capabilities
+the store does not claim.
 
 ```ts
 import { createMemorySessionStore } from "@arnilo/prism";
@@ -130,7 +133,8 @@ check is `{ name, ok, message? }`. `message` names the rule and never includes a
 | `setup_dispose_idempotent` | Load or dispose throws, or the two `inspect()` snapshots differ. Status-note timestamps are ignored. |
 | `no_leaks_after_dispose` | After dispose, `inspect()` still lists a tool, skill, command, hook, or slot owned by the package. |
 | `config_schema_valid` | The schema uses an unsupported keyword, or the declared defaults do not validate. A `required` field needs a default, including an `env:` ref on a secret field. |
-| `capabilities_cover_usage` | A gated member was called without that capability, or the kernel threw `capability_missing` during load or the mock session. |
+| `authority_fields_refused_from_project` | A key marked `x-prism-authority` has no `default` or `examples`, is accepted from a project-scope manifest layer, or is refused from a user-scope one. A package with no marked key passes. |
+| `capabilities_cover_usage` | A gated member was called without a capability the instance holds (the declared set narrowed by `capabilitiesFor`), or the kernel threw `capability_missing` during load or the mock session. |
 | `no_secret_in_inspect` | An env value behind an `x-prism-secret` `env:` ref appears in `JSON.stringify(inspect())`. |
 | `unavailable_fails_closed` | Setup, the mock session, or a registered command threw an untyped error against a host that answers `unavailable` to everything. A named error (`code` present) is a package failing closed and passes. |
 
@@ -176,6 +180,28 @@ const cli = createScriptedCli({
 ### `driverConformance`
 
 `driverConformance(driver, { dialect, fixtures })` runs a driver package through the conformance legs listed in [drivers](drivers.md#conformance). It throws `DriverConformanceError` on the first failing leg, and returns `{ legs }` otherwise, with each leg marked `passed` or `skipped`.
+
+### `principalIsolationConformance`
+
+`principalIsolationConformance(adapter, options?)` drives any store or host-library surface through two authenticated principals (A and B) in both directions (`a_to_b` and `b_to_a`). The owner creates a session (and optionally a deliberately suspended session via `createSuspended`), then the other principal probes every supported operation (`list`, `read`, `resume`, `search`, `fork`, `delete`).
+
+```ts
+import { principalIsolationConformance } from "@arnilo/prism/testing";
+
+const result = await principalIsolationConformance({
+  surface: "my-host",
+  open: (principal) => clientFor(server, principal),
+  snapshot: (sessionId) => store.list(sessionId),
+});
+if (!result.ok) throw new Error(result.failures.map((f) => f.message).join("\n"));
+```
+
+- Supported index operations (`list`, `search`) must include the owner's session for the owner and omit every foreign session id for the other principal.
+- Supported by-id operations (`read`, `resume`, `fork`, `delete`) must reject with an error indistinguishable from a genuinely missing id (never a "forbidden" or `403`/`401` leak that confirms the id exists), leaving the owner's visible state and optional backing-store `snapshot` byte-identical, and leaving the owner able to read and resume.
+- Operations the wire does not expose are omitted from the client returned by `open(principal)` and reported in `result.skipped` (`status: "skipped"`), never as passed. A single-principal wire without per-principal authentication passes `skipped: "single-principal wire"`.
+- Returns `{ ok, surface, checks, failures, skipped }` without throwing on isolation failures so tests see every failure and skipped operation in one run. Every failure message names the surface and operation.
+
+`storeConformance` runs `principalIsolationConformance` in its `principal-isolation` leg for every store adapter. Every host library (`remote`, `a2a`, `ag-ui`, `mcp-server`, `acp`, `devtools`, `headless`, `channels`) runs it in its own test suite (recording `skipped: "single-principal wire"` for single-principal wires).
 
 ### `assertGateIntegrity`
 
@@ -233,7 +259,7 @@ import { loopConformance, packageConformance } from "@arnilo/prism/testing";
 const audit = definePackage({
   name: "@acme/audit",
   version: "1.0.0",
-  requires: { api: 2 },
+  requires: { api: 3 },
   setup(prism) {
     prism.hooks.on("tool.result", () => {});
   },
@@ -261,11 +287,17 @@ members it records:
 
 | Member | Capability |
 | --- | --- |
-| `models.client` | `models` |
+| `models.client`, `models.embeddings`, `models.decisions` | `models` |
 | `credentials.resolve` | `credentials` |
-| `state.session` | `session-state` |
+| `credentials.store`, `credentials.delete` | `credentials` and `credentials:write` |
+| `state.session`, `state.log` | `session-state` |
 | `host.ui` | `host-ui` |
+| `sessions.open` | `sessions` |
 | `slots.<slot>.provide` | `slot:<slot>` |
+
+Reading a member counts as using it, even when the package then finds it absent (`credentials.store`
+exists only when the instance holds `credentials:write`). Every agent a check creates is disposed,
+including the `unavailable_fails_closed` agent when that leg fails.
 
 Per-suite subpaths (the conformance helpers other than `@arnilo/prism/provider-kit`, which holds provider conformance)
 stay until their owning phases consolidate them. This subpath does not replace them, and the store conformance

@@ -28,6 +28,13 @@ import { inspectDriver } from "./inspect.js";
 import { processSession } from "./session.js";
 import { jsonRpc } from "./transports/json-rpc.js";
 import { jsonlStream } from "./transports/jsonl-stream.js";
+import {
+  assertLineLimits,
+  DEFAULT_MAX_BUFFERED_FRAME_BYTES,
+  defaultMaxLineBytes,
+  MAX_LINE_BYTES_CEILING,
+  resolveLineLimits,
+} from "./transports/types.js";
 import { createTurn } from "./turn.js";
 
 const DEFAULT_HOOK_TIMEOUT_MS = 5000;
@@ -77,12 +84,19 @@ export function adapterDriver(adapter: AgentAdapter): DriverDefinition<ProcessDr
       type: "object",
       properties: {
         ...(adapter.vendor ? { vendor: adapter.vendor } : {}),
-        binary: { type: "string", minLength: 1 },
-        args: { type: "array", items: { type: "string" } },
-        cwd: { type: "string", minLength: 1 },
+        binary: { "x-prism-authority": true, examples: ["/usr/local/bin/agent"], type: "string", minLength: 1 },
+        args: { "x-prism-authority": true, examples: [[]], type: "array", items: { type: "string" } },
+        cwd: { "x-prism-authority": true, examples: ["/srv/repo"], type: "string", minLength: 1 },
         capture: { type: "string", enum: ["mapped", "all"], default: "mapped" },
         graceMs: { type: "integer", minimum: 1, default: 5000 },
-        maxBufferedFrameBytes: { type: "integer", minimum: 1024, default: 8_388_608 },
+        maxBufferedFrameBytes: { "x-prism-authority": true, type: "integer", minimum: 1024, default: DEFAULT_MAX_BUFFERED_FRAME_BYTES },
+        maxLineBytes: {
+          "x-prism-authority": true,
+          type: "integer",
+          minimum: 1024,
+          maximum: MAX_LINE_BYTES_CEILING,
+          default: defaultMaxLineBytes(adapter.transport),
+        },
       },
     },
     start: {
@@ -107,6 +121,7 @@ export function processDriver(adapter: AgentAdapter): PackageDefinition<DriverCo
     ...pkg,
     capabilities: [...(pkg.capabilities ?? []), ...(adapter.requests ? ["host-ui" as const] : [])],
     async setup(prism) {
+      assertLineLimits(adapter.transport, prism.config);
       let binary: DriverBinary | undefined;
       await driverPackage({
         ...definition,
@@ -120,7 +135,8 @@ export function processDriver(adapter: AgentAdapter): PackageDefinition<DriverCo
       }).setup(prism);
       const inspection = inspectDriver(adapter, prism.config, binary);
       prism.services.provide(`driver-process:${adapter.name}`, { inspect: () => structuredClone(inspection) });
-      prism.status.note("info", JSON.stringify(inspection));
+      // The note names the binary; the full inspection stays on the service (a note is cut at 1,024 characters).
+      prism.status.note("info", binary ? `${adapter.name}: ${binary.path} ${binary.version}` : `${adapter.name}: binary not found`);
     },
   });
 }
@@ -135,6 +151,7 @@ const noHooks: HookCodec = {
 };
 
 async function runAdapter(adapter: AgentAdapter, outer: DriverRunContext<ProcessDriverConfig>): Promise<void> {
+  assertLineLimits(adapter.transport, outer.config);
   const ending = endRunSignal();
   const ctx: DriverRunContext<ProcessDriverConfig> = { ...outer, run: watchEndRun(outer.run, ending) };
   const { run, spec, config, lease } = ctx;
@@ -173,6 +190,7 @@ async function runAdapter(adapter: AgentAdapter, outer: DriverRunContext<Process
           : noHooks,
         failClosed: adapter.hooks?.failClosed ?? { exitCode: 2, stdout: "" },
         timeoutMs: adapter.hooks?.timeoutMs ?? DEFAULT_HOOK_TIMEOUT_MS,
+        ...(adapter.hooks?.decisionTimeoutMs === undefined ? {} : { decisionTimeoutMs: adapter.hooks.decisionTimeoutMs }),
         askSupport: { rewrite: adapter.descriptor.controls.rewrite },
       },
     );
@@ -206,11 +224,18 @@ async function runAdapter(adapter: AgentAdapter, outer: DriverRunContext<Process
         });
         for (const file of plan.files ?? []) await dir.writeFile(file.path, file.content);
         if (plan.overlays?.length) await dir.overlay(cwd, plan.overlays);
-        const redactor = createSecretRedactor([
+        // Only declared secrets are needles: masking every env value would corrupt activities and stored ids.
+        const planEnv = plan.env ?? {};
+        for (const name of plan.secretEnv ?? [])
+          if (!Object.hasOwn(planEnv, name))
+            throw new DriverError("profile_invalid", `launch plan secretEnv names ${name}, which its env does not set`);
+        const secrets = [
           broker.token,
-          ...Object.values(plan.env ?? {}),
+          ...Object.values(served?.env ?? {}),
+          ...(plan.secretEnv ?? []).map((name) => planEnv[name]),
           ...adapter.descriptor.auth.modes.flatMap((mode) => mode.protected.env.map((name) => process.env[name])),
-        ]);
+        ];
+        const redactor = createSecretRedactor(secrets);
         redact = (value) => redactor.redact(value);
         const env = buildChildEnv({
           modes: adapter.descriptor.auth.modes,
@@ -224,6 +249,7 @@ async function runAdapter(adapter: AgentAdapter, outer: DriverRunContext<Process
             cwd,
             env,
             redactor,
+            secrets,
             turn,
             session.resume,
             ending,
@@ -257,6 +283,7 @@ async function converse(
   cwd: string,
   env: Record<string, string>,
   redactor: ReturnType<typeof createSecretRedactor>,
+  secrets: readonly (string | undefined)[],
   turn: ReturnType<typeof createTurn>,
   resume: import("./adapter.js").ResumeContext,
   ending: ReturnType<typeof endRunSignal>,
@@ -276,12 +303,12 @@ async function converse(
     spawnError = error;
   });
   const exited = new Promise<void>((resolveExit) => child.once("close", () => resolveExit()));
-  const stderr = redactedStderr(child.stderr, redactor, { maxBytes: 8192 });
+  const stderr = redactedStderr(child.stderr, redactor, { maxBytes: 8192, secrets });
   const { encoding } = turn;
   const transport =
     adapter.transport === "json-rpc"
       ? jsonRpc(child, adapter, ctx, encoding, (value) => redactor.redact(value))
-      : jsonlStream(child, (text) => redactor.redact(text));
+      : jsonlStream(child, (text) => redactor.redact(text), resolveLineLimits("jsonl-stream", config).maxLineBytes);
   const steers = run.steers()[Symbol.asyncIterator]();
   let steeringError: unknown;
   let finished = false;
@@ -345,6 +372,7 @@ async function converse(
   } catch (error) {
     if (run.signal.aborted) return false;
     if (error instanceof ProcessDriverError && error.code === "vendor_limit") await shutdown.abort();
+    else if (error instanceof DriverError && error.code === "jsonl_line_too_long") await shutdown.failure();
     throw error;
   } finally {
     finished = true;

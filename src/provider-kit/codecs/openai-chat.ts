@@ -3,7 +3,6 @@ import type {
   JsonObject,
   JsonValue,
   Message,
-  ModelCapabilities,
   ModelConfig,
   PromptCacheBreakpoint,
   ProviderEvent,
@@ -17,12 +16,11 @@ import {
   providerError,
   providerTextDelta,
   providerThinkingDelta,
-  providerToolCall,
   providerToolCallDelta,
   providerUsage,
-  toolCallFromArgumentsText,
 } from "../../models/events.js";
 import { type CacheControlValue, resolvePromptCachePlan } from "../cache-helpers.js";
+import { cleanObject } from "../json.js";
 import {
   applyOpenAIChatStructuredOutput,
   assertOpenAIChatMessage,
@@ -48,6 +46,7 @@ import {
 import { withWireToolCallIds } from "../tool-call-ids.js";
 import { createToolNameMap, productToolName, type ToolNameMap, wireToolName } from "../tool-names.js";
 import { type BoundedStreamLimits, ProviderTransportError, readSseEvents } from "../transport.js";
+import { createToolCallAccumulator, draftToolCall, type ToolCallAccumulator } from "./tool-accumulator.js";
 
 const DEFAULT_MAX_CACHE_BREAKPOINTS = 4;
 
@@ -240,30 +239,7 @@ export function openAIChatBody(request: ProviderRequest, options: OpenAIChatCode
   }
   flushToolImages();
 
-  const parameters = { ...(request.model.parameters ?? {}) };
-  if (maxTokensField === "max_completion_tokens") {
-    if (parameters.maxTokens !== undefined) {
-      parameters.max_completion_tokens = parameters.maxTokens;
-      delete parameters.maxTokens;
-    }
-    if (parameters.max_tokens !== undefined) {
-      parameters.max_completion_tokens = parameters.max_tokens;
-      delete parameters.max_tokens;
-    }
-  } else {
-    // "max_tokens"
-    if (parameters.maxTokens !== undefined) {
-      if (parameters.max_tokens === undefined) {
-        parameters.max_tokens = parameters.maxTokens;
-      }
-    }
-    if (parameters.max_completion_tokens !== undefined) {
-      if (parameters.max_tokens === undefined) {
-        parameters.max_tokens = parameters.max_completion_tokens;
-      }
-      delete parameters.max_completion_tokens;
-    }
-  }
+  const parameters = mapMaxTokensField({ ...(request.model.parameters ?? {}) }, maxTokensField);
 
   const tools = request.tools?.map((tool) => serializeOpenAITool(tool, toolNames));
   if (cachePlan.markTools && options.cacheControlOnTools && tools?.length) {
@@ -297,6 +273,37 @@ export function openAIChatBody(request: ProviderRequest, options: OpenAIChatCode
   return transformed;
 }
 
+/** Moves the model's max-token parameter onto the field the wire takes (`max_tokens` or `max_completion_tokens`). */
+function mapMaxTokensField(
+  parameters: Record<string, unknown>,
+  maxTokensField: "max_tokens" | "max_completion_tokens",
+): Record<string, unknown> {
+  if (maxTokensField === "max_completion_tokens") {
+    if (parameters.maxTokens !== undefined) {
+      parameters.max_completion_tokens = parameters.maxTokens;
+      delete parameters.maxTokens;
+    }
+    if (parameters.max_tokens !== undefined) {
+      parameters.max_completion_tokens = parameters.max_tokens;
+      delete parameters.max_tokens;
+    }
+  } else {
+    // "max_tokens"
+    if (parameters.maxTokens !== undefined) {
+      if (parameters.max_tokens === undefined) {
+        parameters.max_tokens = parameters.maxTokens;
+      }
+    }
+    if (parameters.max_completion_tokens !== undefined) {
+      if (parameters.max_tokens === undefined) {
+        parameters.max_tokens = parameters.max_completion_tokens;
+      }
+      delete parameters.max_completion_tokens;
+    }
+  }
+  return parameters;
+}
+
 /** Base Chat Completions request body builder alias. */
 export const buildOpenAIChatBody = openAIChatBody;
 
@@ -306,28 +313,9 @@ export const buildOpenAIChatBody = openAIChatBody;
  */
 export function serializeOpenAIChatMessage(
   message: Message,
-  optionsOrCapabilities: OpenAIChatCodecOptions | ModelCapabilities = {},
-  modelOrPreserve?: ModelConfig | boolean,
+  options: OpenAIChatCodecOptions = {},
+  model: ModelConfig = { provider: "openai", model: "model" },
 ): JsonObject {
-  // Support legacy signature: (message, capabilities)
-  if (
-    typeof modelOrPreserve !== "object" &&
-    ("input" in optionsOrCapabilities || Object.keys(optionsOrCapabilities).every((k) => k === "input" || k === "output"))
-  ) {
-    const capabilities = optionsOrCapabilities as ModelCapabilities;
-    const preserve = typeof modelOrPreserve === "boolean" ? modelOrPreserve : true;
-    return serializeOpenAIChatMessageWithCodec(
-      message,
-      { provider: "openai", model: "model", capabilities },
-      { preserveThinking: preserve, reasoningReplay: "drop", imageInput: "capability-gated" },
-    );
-  }
-
-  const options = optionsOrCapabilities as OpenAIChatCodecOptions;
-  const model = (typeof modelOrPreserve === "object" ? modelOrPreserve : undefined) ?? {
-    provider: "openai",
-    model: "model",
-  };
   return serializeOpenAIChatMessageWithCodec(message, model, {
     preserveThinking: options.preserveThinking ? options.preserveThinking({ model, messages: [message] }) : true,
     reasoningReplay: options.reasoningReplay ?? "drop",
@@ -455,27 +443,22 @@ export async function* openAIChatEvents(
   body: ReadableStream<Uint8Array>,
   options: OpenAIChatEventsOptions = {},
 ): AsyncIterable<ProviderEvent> {
-  const tools = new Map<number, ToolAccumulator>();
-  let usage: Usage | undefined;
-  let sawDoneMarker = false;
-  let sawFinishReason = false;
-  let finalUsageAfterFinish = false;
-  let finishReason: string | undefined;
+  const state: ChatStreamState = {
+    tools: createToolCallAccumulator(),
+    sawDoneMarker: false,
+    sawFinishReason: false,
+    finalUsageAfterFinish: false,
+    reasoningDetails: [],
+    sawReasoningDetails: false,
+  };
   const secrets = options.secrets ?? [];
-  const reasoningDetails: ReasoningDetail[] = [];
-  let sawReasoningDetails = false;
 
   for await (const sseEvent of readSseEvents(body, { ...options.streamLimits, signal: options.signal })) {
-    if (options.onComment && sseEvent.comments?.length) {
-      for (const text of sseEvent.comments) {
-        const commentEvent = options.onComment(text);
-        if (commentEvent) yield commentEvent;
-      }
-    }
+    if (options.onComment) yield* chatCommentEvents(sseEvent.comments, options.onComment);
     const data = sseEvent.data.trim();
     if (!data) continue;
     if (data === "[DONE]") {
-      sawDoneMarker = true;
+      state.sawDoneMarker = true;
       break;
     }
     let parsed: OpenAIStreamChunk;
@@ -486,17 +469,8 @@ export async function* openAIChatEvents(
       yield providerError(error, secrets);
       return;
     }
-    const mapped = (options.mapUsage ?? mapOpenAIChatUsage)(parsed.usage, parsed as unknown as JsonObject);
-    finalUsageAfterFinish =
-      sawFinishReason &&
-      Array.isArray(parsed.choices) &&
-      parsed.choices.length === 0 &&
-      typeof mapped?.inputTokens === "number" &&
-      typeof mapped.outputTokens === "number";
-    if (mapped) {
-      usage = mapped;
-      yield providerUsage(mapped);
-    }
+    const usage = chatChunkUsage(parsed, state, options);
+    if (usage) yield providerUsage(usage);
 
     // A top-level error frame (gateways answer 200 + an error body) is terminal: the run must fail,
     // never report a partial answer as done.
@@ -510,64 +484,120 @@ export async function* openAIChatEvents(
         yield streamErrorEvent(undefined, secrets);
         return;
       }
-      if (choice.finish_reason) {
-        sawFinishReason = true;
-        finishReason = choice.finish_reason;
-      }
-      const delta = choice.delta ?? {};
-      if (typeof delta.content === "string" && delta.content) yield providerTextDelta(delta.content);
-      // Details arrive first: when a gateway sends both, the entries own the thinking text, so
-      // `delta.reasoning` never duplicates it.
-      let sawDetails = false;
-      for (const detail of delta.reasoning_details ?? []) {
-        if (!isReasoningDetail(detail)) continue;
-        sawDetails = true;
-        sawReasoningDetails = true;
-        mergeReasoningDetail(reasoningDetails, detail);
-      }
-      const thinking = delta.reasoning ?? delta.reasoning_content;
-      if (!sawDetails && !sawReasoningDetails && typeof thinking === "string" && thinking) {
-        yield providerThinkingDelta(thinking);
-      }
-      for (const tool of delta.tool_calls ?? []) {
-        const index = tool.index ?? 0;
-        const current = tools.get(index) ?? { argumentsText: "" };
-        current.id = tool.id ?? current.id;
-        current.name = productToolName(tool.function?.name ?? "", options.toolNames) || current.name;
-        current.argumentsText += tool.function?.arguments ?? "";
-        tools.set(index, current);
-        yield providerToolCallDelta({
-          index,
-          id: tool.id,
-          name: productToolName(tool.function?.name ?? "", options.toolNames) || undefined,
-          argumentsText: tool.function?.arguments,
-        });
-      }
+      yield* chatChoiceEvents(choice, state, options.toolNames);
     }
   }
 
-  const incomplete = [...tools.entries()].find(([, call]) => !call.id || !call.name);
-  if (incomplete) {
-    yield providerError(new ProviderTransportError("incomplete_delta", `Incomplete tool call delta at index ${incomplete[0]}`), secrets);
+  const failure = chatStreamFailure(state, options);
+  if (failure) {
+    yield providerError(failure, secrets);
     return;
   }
-  if (
-    (options.strictCompletion ?? true) &&
-    (!sawFinishReason || (!sawDoneMarker && !(options.allowFinalUsageWithoutDone && finalUsageAfterFinish)))
-  ) {
+  yield* reasoningDetailEvents(state.reasoningDetails);
+  for (const call of state.tools.drafts()) yield draftToolCall(call.id!, call);
+  yield providerDone(
+    (options.strictCompletion ?? true) || options.doneUsage ? state.usage : undefined,
+    state.finishReason === undefined ? undefined : mapProviderStopReason(state.finishReason),
+  );
+}
+
+/** What the Chat stream loop has seen so far. */
+interface ChatStreamState {
+  readonly tools: ToolCallAccumulator;
+  usage?: Usage;
+  sawDoneMarker: boolean;
+  sawFinishReason: boolean;
+  finalUsageAfterFinish: boolean;
+  finishReason?: string;
+  readonly reasoningDetails: ReasoningDetail[];
+  sawReasoningDetails: boolean;
+}
+
+function* chatCommentEvents(
+  comments: readonly string[] | undefined,
+  onComment: (text: string) => ProviderEvent | undefined,
+): Iterable<ProviderEvent> {
+  for (const text of comments ?? []) {
+    const commentEvent = onComment(text);
+    if (commentEvent) yield commentEvent;
+  }
+}
+
+/** Maps a chunk's usage and records whether it is the final usage-only chunk after `finish_reason`. */
+function chatChunkUsage(parsed: OpenAIStreamChunk, state: ChatStreamState, options: OpenAIChatEventsOptions): Usage | undefined {
+  const mapped = (options.mapUsage ?? mapOpenAIChatUsage)(parsed.usage, parsed as unknown as JsonObject);
+  state.finalUsageAfterFinish =
+    state.sawFinishReason &&
+    Array.isArray(parsed.choices) &&
+    parsed.choices.length === 0 &&
+    typeof mapped?.inputTokens === "number" &&
+    typeof mapped.outputTokens === "number";
+  if (mapped) state.usage = mapped;
+  return mapped;
+}
+
+type OpenAIStreamChoice = NonNullable<OpenAIStreamChunk["choices"]>[number];
+
+/** Text, thinking and tool-call fragments of one non-error choice. */
+function* chatChoiceEvents(
+  choice: OpenAIStreamChoice,
+  state: ChatStreamState,
+  toolNames: ToolNameMap | undefined,
+): Iterable<ProviderEvent> {
+  if (choice.finish_reason) {
+    state.sawFinishReason = true;
+    state.finishReason = choice.finish_reason;
+  }
+  const delta = choice.delta ?? {};
+  if (typeof delta.content === "string" && delta.content) yield providerTextDelta(delta.content);
+  // Details arrive first: when a gateway sends both, the entries own the thinking text, so
+  // `delta.reasoning` never duplicates it.
+  let sawDetails = false;
+  for (const detail of delta.reasoning_details ?? []) {
+    if (!isReasoningDetail(detail)) continue;
+    sawDetails = true;
+    state.sawReasoningDetails = true;
+    mergeReasoningDetail(state.reasoningDetails, detail);
+  }
+  const thinking = delta.reasoning ?? delta.reasoning_content;
+  if (!sawDetails && !state.sawReasoningDetails && typeof thinking === "string" && thinking) {
+    yield providerThinkingDelta(thinking);
+  }
+  for (const tool of delta.tool_calls ?? []) {
+    const index = state.tools.chatIndex(tool.index ?? 0, tool.id);
+    const name = productToolName(tool.function?.name ?? "", toolNames);
+    const current = state.tools.draft(index);
+    current.id = tool.id || current.id;
+    current.name = name || current.name;
+    current.argumentsText += tool.function?.arguments ?? "";
+    yield providerToolCallDelta({ index, id: tool.id, name: name || undefined, argumentsText: tool.function?.arguments });
+  }
+}
+
+/** Why a finished Chat stream cannot report `done`: an incomplete call, or missing completion evidence. */
+function chatStreamFailure(state: ChatStreamState, options: OpenAIChatEventsOptions): Error | undefined {
+  const incomplete = state.tools.firstIncomplete();
+  if (incomplete !== undefined) {
+    return new ProviderTransportError("incomplete_delta", `Incomplete tool call delta at index ${incomplete}`);
+  }
+  const completed =
+    state.sawFinishReason && (state.sawDoneMarker || (Boolean(options.allowFinalUsageWithoutDone) && state.finalUsageAfterFinish));
+  if ((options.strictCompletion ?? true) && !completed) {
     // Truncated streams must fail loudly — emitting done would mark partial output as succeeded.
-    yield providerError(
-      new Error(
-        `Chat stream ended without completion evidence ` +
-          `([DONE]: ${sawDoneMarker ? "received" : "missing"}, ` +
-          `finish_reason: ${sawFinishReason ? "received" : "missing"})`,
-      ),
-      secrets,
+    return new Error(
+      `Chat stream ended without completion evidence ` +
+        `([DONE]: ${state.sawDoneMarker ? "received" : "missing"}, ` +
+        `finish_reason: ${state.sawFinishReason ? "received" : "missing"})`,
     );
-    return;
   }
-  // Each merged entry becomes one discrete thinking block; `data` carries its replay JSON and
-  // `signature` the ordered list, which survives session coalescing of adjacent blocks.
+  return undefined;
+}
+
+/**
+ * Each merged entry becomes one discrete thinking block; `data` carries its replay JSON and
+ * `signature` the ordered list, which survives session coalescing of adjacent blocks.
+ */
+function* reasoningDetailEvents(reasoningDetails: readonly ReasoningDetail[]): Iterable<ProviderEvent> {
   const detailList = reasoningDetails.map((entry) => entry as unknown as JsonValue);
   for (const entry of reasoningDetails) {
     const type = entry.type;
@@ -579,19 +609,6 @@ export async function* openAIChatEvents(
       signature: JSON.stringify(detailList),
     });
   }
-  for (const call of tools.values()) {
-    yield providerToolCall(toolCallFromArgumentsText(call.id!, productToolName(call.name!, options.toolNames), call.argumentsText));
-  }
-  yield providerDone(
-    (options.strictCompletion ?? true) || options.doneUsage ? usage : undefined,
-    finishReason === undefined ? undefined : mapProviderStopReason(finishReason),
-  );
-}
-
-interface ToolAccumulator {
-  id?: string;
-  name?: string;
-  argumentsText: string;
 }
 
 interface OpenAIStreamChunk {
@@ -768,8 +785,4 @@ function stampCacheControl(message: JsonObject, cacheControl: CacheControlValue)
     }
   }
   return message;
-}
-
-function cleanObject(value: Record<string, unknown>): JsonObject {
-  return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as JsonObject;
 }

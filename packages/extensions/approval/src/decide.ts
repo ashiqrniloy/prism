@@ -7,7 +7,9 @@ const RISKY = new Set(["execute", "network", "external"]);
 
 /**
  * Mode × effect. `inside` matters only for a write that is not also execute/network/external.
- * Empty effects are not a non-read call. `deny` ignores rules: it denies every non-read call.
+ * Declaring `effects: []` promises no side effects, so every mode allows the call, including `deny`.
+ * If unsure, omit `effects`. The kernel then reports every effect kind.
+ * `deny` rejects any non-read effect even when a rule or grant matches.
  */
 export function decideApproval(input: {
   readonly mode: ApprovalMode;

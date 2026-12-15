@@ -41,7 +41,7 @@ const agent = await createAgent({
 | `apiKey` | `env:`/`keyring:` ref | `env:LIQUID_API_KEY` | Hosted key. A missing key records a `warn` status note, registers the provider anyway, and fails the request with `credential_unavailable`. A literal key is rejected (`secret_literal`). |
 | `baseUrl` | string | `https://api.liquid.ai` | Hosted endpoint. |
 | `path` | string | `/decisions/v1/systemone` | Hosted endpoint path; must start with `/`. |
-| `maxRetries` | number | `2` | Retries after the first attempt, shared with the System One client (429 and 5xx retry; 401/422 do not). |
+| `maxRetries` | number | `2` (decisions), `0` (model turns) | Retries inside the System One client after the first attempt (429 and 5xx retry; 401/422 do not). Model turns default to 0 because the agent's retry policy already retries them. |
 | `hosted` | boolean | `true` | `false` registers only `liquid-local`. |
 | `localBaseUrl` | string | `http://127.0.0.1:8080` | `llama-server` endpoint. |
 | `localApiKey` | `env:`/`keyring:` ref | `env:LIQUID_LOCAL_API_KEY` | Optional ref for `llama-server --api-key`. When it resolves to nothing, no `Authorization` header is sent. |

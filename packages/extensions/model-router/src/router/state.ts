@@ -64,7 +64,7 @@ export function createMemoryModelRouterStateStore(): ModelRouterStateStore {
       stateWindow(input.windowMs);
       const id = keyOf(input.key);
       let state = rates.get(id)?.state;
-      if (!state) evictLruRate(rates, input.maxRateKeys);
+      if (!state) evictExpiredRate(rates, input.maxRateKeys, input.now);
       if (!state || state.windowMs !== input.windowMs || input.now - state.windowStart >= input.windowMs) {
         state = { count: 0, windowStart: input.now, windowMs: input.windowMs, lastUsed: input.now };
       }
@@ -84,19 +84,9 @@ export function createMemoryModelRouterStateStore(): ModelRouterStateStore {
       stateClock(input.now);
       stateWindow(input.windowMs);
       const id = budgetKeyOf(input.key);
-      let state = budgets.get(id)?.state;
-      if (!state) evictLruBudget(budgets, input.maxBudgetKeys, input.now);
-      if (!state || state.windowMs !== input.windowMs || input.now - state.windowStart >= input.windowMs) {
-        state = {
-          tokens: 0,
-          costUsd: 0,
-          windowStart: input.now,
-          windowMs: input.windowMs,
-          lastUsed: input.now,
-          reservations: [],
-          attributions: {},
-        };
-      }
+      const prev = budgets.get(id)?.state;
+      if (!prev) evictExpiredBudget(budgets, input.maxBudgetKeys, input.now);
+      const state = windowState(prev, input);
       state.lastUsed = input.now;
       budgets.set(id, { key: input.key, state });
       if (input.key.taskId) {
@@ -122,19 +112,9 @@ export function createMemoryModelRouterStateStore(): ModelRouterStateStore {
       stateUsage(input.tokens, "tokens");
       stateUsage(input.costUsd, "costUsd");
       const id = budgetKeyOf(input.key);
-      let state = budgets.get(id)?.state;
-      if (!state) evictLruBudget(budgets, input.maxBudgetKeys, input.now);
-      if (!state || state.windowMs !== input.windowMs || input.now - state.windowStart >= input.windowMs) {
-        state = {
-          tokens: 0,
-          costUsd: 0,
-          windowStart: input.now,
-          windowMs: input.windowMs,
-          lastUsed: input.now,
-          reservations: [],
-          attributions: {},
-        };
-      }
+      const prev = budgets.get(id)?.state;
+      if (!prev) evictExpiredBudget(budgets, input.maxBudgetKeys, input.now);
+      const state = windowState(prev, input);
       if (input.tokens !== undefined) state.tokens += input.tokens;
       if (input.costUsd !== undefined) state.costUsd += input.costUsd;
       if (!Number.isFinite(state.tokens) || !Number.isFinite(state.costUsd)) {
@@ -158,19 +138,9 @@ export function createMemoryModelRouterStateStore(): ModelRouterStateStore {
         throw new ModelRouterError("reservation requires tokens or costUsd", "ERR_PRISM_MODEL_ROUTER_VALIDATION");
       }
       const id = budgetKeyOf(input.key);
-      let state = budgets.get(id)?.state;
-      if (!state) evictLruBudget(budgets, input.maxBudgetKeys, input.now);
-      if (!state || state.windowMs !== input.windowMs || input.now - state.windowStart >= input.windowMs) {
-        state = {
-          tokens: 0,
-          costUsd: 0,
-          windowStart: input.now,
-          windowMs: input.windowMs,
-          lastUsed: input.now,
-          reservations: [],
-          attributions: {},
-        };
-      }
+      const prev = budgets.get(id)?.state;
+      if (!prev) evictExpiredBudget(budgets, input.maxBudgetKeys, input.now);
+      const state = windowState(prev, input);
       // Expired reservations are treated as released: excluded from capacity and
       // kept only so a late commit can still reconcile (charged as unknown usage).
       const active = state.reservations.filter((reservation) => reservation.expiresAt > input.now);
@@ -212,12 +182,11 @@ export function createMemoryModelRouterStateStore(): ModelRouterStateStore {
       stateUsage(input.costUsd, "costUsd");
       reservationRef(input.reservationId, input.fencingToken);
       const id = budgetKeyOf(input.key);
-      const entry = budgets.get(id);
-      const state = entry?.state;
-      if (!state || state.windowMs !== input.windowMs) {
+      const prev = budgets.get(id)?.state;
+      if (!prev || prev.windowMs !== input.windowMs) {
         throw new ModelRouterError("reservation not found; outcome unknown", "ERR_PRISM_MODEL_ROUTER_STATE");
       }
-      const reservation = state.reservations.find((candidate) => candidate.id === input.reservationId);
+      const reservation = prev.reservations.find((candidate) => candidate.id === input.reservationId);
       if (!reservation) {
         throw new ModelRouterError("reservation not found; outcome unknown", "ERR_PRISM_MODEL_ROUTER_STATE");
       }
@@ -227,42 +196,22 @@ export function createMemoryModelRouterStateStore(): ModelRouterStateStore {
       const provider = reservation.provider ?? input.key.provider;
       const model = reservation.model ?? input.key.model;
       const kind = reservation.kind ?? input.key.kind;
-      if (input.now - state.windowStart >= state.windowMs) {
-        // The window rolled over: the reservation belongs to a dead window. Charge
-        // the reserved amount into a fresh window (mirrors addUsage window reset).
-        const nextAttributions: Record<string, ModelRouterAttribution> = {};
-        const freshState: BudgetState = {
-          tokens: reservation.tokens,
-          costUsd: reservation.costUsd,
-          windowStart: input.now,
-          windowMs: state.windowMs,
-          lastUsed: input.now,
-          reservations: [],
-          attributions: nextAttributions,
-        };
-        recordAttribution(freshState, provider, model, kind, reservation.tokens, reservation.costUsd);
-        budgets.set(id, { key: input.key, state: freshState });
-        return { unknownUsage: true };
-      }
-      if (reservation.expiresAt <= input.now || (input.tokens === undefined && input.costUsd === undefined)) {
-        state.tokens += reservation.tokens;
-        state.costUsd += reservation.costUsd;
-        state.reservations = state.reservations.filter((candidate) => candidate.id !== input.reservationId);
-        recordAttribution(state, provider, model, kind, reservation.tokens, reservation.costUsd);
-        state.lastUsed = input.now;
-        budgets.set(id, { key: input.key, state });
-        return { unknownUsage: true };
-      }
-      state.tokens += input.tokens ?? 0;
-      state.costUsd += input.costUsd ?? 0;
+      // A rolled window carries the reservation while it is live; an expired one
+      // is charged into the current window as unknown usage.
+      const state = windowState(prev, input);
+      state.reservations = state.reservations.filter((candidate) => candidate.id !== input.reservationId);
+      const unknownUsage = reservation.expiresAt <= input.now || (input.tokens === undefined && input.costUsd === undefined);
+      const tokens = unknownUsage ? reservation.tokens : (input.tokens ?? 0);
+      const costUsd = unknownUsage ? reservation.costUsd : (input.costUsd ?? 0);
+      state.tokens += tokens;
+      state.costUsd += costUsd;
       if (!Number.isFinite(state.tokens) || !Number.isFinite(state.costUsd)) {
         throw new ModelRouterError("router budget exceeds finite range", "ERR_PRISM_MODEL_ROUTER_BUDGET");
       }
-      state.reservations = state.reservations.filter((candidate) => candidate.id !== input.reservationId);
-      recordAttribution(state, provider, model, kind, input.tokens ?? 0, input.costUsd ?? 0);
+      recordAttribution(state, provider, model, kind, tokens, costUsd);
       state.lastUsed = input.now;
       budgets.set(id, { key: input.key, state });
-      return { unknownUsage: false };
+      return { unknownUsage };
     },
 
     async releaseBudget(input) {
@@ -426,14 +375,39 @@ export function createMemoryModelRouterStateStore(): ModelRouterStateStore {
   };
 }
 
-function removeExpiredWindows<T extends { windowStart: number; windowMs: number; lastUsed: number }>(
+/**
+ * The one place a budget window opens. The current window is returned as is; a
+ * rolled or missing window opens at `now`, carrying the old window's live
+ * reservations (`expiresAt > now`) so they still count against capacity and a
+ * later commit still finds them.
+ */
+function windowState(prev: BudgetState | undefined, input: { readonly now: number; readonly windowMs: number }): BudgetState {
+  if (prev && prev.windowMs === input.windowMs && input.now - prev.windowStart < input.windowMs) return prev;
+  return {
+    tokens: 0,
+    costUsd: 0,
+    windowStart: input.now,
+    windowMs: input.windowMs,
+    lastUsed: input.now,
+    reservations: prev ? prev.reservations.filter((reservation) => reservation.expiresAt > input.now) : [],
+    attributions: {},
+  };
+}
+
+function removeExpiredWindows<T extends { windowStart: number; windowMs: number; lastUsed: number; reservations?: Reservation[] }>(
   records: Map<string, StateEntry<T>>,
   owner: ModelRouterStateOwner,
   now: number,
   limit: number,
 ): number {
+  // A rolled budget row that still holds a live reservation is kept: the next window carries it.
   const entries = [...records.entries()]
-    .filter(([, entry]) => sameOwner(entry.key, owner) && now - entry.state.windowStart >= entry.state.windowMs)
+    .filter(
+      ([, entry]) =>
+        sameOwner(entry.key, owner) &&
+        now - entry.state.windowStart >= entry.state.windowMs &&
+        !entry.state.reservations?.some((reservation) => reservation.expiresAt > now),
+    )
     .sort(([, a], [, b]) => a.state.lastUsed - b.state.lastUsed || keyOf(a.key).localeCompare(keyOf(b.key)));
   for (const [id] of entries.slice(0, limit)) records.delete(id);
   return Math.min(entries.length, limit);
@@ -448,23 +422,43 @@ function evictClosedCircuit(circuits: Map<string, StateEntry<CircuitState>>, max
   circuits.delete(candidate[0]);
 }
 
-function evictLruRate(rates: Map<string, StateEntry<RateState>>, maxKeys: number | undefined): void {
+function evictExpiredRate(rates: Map<string, StateEntry<RateState>>, maxKeys: number | undefined, now: number): void {
   if (maxKeys === undefined || rates.size < maxKeys) return;
-  const candidate = [...rates.entries()].sort(
-    ([, a], [, b]) => a.state.lastUsed - b.state.lastUsed || keyOf(a.key).localeCompare(keyOf(b.key)),
-  )[0];
-  if (!candidate) throw new ModelRouterError("router state capacity exhausted", "ERR_PRISM_MODEL_ROUTER_STATE");
-  rates.delete(candidate[0]);
+  rates.delete(pickEvictable(rates, now));
 }
 
-function evictLruBudget(budgets: Map<string, StateEntry<BudgetState>>, maxKeys: number | undefined, now: number): void {
+function evictExpiredBudget(budgets: Map<string, StateEntry<BudgetState>>, maxKeys: number | undefined, now: number): void {
   if (maxKeys === undefined || budgets.size < maxKeys) return;
-  // A row holding an active reservation is pinned and never evicted.
-  const candidate = [...budgets.entries()]
-    .filter(([, entry]) => !entry.state.reservations.some((reservation) => reservation.expiresAt > now))
-    .sort(([, a], [, b]) => a.state.lastUsed - b.state.lastUsed || keyOf(a.key).localeCompare(keyOf(b.key)))[0];
-  if (!candidate) throw new ModelRouterError("router state capacity exhausted", "ERR_PRISM_MODEL_ROUTER_STATE");
-  budgets.delete(candidate[0]);
+  budgets.delete(pickEvictable(budgets, now));
+}
+
+/**
+ * The least recently used row whose window has expired, in one pass. A live
+ * window, or a row holding a live reservation (a rolled window carries it), is
+ * never evicted: with no such row the new key fails closed, so creating keys
+ * cannot reset another principal's count or spend.
+ */
+function pickEvictable<T extends { windowStart: number; windowMs: number; lastUsed: number; reservations?: Reservation[] }>(
+  records: Map<string, StateEntry<T>>,
+  now: number,
+): string {
+  let bestId: string | undefined;
+  let best: StateEntry<T> | undefined;
+  for (const [id, entry] of records) {
+    const state = entry.state;
+    if (now - state.windowStart < state.windowMs) continue;
+    if (state.reservations?.some((reservation) => reservation.expiresAt > now)) continue;
+    if (
+      best === undefined ||
+      state.lastUsed < best.state.lastUsed ||
+      (state.lastUsed === best.state.lastUsed && keyOf(entry.key).localeCompare(keyOf(best.key)) < 0)
+    ) {
+      bestId = id;
+      best = entry;
+    }
+  }
+  if (bestId === undefined) throw new ModelRouterError("router state capacity exhausted", "ERR_PRISM_MODEL_ROUTER_STATE");
+  return bestId;
 }
 
 function keyOf(key: ModelRouterStateKey): string {

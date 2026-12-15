@@ -1,6 +1,7 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -137,6 +138,8 @@ const FROZEN_VALUE_EXPORTS: readonly string[] = [
   "SessionLimitsUnreadableError",
   "SessionBranchReadLimitError",
   "SESSION_BRANCH_READ_LIMIT_CODE",
+  "SESSION_CLOSED_CODE",
+  "SessionClosedError",
   "SessionNotFoundError",
   "OwnershipScopeError",
   "SessionSearchUnsupportedError",
@@ -188,6 +191,7 @@ const FROZEN_VALUE_EXPORTS: readonly string[] = [
   "createMemorySessionStore",
   "createMemoryToolEffectStore",
   "createModelRegistry",
+  "createContainedPathResolver",
   "createPathTrustPolicy",
   "createProviderRegistry",
   "createProviderResolver",
@@ -224,7 +228,10 @@ const FROZEN_VALUE_EXPORTS: readonly string[] = [
   "isJsonObject",
   "isKnownAgentEventType",
   "isPathInside",
-  "isPathInsideReal",
+  "PathContainmentError",
+  "requireContainedPath",
+  "resolveContainedPath",
+  "resolveContainedPathSync",
   "isSessionAppendConflict",
   "isSessionEntryKind",
   "isSessionMetadataConflict",
@@ -294,6 +301,10 @@ const FROZEN_VALUE_EXPORTS: readonly string[] = [
   "sessionLinksMatch",
   "sessionLinksOf",
   "selectTranscript",
+  // Plan 260 Task 1: the transcript kit beside selectTranscript.
+  "finalAssistantMessage",
+  "messageText",
+  "renderTranscript",
   "sessionLinksOfEntry",
   "sessionStoreCapabilities",
   "snapshotLoadedSkillBodies",
@@ -386,6 +397,19 @@ const REQUIRED_SDK_CONTRACT_TYPES: readonly string[] = [
 ];
 
 const FROZEN_TYPE_EXPORTS: readonly string[] = [
+  // Plan 253 Task 3: the contained-path resolver.
+  "ContainedPath",
+  "ContainedPathCallOptions",
+  "ContainedPathFs",
+  "ContainedPathFsSync",
+  "ContainedPathLinks",
+  "ContainedPathOk",
+  "ContainedPathOptions",
+  "ContainedPathReason",
+  "ContainedPathRefusal",
+  "ContainedPathResolver",
+  "ContainedPathStat",
+  "ContainedPathSyncOptions",
   "EvaluationRecord",
   "EvaluationStatus",
   "EvaluationQuery",
@@ -423,6 +447,7 @@ const FROZEN_TYPE_EXPORTS: readonly string[] = [
   "CreateLoadSkillToolOptions",
   "CreateMemorySessionStoreOptions",
   "CreateSessionEntryOptions",
+  "CredentialCaller",
   "CredentialRecord",
   "DecideHook",
   "DecideHookName",
@@ -611,6 +636,7 @@ const FROZEN_TYPE_EXPORTS: readonly string[] = [
   "ToolValidator",
   "TransformHook",
   "TransformHookName",
+  "MessageTextOptions",
   "TranscriptOptions",
   "TranscriptSlice",
   "TrustDecision",
@@ -696,10 +722,12 @@ const FROZEN_PROVIDER_KIT_EXPORTS: readonly string[] = [
   "cacheUsageReport",
   "canonicalizeJsonSchema",
   "classifyProviderFailure",
+  "cleanObject",
   "collectProviderEvents",
   "compileSystemOneQuestions",
   "compileSystemOneState",
   "createBoundedUploadCache",
+  "createProviderMediaCache",
   "createOpenAICompatibleProvider",
   "createRoutedProvider",
   "createToolNameMap",
@@ -712,11 +740,13 @@ const FROZEN_PROVIDER_KIT_EXPORTS: readonly string[] = [
   "isLoopbackHost",
   "isPdfMediaType",
   "isPlaintextRemote",
+  "isRecord",
   "isRetryableSystemOneStatus",
   "isSupportedThinkingLevel",
   "isSystemOneAnswer",
   "isSystemOneResponse",
   "isThinkingLevel",
+  "keyedCatalog",
   "mapCacheRetention",
   "mapOpenAIChatUsage",
   "mapOpenAIResponsesUsage",
@@ -726,6 +756,7 @@ const FROZEN_PROVIDER_KIT_EXPORTS: readonly string[] = [
   "modelEntrySchema",
   "modelSupportsStructuredOutput",
   "modelsProperty",
+  "nonEmptyString",
   "normalizeSystemOnePath",
   "normalizeThinkingLevel",
   "normalizeUsage",
@@ -745,6 +776,7 @@ const FROZEN_PROVIDER_KIT_EXPORTS: readonly string[] = [
   "productToolName",
   "providerConformance",
   "providerHttpError",
+  "providerHttpErrorMapper",
   "providerPackage",
   "providerPackageInstance",
   "providerUploadCacheKey",
@@ -755,6 +787,7 @@ const FROZEN_PROVIDER_KIT_EXPORTS: readonly string[] = [
   "reasoningEffort",
   "reasoningObject",
   "refSource",
+  "registerKeyedProvider",
   "rejectProviderMediaBlock",
   "renderSystemOneOutput",
   "replayFetch",
@@ -859,6 +892,8 @@ const FROZEN_DRIVER_KIT_EXPORTS: readonly string[] = [
   "resolveGitExclude",
   "resolveProtected",
   "signalLadder",
+  "signalProcessGroup",
+  "signalProcessGroupLadder",
   "subagentScopes",
   "writeExcludeBlock",
 ];
@@ -869,6 +904,7 @@ const FROZEN_MANIFEST_EXPORTS: readonly string[] = [
   "ManifestError",
   "assignSlot",
   "configure",
+  "createClosureHashContext",
   "hashPackageClosure",
   "hashPackageTree",
   "importDefinition",
@@ -882,6 +918,7 @@ const FROZEN_MANIFEST_EXPORTS: readonly string[] = [
   "parseManifest",
   "readManifest",
   "remove",
+  "resolvePackageExport",
   "resolveUserHome",
   "scopeDirs",
   "setEnabled",
@@ -895,6 +932,7 @@ const FROZEN_TESTING_EXPORTS: readonly string[] = [
   "DriverConformanceError",
   "DEFAULT_LIVE_CACHE_PREFIX",
   "LIVE_WEATHER_TOOL",
+  "PRINCIPAL_ISOLATION_OPERATIONS",
   "STORE_CONFORMANCE_STEPS",
   "assertAgentEventSourceConforms",
   "assertPersistenceSearchQueryParity",
@@ -919,6 +957,7 @@ const FROZEN_TESTING_EXPORTS: readonly string[] = [
   "loopConformance",
   "mockProvider",
   "packageConformance",
+  "principalIsolationConformance",
   "providerDone",
   "providerTextDelta",
   "providerToolCall",
@@ -1120,9 +1159,17 @@ describe("public-export contract (build-time, pre-pack)", () => {
     }
     // The functions an external context/files package reuses are root exports now.
     const prism = (await import("../index.js")) as Record<string, unknown>;
-    for (const name of ["createPathTrustPolicy", "isPathInside", "isPathInsideReal"]) {
+    for (const name of [
+      "createPathTrustPolicy",
+      "isPathInside",
+      "resolveContainedPath",
+      "resolveContainedPathSync",
+      "createContainedPathResolver",
+    ]) {
       assert.equal(typeof prism[name], "function", `@arnilo/prism must export ${name}`);
     }
+    // Plan 253 Task 3: the boolean realpath check is retired for the contained-path resolver.
+    assert.equal(prism.isPathInsideReal, undefined);
   });
 
   it("phase39_public_protocol_exports_and_types_do_not_drift", async () => {
@@ -1428,5 +1475,113 @@ describe("plan 215 Task 26: reviewed root surface", () => {
     const source = readFileSync(join(repoRoot, "src/artifacts/index.ts"), "utf8");
     for (const name of ["ArtifactRecord", "ArtifactBodyStore", "ArtifactCitation", "ArtifactRevision"])
       assert.match(source, new RegExp(`\\b${name}\\b`));
+  });
+
+  it("migration_examples_compile", async () => {
+    // 1. Assert all 9 removed exports remain absent from their public entrypoints at runtime.
+    const kernel = (await import("@arnilo/prism")) as Record<string, unknown>;
+    assert.equal(kernel.isPathInsideReal, undefined, "@arnilo/prism must not export isPathInsideReal");
+    assert.equal(kernel.KERNEL_API_LEVEL, 3, "@arnilo/prism KERNEL_API_LEVEL must be 3");
+
+    const coding = (await import("@arnilo/prism-tools/coding")) as Record<string, unknown>;
+    for (const removed of ["assertPathInsideRoots", "isPathInside", "isPathInsideReal", "createAllTools", "hasShellMetacharacters"]) {
+      assert.equal(coding[removed], undefined, `@arnilo/prism-tools/coding must not export ${removed}`);
+    }
+
+    const contextEng = (await import("@arnilo/prism-extensions/context-engineering")) as Record<string, unknown>;
+    assert.equal(
+      contextEng.formatFoldedToolResult,
+      undefined,
+      "@arnilo/prism-extensions/context-engineering must not export formatFoldedToolResult",
+    );
+
+    const gov = (await import("@arnilo/prism-extensions/governance")) as Record<string, unknown>;
+    assert.equal(gov.governancePackage, undefined, "@arnilo/prism-extensions/governance must not export governancePackage");
+
+    const hooksJsonMod = (await import("@arnilo/prism-extensions/hooks-json")) as Record<string, unknown>;
+    assert.equal(hooksJsonMod.defaultHookOutputDir, undefined, "@arnilo/prism-extensions/hooks-json must not export defaultHookOutputDir");
+
+    // 2. Compile supported 0.16 / API 3 replacements against public entrypoints only.
+    const scratch = mkdtempSync(join(repoRoot, "node_modules", ".prism-migration-compile-"));
+    try {
+      mkdirSync(scratch, { recursive: true });
+      const sampleFile = join(scratch, "migration-sample.ts");
+      writeFileSync(
+        sampleFile,
+        `import {
+  definePackage,
+  isPathInside,
+  KERNEL_API_LEVEL,
+  resolveContainedPath,
+  type Session,
+} from "@arnilo/prism";
+import type { ManifestTrustRequest } from "@arnilo/prism/manifest";
+import { createCodingTools, evaluateCommandRules } from "@arnilo/prism-tools/coding";
+import governance from "@arnilo/prism-extensions/governance";
+import { createContextQueue } from "@arnilo/prism-extensions/hooks-json";
+
+const apiLevel: 3 = KERNEL_API_LEVEL;
+
+const migratedPkg = definePackage({
+  name: "@acme/migrated-api3",
+  version: "1.0.0",
+  requires: { api: 3 },
+  setup() {},
+});
+
+async function checkPath(root: string, target: string) {
+  const lexical: boolean = isPathInside(root, target);
+  const resolved = await resolveContainedPath(target, { roots: [root] });
+  return { lexical, resolved };
+}
+
+function codingReplacements(cwd: string) {
+  const tools = createCodingTools(cwd);
+  const verdict = evaluateCommandRules("git status", [{ action: "allow", pattern: "^git status$" }]);
+  return { tools, verdict };
+}
+
+function extensionReplacements(outputDir: string) {
+  const govPkg = governance({});
+  const queue = createContextQueue(2500, outputDir);
+  const summary: string = "[folded summary]";
+  return { govPkg, queue, summary };
+}
+
+async function disposeSession(session: Session): Promise<void> {
+  await session[Symbol.asyncDispose]();
+}
+
+function inspectTrust(req: ManifestTrustRequest): string {
+  return req.digest + Object.keys(req.slots).join(",");
+}
+
+void [apiLevel, migratedPkg, checkPath, codingReplacements, extensionReplacements, disposeSession, inspectTrust];
+`,
+      );
+
+      const tsconfigPath = join(scratch, "tsconfig.json");
+      writeFileSync(
+        tsconfigPath,
+        JSON.stringify({
+          compilerOptions: {
+            target: "ES2022",
+            module: "ESNext",
+            moduleResolution: "Bundler",
+            types: ["node"],
+            typeRoots: [join(repoRoot, "node_modules", "@types")],
+            strict: true,
+            noEmit: true,
+            skipLibCheck: true,
+          },
+          files: [sampleFile],
+        }),
+      );
+      const tscBin = join(repoRoot, "node_modules", ".bin", "tsc");
+      const compiled = spawnSync(tscBin, ["--noEmit", "-p", tsconfigPath], { cwd: repoRoot, encoding: "utf8" });
+      assert.equal(compiled.status, 0, `migration examples failed to compile:\n${compiled.stdout}${compiled.stderr}`);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
   });
 });

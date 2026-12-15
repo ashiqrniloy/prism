@@ -2,6 +2,7 @@ import { Buffer } from "node:buffer";
 import { isAbsolute } from "node:path";
 import { JsonObject, SecretRedactor, ToolDefinition, ToolExecutionContext, ToolResult, UNTRUSTED_EXTERNAL_TRUST } from "@arnilo/prism";
 import { type ArtifactBodyRef, ArtifactBodyStore } from "@arnilo/prism/artifacts";
+import { WorkToolError } from "../connectors/errors.js";
 import { resolveDocumentCaps, validateByteCap } from "../documents/caps.js";
 import type { DocumentCaps, DocumentFormat, DocumentModel, DocumentPatch } from "../documents/index.js";
 import { resolveSandboxPath, type WorkSandboxFilesystem } from "./filesystem.js";
@@ -39,7 +40,13 @@ function objectSchema(properties: JsonObject, required: readonly string[]): Json
 
 function errorResult(name: string, context: ToolExecutionContext, error: unknown): ToolResult {
   const message = error instanceof Error ? error.message : String(error);
-  return { toolCallId: context.toolCallId, name, content: [{ type: "text", text: message }], error: { message } };
+  const code = error instanceof WorkToolError ? error.code : undefined;
+  return {
+    toolCallId: context.toolCallId,
+    name,
+    content: [{ type: "text", text: message }],
+    error: code === undefined ? { message } : { message, code },
+  };
 }
 
 function stringArg(args: JsonObject, key: string): string | undefined {

@@ -7,7 +7,7 @@
  * `session.resume(decisions)` delivers the answer without executing the tool. No `prism-core`
  * dependency and no host callback.
  *
- * Not included in `createCodingTools` / `createAllTools` / `createReadOnlyTools`.
+ * Not included in `createCodingTools` / `createReadOnlyTools`.
  */
 import type { HostUi, JsonObject, ToolDefinition, ToolExecutionContext, ToolResult } from "@arnilo/prism";
 import { CODING_OBSERVATION_EFFECT } from "./effects.js";

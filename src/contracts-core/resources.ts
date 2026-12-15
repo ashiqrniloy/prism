@@ -45,9 +45,8 @@ export interface CredentialContext {
   /** The package asking, when the kernel knows it. */
   readonly package?: string;
   /**
-   * The session of the model call the credential is for. Kernel-set, never by a package: present only when the
-   * resolve is for a provider request the kernel built (a run turn, or a package's `models.client` call with a
-   * session). A resolver may use it for attribution or a credential that belongs to one session's user.
+   * The session of the live provider or tool call. The kernel sets it for a recognized caller.
+   * A resolver may use it for attribution or a credential that belongs to one session's user.
    */
   readonly sessionId?: string;
   /**

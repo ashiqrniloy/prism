@@ -87,6 +87,7 @@ void describe("store conformance helper", () => {
     assert.equal(typeof testing.storeConformance, "function");
     assert.ok(testing.STORE_CONFORMANCE_STEPS.includes("restart"));
     assert.ok(testing.STORE_CONFORMANCE_STEPS.includes("package-state-log"));
+    assert.ok(testing.STORE_CONFORMANCE_STEPS.includes("principal-isolation"));
     const pkg = JSON.parse(readFileSync("package.json", "utf8"));
     assert.equal(pkg.exports["./testing/session-store-conformance"], undefined);
   });
@@ -278,10 +279,10 @@ function customStore(): SessionStore {
     },
     async readBranchPath(query) {
       const chain: SessionEntry[] = [];
-      let cursor: string | undefined = query.leafId;
+      let cursor: string | undefined = query.leafId ?? bySession.get(query.sessionId)?.at(-1)?.id;
       while (cursor) {
         const entry = byId.get(cursor);
-        if (!entry) break;
+        if (!entry || entry.sessionId !== query.sessionId) break;
         chain.unshift(entry);
         cursor = entry.parentId;
       }

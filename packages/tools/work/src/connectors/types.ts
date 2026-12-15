@@ -160,6 +160,7 @@ export interface WorkDraftCreateInput {
   readonly payload: JsonObject;
   readonly policyRevision?: string;
   readonly signal?: AbortSignal;
+  readonly caller?: ToolExecutionContext;
 }
 
 export interface WorkDraftRefInput {
@@ -167,6 +168,7 @@ export interface WorkDraftRefInput {
   readonly identity: AgentIdentity;
   readonly provider?: WorkProvider;
   readonly signal?: AbortSignal;
+  readonly caller?: ToolExecutionContext;
 }
 
 export interface WorkDraftUpdateInput {
@@ -177,6 +179,7 @@ export interface WorkDraftUpdateInput {
   readonly expectedConcurrencyToken?: string;
   readonly policyRevision?: string;
   readonly signal?: AbortSignal;
+  readonly caller?: ToolExecutionContext;
 }
 
 export interface WorkDraftApproveInput {
@@ -185,6 +188,7 @@ export interface WorkDraftApproveInput {
   readonly approval: WorkDraftApproval;
   readonly expectedConcurrencyToken?: string;
   readonly signal?: AbortSignal;
+  readonly caller?: ToolExecutionContext;
 }
 
 export interface WorkDraftMarkInput {
@@ -194,6 +198,7 @@ export interface WorkDraftMarkInput {
   readonly concurrencyToken?: string;
   readonly expectedConcurrencyToken?: string;
   readonly signal?: AbortSignal;
+  readonly caller?: ToolExecutionContext;
 }
 
 export interface WorkDraftStore {
@@ -232,6 +237,7 @@ export interface WorkMutationKey {
   readonly key: string;
   readonly op: string;
   readonly signal?: AbortSignal;
+  readonly caller?: ToolExecutionContext;
 }
 
 export interface WorkMutationBeginInput extends WorkMutationKey {
@@ -326,6 +332,7 @@ export interface WorkTokenProvider {
   tokenEnv(
     identity: AgentIdentity,
     signal?: AbortSignal,
+    caller?: ToolExecutionContext,
   ): Promise<Readonly<Record<string, string>> | undefined> | Readonly<Record<string, string>> | undefined;
 }
 
@@ -334,8 +341,8 @@ export interface Microsoft365Adapter {
   readonly identity: AgentIdentity;
   readonly allowedOps: ReadonlySet<Microsoft365Op>;
   readonly draftStore?: WorkDraftStore;
-  ensureReady(signal?: AbortSignal): Promise<string>;
-  runOp(op: Microsoft365Op, args: JsonObject, signal?: AbortSignal): Promise<unknown>;
+  ensureReady(signal?: AbortSignal, caller?: ToolExecutionContext): Promise<string>;
+  runOp(op: Microsoft365Op, args: JsonObject, signal?: AbortSignal, caller?: ToolExecutionContext): Promise<unknown>;
   createDraft(
     op: Microsoft365Op,
     payload: JsonObject,
@@ -356,8 +363,8 @@ export interface GoogleWorkspaceAdapter {
   readonly identity: AgentIdentity;
   readonly allowedOps: ReadonlySet<GoogleWorkspaceOp>;
   readonly draftStore?: WorkDraftStore;
-  ensureReady(signal?: AbortSignal): Promise<string>;
-  runOp(op: GoogleWorkspaceOp, args: JsonObject, signal?: AbortSignal): Promise<unknown>;
+  ensureReady(signal?: AbortSignal, caller?: ToolExecutionContext): Promise<string>;
+  runOp(op: GoogleWorkspaceOp, args: JsonObject, signal?: AbortSignal, caller?: ToolExecutionContext): Promise<unknown>;
   createDraft(
     op: GoogleWorkspaceOp,
     payload: JsonObject,

@@ -68,6 +68,7 @@ function protectedOptions(destination: string) {
     direction: "outbound" as const,
     labelFor,
     purpose: "test-matrix",
+    tokenKey: "test-field-policy-hmac-key",
   };
 }
 
@@ -82,7 +83,7 @@ describe("field policy boundary matrix (ERP-T9)", () => {
       assert.equal(out.personal, "[REDACTED]", "personal label must be redacted");
       assert.equal(out.secret, "[DENIED]", "secret label must be denied on outbound");
       assert.equal(out.financial, "[DENIED]", "financial label must be denied on outbound");
-      assert.match(out.tokenable, /^tok_[0-9a-f]+$/, "token label must be tokenized");
+      assert.match(out.tokenable, /^tok_[0-9a-f]{32}$/, "token label must be tokenized");
       for (const item of Object.values(out)) {
         const json = JSON.stringify(item);
         assert.ok(!json.includes(canary), `denied/redacted canary must not cross destination ${destination}: ${json}`);

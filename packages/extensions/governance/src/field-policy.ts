@@ -15,6 +15,8 @@
  * defense in depth and runs *after* policy transformation at egress seams.
  */
 
+import { createHmac } from "node:crypto";
+
 export type FieldPolicyAction = "allow" | "redact" | "tokenize" | "deny";
 
 export interface FieldPolicyDecision {
@@ -64,6 +66,8 @@ export interface ApplyFieldPolicyOptions {
   readonly maxPolicyMs?: number;
   /** Deterministic token prefix (stable across runs; safe for audit chains). */
   readonly tokenPrefix?: string;
+  /** Host-supplied HMAC-SHA256 key required whenever the policy selects `tokenize`. */
+  readonly tokenKey?: string | Uint8Array;
 }
 
 export class FieldPolicyError extends Error {
@@ -86,10 +90,26 @@ export const FIELD_POLICY_LIMITS = Object.freeze({
 
 const REDACTED = "[REDACTED]";
 const DENIED = "[DENIED]";
+const TOKEN_HEX_LENGTH = 32;
 
-function tokenOf(prefix: string, path: string, original: string, sha: (text: string) => string): string {
-  const hash = sha(`${path}\u0000${original}`);
-  return `${prefix}${hash.slice(0, 12)}`;
+function normalizeTokenKey(tokenKey: string | Uint8Array | undefined): string | Uint8Array | undefined {
+  if (tokenKey === undefined) return undefined;
+  if (typeof tokenKey === "string") {
+    if (tokenKey.length === 0) throw new FieldPolicyError("", "tokenKey must be non-empty");
+    return tokenKey;
+  }
+  if (tokenKey instanceof Uint8Array) {
+    if (tokenKey.byteLength === 0) throw new FieldPolicyError("", "tokenKey must be non-empty");
+    return tokenKey;
+  }
+  throw new FieldPolicyError("", "tokenKey must be a non-empty string or Uint8Array");
+}
+
+function tokenOf(prefix: string, path: string, original: string, key: string | Uint8Array | undefined): string {
+  if (key === undefined) {
+    throw new FieldPolicyError(path, "tokenize requires tokenKey");
+  }
+  return `${prefix}${hmacSha256Hex(key, `${path}\u0000${original}`)}`;
 }
 
 type Decision = FieldPolicyDecision;
@@ -127,7 +147,7 @@ const kindOf = (value: unknown): FieldPolicyInput["kind"] => {
 interface WalkContext {
   readonly policy: FieldPolicy;
   readonly options: ApplyFieldPolicyOptions;
-  readonly tokenSha: (text: string) => string;
+  readonly tokenKey?: string | Uint8Array;
   readonly maxDepth: number;
   readonly maxKeys: number;
   readonly maxChars: number;
@@ -141,8 +161,6 @@ interface WalkContext {
 }
 
 function checkLimits(ctx: WalkContext, path: string, depth: number): void {
-  // Time budget only when explicitly configured; the default walk is pure
-  // structural (depth/keys/bytes below), so the hot path avoids Date.now().
   // Time budget only when explicitly configured; the default walk is pure
   // structural (depth/keys/bytes below), so the hot path avoids Date.now().
   if (ctx.hasTimeBudget && Date.now() - ctx.startedAt > (ctx.maxPolicyMs as number)) {
@@ -164,10 +182,11 @@ function checkLimits(ctx: WalkContext, path: string, depth: number): void {
  */
 export function applyFieldPolicy<T>(value: T, policy: FieldPolicy, options: ApplyFieldPolicyOptions): T {
   if (typeof policy !== "function") throw new FieldPolicyError("", "policy must be a function");
+  const tokenKey = normalizeTokenKey(options.tokenKey);
   const ctx: WalkContext = {
     policy,
     options,
-    tokenSha: (text) => sha256Hex(text),
+    tokenKey,
     maxDepth: options.maxDepth ?? FIELD_POLICY_LIMITS.maxDepth,
     maxKeys: options.maxKeys ?? FIELD_POLICY_LIMITS.maxKeys,
     maxChars: options.maxChars ?? FIELD_POLICY_LIMITS.maxChars,
@@ -244,6 +263,9 @@ function decide(ctx: WalkContext, value: unknown, path: string, depth: number, o
   const normalized = normalizeDecision(decision, path);
   checkLimits(ctx, path, depth); // slow policy over budget trips here
   if (normalized.action !== "allow") {
+    if (normalized.action === "tokenize" && ctx.tokenKey === undefined) {
+      throw new FieldPolicyError(path, "tokenize requires tokenKey");
+    }
     ctx.options.onRedact?.(path, normalized.reason ?? normalized.action);
   }
   return normalized;
@@ -265,7 +287,7 @@ function leaf(input: unknown, ctx: WalkContext, path: string, depth: number, key
       return typeof input === "string" ? REDACTED : input;
     case "tokenize":
       return typeof input === "string"
-        ? tokenOf(ctx.options.tokenPrefix ?? FIELD_POLICY_LIMITS.tokenPrefix, path, input, ctx.tokenSha)
+        ? tokenOf(ctx.options.tokenPrefix ?? FIELD_POLICY_LIMITS.tokenPrefix, path, input, ctx.tokenKey)
         : input;
     case "deny":
       return deny();
@@ -400,7 +422,7 @@ function applyForcedLeaf(item: unknown, ctx: WalkContext, path: string, forced: 
       return typeof item === "string" ? REDACTED : item;
     case "tokenize":
       return typeof item === "string"
-        ? tokenOf(ctx.options.tokenPrefix ?? FIELD_POLICY_LIMITS.tokenPrefix, path, item, ctx.tokenSha)
+        ? tokenOf(ctx.options.tokenPrefix ?? FIELD_POLICY_LIMITS.tokenPrefix, path, item, ctx.tokenKey)
         : item;
     case "deny":
       return DENIED;
@@ -420,15 +442,8 @@ function joinPath(base: string, key: string): string {
   return base ? `${base}.${key}` : key;
 }
 
-function sha256Hex(text: string): string {
-  // FNV-1a is enough for token differentiation and avoids a crypto import at
-  // every leaf; collisions change a token value, never cross boundaries.
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < text.length; i += 1) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return (hash >>> 0).toString(16).padStart(8, "0") + (hash >>> 8).toString(16).padStart(8, "0").slice(0, 4);
+function hmacSha256Hex(key: string | Uint8Array, text: string): string {
+  return createHmac("sha256", key).update(text).digest("hex").slice(0, TOKEN_HEX_LENGTH);
 }
 
 // ---------------------------------------------------------------------------
@@ -508,6 +523,8 @@ export interface AuditFieldRedactorOptions {
   readonly labelFor?: (key: string, path: string) => string | undefined;
   /** Default true; denial instead would fail export (protected profile fails closed). */
   readonly collectProvenance?: boolean;
+  /** Host-supplied HMAC-SHA256 key required whenever the policy selects `tokenize`. */
+  readonly tokenKey?: string | Uint8Array;
 }
 
 /**
@@ -516,6 +533,7 @@ export interface AuditFieldRedactorOptions {
  * Only `{path, reason}` provenance survives; values never echo into the list.
  */
 export function createAuditFieldRedactor(policy: FieldPolicy, options: AuditFieldRedactorOptions = {}): AuditFieldRedactorLike {
+  const tokenKey = normalizeTokenKey(options.tokenKey);
   return {
     apply(record) {
       const redactions: { path: string; reason: string }[] = [];
@@ -525,6 +543,7 @@ export function createAuditFieldRedactor(policy: FieldPolicy, options: AuditFiel
         tenantId: options.tenantId,
         purpose: options.purpose ?? "audit-export",
         labelFor: options.labelFor,
+        tokenKey,
         onRedact: (path, reason) => {
           if (options.collectProvenance !== false) redactions.push({ path, reason });
         },

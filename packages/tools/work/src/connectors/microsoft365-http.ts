@@ -1,10 +1,11 @@
-import { type JsonObject, type MediaHostnameResolver } from "@arnilo/prism";
+import { type JsonObject, type ToolExecutionContext, type MediaHostnameResolver } from "@arnilo/prism";
 import { type ArtifactBodyStore } from "@arnilo/prism/artifacts";
 import type { CheckpointStore } from "@arnilo/prism-extensions/workflows";
+import type { WorkSandboxFilesystem } from "../tools/filesystem.js";
 import { createCheckpointWorkDraftStore, createMemoryWorkDraftStore } from "./drafts.js";
 import { WorkToolError } from "./errors.js";
 import { assertContentHash, readUploadBytes } from "./file-bytes.js";
-import { createWorkHttpClient } from "./http.js";
+import { createWorkHttpClient, type WorkHttpClient } from "./http.js";
 import { type AgentIdentity, assertIdentityActive } from "./identity.js";
 import { resolveWorkLimits } from "./limits.js";
 import { DEFAULT_M365_OPS } from "./microsoft365.js";
@@ -32,6 +33,8 @@ export interface Microsoft365HttpAdapterOptions {
   readonly draftStore?: WorkDraftStore;
   readonly checkpoints?: CheckpointStore;
   readonly bodies?: ArtifactBodyStore;
+  /** The contained filesystem an upload's `filePath` is re-resolved and read through; without it `filePath` is refused. */
+  readonly filesystem?: WorkSandboxFilesystem;
   readonly ephemeralDrafts?: boolean;
 }
 
@@ -49,7 +52,7 @@ export function createMicrosoft365HttpAdapter(options: Microsoft365HttpAdapterOp
   assertIdentityActive(options.identity);
   const limits = resolveWorkLimits(options.limits);
   const allowedOps = new Set<Microsoft365Op>(options.allowedOps ?? [...DEFAULT_M365_OPS, "file.get"]);
-  const request = createWorkHttpClient({
+  const requestsFor = createWorkHttpClient({
     identity: options.identity,
     tokenProvider: options.tokenProvider,
     accessEnvVar: options.accessEnvVar,
@@ -75,12 +78,13 @@ export function createMicrosoft365HttpAdapter(options: Microsoft365HttpAdapterOp
   const assertAllowed = (op: Microsoft365Op) => {
     if (!allowedOps.has(op)) throw new WorkToolError("ERR_PRISM_WORK_CAPABILITY", `Operation ${op} not allowed for this identity`);
   };
-  const ensureReady = async (signal?: AbortSignal): Promise<string> => {
-    if (readyVersion) return readyVersion;
+  const ensureReady = async (signal?: AbortSignal, caller?: ToolExecutionContext): Promise<string> => {
+    if (!caller && readyVersion) return readyVersion;
     assertAllowed("version");
-    const profile = asRecord(await request({ url: graphUrl("/me?$select=id,userPrincipalName"), signal }));
-    readyVersion = string(profile?.userPrincipalName) ?? string(profile?.id) ?? "microsoft365";
-    return readyVersion;
+    const profile = asRecord(await requestsFor(caller)({ url: graphUrl("/me?$select=id,userPrincipalName"), signal }));
+    const account = string(profile?.userPrincipalName) ?? string(profile?.id) ?? "microsoft365";
+    if (!caller) readyVersion = account;
+    return account;
   };
 
   return {
@@ -89,11 +93,12 @@ export function createMicrosoft365HttpAdapter(options: Microsoft365HttpAdapterOp
     allowedOps,
     draftStore,
     ensureReady,
-    async runOp(op, args, signal) {
+    async runOp(op, args, signal, caller) {
       assertAllowed(op);
+      const request = requestsFor(caller);
       switch (op) {
         case "version":
-          return ensureReady(signal);
+          return ensureReady(signal, caller);
         case "mail.list":
           return request({ url: listUrl(mailPath(args), args, limits.maxItemsPerPage), signal });
         case "mail.get":
@@ -137,7 +142,7 @@ export function createMicrosoft365HttpAdapter(options: Microsoft365HttpAdapterOp
             signal,
           });
         case "file.add":
-          return uploadFile(request, args, limits, options.bodies, signal);
+          return uploadFile(request, args, limits, options.bodies, options.filesystem, signal);
         case "file.copy":
           return copyFile(request, args, signal);
         case "file.share":
@@ -308,13 +313,14 @@ function graphDateTime(value: string): { dateTime: string; timeZone: string } {
 }
 
 async function uploadFile(
-  request: ReturnType<typeof createWorkHttpClient>,
+  request: WorkHttpClient,
   args: JsonObject,
   limits: ReturnType<typeof resolveWorkLimits>,
   bodies: ArtifactBodyStore | undefined,
+  filesystem: WorkSandboxFilesystem | undefined,
   signal?: AbortSignal,
 ): Promise<unknown> {
-  const source = await readUploadBytes(args, bodies, limits.maxFileBytes, signal);
+  const source = await readUploadBytes(args, bodies, limits.maxFileBytes, signal, filesystem);
   assertContentHash(args, source.contentHash);
   const folder = graphDriveItem(args, "folderUrl");
   return request({
@@ -326,7 +332,7 @@ async function uploadFile(
   });
 }
 
-async function copyFile(request: ReturnType<typeof createWorkHttpClient>, args: JsonObject, signal?: AbortSignal): Promise<unknown> {
+async function copyFile(request: WorkHttpClient, args: JsonObject, signal?: AbortSignal): Promise<unknown> {
   const source = graphDriveItem(args, "sourceUrl", true);
   const target = graphDriveItem(args, "targetUrl", true);
   return request({
@@ -338,11 +344,7 @@ async function copyFile(request: ReturnType<typeof createWorkHttpClient>, args: 
   });
 }
 
-async function createOrganizationLink(
-  request: ReturnType<typeof createWorkHttpClient>,
-  args: JsonObject,
-  signal?: AbortSignal,
-): Promise<unknown> {
+async function createOrganizationLink(request: WorkHttpClient, args: JsonObject, signal?: AbortSignal): Promise<unknown> {
   safeResourceUrl(reqString(args, "webUrl"), "webUrl");
   const type = reqString(args, "type");
   if (type !== "view" && type !== "edit") throw new WorkToolError("ERR_PRISM_WORK_INPUT", "type must be view or edit");

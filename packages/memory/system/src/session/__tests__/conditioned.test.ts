@@ -136,7 +136,7 @@ async function runSession(
   const host = definePackage({
     name: "@test/conditioned-host",
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       prism.providers.register(provider);
       prism.tools.register({

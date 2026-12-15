@@ -18,6 +18,7 @@
  */
 
 import type { AuthContext, AuthMethod, ProviderRequest, Secret } from "@arnilo/prism";
+import { isRecord, nonEmptyString as text } from "@arnilo/prism/provider-kit";
 import { verifyIdToken } from "./jwt.js";
 
 /** The `AuthMethod` id a host uses to find this login. */
@@ -134,17 +135,19 @@ export interface OpenAICodexOAuthConfig {
   readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   /** Reads the current record. Absent means login cannot reuse an issued client or host ID. */
   readonly slot?: OpenAICodexCredentialSlot;
-  /** Aborts a pending listener or paste prompt. */
+  /** Aborts a pending listener or paste prompt, and the token request in flight. */
   readonly signal?: AbortSignal;
+  /**
+   * How long one token-endpoint request (exchange, refresh, revoke) may take before it fails; defaults to
+   * {@link OPENAI_CODEX_TOKEN_TIMEOUT_MS}. Combined with {@link signal}: whichever ends first ends the request.
+   */
+  readonly tokenTimeoutMs?: number;
 }
+
+/** The default limit on one token-endpoint request: a stalled endpoint fails the refresh instead of holding every turn. */
+export const OPENAI_CODEX_TOKEN_TIMEOUT_MS = 30_000;
 
 // ---------------------------------------------------------------- record
-
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-
-function text(value: unknown): string | undefined {
-  return typeof value === "string" && value.length > 0 ? value : undefined;
-}
 
 function stamp(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
@@ -253,20 +256,33 @@ async function postForm(
   url: string,
   form: Readonly<Record<string, string>>,
 ): Promise<{ readonly status: number; readonly body: Record<string, unknown> | undefined }> {
-  const response = await (config.fetch ?? fetch)(url, {
-    method: "POST",
-    headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams(form).toString(),
-    signal: config.signal,
-  });
-  const raw = await response.text();
+  const timeoutMs = config.tokenTimeoutMs ?? OPENAI_CODEX_TOKEN_TIMEOUT_MS;
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const signal = config.signal ? AbortSignal.any([config.signal, timeout]) : timeout;
+  let raw: string;
+  let status: number;
+  try {
+    const response = await (config.fetch ?? fetch)(url, {
+      method: "POST",
+      headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams(form).toString(),
+      signal,
+    });
+    status = response.status;
+    raw = await response.text();
+  } catch (error) {
+    // The caller's abort keeps its own reason; only our timer becomes a timeout error.
+    if (timeout.aborted && !config.signal?.aborted)
+      throw new OpenAICodexAuthError("openai_codex_token_timeout", `openai-codex: the token request timed out after ${timeoutMs} ms`);
+    throw error;
+  }
   let body: unknown;
   try {
     body = raw.length === 0 ? undefined : JSON.parse(raw);
   } catch {
     body = undefined;
   }
-  return { status: response.status, body: isRecord(body) ? body : undefined };
+  return { status, body: isRecord(body) ? body : undefined };
 }
 
 /** The `error` code from a refusal body. Never the raw body: it can echo request material. */
@@ -442,6 +458,13 @@ async function openCallbackListener(
     const url = new URL(request.url ?? "/", base);
     if (url.pathname !== OPENAI_CODEX_CALLBACK_PATH) {
       response.writeHead(404, HTML).end("<p>Not found.</p>");
+      return;
+    }
+    // Any page in the user's browser can reach this port. A request that does not carry this login's
+    // state is answered and ignored: only the real callback, the paste fallback, or the caller's abort
+    // settles the login.
+    if (url.searchParams.get("state") !== state) {
+      response.writeHead(400, HTML).end("<p>This is not the sign-in you started. Return to the host.</p>");
       return;
     }
     let callback: CallbackResult;
@@ -742,20 +765,22 @@ export function openAICodexApiKey(config: OpenAICodexOAuthConfig): (signal?: Abo
     if (record.expires - now() > OPENAI_CODEX_EXPIRY_MARGIN_MS) return record.access;
     const key = `${config.credential}\0${record.refresh}`;
     const pending = refreshes.get(key);
-    if (pending) return (await pending).access;
-    const attempt = signal ? { ...forCall, signal } : forCall;
+    // A waiter that aborts leaves; the shared refresh runs on under its own token-request timeout, so one
+    // turn's abort never fails the other turns waiting on the same grant.
+    if (pending) return (await abortable(pending, signal)).access;
     const refresh = (async () => {
       // Re-read first: another turn or process may already have rotated the record this call saw.
-      const current = await requireRecord(attempt);
+      const current = await requireRecord(forCall);
       if (current.expires - now() > OPENAI_CODEX_EXPIRY_MARGIN_MS) return current;
-      return refreshGrant(attempt, current, now);
+      return refreshGrant(forCall, current, now);
     })();
     refreshes.set(key, refresh);
-    try {
-      return (await refresh).access;
-    } finally {
+    const settled = refresh.finally(() => {
       if (refreshes.get(key) === refresh) refreshes.delete(key);
-    }
+    });
+    // The shared promise may reject after every waiter left; nobody else observes it.
+    settled.catch(() => {});
+    return (await abortable(settled, signal)).access;
   };
 }
 

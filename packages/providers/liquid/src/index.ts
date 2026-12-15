@@ -18,7 +18,7 @@ import {
   defineProviderPackage,
   optionalRefSource,
   providerPackageInstance,
-  refSource,
+  registerKeyedProvider,
   secretRefProperty,
 } from "@arnilo/prism/provider-kit";
 import { LIQUID_DEFAULT_API_KEY_REF, LIQUID_LOCAL_BASE_URL, liquidLocalModels, liquidModels } from "./models.js";
@@ -34,7 +34,7 @@ export interface LiquidProviderConfig {
   readonly baseUrl?: string;
   /** Hosted endpoint path; defaults to `/decisions/v1/systemone` and must start with `/`. */
   readonly path?: string;
-  /** Retries after the first attempt; forwarded to the shared System One client (default 2). */
+  /** Retries inside the shared System One client after the first attempt: decisions default 2, model turns default 0 (the kernel retry policy owns them). */
   readonly maxRetries?: number;
   /** Register the hosted provider; `false` is a local-only dev setup. */
   readonly hosted?: boolean;
@@ -63,7 +63,8 @@ const configSchema: JsonSchema = {
     maxRetries: {
       type: "number",
       minimum: 0,
-      description: "Retries after the first attempt; forwarded to the shared System One client (default 2).",
+      description:
+        "Retries inside the shared System One client after the first attempt (decisions default 2; model turns default 0, the kernel retry policy owns them).",
     },
     hosted: { type: "boolean", default: true, description: "Register the hosted provider; false for a local-only setup." },
     localBaseUrl: baseUrlProperty("llama-server base; defaults to http://127.0.0.1:8080."),
@@ -85,22 +86,20 @@ function definitionFor(options: LiquidProviderPackageOptions) {
       const warn = (message: string) => prism.status.note("warn", message);
 
       if (prism.config.hosted !== false) {
-        const ref = prism.config.apiKey ?? LIQUID_DEFAULT_API_KEY_REF;
-        const apiKey = refSource(resolve, ref);
-        // Register regardless: a credential problem must not turn into `Unknown provider`.
-        if ((await resolve(ref)) === undefined) prism.status.note("warn", `liquid: no API key at ${ref}`);
-        prism.providers.register({
-          ...createLiquidProvider({
-            baseUrl: prism.config.baseUrl,
-            path: prism.config.path,
-            apiKey,
-            fetch: options.fetch,
-            maxRetries: prism.config.maxRetries,
-            warn,
-          }),
-          async models() {
-            return liquidModels;
-          },
+        await registerKeyedProvider(prism, {
+          id: "liquid",
+          ref: LIQUID_DEFAULT_API_KEY_REF,
+          label: "liquid",
+          create: ({ apiKey, baseUrl }) =>
+            createLiquidProvider({
+              baseUrl,
+              path: prism.config.path,
+              apiKey,
+              fetch: options.fetch,
+              maxRetries: prism.config.maxRetries,
+              warn,
+            }),
+          offline: liquidModels,
         });
       }
 

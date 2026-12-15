@@ -6,14 +6,21 @@
  * Registered without a `when`, so it is always visible: the cost is one embedding call per call,
  * never per turn — a turn that does not call it makes no retrieval and no embedding request.
  */
-import type { JsonObject, ToolDefinition, ToolResult } from "@arnilo/prism";
+import type { JsonObject, ToolDefinition, ToolExecutionContext, ToolResult } from "@arnilo/prism";
 
 import type { RagContextResult } from "./types.js";
 
+/** Fail-closed refusal returned by `RagSearchToolOptions.retrieve` when scope or ACL denies retrieval. */
+export interface RagSearchDenied {
+  readonly denied: true;
+  readonly reason: "no_scope" | "access_denied";
+  readonly message: string;
+}
+
 export interface RagSearchToolOptions {
   readonly name?: string;
-  /** Called with the query and the call signal; performs the lazy index and one retrieval. */
-  readonly retrieve: (query: string, signal?: AbortSignal) => Promise<RagContextResult>;
+  /** Called with the query, call signal, and tool execution context; performs the lazy index and one retrieval. */
+  readonly retrieve: (query: string, signal?: AbortSignal, context?: ToolExecutionContext) => Promise<RagContextResult | RagSearchDenied>;
 }
 
 export function createRagSearchTool(options: RagSearchToolOptions): ToolDefinition {
@@ -39,7 +46,15 @@ export function createRagSearchTool(options: RagSearchToolOptions): ToolDefiniti
           content: [{ type: "text", text: "Provide a non-empty query." }],
         };
       }
-      const result = await options.retrieve(query, context.signal);
+      const result = await options.retrieve(query, context.signal, context);
+      if ("denied" in result) {
+        return {
+          toolCallId: context.toolCallId,
+          name,
+          value: { query, text: "", citations: [], hits: [], truncated: false, reason: result.reason },
+          content: [{ type: "text", text: result.message }],
+        };
+      }
       return {
         toolCallId: context.toolCallId,
         name,

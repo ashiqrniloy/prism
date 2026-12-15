@@ -4,17 +4,21 @@
 // envelope, and the factory/config split.
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
+import type { ModelConfig, ModelProvider, PackageAPI, ProviderRequest, Secret } from "../index.js";
+import { CredentialUnavailableError } from "../index.js";
 import {
   baseUrlProperty,
   defineProviderPackage,
+  keyedCatalog,
   modelEntrySchema,
   modelsProperty,
   optionalRefSource,
   providerPackageInstance,
   refSource,
+  registerKeyedProvider,
   secretRefProperty,
 } from "../provider-kit/index.js";
-import { CredentialUnavailableError } from "../index.js";
+import { SECRET_SOURCE_FOR_REQUEST } from "../provider-kit/secret-source.js";
 import { KERNEL_API_LEVEL, KERNEL_VERSION } from "../version.js";
 
 const secret = (value: string) => ({ type: "api_key" as const, value });
@@ -128,5 +132,96 @@ describe("provider-package helpers", () => {
     assert.deepEqual(factoryCalls, []);
     assert.equal(plain.definition, base);
     assert.deepEqual(plain.config, { apiKey: "env:ACME_KEY" });
+  });
+});
+
+// Plan 257 Task 6: one keyed registration path with an offline catalog fallback.
+describe("registerKeyedProvider", () => {
+  const offline: readonly ModelConfig[] = [{ provider: "acme", model: "offline-1", limits: { contextWindow: 1000, maxOutputTokens: 10 } }];
+  const live: readonly ModelConfig[] = [{ provider: "other-id", model: "live-1" }];
+
+  function fakeApi(config: Record<string, unknown>, value: string | undefined) {
+    const notes: { level: string; message: string }[] = [];
+    const requests: (ProviderRequest | undefined)[] = [];
+    let registered: ModelProvider | undefined;
+    const api = {
+      config,
+      credentials: {
+        resolve: async (_ref: string, request?: ProviderRequest): Promise<Secret | undefined> => {
+          requests.push(request);
+          return value === undefined ? undefined : { type: "api_key", value };
+        },
+      },
+      status: { note: (level: string, message: string) => notes.push({ level, message }) },
+      providers: { register: (provider: ModelProvider) => (registered = provider) },
+    } as unknown as PackageAPI<Record<string, unknown>>;
+    return { api, notes, requests, provider: () => registered! };
+  }
+
+  it("keyed_provider_falls_back_to_offline_catalog_on_discovery_failure", async () => {
+    const fake = fakeApi({ transport: { maxCatalogBytes: 123 } }, "k");
+    const seen: unknown[] = [];
+    await registerKeyedProvider(fake.api, {
+      id: "acme-2",
+      ref: "env:ACME",
+      label: "acme",
+      create: () => ({ id: "acme-2", async *generate() {} }),
+      list: async (options) => {
+        seen.push(options.maxBodyBytes, await options.apiKey());
+        throw new Error("Response body exceeds 123 bytes");
+      },
+      offline,
+    });
+    const models = await fake.provider().models!();
+    assert.deepEqual(seen, [123, "k"]);
+    assert.deepEqual(
+      models.map((model) => [model.provider, model.model]),
+      [["acme-2", "offline-1"]],
+    );
+    assert.deepEqual(fake.notes, []);
+  });
+
+  it("keyed_provider_uses_offline_catalog_without_a_key", async () => {
+    const fake = fakeApi({}, undefined);
+    await registerKeyedProvider(fake.api, {
+      id: "acme",
+      ref: "env:ACME",
+      label: "acme",
+      create: () => ({ id: "acme", async *generate() {} }),
+      list: async (options) => {
+        await options.apiKey();
+        return live;
+      },
+      offline,
+    });
+    assert.deepEqual(fake.notes, [{ level: "warn", message: "acme: no API key at env:ACME" }]);
+    assert.deepEqual(await fake.provider().models!(), offline);
+  });
+
+  it("keyed_provider_resolves_the_ref_with_the_request", async () => {
+    const fake = fakeApi({ apiKey: "keyring:acme" }, "k");
+    let source: (() => Promise<string | undefined>) | undefined;
+    await registerKeyedProvider(fake.api, {
+      id: "acme",
+      ref: "env:ACME",
+      label: "acme",
+      create: ({ apiKey }) => {
+        source = apiKey;
+        return { id: "acme", async *generate() {} };
+      },
+      auth: (ref) => [{ kind: "api-key", ref }],
+    });
+    const request = { principal: { id: "user-1" } } as unknown as ProviderRequest;
+    const forRequest = (source as unknown as Record<symbol, (request: ProviderRequest) => Promise<string>>)[SECRET_SOURCE_FOR_REQUEST]!;
+    assert.equal(await forRequest(request), "k");
+    assert.equal(fake.requests.at(-1), request);
+    assert.deepEqual(fake.provider().auth, [{ kind: "api-key", ref: "keyring:acme" }]);
+  });
+
+  it("keyed_catalog_prefers_configured_then_live_and_rethrows_without_offline", async () => {
+    assert.deepEqual(await keyedCatalog({ id: "acme", configured: live, list: async () => [], offline }), live);
+    assert.deepEqual(await keyedCatalog({ id: "acme", list: async () => live, offline }), live);
+    assert.deepEqual(await keyedCatalog({ id: "acme", offline }), offline);
+    await assert.rejects(keyedCatalog({ id: "acme", list: async () => Promise.reject(new Error("down")) }), /down/);
   });
 });

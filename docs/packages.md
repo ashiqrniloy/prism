@@ -18,7 +18,7 @@ active package; the host wires nothing else.
 export default definePackage({
   name: "@acme/plan-execute-verify",
   version: "1.0.0",
-  requires: { api: 2 },
+  requires: { api: 3 },
   capabilities: ["slot:loop"],
   setup(prism) {
     prism.slots.loop.provide(planExecuteVerify);
@@ -113,7 +113,7 @@ from `{ ...agent.config }` reloads independently.
 | --- | --- |
 | `name`, `config`, `configSources` | `config` is validated, deeply frozen, and private to the package. `configSources` maps each top-level key to its origin (`default`, `user`, `project`, `code`, or `host`). |
 | `ceilings` | The agent's resolved `AgentConfig.ceilings`, frozen and read-only. A package bounds its own work by them (for example skill file bytes). Only the host sets a ceiling; a package can never raise one. See [limits](limits.md). |
-| `packages.instances(names)` | Returns named loaded packages as `PackageInstance`s in load order after setup. |
+| `packages.instances(names)` | Returns named loaded packages as `PackageInstance`s in load order after setup: detached, deep-frozen copies, so a change cannot reach the loader or `inspect()`. `config` needs `packages`; without it `config` is `undefined` (no throw, so a loaded check works without it). Secret config fields show their `env:` / `keyring:` refs. Throws `state_not_ready` during `setup`. |
 | `tools.list()` | The agent's effective tools (host, kernel, package contributions, and what tool sources supply now, minus `disable`) as frozen copies, each with `package`: the registering package's name, or `host` for the host's own tools (as `agent.tools` reports it). It lists every registered tool, not the session-conditional subset (`when`). Throws `state_not_ready` during `setup`. |
 | `skills.list()` / `skills.get(name)` | The agent's effective skills (host and package, minus `disable`) as frozen copies; `get` returns `undefined` for an absent or disabled name. Throws `state_not_ready` during `setup`. |
 | `hooks` | A `HookRegistrar` bound to the package name. Ids are `<package>:<hook>[#id]`. |
@@ -123,11 +123,11 @@ from `{ ...agent.config }` reloads independently.
 | `skills.register(skill)` / `skills.addDir(path)` | Adds a skill (`skill_conflict` on a taken name, `skill_too_large` over the 256 KiB body cap). `addDir` records the path and the loader reads `<dir>/<name>/SKILL.md` after `setup` returns, so a read failure fails that package's setup. |
 | `providers.register(provider)` | Adds a `ModelProvider`, selected by `AgentConfig.model.provider`. This is the only way to give an agent a provider. A duplicate id is `provider_conflict`. |
 | `commands.register(command)` | Adds a `PackageCommand`. A duplicate name is `command_conflict`. |
-| `models.client(ref?)` | Needs `models`. A thin client over the agent's provider resolution: `generate(request, options?)` streams one provider turn. `ref` defaults to `AgentConfig.model`. `resolve()` answers the model filled in from its provider's own description (`ModelProvider.models()`; fields the ref sets win), and `generate` sends that resolved model, so a `"provider/model"` ref carries the same `limits`, `capabilities` and `compat` as a configured model. A ref naming the agent's configured model starts from the configured object. **A call is a model call like a run's:** it fires `model.request` then `model.call` (not `context.build`), with `request.origin = { kind: "package", package }` set by the kernel (a value you pass is replaced), the agent's redactor applied after `model.request`, and a throwing handler failing the call with `HookError`. Pass `{ session }` (the `SessionContext` a hook, tool or command handler received) and the hooks run on that session's bus, the call is reported on its stream, and, while the session has an active run, the call's final usage counts against that run's token and cost limits (priced through `AgentConfig.costCatalog` with the call's own model), appears in `RunResult.usage`, and is written to the run ledger as one `UsageRecord` with scope `package_call`. A breach ends the run with the usual `run.failed { limit }`. Without a session, or between runs, nothing is charged; hooks and the event still fire. Each call emits one kernel `package.event` named `model.call` (`{ package, provider, model, outcome, latencyMs, usage? }`, no message content). `embeddings` and `decisions` are not metered. |
+| `models.client(ref?)` | Needs `models`. A thin client over the agent's provider resolution: `generate(request, options?)` streams one provider turn. `ref` defaults to `AgentConfig.model`. `resolve()` answers the model filled in from its provider's own description (`ModelProvider.models()`; fields the ref sets win), and `generate` sends that resolved model, so a `"provider/model"` ref carries the same `limits`, `capabilities` and `compat` as a configured model. A fulfilled catalog is read once per agent. A rejected `models()` describes that call from the bare ref and is not cached: the catalog is asked again on the next call after 60 s (at most one retry per provider per minute). A ref naming the agent's configured model starts from the configured object. **A call is a model call like a run's:** it fires `model.request` then `model.call` (not `context.build`), with `request.origin = { kind: "package", package }` set by the kernel (a value you pass is replaced), the agent's redactor applied after `model.request`, and a throwing handler failing the call with `HookError`. Pass `{ session }` (the `SessionContext` a hook, tool or command handler received) and the hooks run on that session's bus, the call is reported on its stream, and, while the session has an active run, the call's final usage counts against that run's token and cost limits (priced through `AgentConfig.costCatalog` with the call's own model), appears in `RunResult.usage`, and is written to the run ledger as one `UsageRecord` with scope `package_call`. A breach ends the run with the usual `run.failed { limit }`. Without a session, or between runs, nothing is charged; hooks and the event still fire. Each call emits one kernel `package.event` named `model.call` (`{ package, provider, model, outcome, latencyMs, usage? }`, no message content). `embeddings` and `decisions` are not metered. |
 | `models.embeddings(ref?)` | Needs `models`. The model's embeddings adapter (see [Models](models.md)). |
 | `models.decisions(ref?)` | Needs `models`. The model's typed decision adapter, with the resolved model id bound (see [Decisions](decisions.md)). |
-| `credentials.resolve(ref)` | Needs `credentials`. Resolves `env:`/`keyring:` refs through the `credentials` slot and returns a `Secret`. The value is added to the agent's secret set. |
-| `credentials.store(ref, secret, request?)` / `credentials.delete(ref, request?)` | Needs `credentials` **and** `credentials:write`. Writes a rotated credential through the slot, which is the only way a package can persist one (a refresh token rotates, so keeping it in memory loses the login). `env:` refs are never writable (`CredentialRefNotWritableError`, `credential_ref_unsupported`); a slot with no `store` fails closed (`CredentialStoreUnavailableError`, `credential_store_unavailable`); the written value joins the agent's secret set. Pass the provider `request` a model call is serving (as for `resolve`) and the slot's `CredentialContext` names its session and principal; without it the context is `{ package }`. Without the capability both members are `undefined` rather than throwing. |
+| `credentials.resolve(ref, caller?)` | Needs `credentials`. Resolves `env:`/`keyring:` refs through the `credentials` slot and returns a `Secret`. The value is added to the agent's secret set. Pass the live tool context unchanged or the provider request to include the call's session, principal and signal. |
+| `credentials.store(ref, secret, caller?)` / `credentials.delete(ref, caller?)` | Needs `credentials` **and** `credentials:write`. Writes a rotated credential through the slot, which is the only way a package can persist one (a refresh token rotates, so keeping it in memory loses the login). `env:` refs are never writable (`CredentialRefNotWritableError`, `credential_ref_unsupported`); a slot with no `store` fails closed (`CredentialStoreUnavailableError`, `credential_store_unavailable`); the written value joins the agent's secret set. The caller follows the same rules as for `resolve`. Without the capability both members are `undefined` rather than throwing. |
 | `sessions.open(options)` | Needs `sessions`. Opens a child session on this agent, linked to `options.parent.sessionId`, which must name a session of this agent that is open now (usually the tool call's `context.sessionId`). See "Child sessions". Throws `state_not_ready` during `setup`. |
 | `state.session(key, initial)` / `state.agent(key, initial)` | Session state persisted as `package_state` entries (needs `session-state`), and process memory. See "Session state and background work". |
 | `services.provide / consume / require` | A duplicate is `service_conflict`. `consume` returns `undefined` when absent, and a later package's service is visible at call time. `require` throws `missing_service`. |
@@ -329,12 +329,24 @@ office skills that `tools-work` vendors are the one recorded size exception: the
 
 ### `disable`
 
-`createAgent({ disable: { tools, hooks, commands, skills } })` removes contributions by id after every
+`createAgent({ disable: { tools, hooks, commands, skills, packages } })` removes contributions by id after every
 package has run `setup`, so no package can re-add one. Tool and skill ids are names (the host's own
 count as well as packages'), command ids are names, and hook ids are registration ids
 (`@acme/audit:tool.completed`, or `@acme/audit:tool.call#gate`). A disabled hook is not registered, a
 disabled tool is neither advertised nor callable, and an id that nothing carries fails the load with
 `unknown_disable_id`, so a typo cannot leave a contribution active.
+
+`disable.packages` names listed packages that never load. The loader removes them before ordering, so
+a disabled package's `setup` never runs: it registers no tool, hook, provider or service, claims no slot,
+spawns nothing, reads no credential, and has no `onDispose` to run. A package that `requires.packages` a
+disabled one fails with `missing_package`, and one that `requires.services` a service only the disabled
+package provides fails with `missing_service`, as if it were absent. `inspect()` lists the package with
+status `disabled`, and `packages.instances([name])` throws `package_disabled`.
+
+```ts
+createAgent({ packages: [store(), coding()], disable: { packages: ["@arnilo/prism-extensions/store-sqlite"] } });
+agent.inspect().disabled.packages; // ["@arnilo/prism-extensions/store-sqlite"]
+```
 
 ### Inspecting an agent
 
@@ -348,7 +360,7 @@ view.slots.loop;         // "kernel" | a package name | "host"
 
 | Field | Holds |
 | --- | --- |
-| `packages` | `{ name, version, capabilities, optional, status, source, configSources, config }` in load order. `source` is `code` (the host listed it), `manifest:user`, or `manifest:project` (`loadManifest` built it). `status` is `loaded`, or `skipped` for an `optional` instance whose `setup` threw (it holds no contribution). `configSources` maps each key to `default`, `manifest`, `code`, or `host`. |
+| `packages` | `{ name, version, capabilities, optional, status, source, configSources, config }` in load order. `source` is `code` (the host listed it), `manifest:user`, or `manifest:project` (`loadManifest` built it). `status` is `loaded`; `skipped` for an `optional` instance whose `setup` threw (it holds no contribution); or `disabled` for one `disable.packages` named (its `setup` never ran). `configSources` maps each key to `default`, `manifest`, `code`, or `host`. |
 | `tools`, `skills`, `commands` | `{ name, package }`, where `package` is `host` for the host's own. A disabled host tool or skill is not listed. |
 | `hooks` | Per hook name, registrations in execution order (`{ id, owner, priority }`). A session's own guardrail-pack hooks are not listed. |
 | `slots` | Per slot, its owner: `kernel` (the default), a package name, or `host`. |
@@ -371,6 +383,7 @@ instance with the validated config (defaults applied), and the instance holds on
 also what `inspect().packages[].capabilities` reports. `capabilitiesFor` can only narrow: the result must be a
 subset of `capabilities` (the set a manifest records), so a capability outside it, a result that is not an array, or a throw fails the
 load with `definition_invalid`. Defining `capabilitiesFor` without `capabilities` is `definition_invalid` too.
+The narrowing applies the same way to a package `loadManifest` loads and to one `packageConformance` tests.
 `@arnilo/prism-memory-system` uses it so that a component turned off declares nothing.
 
 | Capability | Gates |
@@ -382,6 +395,7 @@ load with `definition_invalid`. Defining `capabilitiesFor` without `capabilities
 | `credentials` | `credentials.resolve` |
 | `credentials:write` | `credentials.store`, `credentials.delete` (both are `undefined` without it) |
 | `sessions` | `sessions.open` |
+| `packages` | `config` in `packages.instances` results (another package's resolved config; `undefined` without it) |
 | `session-state` | `state.session`, `state.log`, `SessionContext.entries` |
 
 ### Errors
@@ -439,11 +453,13 @@ rejects every keyword it does not implement, so a schema can never pass a check 
 | `title`, `description` | Annotations. |
 | `x-prism-secret` | `true` marks a string field that holds a credential ref (below). |
 | `x-prism-stability` | `contract` or `tuning`; documentation only, ignored by validation (a package README explains it). |
+| `x-prism-authority` | `true` marks a top-level key that grants authority: only host, code, or user scope may set it (below). Allowed only on a direct child of the root `properties`. |
+| `examples` | An array of sample values; documentation only. `packageConformance` uses `examples[0]` for an `x-prism-authority` key with no `default`. |
 
 Not supported, and rejected with `config_schema_unsupported`: `$ref` and `$defs`,
 `patternProperties`, `allOf`, `not`, `if`/`then`/`else`, `format`, `uniqueItems`, `multipleOf`,
 `exclusiveMinimum`/`exclusiveMaximum`, `minProperties`/`maxProperties`, `dependencies`, an
-array-valued `type`, tuple-form `items`, and any other `x-*` key beyond the two above. A malformed supported keyword
+array-valued `type`, tuple-form `items`, and any other `x-*` key beyond the three above. `x-prism-authority` below the top level, or with a non-boolean value, gets the same code. A malformed supported keyword
 (for example `"minLength": -1`) gets the same code.
 
 Config is JSON only. A function, class instance, symbol, bigint, non-finite number, or cyclic value
@@ -463,6 +479,7 @@ package, and `path` is a JSON pointer into the config.
 | `config_invalid` | A type, enum, const, range, length, pattern, `required`, or shape violation, or a non-JSON value. |
 | `secret_literal` | A value in an `x-prism-secret` field that is not an `env:` or `keyring:` ref. |
 | `config_schema_unsupported` | The package's schema uses a keyword outside the subset. |
+| `config_scope_denied` | The project manifest set a key the schema marks `x-prism-authority`. The check runs after validation, before `setup`, and names the key, never the value. |
 
 Messages name the path and the rule, never the value. A literal secret is not in the message, the
 `path`, or `JSON.stringify(error)`.
@@ -493,6 +510,16 @@ const config = {
   refs match `^(env|keyring):[A-Za-z0-9_.\-/]+$`. The package resolves the ref at use time through
   the credentials slot; the value never enters config.
 - A `default` for a secret field must be a ref too.
+- **Authority comes only from host or user scope.** Fields that grant authority — allow-lists, trust
+  lists, approval modes, sandbox and guard switches, roots, egress allowances, commands and their
+  arguments, storage locations, and credential env maps — come only from host code, a code instance, or
+  the user manifest, never from the project directory. A package marks each such top-level key
+  `"x-prism-authority": true`. The loader refuses the key when the project manifest layer sets it
+  (`config_scope_denied`), even when a host value for the same object key wins the merge, so a host
+  part cannot launder a project part. `prism config --project` refuses it before writing and points to
+  `--user`. Mark the top-level key that holds a nested authority field: provenance is per top-level key.
+  `packageConformance` checks the rule (`authority_fields_refused_from_project`) with the key's
+  `default` or `examples[0]`, so a marked key needs one of them.
 - Config is validated once per `createAgent`, in time linear in its size. A schema object is
   checked and compiled once and cached, so reusing one definition across agents costs nothing.
 
@@ -517,8 +544,8 @@ A rename, addition, or removal fails `src/__tests__/package-api-freeze.test.ts`,
 
 `PackageAPI` members: `name`, `config`, `configSources`, `ceilings`, `packages`, `hooks`, `slots`, `tools`, `skills`, `providers`, `commands`, `models`, `credentials`, `state`, `services`, `sessions`, `host`, `events`, `status`, `log`, `onDispose`.
 
-`Capability`: `models`, `host-ui`, `session-state`, `background`, `credentials`, `credentials:write`, `sessions`, `slot:loop`, `slot:compaction`, `slot:store`, `slot:credentials`.
+`Capability`: `models`, `host-ui`, `session-state`, `background`, `credentials`, `credentials:write`, `sessions`, `packages`, `slot:loop`, `slot:compaction`, `slot:store`, `slot:credentials`.
 
 `AgentConfig` package fields: `packages`, `packageConfig`, `disable`.
 
-`PackageLoadError` codes: `config_unknown_key`, `config_invalid`, `secret_literal`, `config_schema_unsupported`, `definition_invalid`, `kernel_api`, `kernel_range`, `missing_package`, `missing_service`, `service_conflict`, `dependency_cycle`, `duplicate_package`, `capability_missing`, `setup_failed`, `tool_conflict`, `skill_conflict`, `skill_too_large`, `provider_conflict`, `command_conflict`, `unknown_command`, `command_args_invalid`, `unknown_disable_id`, `state_not_json`, `state_too_large`, `external_state_limit`, `state_not_ready`, `unknown_package`, `package_disabled`, `self_instance`, `registration_closed`.
+`PackageLoadError` codes: `config_unknown_key`, `config_invalid`, `secret_literal`, `config_schema_unsupported`, `config_scope_denied`, `definition_invalid`, `kernel_api`, `kernel_range`, `missing_package`, `missing_service`, `service_conflict`, `dependency_cycle`, `duplicate_package`, `capability_missing`, `setup_failed`, `tool_conflict`, `skill_conflict`, `skill_too_large`, `provider_conflict`, `command_conflict`, `unknown_command`, `command_args_invalid`, `unknown_disable_id`, `state_not_json`, `state_too_large`, `external_state_limit`, `state_not_ready`, `unknown_package`, `package_disabled`, `self_instance`, `registration_closed`.

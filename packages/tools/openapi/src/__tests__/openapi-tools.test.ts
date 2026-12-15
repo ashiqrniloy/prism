@@ -374,6 +374,63 @@ describe("createOpenApiTools execute", () => {
     assert.equal(calls, 3);
   });
 
+  it.each([false, true])("post_is_not_retried_without_idempotency_header (transport failure: %s)", async (transportFailure) => {
+    let calls = 0;
+    const tools = makeTools({
+      limits: { maxRetries: 2 },
+      fetch: fakeFetch(() => {
+        calls += 1;
+        if (transportFailure) throw new Error("connection reset");
+        return jsonResponse(503, {});
+      }),
+    });
+    const execute = async () => tools[1].execute({ body: { name: "Ada" } }, context({ idempotencyKey: "k-1" }));
+    if (transportFailure) {
+      await assert.rejects(execute, /request failed after 0 retries: .*connection reset/);
+    } else {
+      assert.deepEqual((await execute()).value, { status: 503, body: {} });
+    }
+    assert.equal(calls, 1);
+  });
+
+  it("post_is_retried_with_idempotency_header", async () => {
+    const keys: Array<string | null> = [];
+    const attempts: number[] = [];
+    const tools = makeTools({
+      idempotencyKeyHeader: true,
+      limits: { maxRetries: 1 },
+      fetch: fakeFetch((_url, init) => {
+        keys.push(new Headers(init.headers).get("idempotency-key"));
+        attempts.push(performance.now());
+        if (attempts.length === 1) throw new Error("connection reset");
+        return jsonResponse(201, {});
+      }),
+    });
+    const result = await tools[1].execute({ body: { name: "Ada" } }, context({ idempotencyKey: "k-1" }));
+    assert.deepEqual(result.value, { status: 201, body: {} });
+    assert.deepEqual(keys, ["k-1", "k-1"]);
+    assert.ok(attempts[1] - attempts[0] >= 240);
+  });
+
+  it("retry_backoff_is_abortable", async () => {
+    const controller = new AbortController();
+    const abort = setTimeout(() => controller.abort(), 20);
+    let calls = 0;
+    const tools = makeTools({
+      limits: { maxRetries: 1 },
+      fetch: fakeFetch(() => {
+        calls += 1;
+        return jsonResponse(503, {});
+      }),
+    });
+    try {
+      await assert.rejects(async () => tools[0].execute({ id: "1" }, context({ signal: controller.signal })), { name: "AbortError" });
+      assert.equal(calls, 1);
+    } finally {
+      clearTimeout(abort);
+    }
+  });
+
   it("paginates with bounded pages and items", async () => {
     const paged = structuredClone(DOC);
     ((paged.paths as Record<string, unknown>)["/customers/{id}"] as Record<string, unknown>).get = {

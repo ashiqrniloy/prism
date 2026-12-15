@@ -60,10 +60,14 @@ export const memorySystemConfigSchema: JsonSchema = {
       session.rehearsal as JsonSchema,
       "Rehearsal: judges STM records into long-term memory at an episode end. Needs stm and ltm. Omitted, it is on only when both are; false turns it off.",
     ),
-    ltm: componentNode(
-      memoryFabricConfigSchema,
-      "Long-term memory: typed notes, scopes, recall and lifecycle behind the memory.* tools. Omitted, it is off.",
-    ),
+    // Authority (plan 253 Task 9): ltm holds its store root, tool root and trigger allow-list; provenance is per top-level key.
+    ltm: {
+      ...componentNode(
+        memoryFabricConfigSchema,
+        "Long-term memory: typed notes, scopes, recall and lifecycle behind the memory.* tools. Omitted, it is off.",
+      ),
+      "x-prism-authority": true,
+    },
     sleep: componentNode(
       { type: "object", additionalProperties: false, properties: {} },
       "Offline consolidation. Needs ltm. A no-op until plan 221, with no fields yet. Omitted, it is off.",

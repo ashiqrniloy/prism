@@ -381,7 +381,7 @@ describe("model router and package model calls (plan 225 Task 5)", () => {
     const side = definePackage<any>({
       name: "@acme/side",
       version: "1.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       capabilities: ["models"],
       setup: ({ models }: any) => {
         client = models.client("mock-b/chosen");
@@ -444,7 +444,7 @@ describe("model router circuit accounting (plan 249 Task 5)", () => {
     const side = definePackage<any>({
       name: "@acme/side",
       version: "1.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       capabilities: ["models"],
       setup: ({ models }: any) => {
         client = models.client(`${provider.id}/m`);
@@ -548,7 +548,7 @@ describe("model router request caps (plan 249 Task 6)", () => {
     const side = definePackage<any>({
       name: "@acme/side",
       version: "1.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       capabilities: ["models"],
       setup: ({ models }: any) => {
         client = models.client({ provider: "p-cap", model: "m", limits: { maxOutputTokens: 1_000 } });
@@ -569,5 +569,42 @@ describe("model router request caps (plan 249 Task 6)", () => {
       assert.equal(out, `answer ${turn}`);
     }
     await agent.dispose();
+  });
+});
+
+describe("model router success settle (plan 260 Task 2)", () => {
+  it("router_success_settle_never_throws", async () => {
+    const { createMemoryModelRouterStateStore } = await import("../index.js");
+    const { createModelCallAroundHandler } = await import("../around.js");
+    const store = createMemoryModelRouterStateStore();
+    const added: Array<number | undefined> = [];
+    const failingStore = {
+      ...store,
+      async commitBudget() {
+        throw new Error("state store unavailable");
+      },
+      async addUsage(input: Parameters<typeof store.addUsage>[0]) {
+        added.push(input.tokens);
+        return store.addUsage(input);
+      },
+    };
+    const router = createModelRouter({ budgets: { maxTokens: 1_000, windowMs: 60_000 }, stateStore: failingStore });
+    const notes: Array<[string, string]> = [];
+    const prism = {
+      config: {},
+      services: { consume: () => undefined },
+      status: { note: (level: string, message: string) => notes.push([level, message]) },
+    } as any;
+    const handler = createModelCallAroundHandler(prism, router, [{ provider: "mock", model: "m" }]);
+    const request = { model: { provider: "mock", model: "m" }, messages: [], options: { extra: { maxTokens: 100 } } } as any;
+    const stream = await handler(request, async () => mockProvider("mock").generate(request), { sessionId: "s", emit: () => {} } as any);
+    const events: ProviderEvent[] = [];
+    for await (const event of stream) events.push(event);
+    assert.ok(
+      events.some((event) => event.type === "done"),
+      "the served response reached the caller",
+    );
+    assert.deepEqual(added, [100], "the reserved amount was charged as unknown usage");
+    assert.deepEqual(notes, [["warn", "model router could not record usage for mock/m: ERR_PRISM_MODEL_ROUTER_STATE"]]);
   });
 });

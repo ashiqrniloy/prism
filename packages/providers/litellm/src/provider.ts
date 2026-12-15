@@ -2,9 +2,8 @@ import type { JsonObject, ModelProvider, ProviderEvent, ProviderRequest, Usage }
 import {
   createRoutedProvider,
   mapOpenAIChatUsage,
-  parseRetryAfterMs,
-  providerHttpError,
   type ProviderTransportConfig,
+  providerHttpErrorMapper,
   type RoutedProviderRoute,
   type SecretSource,
 } from "@arnilo/prism/provider-kit";
@@ -61,30 +60,30 @@ function stripCacheParams(body: JsonObject): JsonObject {
  * recorded every status and body). Always through `providerHttpError` so the class comes from
  * `classifyProviderFailure`.
  */
-export function litellmHttpError(response: Response, bodyText: string, secrets: readonly (string | undefined)[]): Error {
-  let hint = "";
-  if (response.status === 401) hint = "Check the LITELLM_API_KEY ref; the proxy rejected the key or has no master key. ";
-  if (response.status === 400 && /invalid model name/i.test(bodyText))
-    hint = "The model group is not configured in the proxy; see /model/info for the groups it serves. ";
-  if (response.status === 422 && /budget/i.test(bodyText)) hint = "The LiteLLM key's budget is spent. ";
-  if (response.status === 403) hint = "The proxy key may not use this model group, or the backend plan does not include it. ";
-  if (response.status === 429) hint = "The proxy is out of deployments or the key hit its rate limit. ";
+const LITELLM_HTTP_ERROR = providerHttpErrorMapper({
+  name: "LiteLLM",
+  hints: {
+    401: "Check the LITELLM_API_KEY ref; the proxy rejected the key or has no master key. ",
+    400: (body) =>
+      /invalid model name/i.test(body) ? "The model group is not configured in the proxy; see /model/info for the groups it serves. " : "",
+    422: (body) => (/budget/i.test(body) ? "The LiteLLM key's budget is spent. " : ""),
+    403: "The proxy key may not use this model group, or the backend plan does not include it. ",
+    429: "The proxy is out of deployments or the key hit its rate limit. ",
+  },
   // The proxy relays the backend's phrase verbatim. `context window limit` is the Workers AI wording
   // (Task 1b measured it on a 413); normalizing it here lets the shared classifier see an overflow
   // without a provider-kit change.
   // The proxy prints key fingerprints (`sk-...c0de`), including on a 429; they never reach a caller.
-  const redacted = bodyText
-    .replace(/\b(sk|pk|ak)-[A-Za-z0-9._*-]{3,}/g, "$1-[redacted]")
-    .replace(/(Key Hash \(Token\)\s*=)\s*[A-Za-z0-9]+/gi, "$1[redacted]");
-  const normalized = /context window limit/i.test(redacted)
-    ? redacted.replace(/context window limit/gi, "maximum context length")
-    : redacted;
-  return providerHttpError(
-    "LiteLLM",
-    { status: response.status, code: response.status, retryAfterMs: parseRetryAfterMs(response.headers) },
-    hint + normalized,
-    secrets,
-  );
+  body: (bodyText) => {
+    const redacted = bodyText
+      .replace(/\b(sk|pk|ak)-[A-Za-z0-9._*-]{3,}/g, "$1-[redacted]")
+      .replace(/(Key Hash \(Token\)\s*=)\s*[A-Za-z0-9]+/gi, "$1[redacted]");
+    return /context window limit/i.test(redacted) ? redacted.replace(/context window limit/gi, "maximum context length") : redacted;
+  },
+});
+
+export function litellmHttpError(response: Response, bodyText: string, secrets: readonly (string | undefined)[]): Error {
+  return LITELLM_HTTP_ERROR(response, bodyText, secrets);
 }
 
 function callIdOf(request: ProviderRequest): string | undefined {

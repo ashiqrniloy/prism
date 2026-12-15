@@ -1,4 +1,4 @@
-import type { OwnershipScope, PersistencePage } from "@arnilo/prism";
+import type { OwnershipScope, PersistencePage, Principal } from "@arnilo/prism";
 import type { AgentIdentity } from "../identity/index.js";
 
 /** allow / deny / modify / approval — maps onto guardrail/permission/tool-approval outcomes. */
@@ -19,12 +19,21 @@ export interface PolicyActorRef {
   readonly sponsorId?: string;
 }
 
+/**
+ * Query scope for policy ledger reads: default (`"owner"` or omitted) requires `accountId` or
+ * `userId` and matches exact ownership; `"tenant"` matches every record in `tenantId` for
+ * tenant-wide auditor queries. Host callers own authorization for `"tenant"` queries.
+ */
+export type PolicyDecisionQueryScope = "owner" | "tenant";
+
 export interface PolicyDecisionRecord extends OwnershipScope {
   readonly id: string;
   readonly policyId: string;
   readonly policyVersion: string;
   readonly outcome: PolicyDecisionOutcome;
   readonly actor: PolicyActorRef;
+  /** Kernel-set principal that resolved an approval decision, when known. */
+  readonly resolvedBy?: Principal;
   readonly target: PolicyTarget;
   readonly reason?: string;
   readonly evidenceRefs: readonly string[];
@@ -60,6 +69,8 @@ export interface AppendPolicyDecisionInput extends OwnershipScope {
   readonly policyVersion: string;
   readonly outcome: PolicyDecisionOutcome;
   readonly identity: AgentIdentity;
+  /** Principal that resolved an approval decision, when known. */
+  readonly resolvedBy?: Principal;
   readonly target: PolicyTarget;
   readonly reason?: string;
   readonly evidenceRefs?: readonly string[];
@@ -69,6 +80,7 @@ export interface AppendPolicyDecisionInput extends OwnershipScope {
 }
 
 export interface PolicyDecisionQuery extends OwnershipScope {
+  readonly scope?: PolicyDecisionQueryScope;
   readonly policyId?: string;
   readonly policyVersion?: string;
   readonly outcome?: PolicyDecisionOutcome;
@@ -89,6 +101,7 @@ export interface PolicyExportSink {
 }
 
 export interface PolicyExportOptions extends OwnershipScope {
+  readonly scope?: PolicyDecisionQueryScope;
   readonly cursor?: string;
   readonly limit?: number;
   readonly policyId?: string;
@@ -119,4 +132,13 @@ export interface ResolvedPolicyLimits {
   readonly maxPolicyIdBytes: number;
   readonly maxPolicyVersionBytes: number;
   readonly maxTargetBytes: number;
+}
+
+/** A non-fatal file-ledger condition reported to `onWarning`. Never carries record content. */
+export interface PolicyLedgerWarning {
+  /** `ledger_torn_tail`: an unterminated last line was moved to `<path>.torn`; `ledger_mode`: the file is readable by group or other. */
+  readonly code: "ledger_torn_tail" | "ledger_mode";
+  readonly message: string;
+  /** Size of the moved fragment (`ledger_torn_tail`). */
+  readonly bytes?: number;
 }

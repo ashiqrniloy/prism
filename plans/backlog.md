@@ -80,14 +80,6 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - What: Investigate the bun hoisted-linker behavior that materializes `file:../..` root devDependencies as per-package real copies, and pin the fix (link rule or documented `bun install` option) in the toolchain docs and a regression check.
 - Why: Fresh installs currently break cross-package class identity (provider conformance) and the `npm ls` packaging guard.
 
-## Loopback OAuth callback listener for `/mcp login`
-- Review (plan 174 Task 1, 2026-10-14): post-0.13. Additive feature or a break that waits for 0.14. Not a public 0.13 contract change small enough for plan 174 Tasks 2–11.
-- Section: Further Actions
-- Priority: P3
-- Source: plans/138-Prism-Code-Sessions-And-MCP.md
-- What: Add a loopback HTTP listener (default redirect `http://127.0.0.1:1456/oauth/callback`, overridable via `PRISM_MCP_OAUTH_REDIRECT_URI`) so `/mcp login <id>` completes the authorization-code flow without the operator pasting the callback URL or code.
-- Why: Pasting works today but is error-prone; a listener removes a manual step while keeping the pasted path as fallback.
-
 ## Per-server reconnect backoff surfaced in the MCP footer
 - Review (plan 174 Task 1, 2026-10-14): post-0.13. Additive feature or a break that waits for 0.14. Not a public 0.13 contract change small enough for plan 174 Tasks 2–11.
 - Section: Further Actions
@@ -390,6 +382,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Source: plans/149-Phase-3-Part-B-Agent-And-Session-Surface.md
 - What: Keep an agent-owned live-session set (including sessions `fork()` builds inside the session class) and close them in `dispose()`.
 - Why: The roadmap says `dispose()` closes sessions; today it ends subscriptions and packages only.
+- Status: Delivered. Plan 177 Task 5 added the agent's `openSessions` set and the close in `dispose()`; `fork()` registers its session (`RuntimeAgentSession.fork`, `src/agent-session/session.ts`). Plan 255 Task 4 made `dispose()` close sessions concurrently and wait for their live runs; plan 255 Task 5 (2026-12-12) made the set visible as `agent.inspect().sessions.open`.
 
 ## Trace the `@arnilo/prism-providers` export count growth
 - Review (plan 174 Task 1, 2026-10-14): post-0.13. Additive feature or a break that waits for 0.14. Not a public 0.13 contract change small enough for plan 174 Tasks 2–11.
@@ -666,6 +659,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Why: Workflow instrumentation still builds on the package through a library edge.
 
 ## Resume a suspended delegated child
+- Status: done (plan 260 Tasks 12–13, 2026-12-14). Sync approvals resume through the parent, including after worktree rebind. Async approvals resume through `DelegateService.resume` and return the answer to `delegate_wait`.
 - Review (plan 174 Task 1, 2026-10-14): post-0.13. Additive feature or a break that waits for 0.14. Not a public 0.13 contract change small enough for plan 174 Tasks 2–11.
 - Section: Further Actions
 - Priority: P2
@@ -720,14 +714,6 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Source: plans/159-Phase-9-Part-A-MCP-Guardrail-Packs-And-Governance-Packages.md
 - What: Phase 10 reshapes `@arnilo/prism-mcp-server` and fixes `mcp_server_host_library_uses_public_api`.
 - Why: The host library still has the 0.12 API.
-
-## MCP OAuth tokens through the credentials slot
-- Review (plan 174 Task 1, 2026-10-14): post-0.13. Additive feature or a break that waits for 0.14. Not a public 0.13 contract change small enough for plan 174 Tasks 2–11.
-- Section: Further Actions
-- Priority: P2
-- Source: plans/159-Phase-9-Part-A-MCP-Guardrail-Packs-And-Governance-Packages.md
-- What: Store MCP OAuth tokens and client secrets via the credentials slot.
-- Why: Deferred from plan 159 Task 1.
 
 ## Governance `require` is enforced at the run boundary
 - Review (plan 174 Task 1, 2026-10-14): post-0.13. Additive feature or a break that waits for 0.14. Not a public 0.13 contract change small enough for plan 174 Tasks 2–11.
@@ -1679,6 +1665,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Source: plans/228-Phase-19-Part-D-Event-Delivery-Live-Streaming-Under-Caps-Subscriber-Coalescing-And-Cheap-Byte-Accounting.md
 - What: Re-measure `session-turn-overhead` on an idle machine, and lower `scripts/budgets.json#sessionTurnOverhead.ceilings.maxGrowthRatio` from 10.
 - Why: Memoized request sizing removed the O(request) charge per attempt: memory `growthRatio` measured 2.1–3.4 under load, against 3.8–25 before. A ceiling of 10 would not catch a regression.
+- Status: Delivered by plan 255 Task 11 (2026-12-12). Both ceilings went from 10 to 2.5. Measured memory 0.60–0.78, SQLite 0.92–1.22 at load ~3.5, after that task removed the per-run whole-branch walks.
 
 ## `maxResponseBytes` does not count JSON escaping
 - Review (plan 228 Task 4, 2026-11-15): post-0.14.
@@ -2918,3 +2905,94 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Source: plans/252-Phase-20-Part-L-Front-Door-Package-Example-Dependency-Advisories-And-The-0.15.0-Release.md
 - What: owner runs `npm dist-tag rm @arnilo/prism-memory-system experimental` to remove the obsolete `0.13.0-experimental.0` dist-tag now that the bundle ships on `latest` (`0.15.0`).
 - Why: avoids confusion for users inspecting npm dist-tags after graduation (Tasks 3 and 9).
+
+## Run live PostgreSQL principal-isolation conformance leg (plan 254 Task 12)
+- Section: Further Actions
+- Priority: P1
+- Source: plans/254-Phase-21-Part-B-Ownership-End-To-End-Principal-Aware-Credentials-Namespaced-Keyring-Refs-Scoped-Hosts-RAG-And-Ledger-And-A-Two-Principal-Conformance-Leg.md
+- What: Run `env -u CLAUDECODE bun run test:postgres` with `PRISM_TEST_POSTGRES_URL` set so `storeConformance`'s new `principal-isolation` leg executes against live PostgreSQL.
+- Why: `PRISM_TEST_POSTGRES_URL` was unset during local Task 12 verification, so live Postgres execution of the new conformance leg remains to be exercised before the next release cut.
+
+## Resolve pre-existing Phase 21 gate-suite drift surfaced by whole-plan `bun run test`
+- Section: Further Actions
+- Priority: P1
+- Source: plans/254-Phase-21-Part-B-Ownership-End-To-End-Principal-Aware-Credentials-Namespaced-Keyring-Refs-Scoped-Hosts-RAG-And-Ledger-And-A-Two-Principal-Conformance-Leg.md
+- What: Replace `SessionNotFoundError` with allowlisted `isSessionNotFound` in `packages/hosts/mcp-server/src/serve.ts` (Task 7); inject a mock fetch instead of `globalThis.fetch` in `packages/tools/openapi/src/__tests__/credentials-caller.test.ts` (Task 5); inventory `DEFAULT_SHARED_NAMES`, `MAX_SKILL_NAME_LENGTH`, and `REVIEW_TIMEOUT_MS` (`bun scripts/limits-inventory.mjs --update`); clean remaining non-null assertions / `biome lint .` diagnostics and rebaseline `@arnilo/prism-hosts` and `@arnilo/prism-extensions` export counts in `scripts/budgets.json`; refresh the `host-builder-evals` lock and run `bun scripts/package-truth.mjs --emit-docs`.
+- Why: Whole-plan `bun run test` passed 6 of 9 stages and flagged these pre-existing gate items from Plan 253 and Plan 254 Tasks 3–11.
+
+## Rebaseline kernel budgets grown by plan 256 and Phase 21
+- Section: Compromises Made
+- Priority: P1
+- Source: plans/256-Phase-21-Part-D-Kernel-Plumbing-Package-Isolation-Disabled-Packages-Bounded-Schemas-Manifest-Install-And-Driver-Kit-Robustness.md
+- Compromise: Kernel `packedBytes`/`unpackedBytes`/`fileCount`/`rootExports`/`sourceLines` and the per-package export count stay red after plan 256; Task 16 raised ceilings only by its own measured growth.
+- Implications: `release.mjs gate` and the performance-budget stage of `bun run test` fail until the release plan measures the whole Phase 21 tree and rebaselines `scripts/budgets.json` with dated reasons.
+
+## Re-register host-builder eval criteria after plan 256 Task 9
+- Section: Compromises Made
+- Priority: P2
+- Source: plans/256-Phase-21-Part-D-Kernel-Plumbing-Package-Isolation-Disabled-Packages-Bounded-Schemas-Manifest-Install-And-Driver-Kit-Robustness.md
+- Compromise: `scripts/host-builder-evals/criteria.lock.json` is stale after Task 9's `api.json` change (`indexes`; `skill` was already stale).
+- Implications: `host_builder_eval_criteria_preregistered` fails until the lock is re-registered at release.
+
+## Name only the verified entry in memoized manifest tree failures
+- Section: Compromises Made
+- Priority: P3
+- Source: plans/256-Phase-21-Part-D-Kernel-Plumbing-Package-Isolation-Disabled-Packages-Bounded-Schemas-Manifest-Install-And-Driver-Kit-Robustness.md
+- Compromise: A memoized tree failure in manifest integrity (plan 256 Task 9) carries the first root's name in its inner message; `verifyInstalled` prefixes the entry being verified.
+- Implications: The error names two packages when trees are shared; accepted rather than re-hashing per root.
+
+## Write the relay's broker-unreachable message once
+- Section: Compromises Made
+- Priority: P3
+- Source: plans/256-Phase-21-Part-D-Kernel-Plumbing-Package-Isolation-Disabled-Packages-Bounded-Schemas-Manifest-Install-And-Driver-Kit-Robustness.md
+- Compromise: `prism relay mcp` writes "the broker is unreachable" once per socket error (plan 256 Task 10 left the handler as is).
+- Implications: Repeated stderr lines on a flapping socket; cosmetic.
+
+## Bound the driver-process JSON-RPC onRequest ask
+- Section: Further Actions
+- Priority: P2
+- Source: plans/256-Phase-21-Part-D-Kernel-Plumbing-Package-Isolation-Disabled-Packages-Bounded-Schemas-Manifest-Install-And-Driver-Kit-Robustness.md
+- What: Wrap `packages/hosts/driver-process/src/transports/json-rpc.ts` `onRequest`'s ask in `hooks.decisionTimeoutMs` (or a JSON-RPC equivalent) and answer the adapter's deny on timeout.
+- Why: A host UI that never answers leaves the vendor's request open for the whole run (plan 256 Task 12).
+
+## Reference adapters set the vendor hook timeout from the driver bounds
+- Section: Further Actions
+- Priority: P2
+- Source: plans/256-Phase-21-Part-D-Kernel-Plumbing-Package-Isolation-Disabled-Packages-Bounded-Schemas-Manifest-Install-And-Driver-Kit-Robustness.md
+- What: Each reference adapter's `configure()` writes the vendor's per-hook timeout from `decisionTimeoutMs + timeoutMs`, with a conformance leg that reads it.
+- Why: A vendor whose default hook timeout is shorter than 605 s kills the relay before a slow approval arrives (plan 256 Task 12).
+
+## Bounded read for contribution manifest.json
+- Section: Further Actions
+- Priority: P2
+- Source: plans/256-Phase-21-Part-D-Kernel-Plumbing-Package-Isolation-Disabled-Packages-Bounded-Schemas-Manifest-Install-And-Driver-Kit-Robustness.md
+- What: Read tool/instructions `manifest.json` in `src/node/contribution-discovery.ts` `readManifestEntry` through `readBoundedRegularFile` with a byte cap; skip non-regular files.
+- Why: A FIFO `manifest.json` blocks agent start and a directory fails the scan with `EISDIR`, the KP-S9 defect plan 256 Task 7 fixed for `SKILL.md`.
+
+## Clean up the packed tarball when a directory prism add fails
+- Section: Further Actions
+- Priority: P2
+- Source: plans/256-Phase-21-Part-D-Kernel-Plumbing-Package-Isolation-Disabled-Packages-Bounded-Schemas-Manifest-Install-And-Driver-Kit-Robustness.md
+- What: Move the pack step in `src/manifest/install.ts` inside the cleanup `try` (or add a `finally`), with a test that fails the install after packing.
+- Why: A failed directory install leaves its tarball behind (plan 256 Task 1).
+
+## Decide the info/exclude symlink rule
+- Section: Further Actions
+- Priority: P3
+- Source: plans/256-Phase-21-Part-D-Kernel-Plumbing-Package-Isolation-Disabled-Packages-Bounded-Schemas-Manifest-Install-And-Driver-Kit-Robustness.md
+- What: Refuse a symlinked `.git/info/exclude` or write through it, and test the choice.
+- Why: Plan 256 Task 13's temp-and-rename write replaces the link instead of following it (Task 1 hand-off).
+
+## One nested-quantifier scan for kernel schemas and coding command rules
+- Section: Further Actions
+- Priority: P3
+- Source: plans/256-Phase-21-Part-D-Kernel-Plumbing-Package-Isolation-Disabled-Packages-Bounded-Schemas-Manifest-Install-And-Driver-Kit-Robustness.md
+- What: Expose one kernel helper (public subpath) used by `isLinearPattern` (`src/packages/schema.ts`) and `packages/tools/coding/src/security/command-rules.ts`; relax alternation propagation from unquantified groups if a real schema needs it.
+- Why: Two scans do the same job (plan 256 Task 6).
+
+## Always layer run secrets into the run-scope redactor
+- Section: Further Actions
+- Priority: P3
+- Source: plans/256-Phase-21-Part-D-Kernel-Plumbing-Package-Isolation-Disabled-Packages-Bounded-Schemas-Manifest-Install-And-Driver-Kit-Robustness.md
+- What: `packages.redactor(base)` adds the run `secrets` array whenever it is non-empty, not only when a package declares `credentials`.
+- Why: A secret stored via `askSecret` with no `credentials` package is masked in package prompts but not in the kernel ask confirm, events or the store (plan 256 Task 5).

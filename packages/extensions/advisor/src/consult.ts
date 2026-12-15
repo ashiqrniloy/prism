@@ -29,26 +29,6 @@ export async function generateText(
   return { text: parts.join("").slice(0, options.maxChars), ...(totalTokens === undefined ? {} : { totalTokens }) };
 }
 
-/** The slice as plain text: summaries first, then messages. Tool activity is already text in a slice. */
-export function renderSlice(slice: TranscriptSlice): string {
-  const parts: string[] = [];
-  for (const summary of slice.summaries) parts.push(`Summary of earlier conversation:\n${summary}`);
-  for (const message of [...slice.pinned, ...slice.messages]) {
-    const text = messageText(message);
-    if (text.length > 0) parts.push(`${message.role}: ${text}`);
-  }
-  return parts.join("\n\n");
-}
-
-/** Portable text of one message: only text blocks survive, because the advisor has no tool protocol. */
-export function messageText(message: Message): string {
-  return message.content
-    .map((block) => (block.type === "text" ? block.text : block.type === "image" ? "[image omitted]" : ""))
-    .filter((text) => text.length > 0)
-    .join("\n")
-    .trim();
-}
-
 /** The slice the advisor or validator reads; one function keeps `lastTurns`/`maxChars` in one place. */
 export function sliceOf(
   entries: readonly SessionEntry[] | readonly Message[],
@@ -62,7 +42,7 @@ export function sliceOf(
   });
 }
 
-/** Per-run consult budget and the retry guard. One bound covers both maps, so a leaked run id cannot grow. */
+/** Per-run consult budget and the retry guard. */
 export interface ConsultLedger {
   /** Charges one consult for the run, or returns false when the cap is reached. */
   take(runId: string): boolean;
@@ -72,35 +52,37 @@ export interface ConsultLedger {
   wasRevised(runId: string, key: string): boolean;
 }
 
-type LedgerState = Record<string, number>;
-type RevisedState = Record<string, string[]>;
-const MAX_LEDGER_RUNS = 16;
+const MAX_LEDGER_RUNS = 1_024;
 
-/** Both maps live in agent state (process memory). A run's entry is dropped when a later run pushes it out. */
 export const createConsultLedger = (prism: PackageAPI<AdvisorConfig>, maxConsultsPerRun: number): ConsultLedger => {
-  const counts = prism.state.agent<LedgerState>("consults", {});
-  const revised = prism.state.agent<RevisedState>("revised", {});
-  const trim = <T>(state: T): T => {
-    if (typeof state !== "object" || state === null) return state;
-    const ids = Object.keys(state);
-    if (ids.length <= MAX_LEDGER_RUNS) return state;
-    const out = { ...state } as Record<string, unknown>;
-    for (const stale of ids.slice(0, ids.length - MAX_LEDGER_RUNS)) delete out[stale];
-    return out as T;
+  const runs = new Map<string, { consults: number; revised: Set<string> }>();
+  const end = ({ runId }: { readonly runId?: string }) => {
+    if (runId !== undefined) runs.delete(runId);
   };
+  prism.hooks.on("run.completed", end);
+  prism.hooks.on("run.failed", end);
+
   return {
     take(runId) {
-      const used = counts.get()[runId] ?? 0;
-      if (used >= maxConsultsPerRun) return false;
-      counts.set(trim({ ...counts.get(), [runId]: used + 1 }));
+      const run = runs.get(runId);
+      if (run) {
+        if (run.consults >= maxConsultsPerRun) return false;
+        run.consults++;
+        return true;
+      }
+      runs.set(runId, { consults: 1, revised: new Set() });
+      if (runs.size > MAX_LEDGER_RUNS) {
+        const oldest = runs.keys().next();
+        if (!oldest.done) runs.delete(oldest.value);
+        prism.status.note("warn", `Advisor consult ledger exceeded ${MAX_LEDGER_RUNS} runs and dropped the oldest run.`);
+      }
       return true;
     },
     markRevised(runId, key) {
-      const keys = revised.get()[runId] ?? [];
-      if (!keys.includes(key)) revised.set(trim({ ...revised.get(), [runId]: [...keys, key] }));
+      runs.get(runId)?.revised.add(key);
     },
     wasRevised(runId, key) {
-      return (revised.get()[runId] ?? []).includes(key);
+      return runs.get(runId)?.revised.has(key) ?? false;
     },
   };
 };

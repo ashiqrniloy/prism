@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { describe, it } from "bun:test";
-import { repairUnansweredToolCalls } from "../agent-session/history-repair.js";
+import { buildHistoryRepair, extendHistoryRepair, repairUnansweredToolCalls } from "../agent-session/history-repair.js";
 import {
   type AgentEvent,
   type Message,
@@ -229,5 +229,101 @@ describe("history repair (plan 225 Task 4)", () => {
     }
     assert.equal((stale as { code?: string } | undefined)?.code, "ERR_PRISM_DECISION_STALE");
     await agent.dispose();
+  });
+});
+
+describe("incremental history repair (plan 255 Task 11)", () => {
+  /** A seeded generator, so a failure names a reproducible seed. */
+  const random = (seed: number) => () => {
+    seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+    return seed / 2_147_483_648;
+  };
+
+  it("incremental_repair_equals_full_repair", () => {
+    let extended = 0;
+    for (let seed = 1; seed <= 200; seed += 1) {
+      const next = random(seed);
+      const entries: { id: string; kind: string; message?: Message }[] = [];
+      const calls: string[] = [];
+      let state: ReturnType<typeof buildHistoryRepair>["state"] | undefined;
+      let counter = 0;
+      for (let step = 0; step < 60; step += 1) {
+        const roll = next();
+        const id = `e${seed}-${step}`;
+        if (roll < 0.25) entries.push({ id, kind: "message", message: user(`u${step}`) });
+        else if (roll < 0.5) {
+          const ids = Array.from({ length: 1 + Math.floor(next() * 3) }, () => `c${seed}-${counter++}`);
+          calls.push(...ids);
+          const message = assistantCalls(...ids);
+          // Now and then a provider-hosted call, which is never repaired.
+          if (next() < 0.1) (message.content[0] as { authority?: string }).authority = "provider-hosted";
+          entries.push({ id, kind: "message", message });
+        } else if (roll < 0.85 && calls.length > 0) {
+          // A result for a random earlier call: often the newest (the usual case), sometimes a far older one.
+          const target = (next() < 0.7 ? calls.at(-1) : calls[Math.floor(next() * calls.length)]) ?? "";
+          entries.push({ id, kind: "message", message: toolResult(target) });
+        } else entries.push({ id, kind: "package_state" });
+
+        // Each step is a run start: extend the kept state, or repair whole when it does not extend.
+        if (next() < 0.4) continue;
+        const messages = entries.flatMap((entry) => (entry.message ? [entry.message] : []));
+        const full = repairUnansweredToolCalls(messages);
+        let incremental = state && extendHistoryRepair(state, entries, messages);
+        if (incremental) extended += 1;
+        else {
+          const built = buildHistoryRepair(entries, messages);
+          state = built.state;
+          incremental = built.repair;
+        }
+        assert.deepEqual(incremental.messages, full.messages, `seed ${seed} step ${step}: provider view`);
+        assert.deepEqual(incremental.repaired, full.repaired, `seed ${seed} step ${step}: repaired ids`);
+        const seen = new Set<string>();
+        repairUnansweredToolCalls(messages, undefined, seen);
+        assert.deepEqual([...(state?.callIds ?? [])].sort(), [...seen].sort(), `seed ${seed} step ${step}: call ids`);
+      }
+    }
+    assert.ok(extended > 2_000, `the extension path ran (${extended} times), not only whole repairs`);
+  });
+
+  it("a_branch_that_does_not_extend_the_kept_one_is_refused", () => {
+    const entries = [
+      { id: "a", kind: "message", message: user("one") },
+      { id: "b", kind: "message", message: assistantCalls("x") },
+    ];
+    const { state } = buildHistoryRepair(
+      entries,
+      entries.map((entry) => entry.message),
+    );
+    const other = [...entries.slice(0, 1), { id: "c", kind: "message", message: user("sibling") }];
+    assert.equal(
+      extendHistoryRepair(
+        state,
+        other,
+        other.map((entry) => entry.message),
+      ),
+      undefined,
+      "a checkout to a sibling",
+    );
+    const compacted = [...entries, { id: "d", kind: "compaction" }];
+    assert.equal(
+      extendHistoryRepair(
+        state,
+        compacted,
+        entries.map((entry) => entry.message),
+      ),
+      undefined,
+      "a new compaction",
+    );
+    const answered = [...entries, { id: "e", kind: "message", message: toolResult("x") }];
+    assert.equal(
+      extendHistoryRepair(
+        state,
+        answered,
+        answered.map((entry) => entry.message),
+      ),
+      undefined,
+      "a result for a repaired call",
+    );
+    assert.equal(state.entryCount, 2, "a refused extension leaves the state as it was");
   });
 });

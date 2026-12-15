@@ -1,17 +1,17 @@
-import { type JsonSchema, type ModelConfig, type PackageInstance, type ProviderRequest } from "@arnilo/prism";
+import { type JsonSchema, type ModelConfig, type PackageInstance } from "@arnilo/prism";
 import {
   baseUrlProperty,
   defineProviderPackage,
   modelsProperty,
-  providerPackageInstance,
   type ProviderTransportConfig,
-  refSource,
+  providerPackageInstance,
+  registerKeyedProvider,
   secretRefProperty,
   transportProperty,
 } from "@arnilo/prism/provider-kit";
 import { assertLiteLLMBaseUrl } from "./base-url.js";
-import { createLiteLLMProvider } from "./provider.js";
 import { LITELLM_DEFAULT_BASE_URL, listLiteLLMModels } from "./models.js";
+import { createLiteLLMProvider } from "./provider.js";
 
 export const LITELLM_DEFAULT_API_KEY_REF = "env:LITELLM_API_KEY";
 
@@ -47,38 +47,22 @@ function definitionFor(options: LiteLLMProviderPackageOptions) {
     name: "@arnilo/prism-ai/litellm",
     description: "LiteLLM Proxy provider package for Prism: one Chat route with per-call proxy telemetry.",
     config: configSchema,
-    setup: async (prism) => {
+    setup: (prism) => {
       const id = options.id ?? "litellm";
       const baseUrl = prism.config.baseUrl ?? LITELLM_DEFAULT_BASE_URL;
       assertLiteLLMBaseUrl(baseUrl);
-      const ref = prism.config.apiKey ?? LITELLM_DEFAULT_API_KEY_REF;
-      const resolve = (target: string, request?: ProviderRequest) => prism.credentials.resolve(target, request);
-      const apiKey = refSource(resolve, ref);
-      // A proxy started without a master key accepts anonymous requests, so no key is not an error.
-      if ((await resolve(ref)) === undefined)
-        prism.status.note("info", `litellm: no key at ${ref}; requests are sent without Authorization`);
-      const provider = createLiteLLMProvider({
-        ...(prism.config.transport === undefined ? {} : { transport: prism.config.transport }),
+      return registerKeyedProvider(prism, {
         id,
-        baseUrl,
-        apiKey,
+        ref: LITELLM_DEFAULT_API_KEY_REF,
+        label: "litellm",
+        // A proxy started without a master key accepts anonymous requests, so no key is not an error.
+        missingKeyNote: (ref) => ({ level: "info", message: `litellm: no key at ${ref}; requests are sent without Authorization` }),
+        create: ({ apiKey, transport }) =>
+          createLiteLLMProvider({ ...(transport === undefined ? {} : { transport }), id, baseUrl, apiKey, fetch: options.fetch }),
+        // No offline catalog: a proxy's deployments are the host's own.
+        list: (listOptions) => listLiteLLMModels({ ...listOptions, baseUrl }),
+        auth: (ref) => [{ kind: "api-key", ref }],
         fetch: options.fetch,
-      });
-      prism.providers.register({
-        ...provider,
-        auth: [{ kind: "api-key", ref }],
-        async models() {
-          return (
-            prism.config.models ??
-            listLiteLLMModels({
-              ...(prism.config.transport?.maxCatalogBytes === undefined ? {} : { maxBodyBytes: prism.config.transport.maxCatalogBytes }),
-              provider: id,
-              baseUrl,
-              apiKey,
-              fetch: options.fetch,
-            })
-          );
-        },
       });
     },
   });
@@ -110,17 +94,17 @@ export {
   listLiteLLMModels,
 } from "./models.js";
 export {
-  type LiteLLMSpendLogsOptions,
-  type LiteLLMSpendLogsResult,
-  type LiteLLMSpendRow,
-  LITELLM_SPEND_WAIT_MS,
-  litellmSpendLogs,
-  normalizeSpendRow,
-} from "./spend-logs.js";
-export {
   createLiteLLMProvider,
   LITELLM_CALL_ID_METADATA,
   type LiteLLMProviderOptions,
   litellmHttpError,
   mapLiteLLMUsage,
 } from "./provider.js";
+export {
+  LITELLM_SPEND_WAIT_MS,
+  type LiteLLMSpendLogsOptions,
+  type LiteLLMSpendLogsResult,
+  type LiteLLMSpendRow,
+  litellmSpendLogs,
+  normalizeSpendRow,
+} from "./spend-logs.js";

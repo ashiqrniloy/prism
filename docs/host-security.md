@@ -22,7 +22,7 @@ Start from explicit host inputs. Do not let runtime code discover security state
 | Credentials | `env:`/`keyring:` refs resolved by the credentials slot | `AgentConfig.slots.credentials`, `createEnvRefCredentialResolver`, `SecretSource` / `refSource()` ([Credentials](credentials-and-redaction.md)) |
 | Redaction values | exact known credential strings | `createSecretRedactor`, `redactSecrets()` |
 | Trust roots | app-selected directories/resources | `createPathTrustPolicy`, `assertTrusted()` |
-| Permission decisions | allow/deny rules or approval UI result | `createStaticPermissionPolicy`, `assertPermission()` |
+| Permission decisions | allow/deny rules or approval UI result | `createStaticPermissionPolicy`, `assertPermission()` (a provided `allow` list is closed: `allow: []` allows nothing; `deny` wins) |
 | Tool allow-list | active tools for this agent/session/run | `createToolRegistry`, `filterTools()`, `dispatchToolCall()` |
 | Tool argument rules | host validator | `AgentConfig.validator`, `RunOptions.validate`, `ToolValidator` |
 | Guardrail decisions | host callback allow/block/tripwire policy | `Guardrails`, `Guardrail`, `GuardrailError` |
@@ -137,12 +137,15 @@ opened without the scope has unstamped entries and a later scoped run on it fail
 
 When serving a multi-user agent over `@arnilo/prism-hosts/remote`, `serveAgent` partitions open sessions, `remoteHostUi` prompts, reconnect `deliverPending`, and `agent.event` notifications by the connection's authenticated `Principal` (`kind` + `id`) in $O(1)$ time. That partition isolates sessions open in this process: any wire method targeting another principal's open session id fails closed with `session_not_found`. Sessions in the store (evicted, written before a restart, or by another replica) are isolated by the kernel ownership scope, which `ServeAgentOptions.ownershipFor: (principal) => OwnershipScope` gives and which, when the host gives none, is derived from the principal (`{ userId: principalKeyOf(principal) }`, minus a `userId` the agent's own `ownership` sets). `ownershipFor: () => ({})` shares stored sessions between principals. `serveA2A` derives the same default when `authorize` returns no `ownership` and no `ownershipFor` is set. The scope is threaded into `sessions.open`, `sessions.list` (stripping client-supplied ownership fields), `run`, `sessions.resume`, and pending-decision resume; `ServeAgentOptions.operator: (principal) => boolean` restricts agent-scoped (`sessionId`-less) `hostUi` requests and `agent.event` notifications to operator connections only.
 
+Prove a custom store or multi-user host wire preserves cross-principal isolation with `principalIsolationConformance` from `@arnilo/prism/testing` (see [Testing](testing.md#principalisolationconformance)); `storeConformance` runs it automatically for every store adapter.
+
 ## Extension and configuration notes
 
 - Keep security state explicit. Credentials are `env:`/`keyring:` refs the credentials slot resolves; `createAgent()` and `session.run()` never resolve one eagerly — packages call `PackageAPI.credentials.resolve(ref)` per request.
 - Resolve credentials at the provider/request edge, as late as possible. Do not put resolved credentials in configs, manifests, registries, prompts, messages, events, session entries, run ledgers, idempotency keys, cache keys, or logs.
 - Assign `AgentConfig.slots.credentials` to choose the resolver (the default `createEnvRefCredentialResolver()` answers `env:` refs; `@arnilo/prism-extensions/keyring` answers `keyring:` refs). Every secret-bearing package config field rejects a literal with `literal_secret`, and a low-level provider factory accepts only a `SecretSource`.
 - Do not treat a local vendor CLI credential file, setup token, browser session, or consumer subscription as a Prism credential source. In 0.0.12 only OpenAI Codex has a first-party subscription OAuth flow; Anthropic and Google providers remain API-key-only under their published third-party restrictions. See [Credentials and redaction](credentials-and-redaction.md#subscription-oauth-eligibility).
+- Authority comes only from host or user scope. A config key that grants authority (roots, allow-lists, trust lists, approval modes, sandbox and guard switches, egress allowances, commands, storage locations, credential env maps) is marked `x-prism-authority` in its package schema, and the loader refuses it from a project manifest (`config_scope_denied`) even when the host sets part of the same object. A trusted project can install, enable and configure packages, but cannot widen what they may touch. See [Packages](packages.md) and [Manifest](manifest.md#load-and-trust).
 - Use `createPathTrustPolicy()` for workspace/resource roots and fail closed on symlink escapes.
 - Use prefixed tool names for third-party packages to prevent silent shadowing.
 - Extension contributions are inert until selected. Loading an extension package runs its `setup(api)` code, so hosts should load only trusted packages or isolate untrusted code outside Prism.
@@ -202,6 +205,8 @@ PostgreSQL TLS/network policy, MCP endpoint trust/credentials and egress policy 
 ## Outbound network: `@arnilo/prism/net`
 
 `pinnedFetch` from `@arnilo/prism/net` is the only supported SSRF-safe fetch. It resolves the host once, checks every address with `assertSsrfAllowedUrl` before connecting, pins the socket to that address so DNS rebinding cannot redirect it, rejects 3xx responses, and bounds the body. A caller that must follow redirects (web tools, MCP OAuth discovery) builds on `resolvePinnedAddress` + `requestPinned` and re-checks every hop. `defaultResolver`, `boundResponse`, `raceAbort`, `isLoopbackHostname`, `isLoopbackAddress` and `normalizeHostname` are the shared pieces.
+
+The guard blocks IPv6 loopback, unspecified, unique-local (`fc00::/7`), link- and site-local, multicast and documentation (`2001:db8::/32`) addresses, and decodes the IPv4 address an IPv6 address carries, applying the IPv4 private-range rules to it: IPv4-mapped and -compatible (`::ffff:0:0/96`, `::/96`), NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`, last 32 bits) and 6to4 (`2002::/16`, bits 16–47). So `[64:ff9b::a9fe:a9fe]` (169.254.169.254) and `[2002:7f00:1::]` (127.0.0.1) are denied, while `[64:ff9b::808:808]` (8.8.8.8) is allowed. Teredo (`2001::/32`) is not decoded: its client address is obfuscated and a relay does not route it to private ranges.
 
 ```ts
 import { assertSsrfAllowedUrl, MediaContentError } from "@arnilo/prism";

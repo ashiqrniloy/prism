@@ -60,6 +60,8 @@ export interface WorkSandboxExecFileRequest {
 export interface WorkSandbox {
   readonly capabilities?: Readonly<WorkSandboxCapabilities>;
   readonly root?: string;
+  /** `"remote"` when `root` is a path inside the sandbox that does not exist on the host (contained lexically). Default `"host"`. */
+  readonly rootKind?: "host" | "remote";
   execFile(request: WorkSandboxExecFileRequest): Promise<{ exitCode: number | null }>;
   readFile?(path: string, options: { readonly maxBytes: number; readonly signal?: AbortSignal }): Promise<Uint8Array>;
   writeFile?(path: string, bytes: Uint8Array, options: { readonly maxBytes: number; readonly signal?: AbortSignal }): Promise<void>;
@@ -170,8 +172,14 @@ function positiveInteger(value: number | undefined, fallback: number, name: stri
 
 function asFilesystem(sandbox: WorkSandbox): WorkSandboxFilesystem | undefined {
   if (typeof sandbox.root !== "string" || !sandbox.root.startsWith("/")) return undefined;
-  if (typeof sandbox.readFile !== "function" || typeof sandbox.writeFile !== "function") return undefined;
-  return sandbox as WorkSandboxFilesystem;
+  const { readFile, writeFile } = sandbox;
+  if (typeof readFile !== "function" || typeof writeFile !== "function") return undefined;
+  return {
+    root: sandbox.root,
+    rootKind: sandbox.rootKind === "remote" ? "remote" : "host",
+    readFile: (path, options) => readFile.call(sandbox, path, options),
+    writeFile: (path, bytes, options) => writeFile.call(sandbox, path, bytes, options),
+  };
 }
 
 async function runWorkExecFile(

@@ -1,4 +1,4 @@
-import { type SecretRedactor } from "@arnilo/prism";
+import type { JsonObject, SecretRedactor } from "@arnilo/prism";
 import { WorkflowCheckpointError } from "./errors.js";
 import {
   DEFAULT_LIST_PAGE_SIZE,
@@ -10,14 +10,205 @@ import {
   WORKFLOW_LOOP_ITERATION_SCHEMA_VERSION,
 } from "./limits.js";
 import type {
+  WorkflowCheckpointAdapter,
   WorkflowCheckpointAdapterOptions,
   WorkflowCheckpointRecord,
   WorkflowCheckpointSaveInput,
   WorkflowCheckpointValue,
+  WorkflowLoopIterationRecord,
   WorkflowNodeCheckpoint,
   WorkflowRunStatus,
 } from "./types.js";
-import { assertWithinBytes, boundCheckpointValue, nowIso, ownershipMatches } from "./util.js";
+import {
+  assertWithinBytes,
+  boundCheckpointValue,
+  measureJsonBytes,
+  nowIso,
+  ownershipMatches,
+  redactValue,
+  tryStableStringify,
+  utf8ByteLength,
+} from "./util.js";
+
+/** UTF-8 byte length of the JSON `null` literal used as a fallback when a value is not serializable. */
+export const JSON_NULL_BYTES = 4;
+
+/** One immutable, redacted, serialized checkpoint part and its exact UTF-8 canonical JSON byte length. */
+export interface SerializedPart<T = unknown> {
+  readonly value: T;
+  readonly json: string;
+  readonly bytes: number;
+}
+
+export interface CachedIterationPart {
+  readonly source: WorkflowLoopIterationRecord;
+  readonly record: WorkflowLoopIterationRecord;
+  readonly bytes: number;
+  readonly outputBytes: number;
+}
+
+export interface CachedNodePart {
+  readonly checkpoint: WorkflowNodeCheckpoint;
+  readonly sourceOutput?: unknown;
+  readonly sourceLastOutput?: unknown;
+  readonly bytes: number;
+  readonly entryBytes: number;
+  readonly outputBytes: number;
+  readonly lastOutputBytes: number;
+  readonly maxIterationOutputBytes: number;
+  readonly iterationsArrayBytes?: number;
+  readonly iterationCount: number;
+  readonly firstIterationRef?: WorkflowLoopIterationRecord;
+  readonly lastIterationRef?: WorkflowLoopIterationRecord;
+}
+
+interface AdapterRedactedNode {
+  readonly source: WorkflowNodeCheckpoint;
+  readonly redacted: WorkflowNodeCheckpoint;
+  readonly bytes: number;
+  readonly entryBytes: number;
+}
+
+interface AdapterRedactedHistory {
+  readonly source: JsonObject;
+  readonly redacted: JsonObject;
+  readonly bytes: number;
+  readonly entryBytes: number;
+}
+
+interface AdapterRedactorCache {
+  readonly nodes: Map<string, AdapterRedactedNode>;
+  nodesEntriesBytes: number;
+  readonly history: Map<string, AdapterRedactedHistory>;
+  historyEntriesBytes: number;
+  stateHistorySource?: Readonly<Record<string, JsonObject>>;
+  stateHistoryObject?: Readonly<Record<string, JsonObject>>;
+  currentStateSource?: JsonObject;
+  currentStatePart?: SerializedPart<JsonObject>;
+  workflowInputSource?: unknown;
+  workflowInputCached: boolean;
+  workflowInput?: SerializedPart;
+  metadataSource?: Readonly<Record<string, unknown>>;
+  metadataPart?: SerializedPart<Readonly<Record<string, unknown>>>;
+  completedSource?: readonly string[];
+  completedRedacted?: readonly string[];
+  completedIdsBytes: number;
+}
+
+/**
+ * Per-run cache of redacted, serialized, and byte-measured checkpoint parts (plan 260 Task 6).
+ * Attached to `SchedulerState`; never holds unredacted data when a run redactor is configured.
+ */
+export interface CheckpointParts {
+  readonly redactor?: SecretRedactor;
+  readonly outputs: Map<string, SerializedPart>;
+  readonly lastOutputs: Map<string, SerializedPart>;
+  readonly iterations: Map<string, readonly CachedIterationPart[]>;
+  readonly history: Map<number, SerializedPart<JsonObject>>;
+  historyEntriesBytes: number;
+  stateHistoryObject?: Readonly<Record<string, JsonObject>>;
+  currentStateSource?: JsonObject;
+  currentStatePart?: SerializedPart<JsonObject>;
+  readonly nodes: Map<string, CachedNodePart>;
+  nodesEntriesBytes: number;
+  workflowInputSource?: unknown;
+  workflowInputCached: boolean;
+  workflowInput?: SerializedPart;
+  metadataSource?: Readonly<Record<string, unknown>>;
+  metadataPart?: SerializedPart<Readonly<Record<string, unknown>>>;
+  readonly completedTracked: Set<string>;
+  completedIdsBytes: number;
+  completedNodeIds: readonly string[];
+  readonly adapterCaches: WeakMap<SecretRedactor, AdapterRedactorCache>;
+}
+
+export interface PreparedCheckpointMeta {
+  readonly parts: CheckpointParts;
+  readonly redactor?: SecretRedactor;
+  readonly totalBytes: number;
+  readonly maxNodeOutputBytes: number;
+}
+
+const preparedCheckpoints = new WeakMap<WorkflowCheckpointValue, PreparedCheckpointMeta>();
+
+export function attachPreparedCheckpoint(value: WorkflowCheckpointValue, meta: PreparedCheckpointMeta): void {
+  preparedCheckpoints.set(value, meta);
+}
+
+const adapterLimitsRegistry = new WeakMap<WorkflowCheckpointAdapter, { readonly maxCheckpointBytes: number }>();
+
+export function registerAdapterLimits(adapter: WorkflowCheckpointAdapter, limits: { readonly maxCheckpointBytes: number }): void {
+  adapterLimitsRegistry.set(adapter, { maxCheckpointBytes: limits.maxCheckpointBytes });
+}
+
+export function getAdapterMaxCheckpointBytes(adapter: WorkflowCheckpointAdapter): number | undefined {
+  return adapterLimitsRegistry.get(adapter)?.maxCheckpointBytes;
+}
+
+export function serializePart<T>(value: T): SerializedPart<T> | undefined {
+  if (value === undefined) return undefined;
+  const json = tryStableStringify(value);
+  if (json === undefined) return undefined;
+  return { value, json, bytes: utf8ByteLength(json) };
+}
+
+export function entryByteLength(key: string, valueBytes: number): number {
+  return utf8ByteLength(JSON.stringify(key)) + 1 + valueBytes;
+}
+
+export function objectByteLength(entriesBytes: number, count: number): number {
+  return count === 0 ? 2 : 2 + (count - 1) + entriesBytes;
+}
+
+export function arrayByteLength(elementsBytes: number, count: number): number {
+  return count === 0 ? 2 : 2 + (count - 1) + elementsBytes;
+}
+
+export interface EnvelopeCachedBytes {
+  readonly nodesBytes: number;
+  readonly stateHistoryBytes?: number;
+  readonly stateBytes?: number;
+  readonly completedNodeIdsBytes: number;
+  readonly workflowInputBytes?: number;
+  readonly metadataBytes?: number;
+}
+
+/**
+ * Exact canonical JSON UTF-8 byte length of a `WorkflowCheckpointValue`, substituting a 1-byte
+ * placeholder (`0`) for already-measured subtrees so unchanged payloads are never re-serialized.
+ */
+export function measureEnvelopeBytes(value: WorkflowCheckpointValue, cached: EnvelopeCachedBytes): number {
+  let delta = cached.nodesBytes - 1 + (cached.completedNodeIdsBytes - 1);
+  if (cached.stateHistoryBytes !== undefined) delta += cached.stateHistoryBytes - 1;
+  if (cached.stateBytes !== undefined) delta += cached.stateBytes - 1;
+  if (cached.workflowInputBytes !== undefined) delta += cached.workflowInputBytes - 1;
+  if (cached.metadataBytes !== undefined) delta += cached.metadataBytes - 1;
+
+  const skeleton: Record<string, unknown> = {
+    schemaVersion: value.schemaVersion,
+    workflowId: value.workflowId,
+    runId: value.runId,
+    definitionHash: value.definitionHash,
+    status: value.status,
+    readyNodeIds: value.readyNodeIds,
+    completedNodeIds: 0,
+    nodes: 0,
+    workflowInput: cached.workflowInputBytes !== undefined ? 0 : undefined,
+    createdAt: value.createdAt,
+    updatedAt: value.updatedAt,
+    redacted: value.redacted,
+    suspension: value.suspension,
+    suspensions: value.suspensions,
+    resume: value.resume,
+    state: cached.stateBytes !== undefined ? 0 : undefined,
+    stateVersion: value.stateVersion,
+    stateHistory: cached.stateHistoryBytes !== undefined ? 0 : undefined,
+    lineage: value.lineage,
+    metadata: cached.metadataBytes !== undefined ? 0 : undefined,
+    ...(value.execution !== undefined ? { execution: value.execution } : {}),
+  };
+  return measureJsonBytes(skeleton) + delta;
+}
 
 export function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) {
@@ -71,6 +262,12 @@ export function prepareCheckpointRecord(
   if (input.value.schemaVersion < 1 || input.value.schemaVersion > WORKFLOW_CHECKPOINT_SCHEMA_VERSION) {
     throw new WorkflowCheckpointError(`Unsupported checkpoint schemaVersion ${input.value.schemaVersion}`);
   }
+
+  const meta = preparedCheckpoints.get(input.value);
+  if (meta) {
+    return prepareCachedCheckpointRecord(input, meta, options);
+  }
+
   for (const node of Object.values(input.value.nodes)) {
     validateLoopCheckpointFields(node, options.maxNodeOutputBytes);
     if (node.output !== undefined) {
@@ -99,6 +296,340 @@ export function prepareCheckpointRecord(
     },
     updatedAt,
   };
+}
+
+function prepareCachedCheckpointRecord(
+  input: WorkflowCheckpointSaveInput,
+  meta: PreparedCheckpointMeta,
+  options: {
+    readonly maxCheckpointBytes: number;
+    readonly maxNodeOutputBytes: number;
+    readonly redactor?: SecretRedactor;
+  },
+): WorkflowCheckpointRecord {
+  if (meta.maxNodeOutputBytes > options.maxNodeOutputBytes) {
+    for (const node of Object.values(input.value.nodes)) {
+      validateLoopCheckpointFields(node, options.maxNodeOutputBytes);
+      if (node.output !== undefined) {
+        assertWithinBytes(node.output, options.maxNodeOutputBytes, `Node ${node.nodeId} output`);
+      }
+      if (node.lastOutput !== undefined) {
+        assertWithinBytes(node.lastOutput, options.maxNodeOutputBytes, `Node ${node.nodeId} last output`);
+      }
+    }
+  }
+
+  if (!options.redactor) {
+    if (meta.totalBytes > options.maxCheckpointBytes) {
+      throw new WorkflowCheckpointError(`Checkpoint exceeds max bytes (${meta.totalBytes} > ${options.maxCheckpointBytes})`);
+    }
+    const updatedAt = nowIso();
+    return {
+      workflowId: input.workflowId,
+      runId: input.runId,
+      version: input.version,
+      ownership: input.ownership,
+      value: {
+        ...input.value,
+        updatedAt,
+      },
+      updatedAt,
+    };
+  }
+
+  return prepareCachedWithRedactor(input, meta, options.redactor, options.maxCheckpointBytes);
+}
+
+function getAdapterRedactorCache(parts: CheckpointParts, redactor: SecretRedactor): AdapterRedactorCache {
+  let cache = parts.adapterCaches.get(redactor);
+  if (!cache) {
+    cache = {
+      nodes: new Map(),
+      nodesEntriesBytes: 0,
+      history: new Map(),
+      historyEntriesBytes: 0,
+      workflowInputCached: false,
+      completedIdsBytes: 0,
+    };
+    parts.adapterCaches.set(redactor, cache);
+  }
+  return cache;
+}
+
+function syncAdapterNodes(
+  cache: AdapterRedactorCache,
+  valueNodes: WorkflowCheckpointValue["nodes"],
+  parts: CheckpointParts,
+  redactor: SecretRedactor,
+  sameRedactor: boolean,
+): { readonly nodes: Record<string, WorkflowNodeCheckpoint>; readonly count: number } {
+  const nodes: Record<string, WorkflowNodeCheckpoint> = {};
+  let count = 0;
+  for (const [nodeId, node] of Object.entries(valueNodes)) {
+    count += 1;
+    const prev = cache.nodes.get(nodeId);
+    if (prev && prev.source === node) {
+      nodes[nodeId] = prev.redacted;
+      continue;
+    }
+    const redactedNode = redactNodeForAdapter(node, redactor, sameRedactor);
+    const bytes = measureRedactedNodeBytes(redactedNode, parts, nodeId, sameRedactor);
+    const entryBytes = entryByteLength(nodeId, bytes);
+    cache.nodesEntriesBytes += entryBytes - (prev?.entryBytes ?? 0);
+    cache.nodes.set(nodeId, { source: node, redacted: redactedNode, bytes, entryBytes });
+    nodes[nodeId] = redactedNode;
+  }
+  return { nodes, count };
+}
+
+function syncAdapterStateHistory(
+  cache: AdapterRedactorCache,
+  valueHistory: WorkflowCheckpointValue["stateHistory"],
+  parts: CheckpointParts,
+  redactor: SecretRedactor,
+  sameRedactor: boolean,
+): { readonly object?: Readonly<Record<string, JsonObject>>; readonly bytes?: number } {
+  if (valueHistory === undefined) return {};
+  if (cache.stateHistorySource === valueHistory && cache.stateHistoryObject !== undefined) {
+    return { object: cache.stateHistoryObject, bytes: objectByteLength(cache.historyEntriesBytes, cache.history.size) };
+  }
+  const nextEntries = Object.entries(valueHistory);
+  const nextKeys = new Set(nextEntries.map(([k]) => k));
+  for (const [key, prev] of cache.history) {
+    if (!nextKeys.has(key)) {
+      cache.historyEntriesBytes -= prev.entryBytes;
+      cache.history.delete(key);
+    }
+  }
+  const nextHistory: Record<string, JsonObject> = {};
+  for (const [verKey, verVal] of nextEntries) {
+    const prev = cache.history.get(verKey);
+    if (prev && prev.source === verVal) {
+      nextHistory[verKey] = prev.redacted;
+      continue;
+    }
+    const { redactedVal, bytes } = redactHistoryVersion(verKey, verVal, parts, redactor, sameRedactor);
+    const entryBytes = entryByteLength(verKey, bytes);
+    cache.historyEntriesBytes += entryBytes - (prev?.entryBytes ?? 0);
+    cache.history.set(verKey, { source: verVal, redacted: redactedVal, bytes, entryBytes });
+    nextHistory[verKey] = redactedVal;
+  }
+  cache.stateHistorySource = valueHistory;
+  cache.stateHistoryObject = nextHistory;
+  return { object: nextHistory, bytes: objectByteLength(cache.historyEntriesBytes, cache.history.size) };
+}
+
+function redactHistoryVersion(
+  verKey: string,
+  verVal: JsonObject,
+  parts: CheckpointParts,
+  redactor: SecretRedactor,
+  sameRedactor: boolean,
+): { readonly redactedVal: JsonObject; readonly bytes: number } {
+  const existingPart = sameRedactor ? parts.history.get(Number(verKey)) : undefined;
+  if (existingPart && existingPart.value === verVal) {
+    return { redactedVal: existingPart.value, bytes: existingPart.bytes };
+  }
+  const redactedVal = redactValue(verVal, redactor);
+  return { redactedVal, bytes: serializePart(redactedVal)?.bytes ?? JSON_NULL_BYTES };
+}
+
+function syncAdapterCurrentState(
+  cache: AdapterRedactorCache,
+  value: WorkflowCheckpointValue,
+  parts: CheckpointParts,
+  redactor: SecretRedactor,
+  sameRedactor: boolean,
+): { readonly state?: JsonObject; readonly bytes?: number } {
+  if (value.state === undefined) return {};
+  const versionKey = value.stateVersion !== undefined ? String(value.stateVersion) : undefined;
+  const fromHistory = versionKey !== undefined ? cache.history.get(versionKey) : undefined;
+  if (fromHistory && fromHistory.source === value.state) {
+    return { state: fromHistory.redacted, bytes: fromHistory.bytes };
+  }
+  if (cache.currentStateSource === value.state && cache.currentStatePart) {
+    return { state: cache.currentStatePart.value, bytes: cache.currentStatePart.bytes };
+  }
+  const part =
+    sameRedactor && parts.currentStatePart && parts.currentStatePart.value === value.state
+      ? parts.currentStatePart
+      : (() => {
+          const redacted = redactValue(value.state, redactor);
+          return serializePart(redacted) ?? { value: redacted, json: "null", bytes: 4 };
+        })();
+  cache.currentStateSource = value.state;
+  cache.currentStatePart = part;
+  return { state: part.value, bytes: part.bytes };
+}
+
+function syncAdapterStaticParts(
+  cache: AdapterRedactorCache,
+  value: WorkflowCheckpointValue,
+  parts: CheckpointParts,
+  redactor: SecretRedactor,
+  sameRedactor: boolean,
+): readonly string[] {
+  if (!cache.workflowInputCached || cache.workflowInputSource !== value.workflowInput) {
+    cache.workflowInputSource = value.workflowInput;
+    cache.workflowInputCached = true;
+    cache.workflowInput =
+      value.workflowInput === undefined
+        ? undefined
+        : sameRedactor && parts.workflowInput && parts.workflowInput.value === value.workflowInput
+          ? parts.workflowInput
+          : serializePart(redactValue(value.workflowInput, redactor));
+  }
+  if (cache.metadataSource !== value.metadata) {
+    cache.metadataSource = value.metadata;
+    cache.metadataPart =
+      value.metadata === undefined
+        ? undefined
+        : sameRedactor && parts.metadataPart && parts.metadataPart.value === value.metadata
+          ? parts.metadataPart
+          : serializePart(redactValue(value.metadata, redactor));
+  }
+  if (cache.completedSource !== value.completedNodeIds || !cache.completedRedacted) {
+    const redactedIds = redactValue(value.completedNodeIds, redactor);
+    let idsBytes = 0;
+    for (const id of redactedIds) idsBytes += utf8ByteLength(JSON.stringify(id));
+    cache.completedSource = value.completedNodeIds;
+    cache.completedRedacted = redactedIds;
+    cache.completedIdsBytes = idsBytes;
+  }
+  return cache.completedRedacted;
+}
+
+function prepareCachedWithRedactor(
+  input: WorkflowCheckpointSaveInput,
+  meta: PreparedCheckpointMeta,
+  redactor: SecretRedactor,
+  maxCheckpointBytes: number,
+): WorkflowCheckpointRecord {
+  const cache = getAdapterRedactorCache(meta.parts, redactor);
+  const sameRedactor = redactor === meta.redactor;
+  const value = input.value;
+
+  const { nodes, count: nodeCount } = syncAdapterNodes(cache, value.nodes, meta.parts, redactor, sameRedactor);
+  const history = syncAdapterStateHistory(cache, value.stateHistory, meta.parts, redactor, sameRedactor);
+  const currentState = syncAdapterCurrentState(cache, value, meta.parts, redactor, sameRedactor);
+  const completedNodeIds = syncAdapterStaticParts(cache, value, meta.parts, redactor, sameRedactor);
+
+  const redactedValue: WorkflowCheckpointValue = {
+    schemaVersion: value.schemaVersion,
+    workflowId: redactValue(value.workflowId, redactor),
+    runId: redactValue(value.runId, redactor),
+    definitionHash: redactValue(value.definitionHash, redactor),
+    status: value.status,
+    readyNodeIds: redactValue(value.readyNodeIds, redactor),
+    completedNodeIds,
+    nodes,
+    workflowInput: cache.workflowInput?.value,
+    createdAt: value.createdAt,
+    updatedAt: value.updatedAt,
+    redacted: value.redacted,
+    suspension: redactValue(value.suspension, redactor),
+    suspensions: redactValue(value.suspensions, redactor),
+    resume: sameRedactor ? value.resume : redactValue(value.resume, redactor),
+    state: currentState.state,
+    stateVersion: value.stateVersion,
+    stateHistory: history.object,
+    lineage: redactValue(value.lineage, redactor),
+    metadata: cache.metadataPart?.value,
+    ...(value.execution !== undefined ? { execution: redactValue(value.execution, redactor) } : {}),
+  };
+
+  const totalBytes = measureEnvelopeBytes(redactedValue, {
+    nodesBytes: objectByteLength(cache.nodesEntriesBytes, nodeCount),
+    stateHistoryBytes: history.bytes,
+    stateBytes: currentState.bytes,
+    completedNodeIdsBytes: arrayByteLength(cache.completedIdsBytes, completedNodeIds.length),
+    workflowInputBytes: cache.workflowInput?.bytes,
+    metadataBytes: cache.metadataPart?.bytes,
+  });
+
+  if (totalBytes > maxCheckpointBytes) {
+    throw new WorkflowCheckpointError(`Checkpoint exceeds max bytes (${totalBytes} > ${maxCheckpointBytes})`);
+  }
+
+  const updatedAt = nowIso();
+  return {
+    workflowId: input.workflowId,
+    runId: input.runId,
+    version: input.version,
+    ownership: input.ownership,
+    value: {
+      ...redactedValue,
+      redacted: true,
+      updatedAt,
+    },
+    updatedAt,
+  };
+}
+
+function redactNodeForAdapter(node: WorkflowNodeCheckpoint, redactor: SecretRedactor, sameRedactor: boolean): WorkflowNodeCheckpoint {
+  if (!sameRedactor) {
+    return redactValue(node, redactor);
+  }
+  return {
+    nodeId: redactValue(node.nodeId, redactor),
+    status: node.status,
+    output: node.output,
+    error: redactValue(node.error, redactor),
+    attempt: node.attempt,
+    sessionId: redactValue(node.sessionId, redactor),
+    leafId: redactValue(node.leafId, redactor),
+    runId: redactValue(node.runId, redactor),
+    ...(node.worktree ? { worktree: redactValue(node.worktree, redactor) } : {}),
+    stateVersionBefore: node.stateVersionBefore,
+    iteration: node.iteration,
+    ...(node.visitStart !== undefined ? { visitStart: node.visitStart } : {}),
+    lastOutput: node.lastOutput,
+    iterations: node.iterations,
+  };
+}
+
+function measureRedactedNodeBytes(node: WorkflowNodeCheckpoint, parts: CheckpointParts, nodeId: string, sameRedactor: boolean): number {
+  if (!sameRedactor) return measureJsonBytes(node);
+  const cached = parts.nodes.get(nodeId);
+  if (cached && cached.checkpoint === node) return cached.bytes;
+  const outputPart = parts.outputs.get(nodeId);
+  const lastPart = parts.lastOutputs.get(nodeId);
+  const iterParts = parts.iterations.get(nodeId);
+
+  const outputMatched = outputPart !== undefined && node.output === outputPart.value;
+  const matchedLast =
+    lastPart !== undefined && node.lastOutput === lastPart.value
+      ? lastPart
+      : outputPart !== undefined && node.lastOutput === outputPart.value
+        ? outputPart
+        : undefined;
+  const iterMatched = iterParts !== undefined && node.iterations !== undefined && iterParts.length === node.iterations.length;
+
+  let delta = 0;
+  if (outputMatched) delta += outputPart.bytes - 1;
+  if (matchedLast) delta += matchedLast.bytes - 1;
+  if (iterMatched) {
+    let sum = 0;
+    for (const item of iterParts) sum += item.bytes;
+    delta += arrayByteLength(sum, iterParts.length) - 1;
+  }
+  const skeleton: Record<string, unknown> = {
+    nodeId: node.nodeId,
+    status: node.status,
+    output: outputMatched ? 0 : node.output,
+    error: node.error,
+    attempt: node.attempt,
+    sessionId: node.sessionId,
+    leafId: node.leafId,
+    runId: node.runId,
+    ...(node.worktree ? { worktree: node.worktree } : {}),
+    stateVersionBefore: node.stateVersionBefore,
+    iteration: node.iteration,
+    ...(node.visitStart !== undefined ? { visitStart: node.visitStart } : {}),
+    lastOutput: matchedLast ? 0 : node.lastOutput,
+    iterations: iterMatched ? 0 : node.iterations,
+  };
+  return measureJsonBytes(skeleton) + delta;
 }
 
 export function adapterByteLimits(options: WorkflowCheckpointAdapterOptions = {}): {
@@ -142,6 +673,12 @@ function validateLoopCheckpointFields(node: WorkflowNodeCheckpoint, maxNodeOutpu
   if (!node || typeof node !== "object") throw new WorkflowCheckpointError("Malformed workflow node checkpoint");
   if (node.iteration !== undefined && (!Number.isSafeInteger(node.iteration) || node.iteration < 0)) {
     throw new WorkflowCheckpointError(`Node ${node.nodeId} has an invalid loop iteration count`);
+  }
+  if (node.visitStart !== undefined && (!Number.isSafeInteger(node.visitStart) || node.visitStart < 0)) {
+    throw new WorkflowCheckpointError(`Node ${node.nodeId} has an invalid loop visitStart`);
+  }
+  if (node.visitStart !== undefined && node.visitStart > (node.iteration ?? 0)) {
+    throw new WorkflowCheckpointError(`Node ${node.nodeId} loop visitStart exceeds its iteration count`);
   }
   if (node.iterations === undefined) return;
   // The record count follows the node's own `maxIterations`; the checkpoint as a whole is bounded by `maxCheckpointBytes`.

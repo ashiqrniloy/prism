@@ -280,7 +280,7 @@ describe("docs", () => {
     for (const needle of [
       "isKnownAgentEventType",
       '{ status: "unavailable" }',
-      "requires: { api: 2 }",
+      "requires: { api: 3 }",
       "PRODUCER_ONLY_TYPES",
       "SESSION_ENTRY_SCHEMA_VERSION",
       "unknown-entry-kind",

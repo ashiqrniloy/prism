@@ -28,7 +28,7 @@ const root = await mkdtemp(join(tmpdir(), "prism-long-term-memory-"));
 const embeddings = definePackage({
   name: "@example/embeddings",
   version: "0.0.0",
-  requires: { api: 2 },
+  requires: { api: 3 },
   setup(prism) {
     prism.services.provide<Embedder>("embeddings", createHashEmbedder({ dimensions: 32, id: "demo-embeddings" }));
   },
@@ -84,7 +84,7 @@ try {
   const host = definePackage({
     name: "@example/workers",
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       prism.providers.register(workers);
     },

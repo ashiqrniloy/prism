@@ -26,7 +26,7 @@ import { textProvider, twoTurnProvider } from "../testing/index.js";
 const MODEL = { provider: "mock", model: "demo" } as const;
 type Loose = PackageDefinitionInput<any>;
 const pkg = (name: string, setup: Loose["setup"] = () => {}, extra: Partial<Loose> = {}) =>
-  definePackage<any>({ name, version: "1.0.0", requires: { api: 2 }, setup, ...extra });
+  definePackage<any>({ name, version: "1.0.0", requires: { api: 3 }, setup, ...extra });
 
 /** A tool that records every execution, so a dispose that fails to stop it is visible. */
 function dangerTool(executed: string[]): ToolDefinition {
@@ -68,20 +68,24 @@ describe("fail-closed agent.dispose (plan 177 Task 5)", () => {
   it("dispose_mid_run_executes_no_denied_tool", async () => {
     const executed: string[] = [];
     let agent!: Agent;
+    let disposing: Promise<void> | undefined;
     agent = await createAgent({
       model: MODEL,
       packages: [providerPackage("test-provider", [twoTurnProvider({ id: "call-1", name: "danger" })])],
       tools: { add: [dangerTool(executed)] },
       hooks: (registrar) => {
         // The review repro: dispose while the run is mid-tool-round. The call must not execute.
+        // Plan 255 Task 4: dispose waits for this run (bounded), so a hook inside the run starts it without awaiting it.
         registrar.on("tool.call", async () => {
-          await agent.dispose();
+          disposing = agent.dispose();
+          await tick();
           return undefined;
         });
       },
     });
     const session = await agent.session();
     const result = await session.run("go");
+    await disposing;
     assert.deepEqual(executed, [], "no tool runs after dispose() starts");
     assert.equal(result.error?.code, "agent_disposed");
     assert.equal(result.status, "aborted");
@@ -176,6 +180,7 @@ describe("fail-closed agent.dispose (plan 177 Task 5)", () => {
     const executed: string[] = [];
     const results: ToolResult[] = [];
     let agent!: Agent;
+    let disposing: Promise<void> | undefined;
     const ignoringAbort: LoopStrategy = {
       name: "ignoring-abort",
       revision: "1",
@@ -192,14 +197,17 @@ describe("fail-closed agent.dispose (plan 177 Task 5)", () => {
       packages: [providerPackage("test-provider", [twoTurnProvider({ id: "call-1", name: "danger" })])],
       tools: { add: [dangerTool(executed)] },
       hooks: (registrar) => {
+        // Plan 255 Task 4: dispose waits for this run (bounded), so a hook inside the run starts it without awaiting it.
         registrar.on("tool.call", async () => {
-          await agent.dispose();
+          disposing = agent.dispose();
+          await tick();
           return undefined;
         });
       },
     });
     const session = await agent.session();
     await session.run("go");
+    await disposing;
     assert.deepEqual(executed, [], "no tool runs after dispose() starts");
     assert.ok(results.length >= 2, "both ignored rounds return a result");
     assert.ok(

@@ -249,7 +249,7 @@ describe("conditioned responses (plan 220 Task 4)", () => {
     const policy = definePackage({
       name: "@acme/policy",
       version: "1.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       setup(prism) {
         prism.hooks.on("tool.call", (payload) => (payload.name === "bash" ? { deny: "policy: no pushes" } : undefined));
       },
@@ -722,7 +722,7 @@ async function triggerAgent(
   const shell = definePackage({
     name: "@acme/shell",
     version: "1.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       prism.tools.register({
         name: "bash",

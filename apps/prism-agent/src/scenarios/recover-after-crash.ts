@@ -40,14 +40,15 @@ const lines = (stdout: string) =>
 
 /** A coding run is killed after its tool round; `prism-agent recover` on the same SQLite file finishes it. */
 export async function recoverAfterCrash(root: string): Promise<RecoverAfterCrashResult> {
-  mkdirSync(root, { recursive: true });
+  const workspace = join(root, "workspace");
+  mkdirSync(workspace, { recursive: true });
   const storePath = join(root, "s.db");
   const configPath = join(root, "prism-agent.json");
   const model = { provider: "mock", model: "m", limits: { contextWindow: 64_000, maxOutputTokens: 0 } };
   const config: HostConfig = {
     models: { orchestrator: model, coding: model, research: model },
     storePath,
-    workspace: root,
+    workspace,
     approval: "auto",
     web: { backend: "obscura" },
     recovery: { olderThanMs: 0 },
@@ -63,7 +64,7 @@ export async function recoverAfterCrash(root: string): Promise<RecoverAfterCrash
     const messages = entries.items.flatMap((entry): Message[] => (entry.message === undefined ? [] : [entry.message]));
     const last = messages.at(-1);
     const text = last?.content.find((part) => part.type === "text");
-    const notePath = join(root, "note.txt");
+    const notePath = join(workspace, "note.txt");
     return {
       crashSignal: crashed.signal,
       ledgerStatus: before.items[0]?.status,

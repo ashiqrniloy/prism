@@ -8,8 +8,12 @@ export function utf8ByteLength(value: string): number {
   return Buffer.byteLength(value, "utf8");
 }
 
+export function tryStableStringify(value: unknown): string | undefined {
+  return JSON.stringify(sortValue(value));
+}
+
 export function stableStringify(value: unknown): string {
-  return JSON.stringify(sortValue(value)) ?? "null";
+  return tryStableStringify(value) ?? "null";
 }
 
 function sortValue(value: unknown): unknown {
@@ -69,10 +73,31 @@ export function redactValue<T>(value: T, redactor?: SecretRedactor): T {
   return redactor ? redactor.redact(value) : value;
 }
 
-export function boundNodeOutput(output: unknown, options: { maxNodeOutputBytes?: number; redactor?: SecretRedactor } = {}): unknown {
+export interface MeasuredNodeOutput {
+  readonly value: unknown;
+  readonly json: string;
+  readonly bytes: number;
+  /** True when `JSON.stringify` omits this value as an object property (e.g. `undefined`, function, symbol). */
+  readonly omitted: boolean;
+}
+
+export function measureNodeOutput(
+  output: unknown,
+  options: { maxNodeOutputBytes?: number; redactor?: SecretRedactor } = {},
+): MeasuredNodeOutput {
   const redacted = redactValue(output, options.redactor);
-  assertWithinBytes(redacted, options.maxNodeOutputBytes ?? DEFAULT_MAX_NODE_OUTPUT_BYTES, "Node output");
-  return redacted;
+  const rawJson = tryStableStringify(redacted);
+  const json = rawJson ?? "null";
+  const bytes = utf8ByteLength(json);
+  const maxBytes = options.maxNodeOutputBytes ?? DEFAULT_MAX_NODE_OUTPUT_BYTES;
+  if (bytes > maxBytes) {
+    throw new WorkflowCheckpointError(`Node output exceeds max bytes (${bytes} > ${maxBytes})`);
+  }
+  return { value: redacted, json, bytes, omitted: rawJson === undefined };
+}
+
+export function boundNodeOutput(output: unknown, options: { maxNodeOutputBytes?: number; redactor?: SecretRedactor } = {}): unknown {
+  return measureNodeOutput(output, options).value;
 }
 
 export function boundCheckpointValue(value: unknown, options: { maxCheckpointBytes?: number; redactor?: SecretRedactor } = {}): unknown {
@@ -96,15 +121,6 @@ export function ownershipMatches(expected: OwnershipScope | undefined, actual: O
 
 export function ownershipExactlyMatches(expected: OwnershipScope | undefined, actual: OwnershipScope | undefined): boolean {
   return expected?.tenantId === actual?.tenantId && expected?.accountId === actual?.accountId && expected?.userId === actual?.userId;
-}
-
-/**
- * @deprecated No replacement: nothing reads it since the 0.13 split. Kept for the deprecation
- * wave and removed at the next breaking cut (docs/_evidence/dead-export-verification-2026-09-03.md).
- */
-export function exactOwnershipKey(ownership?: OwnershipScope): string {
-  const field = (value: unknown) => (value === undefined ? [0] : [1, value]);
-  return JSON.stringify([field(ownership?.tenantId), field(ownership?.accountId), field(ownership?.userId)]);
 }
 
 export function nowIso(): string {

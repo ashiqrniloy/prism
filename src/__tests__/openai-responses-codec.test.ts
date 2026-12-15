@@ -14,6 +14,7 @@ import type {
 import { createAgent } from "../index.js";
 import {
   createRoutedProvider,
+  OMITTED_TOOL_RESULT_IMAGE_NOTE,
   OPENAI_RESPONSES_UNSUPPORTED_FIELDS,
   type OpenAIResponsesEventsOptions,
   openAIResponsesBody,
@@ -564,5 +565,47 @@ describe("OpenAI Responses codec: recorded wire conformance (plan 204 Task 3)", 
     );
     assert.equal(replayed.length, 1, "the encrypted reasoning item round-trips through body construction");
     assert.equal(JSON.stringify(replayed[0]!.input).includes("syntheticencryptedpayload"), true, "the payload is sent back byte-for-byte");
+  });
+});
+
+describe("OpenAI Responses codec: tool-result images (plan 257 Task 9)", () => {
+  const screenshot: Message = {
+    role: "tool",
+    content: [
+      { type: "tool_result", toolCallId: "call_1", name: "browser_screenshot", result: "saved" },
+      { type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" },
+    ],
+  };
+  const outputOf = (body: JsonObject): JsonObject =>
+    (body.input as readonly JsonObject[]).find((item) => item.type === "function_call_output")!;
+
+  it("responses_tool_result_image_is_sent_as_input_image", () => {
+    const body = openAIResponsesBody(request({ model: spec({ capabilities: { input: ["text", "image"] } }), messages: [screenshot] }));
+    assert.deepEqual(outputOf(body), {
+      type: "function_call_output",
+      call_id: "call_1",
+      output: [
+        { type: "input_text", text: "saved" },
+        { type: "input_image", image_url: "data:image/png;base64,iVBORw0KGgo=" },
+      ],
+    });
+  });
+
+  it("responses_tool_result_image_on_text_model_gets_a_note", () => {
+    const body = openAIResponsesBody(request({ messages: [screenshot] }));
+    assert.deepEqual(outputOf(body), {
+      type: "function_call_output",
+      call_id: "call_1",
+      output: `saved\n${OMITTED_TOOL_RESULT_IMAGE_NOTE}`,
+    });
+  });
+
+  it("responses_tool_result_without_image_is_unchanged", () => {
+    const message: Message = {
+      role: "tool",
+      content: [{ type: "tool_result", toolCallId: "call_1", name: "read", result: { ok: true } }, text("note")],
+    };
+    const body = openAIResponsesBody(request({ model: spec({ capabilities: { input: ["text", "image"] } }), messages: [message] }));
+    assert.equal(JSON.stringify(outputOf(body)), '{"type":"function_call_output","call_id":"call_1","output":"{\\"ok\\":true}\\nnote"}');
   });
 });

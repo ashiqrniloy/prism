@@ -26,6 +26,7 @@
  * writer changed the file. Writes take `<path>.lock` (see `createEncryptedCredentialStore`).
  */
 
+import { createHash } from "node:crypto";
 import {
   type CredentialContext,
   type CredentialResolver,
@@ -33,6 +34,7 @@ import {
   definePackage,
   type JsonSchema,
   type PackageInstance,
+  type Principal,
   type Secret,
 } from "@arnilo/prism";
 import manifest from "../../package.json" with { type: "json" };
@@ -110,6 +112,9 @@ export const KEYRING_REF_PREFIX = "keyring:";
 /** The default OS keyring service name. */
 export const KEYRING_DEFAULT_SERVICE = "prism";
 
+const DEFAULT_SHARED_NAMES = ["kilo", "openai-codex"] as const;
+const PRINCIPAL_PREFIX = "p/";
+
 /** What a host (or a code instance) may set. Every credential field is a ref, never a value. */
 export interface KeyringConfig {
   /** `os` uses the platform keyring; `file` uses the scrypt/AES-GCM vault at `file.path`. */
@@ -121,6 +126,10 @@ export interface KeyringConfig {
     readonly path?: string;
     readonly keyRef?: string;
   };
+  /** Scope private refs to the caller's principal. Defaults to "none". */
+  readonly namespace?: "none" | "principal";
+  /** Names shared across principals. Defaults to "kilo" and "openai-codex". */
+  readonly shared?: readonly string[];
 }
 
 export interface KeyringPackageOptions {
@@ -132,6 +141,7 @@ const configSchema: JsonSchema = {
   type: "object",
   properties: {
     backend: {
+      "x-prism-authority": true,
       type: "string",
       enum: ["os", "file"],
       default: "os",
@@ -143,6 +153,8 @@ const configSchema: JsonSchema = {
       description: "OS keyring service name.",
     },
     file: {
+      "x-prism-authority": true,
+      examples: [{}],
       type: "object",
       properties: {
         path: { type: "string", description: "Encrypted vault path. Created owner-only on first write." },
@@ -154,6 +166,20 @@ const configSchema: JsonSchema = {
       },
       additionalProperties: false,
       description: "The `file` backend's vault path and passphrase ref; both are checked in setup.",
+    },
+    namespace: {
+      "x-prism-authority": true,
+      type: "string",
+      enum: ["none", "principal"],
+      default: "none",
+      description: "Scope private keyring refs to the caller's principal.",
+    },
+    shared: {
+      "x-prism-authority": true,
+      type: "array",
+      items: { type: "string" },
+      default: [...DEFAULT_SHARED_NAMES],
+      description: "Keyring names available to every caller in principal mode.",
     },
   },
   additionalProperties: false,
@@ -176,6 +202,10 @@ export interface KeyringResolverOptions {
   readonly store?: StoredCredentialStore;
   /** Delegates every non-`keyring:` ref; defaults to the kernel `env:` resolver. */
   readonly delegate?: CredentialResolver;
+  /** See {@link KeyringConfig.namespace}. */
+  readonly namespace?: KeyringConfig["namespace"];
+  /** See {@link KeyringConfig.shared}. */
+  readonly shared?: KeyringConfig["shared"];
 }
 
 /**
@@ -186,22 +216,65 @@ export interface KeyringResolverOptions {
 export function createKeyringCredentialResolver(options: KeyringResolverOptions = {}): CredentialResolver {
   const store = options.store;
   const delegate = options.delegate ?? createEnvRefCredentialResolver();
+  const scoped = options.namespace === "principal";
+  const shared = new Set(options.shared ?? DEFAULT_SHARED_NAMES);
+  const principalHashes = new WeakMap<Principal, { kind: string; id: string; hash: string }>();
+
+  function backendName(name: string, ctx: CredentialContext, write: true): string;
+  function backendName(name: string, ctx: CredentialContext): string | undefined;
+  function backendName(name: string, ctx: CredentialContext, write = false): string | undefined {
+    if (!scoped) return name;
+    if (name.startsWith(PRINCIPAL_PREFIX)) {
+      if (write) throw new KeyringUnavailableError("credentials-keyring: ref uses the reserved principal prefix");
+      return undefined;
+    }
+    if (shared.has(name)) return name;
+    const principal = ctx.principal;
+    if (!principal) {
+      if (write) throw new KeyringUnavailableError("credentials-keyring: a principal-scoped ref needs a principal");
+      return undefined;
+    }
+    const { kind, id } = principal;
+    let entry = principalHashes.get(principal);
+    if (entry?.kind !== kind || entry.id !== id) {
+      const hash = createHash("sha256")
+        .update(JSON.stringify([kind, id]))
+        .digest("hex")
+        .slice(0, 16);
+      entry = { kind, id, hash };
+      principalHashes.set(principal, entry);
+    }
+    return `${PRINCIPAL_PREFIX}${entry.hash}/${name}`;
+  }
+
+  const runBackend = async <T>(ref: string, operation: () => T | Promise<T>): Promise<T> => {
+    try {
+      return await operation();
+    } catch (error) {
+      if (!scoped) throw error;
+      const code = error instanceof CredentialStoreError ? error.code : "keyring_unavailable";
+      throw new CredentialStoreError(code, `credentials-keyring: backend operation failed for "${ref}"`);
+    }
+  };
+
   return {
     resolve(ref: string, ctx: CredentialContext) {
       if (!ref.startsWith(KEYRING_REF_PREFIX)) return delegate.resolve(ref, ctx);
-      const name = refName(ref);
-      if (name.length === 0) return undefined;
-      return store ? store.get({ name }) : undefined;
+      const requestedName = refName(ref);
+      if (!requestedName || !store) return undefined;
+      const name = backendName(requestedName, ctx);
+      if (name === undefined) return undefined;
+      return scoped ? runBackend(ref, () => store.get({ name })) : store.get({ name });
     },
-    async store(ref: string, secret: Secret): Promise<void> {
-      const name = requireKeyringRef(ref);
+    async store(ref: string, secret: Secret, ctx: CredentialContext): Promise<void> {
+      const name = backendName(requireKeyringRef(ref), ctx, true);
       if (!store) throw new KeyringUnavailableError("credentials-keyring: no backend is available to store a secret");
-      await store.set({ name, credential: secret });
+      await runBackend(ref, () => store.set({ name, credential: secret }));
     },
-    async delete(ref: string): Promise<void> {
-      const name = requireKeyringRef(ref);
+    async delete(ref: string, ctx: CredentialContext): Promise<void> {
+      const name = backendName(requireKeyringRef(ref), ctx, true);
       if (!store) throw new KeyringUnavailableError("credentials-keyring: no backend is available to delete a secret");
-      await store.delete({ name });
+      await runBackend(ref, () => store.delete({ name }));
     },
   };
 }
@@ -257,7 +330,7 @@ function definitionFor(options: KeyringPackageOptions) {
     name: "@arnilo/prism-extensions/keyring",
     version: manifest.version,
     description: "OS keyring and encrypted-file backends for the Prism credentials slot.",
-    requires: { api: 2 },
+    requires: { api: 3 },
     capabilities: ["slot:credentials"],
     config: configSchema,
     setup: async (prism) => {
@@ -274,7 +347,15 @@ function definitionFor(options: KeyringPackageOptions) {
           : await openOsBackend(prism.config.service ?? KEYRING_DEFAULT_SERVICE, ctx);
       // Claim the slot even without a backend: `agent.models` keeps the catalog and the asking
       // package fails closed on a `keyring:` read instead of seeing an unknown slot.
-      prism.slots.credentials.provide(createKeyringCredentialResolver({ ...(store ? { store } : {}), delegate }));
+      const { namespace, shared } = prism.config;
+      prism.slots.credentials.provide(
+        createKeyringCredentialResolver({
+          ...(store ? { store } : {}),
+          ...(namespace !== undefined ? { namespace } : {}),
+          ...(shared !== undefined ? { shared } : {}),
+          delegate,
+        }),
+      );
     },
   });
 }
@@ -284,7 +365,7 @@ const definition = definitionFor({});
 /** Default package. Pass config through `packageConfig` or `keyring({ ... })`. */
 export default definition;
 
-/** Instance with factory-only options; `backend`/`service`/`file` are validated config. */
+/** Instance with factory-only options and validated keyring config. */
 export function keyring(options: KeyringPackageOptions & KeyringConfig = {}): PackageInstance {
   const { probe, ...config } = options;
   const target = probe === undefined ? definition : definitionFor({ probe });

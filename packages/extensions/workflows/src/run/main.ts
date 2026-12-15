@@ -1,6 +1,7 @@
 /** main (0.2.5 plan 025 Task 1 split). Moved verbatim from run.ts; public surface unchanged behind the barrel. */
 
 import type { JsonObject } from "@arnilo/prism";
+import type { CheckpointParts } from "../checkpoint-core.js";
 import { runCheckpointRestoreHooks } from "../checkpoint-restore.js";
 import { buildGraph } from "../define.js";
 import { WorkflowCheckpointError, WorkflowRuntimeError } from "../errors.js";
@@ -10,9 +11,11 @@ import { createWorkflowRuntime, storeCheckpoints } from "../services.js";
 import type {
   RunWorkflowOptions,
   WorkflowCheckpointAdapter,
+  WorkflowCheckpointRecord,
   WorkflowCheckpointValue,
   WorkflowDefinition,
   WorkflowLoopIterationRecord,
+  WorkflowNodeCheckpoint,
   WorkflowNodeDefinition,
   WorkflowNodeStatus,
   WorkflowResumeRecord,
@@ -31,7 +34,14 @@ import {
   ownershipExactlyMatches,
   redactValue,
 } from "../util.js";
-import { cloneState, deserializePendingActivations, parseStateHistory, resultFromRecord } from "./checkpoint.js";
+import {
+  cloneState,
+  createCheckpointParts,
+  deserializePendingActivations,
+  parseStateHistory,
+  recordStateHistoryPart,
+  resultFromRecord,
+} from "./checkpoint.js";
 import { executeScheduler } from "./scheduler.js";
 import { clearOwnedSuspensions, readSuspensions, selectResumeTarget, suspensionOwner } from "./suspensions.js";
 
@@ -39,6 +49,8 @@ export interface RuntimeNodeState {
   nodeId: string;
   status: WorkflowNodeStatus;
   output?: unknown;
+  /** Exact canonical JSON UTF-8 byte length of `output`, recorded once when the node settles. */
+  outputBytes?: number;
   error?: { message: string; code?: string | number };
   attempt?: number;
   sessionId?: string;
@@ -50,6 +62,7 @@ export interface RuntimeNodeState {
   resumeSession?: boolean;
   stateVersionBefore?: number;
   iteration?: number;
+  visitStart?: number;
   lastOutput?: unknown;
   currentIterationStateVersionBefore?: number;
   iterations?: WorkflowLoopIterationRecord[];
@@ -94,7 +107,11 @@ export interface SchedulerState {
   state: JsonObject;
   stateVersion: number;
   stateHistory: Map<number, JsonObject>;
+  /** Per-run cache of redacted, serialized, and byte-measured checkpoint parts (plan 260 Task 6). */
+  parts: CheckpointParts;
   lineage?: import("../types.js").WorkflowReplayLineage;
+  /** Per-run internal abort source: aborts sibling work on first fatal error or external run abort. */
+  runAbort: AbortController;
   checkpointChain: Promise<void>;
   stateChain: Promise<void>;
   superstep?: number;
@@ -133,38 +150,10 @@ export async function runWorkflow(
   }
 
   const remainingIndegree = new Map(graph.indegree);
-  const ready: string[] = [];
-  const reachableFromSource = new Set<string>();
+  const ready = initialReadyNodes(workflow, graph, nodes, remainingIndegree);
 
-  for (const [nodeId, degree] of remainingIndegree) {
-    if (degree === 0) {
-      ready.push(nodeId);
-      nodes.get(nodeId)!.status = "ready";
-      const queue = [nodeId];
-      while (queue.length > 0) {
-        const curr = queue.shift();
-        if (!curr) break;
-        reachableFromSource.add(curr);
-        for (const next of graph.successors.get(curr) ?? []) {
-          if (!reachableFromSource.has(next)) {
-            reachableFromSource.add(next);
-            queue.push(next);
-          }
-        }
-      }
-    }
-  }
-
-  if (workflow.execution === "supersteps") {
-    for (const [nodeId, node] of Object.entries(workflow.nodes)) {
-      if (node.activation === "any" && !reachableFromSource.has(nodeId)) {
-        ready.push(nodeId);
-        const nodeState = nodes.get(nodeId);
-        if (nodeState) nodeState.status = "ready";
-      }
-    }
-  }
-  ready.sort((a, b) => a.localeCompare(b));
+  const parts = createCheckpointParts(options.redactor);
+  recordStateHistoryPart(parts, 0, initialState);
 
   const state: SchedulerState = {
     workflow,
@@ -190,6 +179,8 @@ export async function runWorkflow(
     state: initialState,
     stateVersion: 0,
     stateHistory: new Map([[0, initialState]]),
+    parts,
+    runAbort: new AbortController(),
     checkpointChain: Promise.resolve(),
     stateChain: Promise.resolve(),
     superstep: workflow.execution === "supersteps" ? 0 : undefined,
@@ -260,6 +251,145 @@ async function resumeUnleased(
   ref: { readonly runId: string; readonly workflowId?: string },
   options: RunWorkflowOptions & { readonly checkpoints: WorkflowCheckpointAdapter },
 ): Promise<WorkflowRunResult> {
+  const { workflowId, record, definitionHash } = await loadForResume(workflow, ref, options);
+  if (record.value.status === "succeeded" || record.value.status === "denied") {
+    if (options.resume) {
+      throw new WorkflowCheckpointError(`Workflow run is already ${record.value.status}`);
+    }
+    return resultFromRecord(workflow.id, record);
+  }
+
+  const interrupted = await checkInterruptedNodes(workflow, workflowId, record, options);
+  const { resumeRecord, owner, resumed, suspensions } = await resolveResumeDecision(workflow, record, options);
+
+  const graph = buildGraph(workflow);
+  const { nodes, outputs, completed, skipped, remainingIndegree } = rebuildNodeStates({
+    workflow,
+    record,
+    graph,
+    interrupted,
+    owner,
+    resumeRecord,
+  });
+
+  const ready = resumeReadySet({
+    mode: workflow.execution === "supersteps" ? "supersteps" : "dag",
+    readyNodeIds: record.value.readyNodeIds,
+    saved: record.value.nodes,
+    nodes,
+    remainingIndegree,
+    completed,
+    interrupted: interrupted.map(([nodeId]) => nodeId),
+    ...(resumeRecord?.decision === "approve" && owner ? { owner: owner.nodeId } : {}),
+  });
+  ready.sort((a, b) => a.localeCompare(b));
+
+  const restore = await runRestoreHooks(workflowId, record, options);
+  const { resumedState, resumedHistory, parts } = restoreStateHistory(record, options.redactor);
+  const resumedStateVersion = record.value.stateVersion ?? 0;
+
+  const state: SchedulerState = {
+    workflow,
+    runId: record.runId,
+    definitionHash,
+    status: resumeRecord?.decision === "deny" ? "denied" : "running",
+    version: record.version,
+    createdAt: record.value.createdAt,
+    workflowInput: record.value.workflowInput,
+    nodes,
+    outputs,
+    remainingIndegree,
+    successors: graph.successors,
+    predecessors: graph.predecessors,
+    ready,
+    running: new Set(),
+    skipped,
+    completed,
+    conditionalSkip: new Map(),
+    suspensions,
+    pacing: new Set(),
+    progress: new Set(),
+    // A deny settles its node now; an approval stays live until the released node settles.
+    resume: resumeRecord?.decision === "deny" ? undefined : redactValue(resumed, options.redactor),
+    resumed: redactValue(resumed, options.redactor),
+    ...(restore ? { restore } : {}),
+    resumeInput: resumed?.input,
+    state: resumedState,
+    stateVersion: resumedStateVersion,
+    stateHistory: resumedHistory,
+    parts,
+    lineage: record.value.lineage,
+    superstep: record.value.execution?.superstep ?? (workflow.execution === "supersteps" ? 0 : undefined),
+    pendingActivations: record.value.execution?.pending
+      ? deserializePendingActivations(record.value.execution.pending)
+      : workflow.execution === "supersteps"
+        ? new Map()
+        : undefined,
+    runAbort: new AbortController(),
+    checkpointChain: Promise.resolve(),
+    stateChain: Promise.resolve(),
+  };
+
+  const result = await executeScheduler(state, {
+    ...options,
+    // Plan 094 Task 2: the sidecar map survives a resume the host does not re-state, mirroring
+    // agent-run records (checkpoint writes would otherwise drop it).
+    metadata: options.metadata ?? record.value.metadata,
+    fencingToken: options.fencingToken ?? record.fencingToken,
+  });
+  if (resumeRecord?.decision === "deny" && owner) {
+    await applyNestedDeny(workflow, record, owner, options);
+  }
+  return result;
+}
+
+function initialReadyNodes(
+  workflow: WorkflowDefinition,
+  graph: ReturnType<typeof buildGraph>,
+  nodes: Map<string, RuntimeNodeState>,
+  remainingIndegree: ReadonlyMap<string, number>,
+): string[] {
+  const ready: string[] = [];
+  const reachableFromSource = new Set<string>();
+  for (const [nodeId, degree] of remainingIndegree) {
+    if (degree !== 0) continue;
+    ready.push(nodeId);
+    nodes.get(nodeId)!.status = "ready";
+    collectReachable(graph.successors, nodeId, reachableFromSource);
+  }
+  if (workflow.execution === "supersteps") {
+    for (const [nodeId, node] of Object.entries(workflow.nodes)) {
+      if (node.activation === "any" && !reachableFromSource.has(nodeId)) {
+        ready.push(nodeId);
+        const nodeState = nodes.get(nodeId);
+        if (nodeState) nodeState.status = "ready";
+      }
+    }
+  }
+  ready.sort((a, b) => a.localeCompare(b));
+  return ready;
+}
+
+function collectReachable(successors: ReadonlyMap<string, readonly string[]>, start: string, visited: Set<string>): void {
+  const queue = [start];
+  while (queue.length > 0) {
+    const curr = queue.shift();
+    if (!curr) break;
+    visited.add(curr);
+    for (const next of successors.get(curr) ?? []) {
+      if (!visited.has(next)) {
+        visited.add(next);
+        queue.push(next);
+      }
+    }
+  }
+}
+
+async function loadForResume(
+  workflow: WorkflowDefinition,
+  ref: { readonly runId: string; readonly workflowId?: string },
+  options: RunWorkflowOptions & { readonly checkpoints: WorkflowCheckpointAdapter },
+): Promise<{ readonly workflowId: string; readonly record: WorkflowCheckpointRecord; readonly definitionHash: string }> {
   validateRunOptions(options);
   const workflowId = ref.workflowId ?? workflow.id;
   const record = await options.checkpoints.load({
@@ -281,24 +411,28 @@ async function resumeUnleased(
   if (record.value.definitionHash !== definitionHash) {
     throw new WorkflowCheckpointError("Workflow definition hash mismatch on resume");
   }
-  if (record.value.status === "succeeded" || record.value.status === "denied") {
-    if (options.resume) {
-      throw new WorkflowCheckpointError(`Workflow run is already ${record.value.status}`);
-    }
-    return resultFromRecord(workflow.id, record);
-  }
+  return { workflowId, record, definitionHash };
+}
+
+async function checkInterruptedNodes(
+  workflow: WorkflowDefinition,
+  workflowId: string,
+  record: WorkflowCheckpointRecord,
+  options: RunWorkflowOptions & { readonly checkpoints: WorkflowCheckpointAdapter },
+): Promise<Array<[string, WorkflowNodeCheckpoint]>> {
   // A node left "running" means the process died inside it: its own policy decides what happens.
   const interrupted = Object.entries(record.value.nodes).filter(
     ([nodeId, node]) =>
       node.status === "running" &&
       workflow.nodes[nodeId] !== undefined &&
-      !(workflow.nodes[nodeId]?.kind === "loop" && node.iterations?.at(-1)?.done && node.iteration === node.iterations.length),
+      !(workflow.nodes[nodeId]?.kind === "loop" && hasDoneLoopVisit(node)),
   );
   const refusedBefore = Object.entries(record.value.nodes).find(
-    ([, node]) => node.status === "failed" && node.error?.code === "not_idempotent",
+    ([, node]) =>
+      node.status === "failed" && (node.error?.code === "not_idempotent" || node.error?.code === "ERR_PRISM_WORKFLOW_CHECKPOINT_BOUNDS"),
   );
   if (refusedBefore) {
-    throw new WorkflowRuntimeError(refusedBefore[1].error!.message, "not_idempotent");
+    throw new WorkflowRuntimeError(refusedBefore[1].error!.message, refusedBefore[1].error!.code);
   }
   const refused = interrupted.find(([nodeId]) => nodeIdempotency(workflow.nodes[nodeId]!) === "fail");
   if (refused) {
@@ -321,7 +455,19 @@ async function resumeUnleased(
     });
     throw new WorkflowRuntimeError(error.message, "not_idempotent");
   }
+  return interrupted;
+}
 
+async function resolveResumeDecision(
+  workflow: WorkflowDefinition,
+  record: WorkflowCheckpointRecord,
+  options: RunWorkflowOptions,
+): Promise<{
+  readonly resumeRecord: WorkflowResumeRecord | undefined;
+  readonly owner: { readonly nodeId: string; readonly child?: string } | undefined;
+  readonly resumed: WorkflowResumeRecord | undefined;
+  readonly suspensions: Map<string, WorkflowSuspensionDescriptor>;
+}> {
   let resumeRecord: WorkflowResumeRecord | undefined;
   const pending = readSuspensions(record.value);
   if (record.value.status === "suspended" && pending.size === 0) {
@@ -370,169 +516,175 @@ async function resumeUnleased(
   const suspensions = new Map(pending);
   if (owner && resumeRecord?.decision === "approve") clearOwnedSuspensions(workflow, suspensions, owner.nodeId);
   if (resumeRecord?.decision === "deny") suspensions.delete(resumeRecord.nodeId);
+  return { resumeRecord, owner, resumed, suspensions };
+}
 
-  const graph = buildGraph(workflow);
+function rebuildNodeStates(input: {
+  readonly workflow: WorkflowDefinition;
+  readonly record: WorkflowCheckpointRecord;
+  readonly graph: ReturnType<typeof buildGraph>;
+  readonly interrupted: ReadonlyArray<readonly [string, WorkflowNodeCheckpoint]>;
+  readonly owner: { readonly nodeId: string; readonly child?: string } | undefined;
+  readonly resumeRecord: WorkflowResumeRecord | undefined;
+}): {
+  readonly nodes: Map<string, RuntimeNodeState>;
+  readonly outputs: Map<string, unknown>;
+  readonly completed: Set<string>;
+  readonly skipped: Set<string>;
+  readonly remainingIndegree: Map<string, number>;
+} {
+  const { workflow, record, graph, interrupted, owner, resumeRecord } = input;
   const nodes = new Map<string, RuntimeNodeState>();
   const outputs = new Map<string, unknown>();
   const completed = new Set<string>();
   const skipped = new Set<string>();
   const remainingIndegree = new Map(graph.indegree);
-  const interruptedFresh = new Set<string>();
+  const interruptedIds = new Set(interrupted.map(([id]) => id));
 
   for (const nodeId of Object.keys(workflow.nodes)) {
     const saved = record.value.nodes[nodeId];
-    let status = saved?.status ?? "pending";
-    const wasInterrupted = interrupted.some(([id]) => id === nodeId);
-    // Only the resumed node leaves "suspended"; every other suspended node keeps waiting for its own answer.
-    const released = owner?.nodeId === nodeId;
-    // Resume retries failed/aborted/interrupted nodes; succeeded/skipped stay terminal.
-    if (status === "running" || status === "failed" || status === "aborted") {
-      status = "ready";
-    }
-    // An interrupted agent node continues its own session (and worktree) unless it is marked "rerun";
-    // an approved suspended one continues the child's suspended run.
-    const sameSession =
-      workflow.nodes[nodeId]?.kind === "agent" &&
-      saved?.sessionId !== undefined &&
-      ((wasInterrupted && nodeIdempotency(workflow.nodes[nodeId]!) === "resume-session") ||
-        (saved.status === "suspended" && released && resumeRecord?.decision === "approve"));
-    if (wasInterrupted && !sameSession && workflow.nodes[nodeId]?.kind === "agent") interruptedFresh.add(nodeId);
-    if (status === "suspended" && released && resumeRecord?.decision === "approve") status = "ready";
-    if (status === "suspended" && released && resumeRecord?.decision === "deny") status = "denied";
-    nodes.set(nodeId, {
+    const built = rebuildSingleNodeState({
       nodeId,
-      status,
-      output: status === "ready" ? undefined : saved?.output,
-      error: status === "ready" ? undefined : saved?.error,
-      attempt: status === "ready" ? undefined : saved?.attempt,
-      sessionId: interruptedFresh.has(nodeId) ? undefined : saved?.sessionId,
-      leafId: interruptedFresh.has(nodeId) ? undefined : saved?.leafId,
-      runId: saved?.runId,
-      ...(saved?.worktree && !interruptedFresh.has(nodeId) ? { worktree: { ...saved.worktree } } : {}),
-      ...(sameSession ? { resumeSession: true } : {}),
-      stateVersionBefore: saved?.stateVersionBefore,
-      iteration: saved?.iteration,
-      lastOutput: saved?.lastOutput ?? saved?.iterations?.at(-1)?.output,
-      iterations: saved?.iterations?.map((iteration) => ({ ...iteration })),
+      node: workflow.nodes[nodeId]!,
+      saved,
+      wasInterrupted: interruptedIds.has(nodeId),
+      released: owner?.nodeId === nodeId,
+      resumeDecision: resumeRecord?.decision,
     });
-    if (status === "succeeded" && saved?.output !== undefined) outputs.set(nodeId, saved.output);
-    if (status === "succeeded" || status === "skipped" || status === "denied") {
+    nodes.set(nodeId, built);
+    if (built.status === "succeeded" && saved?.output !== undefined) outputs.set(nodeId, saved.output);
+    if (built.status === "succeeded" || built.status === "skipped" || built.status === "denied") {
       completed.add(nodeId);
-      if (status === "skipped") skipped.add(nodeId);
+      if (built.status === "skipped") skipped.add(nodeId);
       for (const next of graph.successors.get(nodeId) ?? []) {
         remainingIndegree.set(next, Math.max(0, (remainingIndegree.get(next) ?? 0) - 1));
       }
     }
   }
+  return { nodes, outputs, completed, skipped, remainingIndegree };
+}
 
-  const ready = resumeReadySet({
-    mode: workflow.execution === "supersteps" ? "supersteps" : "dag",
-    readyNodeIds: record.value.readyNodeIds,
-    saved: record.value.nodes,
-    nodes,
-    remainingIndegree,
-    completed,
-    interrupted: interrupted.map(([nodeId]) => nodeId),
-    ...(resumeRecord?.decision === "approve" && owner ? { owner: owner.nodeId } : {}),
-  });
-  ready.sort((a, b) => a.localeCompare(b));
+function rebuildSingleNodeState(input: {
+  readonly nodeId: string;
+  readonly node: WorkflowNodeDefinition;
+  readonly saved: WorkflowNodeCheckpoint | undefined;
+  readonly wasInterrupted: boolean;
+  readonly released: boolean;
+  readonly resumeDecision: WorkflowResumeRecord["decision"] | undefined;
+}): RuntimeNodeState {
+  const { nodeId, node, saved, wasInterrupted, released, resumeDecision } = input;
+  let status = saved?.status ?? "pending";
+  // Resume retries failed/aborted/interrupted nodes; succeeded/skipped stay terminal.
+  if (status === "running" || status === "failed" || status === "aborted") {
+    status = "ready";
+  }
+  // An interrupted agent node continues its own session (and worktree) unless it is marked "rerun";
+  // an approved suspended one continues the child's suspended run.
+  const sameSession =
+    node.kind === "agent" &&
+    saved?.sessionId !== undefined &&
+    ((wasInterrupted && nodeIdempotency(node) === "resume-session") ||
+      (saved.status === "suspended" && released && resumeDecision === "approve"));
+  const freshAgent = wasInterrupted && !sameSession && node.kind === "agent";
+  if (status === "suspended" && released && resumeDecision === "approve") status = "ready";
+  if (status === "suspended" && released && resumeDecision === "deny") status = "denied";
+  const visitStart = saved?.visitStart;
+  const lastSavedIteration = saved?.iterations?.at(-1);
+  const fallbackLastOutput =
+    lastSavedIteration && lastSavedIteration.iteration >= (visitStart ?? 0) ? lastSavedIteration.output : undefined;
+  return {
+    nodeId,
+    status,
+    output: status === "ready" ? undefined : saved?.output,
+    error: status === "ready" ? undefined : saved?.error,
+    attempt: status === "ready" ? undefined : saved?.attempt,
+    sessionId: freshAgent ? undefined : saved?.sessionId,
+    leafId: freshAgent ? undefined : saved?.leafId,
+    runId: saved?.runId,
+    ...(saved?.worktree && !freshAgent ? { worktree: { ...saved.worktree } } : {}),
+    ...(sameSession ? { resumeSession: true } : {}),
+    stateVersionBefore: saved?.stateVersionBefore,
+    iteration: saved?.iteration,
+    ...(visitStart !== undefined ? { visitStart } : {}),
+    lastOutput: saved?.lastOutput ?? fallbackLastOutput,
+    iterations: saved?.iterations?.map((iteration) => ({ ...iteration })),
+  };
+}
 
+async function runRestoreHooks(
+  workflowId: string,
+  record: WorkflowCheckpointRecord,
+  options: RunWorkflowOptions,
+): Promise<import("@arnilo/prism").CheckpointRestoreAudit | undefined> {
   // Plan 094 Task 3: restore external state (git commit, document versions) before the scheduler
   // writes anything. Hooks see the checkpoint's sidecar map and must all succeed; a failure throws
   // and leaves the checkpoint untouched, resumable, and never half-applied.
   const restoreHooks = options.restoreHooks ?? [];
-  const restore = restoreHooks.length
-    ? await runCheckpointRestoreHooks(
-        restoreHooks,
-        {
-          workflowId,
-          runId: record.runId,
-          version: record.version,
-          status: record.value.status,
-          ...(record.value.metadata ? { metadata: record.value.metadata } : {}),
-          checkpoint: record,
-        },
-        { timeoutMs: options.restoreHookTimeoutMs, signal: options.signal, redactor: options.redactor },
-      )
-    : undefined;
+  if (!restoreHooks.length) return undefined;
+  return runCheckpointRestoreHooks(
+    restoreHooks,
+    {
+      workflowId,
+      runId: record.runId,
+      version: record.version,
+      status: record.value.status,
+      ...(record.value.metadata ? { metadata: record.value.metadata } : {}),
+      checkpoint: record,
+    },
+    { timeoutMs: options.restoreHookTimeoutMs, signal: options.signal, redactor: options.redactor },
+  );
+}
 
-  const state: SchedulerState = {
-    workflow,
-    runId: record.runId,
-    definitionHash,
-    status: resumeRecord?.decision === "deny" ? "denied" : "running",
-    version: record.version,
-    createdAt: record.value.createdAt,
-    workflowInput: record.value.workflowInput,
-    nodes,
-    outputs,
-    remainingIndegree,
-    successors: graph.successors,
-    predecessors: graph.predecessors,
-    ready,
-    running: new Set(),
-    skipped,
-    completed,
-    conditionalSkip: new Map(),
-    suspensions,
-    pacing: new Set(),
-    progress: new Set(),
-    // A deny settles its node now; an approval stays live until the released node settles.
-    resume: resumeRecord?.decision === "deny" ? undefined : redactValue(resumed, options.redactor),
-    resumed: redactValue(resumed, options.redactor),
-    ...(restore ? { restore } : {}),
-    resumeInput: resumed?.input,
-    state: cloneState(record.value.state ?? {}),
-    stateVersion: record.value.stateVersion ?? 0,
-    stateHistory: parseStateHistory(record.value.stateHistory, record.value.state ?? {}),
-    lineage: record.value.lineage,
-    superstep: record.value.execution?.superstep ?? (workflow.execution === "supersteps" ? 0 : undefined),
-    pendingActivations: record.value.execution?.pending
-      ? deserializePendingActivations(record.value.execution.pending)
-      : workflow.execution === "supersteps"
-        ? new Map()
-        : undefined,
-    checkpointChain: Promise.resolve(),
-    stateChain: Promise.resolve(),
-  };
-
-  const result = await executeScheduler(state, {
-    ...options,
-    // Plan 094 Task 2: the sidecar map survives a resume the host does not re-state, mirroring
-    // agent-run records (checkpoint writes would otherwise drop it).
-    metadata: options.metadata ?? record.value.metadata,
-    fencingToken: options.fencingToken ?? record.fencingToken,
-  });
-  if (resumeRecord?.decision === "deny" && owner) {
-    const nested = workflow.nodes[owner.nodeId];
-    if (nested?.kind === "workflow") {
-      // The visit the suspended node was on: a suspension does not advance its iteration.
-      const childId = childRunId(record.runId, owner.nodeId, record.value.nodes[owner.nodeId]?.iteration ?? 0);
-      const child = await options.checkpoints.load({
-        workflowId: nested.workflow.id,
-        runId: childId,
-        ownership: options.ownership,
-        signal: options.signal,
-      });
-      if (child?.value.status === "suspended") {
-        await resumeWorkflow(
-          nested.workflow,
-          { workflowId: nested.workflow.id, runId: childId },
-          {
-            ...options,
-            checkpoints: options.checkpoints,
-            resume: {
-              ...(owner.child === undefined ? {} : { nodeId: owner.child }),
-              decision: "deny",
-              expectedVersion: child.version,
-            },
-            nestedDepth: (options.nestedDepth ?? 0) + 1,
-          },
-        );
-      }
-    }
+function restoreStateHistory(
+  record: WorkflowCheckpointRecord,
+  redactor: RunWorkflowOptions["redactor"],
+): {
+  readonly resumedState: JsonObject;
+  readonly resumedHistory: Map<number, JsonObject>;
+  readonly parts: CheckpointParts;
+} {
+  const resumedState = redactValue(cloneState(record.value.state ?? {}), redactor);
+  const resumedHistory = parseStateHistory(record.value.stateHistory, record.value.state ?? {});
+  const parts = createCheckpointParts(redactor);
+  for (const [ver, verState] of resumedHistory) {
+    const redactedVerState = redactValue(verState, redactor);
+    if (redactedVerState !== verState) resumedHistory.set(ver, redactedVerState);
+    recordStateHistoryPart(parts, ver, redactedVerState);
   }
-  return result;
+  return { resumedState, resumedHistory, parts };
+}
+
+async function applyNestedDeny(
+  workflow: WorkflowDefinition,
+  record: WorkflowCheckpointRecord,
+  owner: { readonly nodeId: string; readonly child?: string },
+  options: RunWorkflowOptions & { readonly checkpoints: WorkflowCheckpointAdapter },
+): Promise<void> {
+  const nested = workflow.nodes[owner.nodeId];
+  if (nested?.kind !== "workflow") return;
+  // The visit the suspended node was on: a suspension does not advance its iteration.
+  const childId = childRunId(record.runId, owner.nodeId, record.value.nodes[owner.nodeId]?.iteration ?? 0);
+  const child = await options.checkpoints.load({
+    workflowId: nested.workflow.id,
+    runId: childId,
+    ownership: options.ownership,
+    signal: options.signal,
+  });
+  if (child?.value.status !== "suspended") return;
+  await resumeWorkflow(
+    nested.workflow,
+    { workflowId: nested.workflow.id, runId: childId },
+    {
+      ...options,
+      checkpoints: options.checkpoints,
+      resume: {
+        ...(owner.child === undefined ? {} : { nodeId: owner.child }),
+        decision: "deny",
+        expectedVersion: child.version,
+      },
+      nestedDepth: (options.nestedDepth ?? 0) + 1,
+    },
+  );
 }
 
 /**
@@ -567,7 +719,7 @@ export function resumeReadySet(input: {
     }
   } else {
     for (const [nodeId, saved] of Object.entries(input.saved)) {
-      if (saved.status === "failed" && schedulable(nodeId)) {
+      if ((saved.status === "failed" || saved.status === "running") && schedulable(nodeId)) {
         ready.add(nodeId);
       }
     }
@@ -581,6 +733,18 @@ export function resumeReadySet(input: {
     if (node) node.status = "ready";
   }
   return [...ready].sort((a, b) => a.localeCompare(b));
+}
+
+/** True when a `loop` node already persisted a terminal `done` record inside its current visit. */
+export function hasDoneLoopVisit(node: {
+  readonly iteration?: number;
+  readonly visitStart?: number;
+  readonly iterations?: readonly WorkflowLoopIterationRecord[];
+}): boolean {
+  const last = node.iterations?.at(-1);
+  if (!last?.done) return false;
+  const visitStart = node.visitStart ?? 0;
+  return last.iteration >= visitStart && (node.iteration ?? 0) === last.iteration + 1;
 }
 
 export function resolveMaxFanOut(workflow: WorkflowDefinition, node: WorkflowNodeDefinition): number {

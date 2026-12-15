@@ -18,7 +18,6 @@ import {
   definePackage,
   type HookContext,
   type HostUi,
-  type JsonValue,
   type PackageAPI,
   type PackageInstance,
   type ToolCallDecision,
@@ -52,7 +51,7 @@ export interface ApprovalControls {
 interface LiveGate {
   mode: ApprovalMode;
   rules: ApprovalRule[];
-  /** Session id → grant keys. The lookup. The store is written only when an always grant is stored. */
+  /** In-memory grant keys by session id. */
   grants: Map<string, Set<string>>;
 }
 
@@ -203,7 +202,6 @@ async function prompt(
 }
 
 function install(prism: PackageAPI<ApprovalConfig>, gate: LiveGate): void {
-  const grants = prism.state.session<JsonValue>("grants", []);
   const extraRoots = prism.config.roots ?? [];
   const timeoutMs = prism.config.timeoutMs;
   const promptMaxChars = prism.config.promptMaxChars ?? DEFAULT_PROMPT_MAX_CHARS;
@@ -245,9 +243,6 @@ function install(prism: PackageAPI<ApprovalConfig>, gate: LiveGate): void {
       set.add(key);
       gate.grants.set(sessionId, set);
     }
-    if (context.session && sessionId) {
-      await grants.set(context.session, [...(gate.grants.get(sessionId) ?? [])]).catch(() => undefined);
-    }
     return "allow";
   });
 }
@@ -267,8 +262,8 @@ function createDefinition(gate: LiveGate) {
     name: PACKAGE,
     version: manifest.version,
     description: "Approval modes over tool effects and roots.",
-    requires: { api: 2 },
-    capabilities: ["host-ui", "session-state"],
+    requires: { api: 3 },
+    capabilities: ["host-ui"],
     config: approvalConfigSchema,
     setup(prism) {
       if (prism.config.mode) gate.mode = prism.config.mode;

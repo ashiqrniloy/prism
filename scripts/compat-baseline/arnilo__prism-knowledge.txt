@@ -67,8 +67,9 @@
 ./rag RagConfig	interface RagConfig { readonly context?: boolean; readonly embeddings?: RagEmbeddingsConfig | RagEmbeddingsServiceConfig; readonly reranker?: RagRerankerConfig; readonly scope?: RagScopeConfig; readonly sources?: readonly RagSourceConfig[]; readonly store?: "memory" | { readonly postgres?: RagPostgresStoreConfig; }; readonly topK?: number; }
 ./rag RagContentTrust	interface RagContentTrust { readonly inert: true; readonly injectionCapable: true; readonly untrusted: true; }
 ./rag RagContextBuild	type RagContextBuild = (hooks: import("@arnilo/prism").HookRegistrar, options: RagContextProviderOptions) => void
-./rag RagContextProviderOptions	interface RagContextProviderOptions extends Omit<RetrieveContextOptions, "signal"> { readonly name?: string; readonly prepare?: (signal?: AbortSignal) => Promise<void>; readonly query?: string | ((context: { readonly messages: readonly Message[]; }) => string | undefined); readonly title?: string; }
+./rag RagContextProviderOptions	interface RagContextProviderOptions extends Omit<RetrieveContextOptions, "signal"> { readonly name?: string; readonly prepare?: (signal?: AbortSignal) => Promise<void>; readonly query?: string | ((context: { readonly messages: readonly Message[]; }) => string | undefined); readonly resolve?: (context: HookContext) => RagContextTarget | undefined | Promise<RagContextTarget | undefined>; readonly title?: string; }
 ./rag RagContextResult	interface RagContextResult { readonly citations: readonly RagCitation[]; readonly hits: readonly RagHit[]; readonly query: string; readonly text: string; readonly truncated: boolean; readonly trust: RagContentTrust; }
+./rag RagContextTarget	interface RagContextTarget { readonly authorization?: RagAccessConstraint; readonly scope: RagScope; }
 ./rag RagEmbeddingsConfig	interface RagEmbeddingsConfig { readonly batchSize?: number; readonly dimensions?: number; readonly model?: ModelRef; }
 ./rag RagEmbeddingsServiceConfig	interface RagEmbeddingsServiceConfig { readonly service: string; }
 ./rag RagError	class RagError extends Error { constructor(message: string, code?: string); readonly code: string; }
@@ -76,25 +77,28 @@
 ./rag RagLimitError	class RagLimitError extends RagError { constructor(message: string); }
 ./rag RagLimits	interface RagLimits { readonly chunkOverlap: number; readonly chunkSize: number; readonly embedBatchSize: number; readonly ingestionStatusPageSize: number; readonly maxChunks: number; readonly maxContextTokens: number; readonly maxDocumentBytes: number; readonly maxDocumentChars: number; readonly maxMetadataBytes: number; readonly maxParseMs: number; readonly maxPdfPages: number; readonly maxRerankBytes: number; readonly maxRerankMs: number; readonly maxResultBytes: number; readonly maxVectorDimensions: number; readonly queryCandidates: number; readonly rerankConcurrency: number; readonly rrfK: number; readonly topK: number; }
 ./rag RagLimitsInput	type RagLimitsInput = Partial<RagLimits>
+./rag RagPackageOptions	interface RagPackageOptions { readonly authorizationFor?: (session: SessionContext) => RagAccessConstraint | undefined | Promise<RagAccessConstraint | undefined>; readonly store?: TransactionalVectorStore; }
 ./rag RagPostgresStoreConfig	interface RagPostgresStoreConfig { readonly connection?: string; readonly schema?: string; readonly table?: string; }
 ./rag RagProvenance	interface RagProvenance { readonly chunkId: string; readonly citationId: string; readonly corpusId: string; readonly provider: string; readonly resourceId: string; readonly retrieval: "vector" | "lexical" | "hybrid"; readonly retrievedAt: string; readonly sourceId: string; readonly tenantId: string; }
 ./rag RagRerankerConfig	type RagRerankerConfig = RagRerankerNoneConfig | RagRerankerFakeConfig | RagRerankerLocalConfig | RagRerankerHttpConfig
 ./rag RagScope	interface RagScope { readonly corpusId: string; readonly resourceId: string; readonly tenantId: string; }
-./rag RagScopeConfig	interface RagScopeConfig { readonly corpusId?: string; readonly resourceId?: string; readonly tenantId?: string; }
+./rag RagScopeConfig	interface RagScopeConfig { readonly corpusId?: string; readonly resourceId?: string; readonly tenantFrom?: RagTenantSource; readonly tenantId?: string; }
 ./rag RagScopeError	class RagScopeError extends RagError { constructor(message: string); }
-./rag RagSearchToolOptions	interface RagSearchToolOptions { readonly name?: string; readonly retrieve: (query: string, signal?: AbortSignal) => Promise<RagContextResult>; }
+./rag RagSearchDenied	interface RagSearchDenied { readonly denied: true; readonly message: string; readonly reason: "no_scope" | "access_denied"; }
+./rag RagSearchToolOptions	interface RagSearchToolOptions { readonly name?: string; readonly retrieve: (query: string, signal?: AbortSignal, context?: ToolExecutionContext) => Promise<RagContextResult | RagSearchDenied>; }
 ./rag RagSourceConfig	interface RagSourceConfig { readonly glob?: string; readonly maxFiles?: number; readonly path?: string; readonly url?: string; }
 ./rag RagSyncCursorError	class RagSyncCursorError extends RagError { constructor(message?: string); }
 ./rag RagSyncThrottleError	class RagSyncThrottleError extends RagError { constructor(retryAfterMs?: number, message?: string); readonly retryAfterMs: number; }
 ./rag RagTelemetry	interface RagTelemetry { startSpan(name: string, attributes?: Readonly<Record<string, RagTelemetryAttributeValue>>, parent?: RagTelemetrySpan): RagTelemetrySpan; }
 ./rag RagTelemetryAttributeValue	type RagTelemetryAttributeValue = string | number | boolean
 ./rag RagTelemetrySpan	interface RagTelemetrySpan { addEvent(name: string, attributes?: Readonly<Record<string, RagTelemetryAttributeValue>>): void; end(): void; recordError(): void; setAttribute(name: string, value: RagTelemetryAttributeValue): void; }
+./rag RagTenantSource	type RagTenantSource = "config" | "session"
 ./rag RagValidationError	class RagValidationError extends RagError { constructor(message: string); }
 ./rag ReplaceDocumentOptions	interface ReplaceDocumentOptions extends Omit<ReplaceSourceOptions, "sourceId" | "chunks"> { readonly chunk?: Omit<ChunkOptions, "sourceId">; readonly chunker?: Chunker; readonly loader: DocumentLoader; readonly loaderOptions?: DocumentLoadOptions; readonly parser: Parser; readonly parserOptions?: DocumentParseOptions; readonly sourceId?: string; readonly uri: string; }
 ./rag ReplaceSourceOptions	interface ReplaceSourceOptions extends Omit<IndexChunksOptions, "chunks" | "store"> { readonly advanceGeneration?: boolean; readonly chunks: readonly RagChunk[]; readonly contentHash?: string; readonly skipIfUnchanged?: boolean; readonly sourceId: string; readonly store: TransactionalVectorStore; }
 ./rag Reranker	interface Reranker { rerank(input: { readonly query: string; readonly hits: readonly RagHit[]; readonly signal?: AbortSignal; }): Promise<readonly RagHit[]>; }
 ./rag RerankerConfig	type RerankerConfig = { readonly kind: "none"; } | { readonly kind: "fake"; } | ({ readonly kind: "local"; } & CreateLocalRerankerOptions) | ({ readonly kind: "tei"; } & CreateTeiRerankerOptions) | ({ readonly kind: "openai-compatible"; } & CreateOpenAiCompatibleRerankerOptions) | ({ readonly kind: "voyage"; } & CreateVoyageRerankerOptions)
-./rag ResolvedRagConfig	interface ResolvedRagConfig { readonly context: boolean; readonly embeddings?: RagEmbeddingsConfig | RagEmbeddingsServiceConfig; readonly reranker?: RagRerankerConfig; readonly scope: { readonly tenantId: string; readonly resourceId: string; readonly corpusId: string; }; readonly sources: readonly RagSourceConfig[]; readonly store: "memory" | { readonly postgres?: RagPostgresStoreConfig; }; readonly topK?: number; }
+./rag ResolvedRagConfig	interface ResolvedRagConfig { readonly context: boolean; readonly embeddings?: RagEmbeddingsConfig | RagEmbeddingsServiceConfig; readonly reranker?: RagRerankerConfig; readonly scope: { readonly tenantId: string; readonly resourceId: string; readonly corpusId: string; readonly tenantFrom: RagTenantSource; }; readonly sources: readonly RagSourceConfig[]; readonly store: "memory" | { readonly postgres?: RagPostgresStoreConfig; }; readonly topK?: number; }
 ./rag RetrieveContextOptions	interface RetrieveContextOptions { readonly authorization?: RagAccessConstraint; readonly embedder: Embedder; readonly filter?: JsonObject; readonly fusion?: "rrf"; readonly lexical?: "fts" | "bm25" | "off"; readonly maxContextTokens?: number; readonly maxMetadataBytes?: number; readonly maxQueryChars?: number; readonly maxRerankBytes?: number; readonly maxRerankMs?: number; readonly maxResultBytes?: number; readonly maxVectorDimensions?: number; readonly onAccessDenied?: (denial: AccessDenial) => void; readonly queryCandidates?: number; readonly redactor?: SecretRedactor; readonly rerankConcurrency?: number; readonly reranker?: Reranker; readonly rrfK?: number; readonly scope?: RagScope; readonly scopes?: readonly RagScope[]; readonly secrets?: readonly (string | undefined)[]; readonly signal?: AbortSignal; readonly store: VectorStore; readonly telemetry?: RagTelemetry; readonly topK?: number; }
 ./rag ReusableEmbedding	interface ReusableEmbedding { readonly embedding: readonly number[]; readonly text: string; }
 ./rag SourceAccessGrant	reexport SourceAccessGrant from "@arnilo/prism-memory-system/core"
@@ -131,7 +135,7 @@
 ./rag isValidContentHash	function isValidContentHash(value: unknown): value is string
 ./rag listIngestionStatus	function listIngestionStatus(options: IngestionStatusQuery): Promise<{ readonly entries: readonly IngestionStatus[]; readonly nextCursor?: string; }>
 ./rag markdownParser	const markdownParser: Parser
-./rag memoryRag	function memoryRag(config: RagConfig): PackageInstance
+./rag memoryRag	function memoryRag(config: RagConfig, options?: RagPackageOptions): PackageInstance
 ./rag packageName	const packageName = "@arnilo/prism-knowledge/rag"
 ./rag pdfParser	const pdfParser: Parser
 ./rag probeEmbedderDimensions	function probeEmbedderDimensions(embedder: Embedder, signal?: AbortSignal): Promise<void>
@@ -187,7 +191,7 @@
 ./wiki WikiStore	interface WikiStore { bind(scope: WikiScopeLevel, noteId: string, subject: string): Promise<void>; bindings(scope: WikiScopeLevel): Promise<ReadonlyMap<string, string>>; concepts(scope: WikiScopeLevel): Promise<readonly WikiConceptRecord[]>; log(verb: string, note: string): Promise<void>; putConcept(record: WikiConceptRecord): Promise<void>; putSource(record: WikiSourceRecord, extract: string): Promise<void>; readonly root: string | undefined; reload(scope: WikiScopeLevel): Promise<void>; setState(scope: WikiScopeLevel, state: WikiScopeState): Promise<void>; sourceText(id: string): Promise<string | undefined>; sources(): Promise<readonly WikiSourceRecord[]>; state(scope: WikiScopeLevel): Promise<WikiScopeState>; version(): number; }
 ./wiki WikiTrigger	type WikiTrigger = "co-read" | "accumulation" | "repair"
 ./wiki conceptSources	function conceptSources(doc: ConceptDoc): readonly string[]
-./wiki createMarkdownWikiStore	function createMarkdownWikiStore(options: { readonly root: string; readonly now?: () => Date; }): WikiStore
+./wiki createMarkdownWikiStore	function createMarkdownWikiStore(options: { readonly root: string; readonly now?: () => Date; readonly warn?: (message: string) => void; }): WikiStore
 ./wiki createMemoryWikiStore	function createMemoryWikiStore(): WikiStore
 ./wiki createWikiOntology	function createWikiOntology(options?: CreateWikiOntologyOptions): WikiOntologyPort
 ./wiki default	const definition: import("@arnilo/prism").PackageDefinition<WikiConfig>

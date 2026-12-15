@@ -6,7 +6,6 @@ import type {
   ErrorInfo,
   Message,
   ProviderEvent,
-  TextContent,
   ToolCallContent,
   ToolCallDeltaContent,
   Usage,
@@ -73,22 +72,6 @@ export function isSteerSoftInterrupt(error: unknown): boolean {
   );
 }
 
-export function finalAssistantMessage(history: readonly Message[]): {
-  readonly message?: Message;
-  readonly content: readonly ContentBlock[];
-  readonly text: string;
-} {
-  for (let index = history.length - 1; index >= 0; index -= 1) {
-    const message = history[index]!;
-    if (message.role !== "assistant") continue;
-    const text = message.content
-      .filter((block): block is TextContent => block.type === "text")
-      .map((block) => block.text)
-      .join("");
-    return { message, content: message.content, text };
-  }
-  return { content: [], text: "" };
-}
 export class ProviderTurnFailure extends Error {
   constructor(
     readonly info: ErrorInfo,
@@ -149,9 +132,8 @@ export function bridgeAbort(signal: AbortSignal | undefined, controller: AbortCo
   return () => signal.removeEventListener("abort", abort);
 }
 
-export function throwIfAborted(signal: AbortSignal): void {
-  throwIfAbortedSignal(signal);
-}
+/** The run path's one abort check lives in `loop/dispatch.ts`; this module re-exports it for the session modules. */
+export { throwIfAborted } from "../loop/index.js";
 
 export function throwIfAbortedSignal(signal: AbortSignal | undefined): void {
   if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new Error("Agent run aborted");
@@ -187,11 +169,19 @@ function memoPartBytes(part: unknown): number {
 const MEMOIZED_REQUEST_ARRAYS = new Set(["messages", "tools", "context"]);
 
 /**
+ * Plan 255 Task 11: the part sizes of a session's last request, per memoized key. A request repeats the previous
+ * one's parts at the same positions (the branch grows at its end), so a part identical (`===`) to the one at its
+ * position last time reuses that size without a lookup; any other part is sized through the identity memo.
+ * Owned by one session; a stale entry costs only lookups, never a wrong size.
+ */
+export type RequestPartSizes = Map<string, { readonly items: readonly unknown[]; readonly sizes: readonly number[] }>;
+
+/**
  * `maxRequestBytes` charge: the UTF-8 length of `JSON.stringify(request)`, computed without serializing the
  * whole request. Recurring parts (messages, tools, context blocks) are sized once by identity; the small
  * remaining fields are stringified each call. Exact for plain JSON data.
  */
-export function requestBytes(request: object): number {
+export function requestBytes(request: object, previous?: RequestPartSizes): number {
   let total = 2; // {}
   let fields = 0;
   for (const [key, value] of Object.entries(request)) {
@@ -199,7 +189,16 @@ export function requestBytes(request: object): number {
     let bytes: number;
     if (MEMOIZED_REQUEST_ARRAYS.has(key) && Array.isArray(value)) {
       bytes = value.length === 0 ? 2 : value.length + 1; // brackets and commas
-      for (const item of value) bytes += memoPartBytes(item) || 4; // an unserializable item is `null`
+      const last = previous?.get(key);
+      const sizes: number[] = [];
+      for (let index = 0; index < value.length; index += 1) {
+        const item: unknown = value[index];
+        const reused = last !== undefined && last.items[index] === item ? last.sizes[index] : undefined;
+        const size = reused ?? (memoPartBytes(item) || 4); // an unserializable item is `null`
+        sizes.push(size);
+        bytes += size;
+      }
+      previous?.set(key, { items: value, sizes });
     } else {
       bytes = jsonBytes(value);
       if (bytes === 0) continue; // serializes to undefined: the key is omitted

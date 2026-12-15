@@ -1,16 +1,17 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ModelProvider, createAgent, providerDone, providerTextDelta } from "../index.js";
+import { createAgent, type ModelProvider, providerDone, providerTextDelta } from "../index.js";
 import {
+  createClosureHashContext,
   hashPackageClosure,
   hashPackageTree,
   installedPackageDir,
   loadManifest,
-  ManifestError,
   MAX_CLOSURE_PACKAGES,
+  ManifestError,
   scopeDirs,
   verifyInstalled,
   writeManifest,
@@ -48,6 +49,7 @@ async function writePkg(
     dependencies?: Record<string, string>;
     peerDependencies?: Record<string, string>;
     peerDependenciesMeta?: Record<string, { optional?: boolean }>;
+    optionalDependencies?: Record<string, string>;
     capabilities?: string[];
   },
   files: Record<string, string> = {},
@@ -63,6 +65,7 @@ async function writePkg(
       dependencies: manifest.dependencies,
       peerDependencies: manifest.peerDependencies,
       peerDependenciesMeta: manifest.peerDependenciesMeta,
+      optionalDependencies: manifest.optionalDependencies,
     }),
   );
   await mkdir(join(dir, "src"), { recursive: true });
@@ -71,7 +74,7 @@ async function writePkg(
     `export default {
   name: ${JSON.stringify(manifest.name)},
   version: ${JSON.stringify(manifest.version ?? "1.0.0")},
-  requires: { api: 2 },
+  requires: { api: 3 },
   capabilities: ${JSON.stringify(manifest.capabilities ?? [])},
   config: { type: "object" },
   setup(prism: any) {},
@@ -273,5 +276,98 @@ describe("manifest closure integrity", () => {
       error.message,
       /Package @acme\/standalone \(project\) does not match its recorded integrity hash; run 'prism add @acme\/standalone' to reinstall\./,
     );
+  });
+
+  it("shared_dependency_is_hashed_once_per_load", async () => {
+    const root = await tmp("shared-once");
+    const dirs = scopeDirs({ scope: "project", root });
+    const roots = ["@acme/a", "@acme/b", "@acme/c", "@acme/d"];
+    for (const name of roots) await writePkg(installedPackageDir(dirs.packagesDir, name), { name, dependencies: { shared: "^1.0.0" } });
+    await writePkg(installedPackageDir(dirs.packagesDir, "shared"), { name: "shared", dependencies: { leaf: "^1.0.0" } });
+    await writePkg(installedPackageDir(dirs.packagesDir, "leaf"), { name: "leaf" });
+
+    const alone = await Promise.all(roots.map((name) => hashPackageClosure(dirs.packagesDir, name, "project")));
+    const context = createClosureHashContext({ concurrency: 4 });
+    const shared = await Promise.all(roots.map((name) => hashPackageClosure(dirs.packagesDir, name, "project", { context })));
+    // 4 roots + shared + leaf: each tree once, and the memo does not change any closure hash.
+    assert.equal(context.treesHashed, 6);
+    assert.deepEqual(shared, alone);
+    // A fresh context (the next load) re-reads every byte.
+    const next = createClosureHashContext();
+    await hashPackageClosure(dirs.packagesDir, "@acme/a", "project", { context: next });
+    assert.equal(next.treesHashed, 3);
+  });
+
+  it("closure_hash_unchanged_for_packages_without_optionals", async () => {
+    // Fixture and hash pinned from the closure hash before plan 256 Task 9: a stored integrity still verifies.
+    const root = await tmp("pinned");
+    const dirs = scopeDirs({ scope: "project", root });
+    const put = async (name: string, pkg: Record<string, unknown>, body: string): Promise<string> => {
+      const dir = installedPackageDir(dirs.packagesDir, name);
+      await mkdir(join(dir, "src"), { recursive: true });
+      await writeFile(join(dir, "package.json"), JSON.stringify({ name, version: "1.0.0", ...pkg }));
+      await writeFile(join(dir, "src", "index.js"), body);
+      return dir;
+    };
+    await put(
+      "@acme/root",
+      {
+        dependencies: { dep: "1.0.0" },
+        peerDependencies: { peer: "1", "opt-peer": "1" },
+        peerDependenciesMeta: { "opt-peer": { optional: true } },
+        optionalDependencies: { "not-installed": "1" },
+      },
+      "export default 1;\n",
+    );
+    const dep = await put("dep", {}, "export const dep = 2;\n");
+    await put("peer", {}, "export const peer = 3;\n");
+    await mkdir(join(dep, "node_modules", "nested"), { recursive: true });
+    await writeFile(join(dep, "node_modules", "nested", "package.json"), JSON.stringify({ name: "nested", version: "1.0.0" }));
+    await put("hoisted-undeclared", {}, "export const x = 4;\n");
+    const integrity = "sha512-Pl9awmtds9yDiGD3lQHxrX0nQmUc4WaY+A6zXNclG/QTjayOPOrcHmAeJlBvQldMTy63qxwhxJPHgZL/utRShg==";
+    await verifyInstalled({ name: "@acme/root", integrity }, dirs.packagesDir, "project");
+    await verifyInstalled({ name: "@acme/root", integrity }, dirs.packagesDir, "project", { context: createClosureHashContext() });
+  });
+
+  it("installed_optional_dependency_is_hashed", async () => {
+    const root = await tmp("opt-installed");
+    const dirs = scopeDirs({ scope: "project", root });
+    await writePkg(installedPackageDir(dirs.packagesDir, "@acme/opt"), {
+      name: "@acme/opt",
+      optionalDependencies: { "opt-dep": "^1.0.0", absent: "^1.0.0" },
+      peerDependencies: { "opt-peer": "^1.0.0" },
+      peerDependenciesMeta: { "opt-peer": { optional: true } },
+    });
+    const optDep = installedPackageDir(dirs.packagesDir, "opt-dep");
+    const optPeer = installedPackageDir(dirs.packagesDir, "opt-peer");
+    const hoisted = installedPackageDir(dirs.packagesDir, "hoisted");
+    await writePkg(optDep, { name: "opt-dep" });
+    await writePkg(optPeer, { name: "opt-peer" });
+    await writePkg(hoisted, { name: "hoisted" });
+    const integrity = await hashPackageClosure(dirs.packagesDir, "@acme/opt", "project");
+
+    // An undeclared hoisted package stays outside the hash.
+    await writeFile(join(hoisted, "src", "index.ts"), "// changed\n");
+    await verifyInstalled({ name: "@acme/opt", integrity }, dirs.packagesDir, "project");
+
+    for (const dir of [optDep, optPeer]) {
+      const before = await readFile(join(dir, "src", "index.ts"), "utf8");
+      await writeFile(join(dir, "src", "index.ts"), "// tampered\nexport default {};\n");
+      const error = await codeOf(() => verifyInstalled({ name: "@acme/opt", integrity }, dirs.packagesDir, "project"));
+      assert.equal(error.code, "integrity_mismatch");
+      await writeFile(join(dir, "src", "index.ts"), before);
+    }
+    await verifyInstalled({ name: "@acme/opt", integrity }, dirs.packagesDir, "project");
+  });
+
+  it("symlinked_optional_dependency_refused", async () => {
+    const root = await tmp("opt-symlink");
+    const outside = await tmp("opt-outside");
+    const dirs = scopeDirs({ scope: "project", root });
+    await writePkg(installedPackageDir(dirs.packagesDir, "@acme/opt"), { name: "@acme/opt", optionalDependencies: { linked: "^1.0.0" } });
+    await writePkg(outside, { name: "linked" });
+    await symlink(outside, installedPackageDir(dirs.packagesDir, "linked"));
+    const error = await codeOf(() => hashPackageClosure(dirs.packagesDir, "@acme/opt", "project"));
+    assert.equal(error.code, "integrity_mismatch");
   });
 });

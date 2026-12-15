@@ -31,13 +31,13 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
 
 ## Tasks
 
-- [ ] Task 1: One transcript kit in the kernel, used by delegate, advisor, and workflows
+- [x] Task 1: One transcript kit in the kernel, used by delegate, advisor, and workflows
   - Acceptance Criteria:
     - Functional:
       - `@arnilo/prism` exports, from `src/agent-session/transcript.ts` beside `selectTranscript` (`src/index.ts:408`):
         - `messageText(message, options?)`: the text blocks of one message joined by `options.separator` (default `"\n"`), with `options.imagePlaceholder` (default `"[image omitted]"`) for image blocks and nothing for other blocks, trimmed.
         - `renderTranscript(slice)`: a `TranscriptSlice` as plain text, summaries first (`Summary of earlier conversation:\n…`), then pinned and other messages as `<role>: <text>`, skipping empty messages.
-        - `finalAssistantMessage(history)`: today's internal helper (`src/agent-session/helpers.ts:64-79`) moved to `transcript.ts` and exported. It is what `RunResult.text` is computed from (`session.ts:1014`, `:1022`), so a package's "last assistant text" equals the kernel's.
+        - `finalAssistantMessage(history)`: today's internal helper (`src/agent-session/helpers.ts:64-79`) moved to `transcript.ts` and exported. It is what `RunResult.text` is computed from (`session/lifecycle.ts` `buildRunResult`, and `session/assemble.ts` for structured output; the plan's `session.ts:1014` moved with plan 255 Task 12), so a package's "last assistant text" equals the kernel's.
       - Callers switch and their local copies are deleted: `packages/extensions/delegate/src/context.ts:57-88` (`summarize` transcript and `messageText`), `delegate/src/runtime.ts:218-226` (`lastAssistantText`), `advisor/src/consult.ts:33-50` (`renderSlice`, `messageText`), `workflows/src/loop.ts:56-63` (`lastAssistantText`), `workflows/src/nodes/agent-node.ts:231-245` (`branchRunResult` text). The advisor's exported `renderSlice`/`messageText` (if in the compat baseline) are removed with a baseline regeneration and the sweep.
       - Delegate's summary prompt now joins a message's text blocks with `"\n"` (today `""`); the task note records the byte change in that one model input.
       - Placement proof (`.agents/skills/create-plan/references/prism.md` §1): the helpers operate on kernel types (`Message`, `TranscriptSlice`) that the kernel already selects and exports; three packages need them; no hook, slot, or `PackageAPI` member could carry a pure function; and `RunResult.text` already lives in the kernel, so the kernel is the one place whose definition cannot drift from it. They are not the kernel util subpath of plan 267 (generic helpers such as `isRecord`), because they are transcript semantics.
@@ -61,9 +61,9 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
       const text = renderTranscript(selectTranscript(entries, { lastTurns: 4 }));
       ```
     - Files to Create/Edit:
-      - `src/agent-session/transcript.ts`, `src/agent-session/helpers.ts` (move), `src/agent-session/session.ts` (import), `src/index.ts`
+      - `src/agent-session/transcript.ts`, `src/agent-session/helpers.ts` (move), `src/agent-session/session/lifecycle.ts` and `session/assemble.ts` (imports), `src/index.ts`
       - `src/__tests__/transcript-render.test.ts`: new; `src/__tests__/public-export-contract.test.ts` (freeze updated deliberately)
-      - `packages/extensions/{delegate,advisor,workflows}/src/…` (the five sites above)
+      - `packages/extensions/{delegate,advisor,workflows}/src/…` (the five sites above, plus advisor `tool.ts`, `triggers.ts`, `task-capture.ts` and `validate.ts`, which imported the advisor copies)
       - `scripts/compat-baseline/arnilo__prism.txt` (three additions) and `arnilo__prism-extensions.txt` (advisor removals, if listed); regenerate with `bun scripts/release.mjs gate --update-baseline`, then `bun scripts/retired-names.mjs --generate`; record the diff and attribution in the task note
       - `docs/sessions.md` or the page that documents `selectTranscript` (grep at execution): the three helpers
       - `CHANGELOG.md`
@@ -81,8 +81,34 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-14):
+    - What changed: `src/agent-session/transcript.ts` exports `messageText`, `renderTranscript`, `finalAssistantMessage` and the `MessageTextOptions` type. `finalAssistantMessage` moved out of `helpers.ts` (its `TextContent` import went with it). `session/lifecycle.ts` (`buildRunResult`, the `RunResult.text` source) and `session/assemble.ts` now import it from `transcript.ts`. `src/index.ts` re-exports all four beside `selectTranscript`. Deleted copies:
+      - delegate `context.ts`: `messageText` and the inline summary render (now `renderTranscript`)
+      - delegate `runtime.ts`: `lastAssistantText` (now `finalAssistantMessage(await session.messages()).text`)
+      - advisor `consult.ts`: `renderSlice` and `messageText`. They were not public and not in the compat baseline, so there are no package-side removal rows.
+      - workflows `loop.ts`: `lastAssistantText`
+      - workflows `agent-node.ts`: the text, content and message reads in `branchRunResult`, now one `finalAssistantMessage` call
+      Advisor `tool.ts` and `triggers.ts` use `renderTranscript`; `task-capture.ts` and `validate.ts` use the kernel `messageText`.
+    - Advisor validator transcript (`validate.ts`): a sixth inline copy that the task did not list. It deliberately leaves out the pinned task messages, because the task is its own prompt section, so it is now `renderTranscript({ ...slice, pinned: [] })`. The only change is that a message with no text is skipped. `validate.ts` `finalAnswer` (the last *non-empty* assistant text, joined with `"\n"`) was kept: it is a different rule from `RunResult.text`, and it now uses the kernel `messageText`.
+    - Delegate summary prompt byte change (the one model input that changes): a message's text blocks are joined with `"\n"` instead of `""`, each message's text is trimmed, and a message with no text is skipped instead of being rendered as `<role>: `. `selectTranscript` already merges each message into one text block, so for the slices it builds the join change has no effect in practice; the visible change is the dropped empty lines. `renderTranscript` also includes pinned messages, but the summary slice is selected without `pinned`, so nothing is added there.
+    - Tests:
+      - New `src/__tests__/transcript-render.test.ts`, 4 tests, all pass: `final_assistant_message_matches_run_result_text` (a run with thinking, text, a tool call and a two-block final reply), empty history, `message_text_uses_placeholder_for_images`, and `render_transcript_orders_summaries_then_messages`.
+      - `transcript.test.ts` passes. `public-export-contract.test.ts` passes; its freeze lists gain `finalAssistantMessage`, `messageText`, `renderTranscript` and `MessageTextOptions`.
+      - Delegate, advisor and workflows suites: 391/391 pass. `bun run typecheck` is green. `biome lint` and `biome format` are clean on the touched files.
+      - `examples/delegate.ts`, `examples/advisor.ts` and `examples/workflow-loop.ts` exit 0 when run directly.
+      - `docs.test.ts`: 69/71. Two tests timed out at a host load average of about 47 and reported no assertion failure: `examples_demos_run_to_completion_and_emit_no_secret` (60 s limit) and the retired 0.3-era names test (5 s limit).
+    - Baseline diff (`bun scripts/release.mjs gate --update-baseline`), this task's rows: `arnilo__prism.txt` gains `MessageTextOptions`, `finalAssistantMessage`, `messageText` and `renderTranscript`; nothing is removed. The same regeneration also rewrote rows in `arnilo__prism{,-ai,-extensions,-hosts,-knowledge,-memory-system,-tools}.txt`. Those rows come from other uncommitted work in the tree (plans 253–259), not from this task.
+    - Gate: the release gate still reports these reds:
+      - the kernel budget ceilings: `rootExports` (1845 vs 1736, +109), `packedBytes`, `unpackedBytes`, `fileCount` (+6) and `sourceLines`
+      - the `@arnilo/prism-extensions` bundle `packedBytes`
+      They come from the uncommitted Phase 21 work; this task adds 4 root exports and no files. `budgets.json` was not rebaselined, because that needs an owner reason; it is carried to the Phase 21 release rebaseline. The "kernel imports no package" check passed.
+    - Sweep: `bun scripts/retired-names.mjs --generate` removed `finalAssistantMessage` from the retired list (it was retired from `@arnilo/prism` after v0.12.1 and is now exported again). It also added `assertPathInsideRoots` and `createAllTools`, which come from other in-flight baseline removals. `bun scripts/retired-names.mjs` reports 0 hits in 2,311 files.
+    - Docs: `docs/agent.md` § Handing a conversation to another agent documents the three helpers (an example and a table). `CHANGELOG.md` has an entry under `[Unreleased]` › Added.
+    - Later tasks:
+      - Task 13: `lastAssistantText` is gone. The delegate resume tail already calls `finalAssistantMessage(await session.messages()).text` at its one site (`runtime.ts`, the `end.status === "suspended"` branch), so Task 13 moves that call into its single leg tail.
+      - Task 9: `branchRunResult` in `agent-node.ts`, which Task 9 edits around, now reads the reply through `finalAssistantMessage`.
 
-- [ ] Task 2: Model router — one window rule that carries live reservations, and a success that is never turned into an error
+- [x] Task 2: Model router — one window rule that carries live reservations, and a success that is never turned into an error
   - Acceptance Criteria:
     - Functional:
       - Preconditions: plan 249 Tasks 5 and 6 are in the tree (they edit `settle` and `assertBudget`).
@@ -125,11 +151,32 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
       - `CHANGELOG.md`: `## [Unreleased]`, Fixed
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-14):
+    - What changed, `router/state.ts`:
+      - New `windowState(prev, { now, windowMs })` is the only place a budget window opens. It returns `prev` while its window is current. Otherwise it opens a window at `now` with zero spend and new attributions, carrying `prev.reservations` with `expiresAt > now`. `readBudget`, `addUsage`, `reserveBudget` and `commitBudget` call it; the four fresh-window blocks are gone.
+      - `commitBudget` looks the reservation up (and checks its fencing token) in the stored row, then rolls through `windowState` and charges the current window. A live reservation charges its actual usage (`unknownUsage: false`), even across a roll. Before, a rolled window always charged the reserved amount as unknown usage. An expired reservation, or a commit without amounts, still charges the reserved amount as unknown usage. One charge path replaces the three branches. A `windowMs` mismatch or a missing reservation still throws `ERR_PRISM_MODEL_ROUTER_STATE`.
+      - Prerequisite fix, not listed in the task: `cleanup` → `removeExpiredWindows` no longer deletes a rolled budget row that still holds a live reservation. Before, it did, which loses the carry the same way.
+      - `releaseBudget` and `renewBudget` are unchanged. They find a reservation in the stored row, which is the carried one after a roll.
+    - What changed, `around.ts` `settle`:
+      - When the commit of a reserved call fails, `settle` no longer rethrows on `success`, or on any other outcome. It charges the reserved amount (the `maxTokens` and `maxCostUsd` passed to `resolve`, else the actual usage) through `recordUsage` without a reservation (`addUsage`), best effort. Then it notes `warn` `model router could not record usage for <provider>/<model>: <code>`. The code is the `ModelRouterError` code, else `ERR_PRISM_MODEL_ROUTER_STATE`.
+      - An unreserved call whose `addUsage` fails gets the same note and no rethrow.
+      - Behavior change: a non-success outcome after output used to swallow the error silently. It now adds the note too.
+      - `requestMaxTokens` and `requestMaxCostUsd` are computed once per attempt and passed to `resolve`.
+    - `router/types.ts`: the `commitBudget` contract doc states the carry rule. `api.json` does not hold that doc text, so nothing was regenerated.
+    - Tests: `router_reservation_survives_window_roll` (probe AR6, through `createModelRouter` with `now`), `router_carried_reservation_counts_against_new_window` (store level: 800 carried, 300 denied and 200 admitted in the new window; an expired reservation is not carried; cleanup keeps a rolled row with a live reservation), and `router_success_settle_never_throws` (`createModelCallAroundHandler` with a store whose `commitBudget` throws: the stream yields `done`, 100 reserved tokens are charged, and one `warn` note is added). All three fail against HEAD's `state.ts` and `around.ts`: checked by swapping in the HEAD files, then restoring them. The model-router suite (58), including `aggregate-accounting.test.ts`, passes. `model-router-aggregate-budgets-example.test.ts` and `src/testing` (26) pass, and `examples/model-router-aggregate-budgets.ts` exits 0. `bun run typecheck` is green.
+    - Lint: `biome lint` is clean on the touched source and test files; the new test code is formatted. `biome check` still reports organize-imports findings in `index.ts`, `router/types.ts`, `aggregate-accounting.test.ts` and `selection.test.ts`, on import lines this task did not touch. They were already there before this task.
+    - Store implementations: only `createMemoryModelRouterStateStore` implements `ModelRouterStateStore` in the tree. The 0.12 Postgres state store is archived. A host's durable store must apply the same carry rule; the `commitBudget` contract doc now says so.
+    - No export moved: no baseline change, no sweep.
+    - Docs: README § behavior (window rule and settle rule); `CHANGELOG.md` `[Unreleased]` › Fixed.
+    - Later tasks:
+      - Task 3: `evictLruBudget` already skips rows that hold a live reservation, and rolled rows now keep carried reservations, so `pickEvictable` must keep that pin as well as the expired-window rule.
+      - Task 4: `settleAttempt` takes over the non-throwing commit path and `noteUsageFailure`, and `selectCandidate` takes over `requestMaxTokens` and `requestMaxCostUsd`.
 
-- [ ] Task 3: Model router store — evict only expired windows, otherwise fail closed
+- [x] Task 3: Model router store — evict only expired windows, otherwise fail closed
   - Acceptance Criteria:
     - Functional:
       - `evictLruRate` and `evictLruBudget` (`router/state.ts:451-468`) evict only a row whose window has expired (`now - windowStart >= windowMs`), least recently used first. With no expired row, the new key fails with `ModelRouterError("router state capacity exhausted", "ERR_PRISM_MODEL_ROUTER_STATE")`, as circuits already do (`evictClosedCircuit`, `:443-449`). Today a live rate or budget row is evicted and that principal's count and spend reset.
+      - A budget row that holds a live reservation is never evictable, even when its window has expired: since Task 2 a rolled window carries live reservations, and `cleanup` already keeps such rows (amended by Task 2).
       - The scan is one pass that keeps the best candidate (O(n)), not a sort of the whole map per new key (`:453-466`).
       - The README states the capacity (`maxRateKeys`, `maxBudgetKeys`, default 4,096, `router/limits.ts:9-10`), that it is per process, and that a host with more principals per window sets it higher or uses a durable state store.
       - Scenario: `budgets: { maxTokens: 1000, windowMs: 60_000 }`, `maxBudgetKeys: 4`; four principals each spend 900 tokens; a fifth principal's call fails `ERR_PRISM_MODEL_ROUTER_STATE`; the first principal's next 200-token call is still refused for budget (today the fifth call evicts the first principal and its spend resets to 0).
@@ -165,8 +212,17 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
       - `CHANGELOG.md`: `## [Unreleased]`, Security
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-14):
+    - What changed, `router/state.ts`: `evictLruRate` and `evictLruBudget` are replaced by `evictExpiredRate` and `evictExpiredBudget`, two three-line guards (`maxKeys` undefined or not reached → nothing) over one `pickEvictable(records, now)`. It scans the map once and keeps the least recently used row whose own window has expired (`now - windowStart >= windowMs`) and that holds no live reservation (`expiresAt > now`; rate rows have none). The tie-break is the same `keyOf` `localeCompare` the other sorts use. With no candidate it throws `router state capacity exhausted` (`ERR_PRISM_MODEL_ROUTER_STATE`), as `evictClosedCircuit` does. `consumeRate` now passes `now` to the rate evictor. Circuits, `cleanup` and `removeExpiredWindows` are unchanged.
+    - `router/types.ts`: the five `maxRateKeys` / `maxBudgetKeys` docs said "LRU eviction on insert"; they now state the expired-only rule and the fail-closed error. `api.json` holds no doc text, so nothing was regenerated.
+    - Tests (`model-router.test.ts`, new `describe` "model router store capacity (plan 260 Task 3)"): `router_capacity_does_not_reset_live_budget` (the scenario, through `createModelRouter` with `limits: { maxBudgetKeys: 4 }`: p5 fails `ERR_PRISM_MODEL_ROUTER_STATE`, p1's 200-token call fails `ERR_PRISM_MODEL_ROUTER_BUDGET`, p1 still reads 900), `router_capacity_does_not_reset_live_rate_count` (`rateLimit: { maxRequests: 1 }`, `maxRateKeys: 2`: p3 fails closed, p1's second request is still `ERR_PRISM_MODEL_ROUTER_RATE_LIMIT`), and `router_expired_window_is_evicted_first` (store level, budgets and rates: the expired row goes even though a live row is less recently used). All three fail with the pre-task evictors swapped back into today's `state.ts` (HEAD's file lacks Task 2's uncommitted work, so only the two functions were swapped), then pass after restore.
+    - Existing test changed: "caps and LRU-evicts rate/budget maps…" is renamed "caps rate/budget maps, evicting only expired windows and never a held reservation's row". Its m3 insert moved from `now: 2` to `now: 3`: at 2, m2's 2 ms window was still live, which the old LRU rule evicted and the new rule refuses. The rest of its sequence holds as written.
+    - Checks: model-router suite 61 pass; `model-router-aggregate-budgets-example.test.ts` 4 pass and `examples/model-router-aggregate-budgets.ts` exits 0; `src/testing` 22 pass; `bun run typecheck` green. `biome lint` clean on the touched files; the test file was formatted.
+    - Docs: README § behavior gains the state-capacity rule (limits, default 4,096, per process, raise the limit or use a durable `stateStore`); `CHANGELOG.md` `[Unreleased]` › Security, behavior-changing.
+    - No export moved: no baseline change, no sweep. `docs/limits.md` and `scripts/limits-inventory.json` record only the defaults, which did not change.
+    - Later tasks: none affected. Task 4 does not touch the store.
 
-- [ ] Task 4: Model router — the around generator split into selection, stream, and settle
+- [x] Task 4: Model router — the around generator split into selection, stream, and settle
   - Acceptance Criteria:
     - Functional:
       - Preconditions: Tasks 2–3 and plan 249 Tasks 5–6 are in the tree.
@@ -184,8 +240,9 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
       - Three functions and one state object.
     - API Notes and Examples:
       ```ts
-      for (const candidate of plan) { const attempt = await selectCandidate(…); yield* streamAttempt(attempt); await settleAttempt(attempt); }
+      while (hasNextCandidate(route)) { const attempt = await selectCandidate(route); if (!attempt) continue; if ((yield* streamAttempt(route, attempt)) === "returned") return; }
       ```
+      `settleAttempt` is called from inside `streamAttempt` (on `done`, on failure, and in its `finally` for an early close), not after `yield*`: a `done` event settles before it is yielded, and a consumer that stops early never resumes the generator.
     - Files to Create/Edit:
       - `packages/extensions/model-router/src/around.ts`
     - References:
@@ -198,8 +255,20 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
       - none — no behavior change
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-14):
+    - What changed, `around.ts` only. The handler builds one `RouteState` (request, `next`, context, identity, candidate list, `taskId`, `kind`, and the cross-attempt `attemptIndex`, `attemptCount`, `lastAttemptError`, `calledNext`). The generator is a five-line loop over `selectCandidate` and `streamAttempt`, then rethrows the last attempt error through `toHookError`.
+      - `selectCandidate(route)`: the request caps (`requestMaxTokens`, `requestMaxCostUsd`), `resolve`, the `denied` and `selected` decisions, and the skip past the selected fallback. It returns an `AttemptState`, or `undefined` when the candidate is denied and another remains; the last denial throws.
+      - `AttemptState` holds the selection and the flags that were loose `let`s: `hasEmittedOutput`, `usage`, `invocationError`, `streamAborted`, `shouldFallback`, `settled`.
+      - `streamAttempt(route, attempt)` returns `"returned"` or `"fallback"`. It is built from `openAttemptStream` (transform, `next` once for the same provider, else `context.call`), `pumpAttempt` (relays events; `nextInnerEvent`, `throwIfStreamAborted`, `observeEvent`), `finishAttempt`, and `failAttempt`; its `finally` settles `early_close` and closes the inner iterator.
+      - `settleAttempt(route, attempt, outcome)`: idempotent; `recordCircuitOutcome`, then `settleReserved` (release when no output and not success, else commit, with Task 2's non-throwing unknown-usage path and `noteUsageFailure`) or `settleUnreserved`.
+      - Small helpers: `usageTokens` replaces the two copies of the token sum; `larger` brings `mergeUsage` from complexity 17 to under 15; `resolveIdentity` and `buildCandidateList` come out of the handler.
+    - Approach amended: `settleAttempt` runs inside `streamAttempt`, not after `yield*` as the original sketch had it (reason in API Notes).
+    - Complexity: before, `biome lint --only=complexity/noExcessiveCognitiveComplexity` on the file reported 151 (generator), 127 (`settle`), 17 (handler) and 17 (`mergeUsage`) against Biome's default maximum of 15. After, it reports nothing: every function is at or under 15, below the task's bar of 25. The rule stays `off` in `biome.json`, so the check needs `--only`.
+    - Checks: model-router suites 61 pass, unmodified; `src/__tests__/model-router-aggregate-budgets-example.test.ts` 4 pass; `examples/model-router.ts` and `examples/model-router-aggregate-budgets.ts` exit 0; `bun run typecheck` green; `biome lint` and `biome check` clean on `around.ts`. No test changed, so no behavior change. The kernel `src/testing` suite (22) passes.
+    - No export moved (`index.ts` still re-exports only `isOutputEvent` and `createModelCallAroundHandler`): no baseline change, no sweep. No docs change.
+    - Later tasks: none affected.
 
-- [ ] Task 5: Workflows — `maxStateHistory` keeps the newest versions
+- [x] Task 5: Workflows — `maxStateHistory` keeps the newest versions
   - Acceptance Criteria:
     - Functional:
       - `updateWorkflowState` (`run/validation.ts:43-71`) no longer throws `ERR_PRISM_WORKFLOW_STATE_HISTORY` when `stateVersion + 1 >= maxStateHistory`. It records the new version and, when the history holds more than `maxStateHistory` versions, deletes the oldest version except version 0 (the run's initial state, which plan 249 Task 3 reads for a resumed child's delta).
@@ -242,8 +311,20 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
       - `CHANGELOG.md`: `## [Unreleased]`, Changed
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-14):
+    - What changed:
+      - `run/validation.ts`: the `ERR_PRISM_WORKFLOW_STATE_HISTORY` throw in `commitWorkflowState` is gone. After the new version is stored, `evictStateHistory(state)` drops every version other than 0 older than `stateVersion - maxStateHistory + 1`, so the map holds version 0 plus the newest `maxStateHistory`, at most `maxStateHistory + 1`. It is the one update path (`updateWorkflowState` and `applyWorkflowStateDelta` both go through `commitWorkflowState`). It checks every key instead of deleting one, so a checkpoint saved with more versions than the current window is trimmed on its next update too.
+      - `replay.ts`: when the source checkpoint has `stateHistory` and it has no entry for the target `stateVersionBefore`, replay throws `WorkflowCheckpointError("state version <n> is no longer kept (maxStateHistory <m>)", "ERR_PRISM_WORKFLOW_STATE_EVICTED")`. A checkpoint with no `stateHistory` at all keeps the old fallback to `state`.
+      - `errors.ts`: `WorkflowCheckpointError(message, code = "ERR_PRISM_WORKFLOW_CHECKPOINT")`; `code` is now typed `string`, not the literal type.
+      - `types.ts`: a doc comment on `WorkflowLimits.maxStateHistory` (versions kept, version 0 pinned, the eviction error, default 32).
+    - Tests: `cyclic-execution.test.ts` `state_history_is_a_window_not_a_lifetime_cap` (41 visits, default `maxStateHistory`; `maxSupersteps: 200` because a cycle requires it). Against HEAD's `validation.ts` it fails with `ERR_PRISM_WORKFLOW_STATE_HISTORY`. `composition-replay.test.ts` `state_history_keeps_version_zero` (window 2 after 5 updates keeps `0`, `4`, `5`) and `replay_from_evicted_version_fails_closed` (window 1; replay from the second node fails with the exact message and code; replay from the first node still restores version 0). The old `maxStateHistory: 2` rejection in "enforces inherited nesting and state ceilings" was removed: it asserted the behavior this task drops. `WorkflowRunResult` has no `stateVersion`, so the scenario asserts `state.visits` instead.
+    - Checks: workflows suite 244 pass; `bun run typecheck` green; `biome check` clean on the six files; `bun scripts/host-builder-index.mjs --check` fresh (its test hit the 5 s timeout under load, not a stale index); `bun scripts/retired-names.mjs` 0 hits.
+    - Baseline diff (`--update-baseline`): this task's row is `./workflows WorkflowCheckpointError`, `constructor(message: string); readonly code = "ERR_PRISM_WORKFLOW_CHECKPOINT"` → `constructor(message: string, code?: string); readonly code: string`. The update also rewrote rows in the other six baselines from the uncommitted work already in the tree (plans 253–260), none from this task. The gate's budget reds (kernel packed/unpacked bytes, file count, root exports, source lines; the extensions tarball packed bytes) were there before this task: `src/` is untouched and no export was added.
+    - Sweep: `bun scripts/retired-names.mjs --generate` added `ERR_PRISM_WORKFLOW_STATE_HISTORY` to `errorCodes`. The regeneration also picked up export rows from other uncommitted work (for example `defaultHookOutputDir`, `assertPathInsideRoots`) and dropped `finalAssistantMessage` (back as a live export since Task 1). The host-builder data (`api.json`, `errors.json`) was regenerated so the retired code leaves `errors.json`; that diff also carries other work's rows.
+    - Docs: workflows README (limits paragraph: versions kept, version 0, the eviction error); `CHANGELOG.md` `[Unreleased]` → Changed, a behavior-changing entry with the removed code.
+    - Later tasks: Task 7's default-checkpoint arithmetic now counts 33 versions (amended above); 8 MiB still fits. Task 6 (checkpoint cost) can rely on the history being at most `maxStateHistory + 1` entries.
 
-- [ ] Task 6: Workflows — checkpoint cost grows with new data, not with the run
+- [x] Task 6: Workflows — checkpoint cost grows with new data, not with the run
   - Acceptance Criteria:
     - Functional:
       - Each node output is redacted, serialized, and measured once, when the node settles; its byte count is kept on the node state and its serialized form is reused by later checkpoints. Today every checkpoint re-measures every output (`checkpoint-core.ts:74-87`) and stable-stringifies the whole value (`boundCheckpointValue`).
@@ -267,7 +348,7 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
       state.parts.outputs.set(nodeId, { json, bytes }); state.parts.history.set(version, { json, bytes });
       ```
     - Files to Create/Edit:
-      - `packages/extensions/workflows/src/run/checkpoint.ts`, `checkpoint-core.ts`, `run/main.ts` (state field), `run/node-execution.ts`, `run/validation.ts`
+      - `packages/extensions/workflows/src/run/checkpoint.ts`, `checkpoint-core.ts`, `run/main.ts` (state field), `run/node-execution.ts`, `run/validation.ts`, `util.ts` (`tryStableStringify`, `measureNodeOutput`)
       - `packages/extensions/workflows/src/__tests__/checkpoint-cost.test.ts`: new
     - References:
       - `ext-orchestration P1`
@@ -282,13 +363,30 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
       - `CHANGELOG.md`: `## [Unreleased]`, Changed (performance)
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-14):
+    - What changed:
+      - `util.ts`: added `tryStableStringify` (canonical JSON or `undefined` for omitted values) and `measureNodeOutput` (redacts, serializes, and enforces `maxNodeOutputBytes` once, returning `{ value, json, bytes, omitted }`; `boundNodeOutput` delegates to it).
+      - `checkpoint-core.ts`: defined `CheckpointParts` (`outputs`, `lastOutputs`, `iterations`, `history`, `nodes`, `completedNodeIds`, `workflowInput`, `metadata`, running byte totals, and per-adapter-redactor secondary cache `adapterCaches`) and a module-private `WeakMap<WorkflowCheckpointValue, PreparedCheckpointMeta>` (`attachPreparedCheckpoint`) so `saveCheckpoint` passes pre-measured sizes to `prepareCheckpointRecord` without changing any `WorkflowCheckpointAdapter` or `WorkflowCheckpointSaveInput` contract. `measureEnvelopeBytes` computes the exact canonical JSON UTF-8 byte length by substituting `0` (1 byte) for cached subtrees and summing their exact byte deltas. `prepareCheckpointRecord` uses the cached totals when attached (checking `meta.maxNodeOutputBytes` and `meta.totalBytes` in O(1), and running incremental per-part redaction when an adapter sets its own `redactor`), while preserving the full uncached path for direct adapter/test saves.
+      - `run/main.ts`: added `outputBytes?: number` to `RuntimeNodeState` and `parts: CheckpointParts` to `SchedulerState`, initialized with version `0` in `runWorkflow` and populated (with run-level redaction) in `resumeUnleased`.
+      - `run/checkpoint.ts`: added `createCheckpointParts`, `cacheNodeOutput`, `cacheNodeLastOutput`, `recordStateHistoryPart`, `deleteStateHistoryPart`, and incremental `syncNodeCheckpoint` / `syncNodeIterations` / `syncStaticParts` / `syncCompletedNodeIds`. Unchanged nodes and unchanged `stateHistory` versions are reused without re-cloning, re-redacting, or re-serializing; `workflowInput` and `metadata` are redacted once before caching so `state.parts` never holds unredacted data when `options.redactor` is configured.
+      - `run/node-execution.ts`: node settlement and loop iterations call `measureNodeOutput` once, record `nodeState.outputBytes`, and store the `SerializedPart` in `state.parts.outputs` / `state.parts.lastOutputs` (reusing the loop's final `outputPart` instead of re-measuring it on loop completion).
+      - `run/validation.ts`: `commitWorkflowState` serializes the redacted next state once, passes its pre-measured bytes to `validateState`, stores the `SerializedPart` via `recordStateHistoryPart`, and `evictStateHistory` removes dropped versions via `deleteStateHistoryPart`.
+    - Measurements (instrumented `JSON.stringify` byte counter over `createWorkflowCheckpoints` with a raw map `CheckpointStore`, 16 KiB per node output):
+      - Before: 50 nodes = 84,908,902 B; 200 nodes = 1,328,454,109 B (ratio 15.65x, quadratic; 4.26 s). State history (11 × 8 KiB versions across 50 nodes) = 9,655,908 B.
+      - After: 50 nodes = 869,180 B (506 calls); 200 nodes = 3,475,286 B (2,006 calls; ratio 4.00x, linear; 38 ms — 382x fewer bytes serialized). State history < 512 KiB and `stateHistory` object reused across unchanged checkpoints.
+    - Tests: new `packages/extensions/workflows/src/__tests__/checkpoint-cost.test.ts` (5 tests: `checkpoint_bytes_serialized_grow_linearly`, `state_history_is_serialized_once_and_not_recloned_across_checkpoints`, `checkpoint_value_unchanged_by_part_cache`, `checkpoint_exact_byte_bound_enforced_with_cache`, `checkpoint_parts_are_redacted` including adapter-redactor linear scaling). The 3 scaling/redaction tests failed against baseline before the edit and all 5 pass after.
+    - Checks: workflows suite 249/249 pass (including `checkpoint-conformance.test.ts`, `checkpoints.test.ts`, `kill-resume.test.ts`, `cyclic-durability.test.ts`); `bun run typecheck` green; `biome check` clean across all 7 touched files; `biome lint --only=complexity/noExcessiveCognitiveComplexity` reports 0 findings in `run/checkpoint.ts`.
+    - No public export moved or changed: no compat baseline change, no retired-names sweep.
+    - Docs: `CHANGELOG.md` `[Unreleased]` › Changed.
+    - Later tasks:
+      - Task 7: `state.parts` now maintains `nodesEntriesBytes`, `historyEntriesBytes`, `completedIdsBytes`, `currentStatePart`, `workflowInput`, and `metadataPart`, plus `nodeState.outputBytes`, so Task 7's pre-success projection helper in `run/checkpoint.ts` can sum the kept byte counts plus the candidate output in O(1). Note also that `createMemoryWorkflowCheckpoints` (`checkpoints.ts:162`) currently constructs `createMemoryCheckpointStore()` without passing `maxValueBytes` (which defaults to 1 MiB in `memory-checkpoints.ts:31`); when Task 7 raises `DEFAULT_MAX_CHECKPOINT_BYTES` to 8 MiB, `createMemoryWorkflowCheckpoints` will need to forward `maxValueBytes: limits.maxCheckpointBytes` (or raise the store default) so 8 MiB checkpoints do not fail inside `createMemoryCheckpointStore`.
 
-- [ ] Task 7: Workflows — the checkpoint size is checked before success is recorded, and the default limits agree
+- [x] Task 7: Workflows — the checkpoint size is checked before success is recorded, and the default limits agree
   - Acceptance Criteria:
     - Functional:
       - Precondition: Task 6 is in the tree. Read plan 249 Task 4's note first: if it pulled in the checkpoint-size check under the enabling rule, this task keeps that check, switches its projection to Task 6's kept sizes, and does only the default alignment below.
       - Before `onNodeSucceeded` records a success (`run/node-execution.ts:244-248`), the projected checkpoint size (kept parts plus the new output and the current state) is compared with `maxCheckpointBytes`. Over it, the node fails with `WorkflowRuntimeError("checkpoint would exceed maxCheckpointBytes (<projected> > <max>)", "ERR_PRISM_WORKFLOW_CHECKPOINT_BOUNDS")`; the failure goes through the normal failed path, whose checkpoint (without the output) fits, so the run ends `failed` and a resume does not re-run the node. Today the success is recorded, the checkpoint write throws a fatal error, and every resume re-runs the node and fails again.
-      - Default `maxCheckpointBytes` becomes 8 MiB, so one default node output (4 MiB) plus a full default state history (32 × 64 KiB = 2 MiB) fits. The README states the rule `maxNodeOutputBytes + maxStateBytes × (maxStateHistory + 1) ≤ maxCheckpointBytes` for the defaults and that the projection enforces it for host values (plan 239: the host's value is the cap; nothing throws at definition time).
+      - Default `maxCheckpointBytes` becomes 8 MiB, so one default node output (4 MiB) plus a full default state history (version 0 plus the newest 32, 33 × 64 KiB ≈ 2.06 MiB; plan 260 Task 5) fits. The README states the rule `maxNodeOutputBytes + maxStateBytes × (maxStateHistory + 1) ≤ maxCheckpointBytes` for the defaults and that the projection enforces it for host values (plan 239: the host's value is the cap; nothing throws at definition time).
       - Probe `p2.ts` P7: nodes `a → b`, each returning 600,000 bytes, memory checkpoints, default limits. With the old 1 MiB checkpoint limit set explicitly, `b` fails with the named code before its success is recorded, and a `resumeWorkflow` of the failed run does not run `b` again. With the new defaults the run succeeds.
     - Performance: One addition per node settle (Task 6's sizes).
     - Code Quality: The projection is one function in `checkpoint.ts`.
@@ -307,9 +405,9 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
       // ERR_PRISM_WORKFLOW_CHECKPOINT_BOUNDS: checkpoint would exceed maxCheckpointBytes (1250000 > 1048576)
       ```
     - Files to Create/Edit:
-      - `packages/extensions/workflows/src/limits.ts`, `run/checkpoint.ts`, `run/node-execution.ts`
+      - `packages/extensions/workflows/src/limits.ts`, `types.ts`, `checkpoint-core.ts`, `checkpoints.ts`, `run/checkpoint.ts`, `run/node-execution.ts`, `run/main.ts`
       - `packages/extensions/workflows/src/__tests__/checkpoint-bounds.test.ts`: new
-      - `scripts/compat-baseline/arnilo__prism-extensions.txt` (`DEFAULT_MAX_CHECKPOINT_BYTES` value, if the baseline records literal values); regenerate and record the diff
+      - `scripts/limits-inventory.json`, `docs/limits.md`, `packages/hosts/host-builder/data/` (regenerated for `ERR_PRISM_WORKFLOW_CHECKPOINT_BOUNDS`)
       - `packages/extensions/workflows/README.md` (limits table, the rule, checkpoint write size), `CHANGELOG.md`
     - References:
       - `ext-orchestration W6`; probe `probes/ext-orchestration/p2.ts` (P7); plan 249 Task 4
@@ -321,11 +419,30 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
     - Public API or behavior impacted: yes — a default and a failure point
     - Docs pages to create/edit:
       - `packages/extensions/workflows/README.md`
+      - `docs/limits.md` (via `scripts/limits-inventory.json`)
       - `CHANGELOG.md`: `## [Unreleased]`, Fixed
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-14):
+    - Plan 249 Task 4 check: its note recorded that the largest `prism-agent.build` checkpoint was 3,320 bytes, so W6 was not pulled in there; this task implements both the pre-success projection check and the 8 MiB default alignment.
+    - What changed:
+      - `limits.ts`: raised `DEFAULT_MAX_CHECKPOINT_BYTES` from `1 * 1024 * 1024` (1 MiB) to `8 * 1024 * 1024` (8 MiB).
+      - `types.ts`: documented `WorkflowLimits.maxCheckpointBytes` (default 8 MiB, pre-success projection, `ERR_PRISM_WORKFLOW_CHECKPOINT_BOUNDS`).
+      - `checkpoint-core.ts`: added `iterationsArrayBytes?: number` to `CachedNodePart` (for O(1) projection) and a module-private `WeakMap` (`registerAdapterLimits` / `getAdapterMaxCheckpointBytes`) so `run/checkpoint.ts` can read the adapter's configured `maxCheckpointBytes` without changing the public `WorkflowCheckpointAdapter` interface.
+      - `checkpoints.ts`: `createWorkflowCheckpoints` registers its `limits` via `registerAdapterLimits`; `createMemoryWorkflowCheckpoints` forwards `maxValueBytes: limits.maxCheckpointBytes` to `createMemoryCheckpointStore` so default 8 MiB (and larger host-configured) checkpoints do not hit the memory store's 1 MiB default.
+      - `run/checkpoint.ts`: added `resolveMaxCheckpointBytes` (stricter of `workflow.limits?.maxCheckpointBytes` and adapter `maxCheckpointBytes`, defaulting to `DEFAULT_MAX_CHECKPOINT_BYTES`) and one projection function `projectCheckpointBytes(state, nodeId, measured, result, options, extra?)` built on Task 6's cached byte counts in `state.parts` (handling DAG settlement, superstep non-loop settlement including `lastOutput` + appended `iterations` record under `maxIterationRecords`, and `loop` iteration checkpoints). Exported `syncNodeCheckpoint` so `onNodeSucceeded` updates `state.parts` synchronously for concurrent siblings (especially within a superstep wave). `saveCheckpoint` also checks `state.workflow.limits?.maxCheckpointBytes` before advancing `state.version`.
+      - `run/node-execution.ts`: extracted `failNode` for the normal failed path; before `onNodeSucceeded` (when `options.checkpoints` is present), compares `projectCheckpointBytes` against `resolveMaxCheckpointBytes` and on breach fails the node through `failNode` with `WorkflowRuntimeError("checkpoint would exceed maxCheckpointBytes (<projected> > <max>)", "ERR_PRISM_WORKFLOW_CHECKPOINT_BOUNDS")` without recording success or retrying; `onLoopIteration` applies the same projection before mutating `nodeState` / persisting, and `runNode`'s catch skips retries for `ERR_PRISM_WORKFLOW_CHECKPOINT_BOUNDS`; `onNodeSucceeded` calls `syncNodeCheckpoint` immediately after updating `nodeState`.
+      - `run/main.ts`: `resumeUnleased`'s `refusedBefore` check now refuses runs with a node failed under `ERR_PRISM_WORKFLOW_CHECKPOINT_BOUNDS` (as it already does for `not_idempotent`), throwing the saved `WorkflowRuntimeError` without re-running the node.
+    - Tests: new `packages/extensions/workflows/src/__tests__/checkpoint-bounds.test.ts` (4 tests: `oversized_checkpoint_fails_node_before_success` covering both adapter-level and `workflow.limits`-level 1 MiB caps plus `retries: 2` non-retry, `failed_for_checkpoint_bounds_is_not_rerun_on_resume`, `default_limits_fit_one_max_output_and_full_history` covering probe P7 under defaults and 1 × 4 MiB output + 33 × 64 KiB full state history, and `superstep_and_loop_nodes_enforce_checkpoint_bounds_before_success`). All 4 failed against the pre-task code and pass after.
+    - Checks: workflows suite 253/253 pass (including `checkpoint-cost.test.ts` unmodified); `apps/prism-agent/src/__tests__/workflow.test.ts` 5/5 pass; `bun run typecheck` green across all workspaces and `examples`; `biome check` clean on all 8 touched files; `biome lint --only=complexity/noExcessiveCognitiveComplexity` reports 0 findings in `run/checkpoint.ts`, `checkpoints.ts`, and `limits.ts`; `bun scripts/retired-names.mjs` 0 hits in 2,311 files; `bun scripts/host-builder-index.mjs --check` fresh (regenerated `packages/hosts/host-builder/data/` for `ERR_PRISM_WORKFLOW_CHECKPOINT_BOUNDS`).
+    - Compat baseline: `scripts/compat-baseline/arnilo__prism-extensions.txt` records `DEFAULT_MAX_CHECKPOINT_BYTES` by type (`const DEFAULT_MAX_CHECKPOINT_BYTES: number`), not literal value, and no public export or signature changed; no baseline update needed.
+    - Docs & inventory: updated `DEFAULT_MAX_CHECKPOINT_BYTES` to `8388608` in `scripts/limits-inventory.json` and `docs/limits.md` (verified `docs/limits.md` matches `renderDocs(readInventory())`); updated `packages/extensions/workflows/README.md` (limits table, `maxNodeOutputBytes + maxStateBytes × (maxStateHistory + 1) ≤ maxCheckpointBytes` rule, pre-success projection, and `createMemoryWorkflowCheckpoints` forwarding) and `CHANGELOG.md` `[Unreleased]` › Fixed.
+    - Later tasks:
+      - Task 8: `run/node-execution.ts` now routes terminal node failures through `failNode`; keep the non-retry guard for `ERR_PRISM_WORKFLOW_CHECKPOINT_BOUNDS`.
+      - Task 10: if `visitStart?` is added to `WorkflowNodeCheckpoint`, include it in `measureProjectedNodeBytes`'s `nodeSkeleton` in `run/checkpoint.ts` so projection stays byte-exact.
+      - Task 11: `resumeUnleased`'s `refusedBefore` check in `run/main.ts` now refuses both `"not_idempotent"` and `"ERR_PRISM_WORKFLOW_CHECKPOINT_BOUNDS"`.
 
-- [ ] Task 8: Workflows — a failure aborts sibling work, and `timeoutMs` is enforced
+- [x] Task 8: Workflows — a failure aborts sibling work, and `timeoutMs` is enforced
   - Acceptance Criteria:
     - Functional:
       - Each run creates one internal `AbortController` (`state.runAbort`). Every node attempt's signal combines it with the run signal and the node timeout (`run/node-execution.ts:95-97`); every fan-out item gets an item signal derived from it plus a fan-out controller.
@@ -350,8 +467,9 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
       functionNode({ timeoutMs: 5_000, retries: 1, execute: (ctx) => fetchReport(ctx.signal) }); // fails at 5 s, retried once
       ```
     - Files to Create/Edit:
-      - `packages/extensions/workflows/src/run/{node-execution,superstep,scheduler,main}.ts`, `nodes/fan-out.ts`, `errors.ts`
+      - `packages/extensions/workflows/src/run/{node-execution,superstep,scheduler,main}.ts`, `nodes/{fan-out,agent-node}.ts`, `errors.ts`
       - `packages/extensions/workflows/src/__tests__/fan-out.test.ts`, `run.test.ts`
+      - `packages/hosts/host-builder/data/errors.json` (regenerated for the two new error codes)
       - `packages/extensions/workflows/README.md` (`timeoutMs`, failure behavior), `CHANGELOG.md`
     - References:
       - `ext-orchestration W8`, `ext-orchestration W9`; probe `probes/ext-orchestration/p2.ts` (P6)
@@ -368,8 +486,24 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
       - `CHANGELOG.md`: `## [Unreleased]`, Fixed
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-14):
+    - What changed:
+      - `errors.ts`: added internal constants and helpers `WORKFLOW_SIBLING_FAILED_CODE` (`ERR_PRISM_WORKFLOW_SIBLING_FAILED`), `WORKFLOW_NODE_TIMEOUT_CODE` (`ERR_PRISM_WORKFLOW_NODE_TIMEOUT`), `siblingFailedError`, `nodeTimeoutError`, `isSiblingFailedError`, and `isNodeTimeoutError`. No public export changed.
+      - `run/main.ts`: added `runAbort: AbortController` to `SchedulerState`, initialized in `runWorkflow` and `resumeUnleased`.
+      - `run/scheduler.ts` and `run/superstep.ts`: `abortAllSessions` is now a single listener on `state.runAbort.signal` (cleaned up in `finally`), and `options.signal` forwards into `state.runAbort`. On the first fatal error (exhausted node failure, fatal checkpoint failure, or `maxSupersteps`), `state.runAbort` is aborted with `siblingFailedError(source)` before waiting for other workers; sibling-abort errors caught from cancelled workers never overwrite `fatalError` or `state.status`, and final error throwing preserves the first failure (`fatalError`) over map-iteration order.
+      - `run/node-execution.ts`: every node attempt combines `[options.signal, state.runAbort.signal, timeoutAbort?.signal]`, and retry backoff `sleep` listens to `[options.signal, state.runAbort.signal]`. Added `raceAttemptTimeout` for `timeoutMs`: settles at expiry with `nodeTimeoutError(nodeId, timeoutMs)`, aborts `timeoutAbort` and any active session for the node, allows retries (timeouts are not treated as run aborts), clears the timer on normal settlement, and catches any late resolve/reject of a detached attempt (logging once at `debug` through `(options.parent?.prism ?? options.prism)?.log.debug` with redacted error text, never raw output). In `runNode`'s `catch`, siblings stopped on `ERR_PRISM_WORKFLOW_SIBLING_FAILED` (or `AbortError` while `state.runAbort.signal.reason` is `ERR_PRISM_WORKFLOW_SIBLING_FAILED` and `!options.signal?.aborted`) are recorded `aborted` without overwriting `state.status`. `failNode` sets `state.status = "failed"` and aborts `state.runAbort` before awaiting event/checkpoint I/O, keeping Task 7's non-retry guard for `ERR_PRISM_WORKFLOW_CHECKPOINT_BOUNDS`. Nested `workflowNode` now forwards `signal: ctx.signal` so sibling failure and `timeoutMs` propagate into child runs.
+      - `nodes/fan-out.ts`: `runFanOutPool` creates a per-pool `fanOutAbort`, derives `itemSignal = combineSignals([options.signal, fanOutAbort.signal])`, passes `itemSignal` to `run(index, itemSignal)` and `wait(backoff)`, and aborts `fanOutAbort` with `siblingFailedError(<nodeId>[<index>])` on the first non-`profile_busy` failure before `Promise.allSettled(runners)` waits, rethrowing the first failing item's error.
+      - Prerequisite fix in `nodes/agent-node.ts`: `Session.run` resolves with `{ status: "aborted" }` on abort rather than throwing, so `executeAgentNode` previously treated an aborted child session as succeeded. It now throws `ctx.signal.reason` (when an `Error`) or `WorkflowAbortError` on `runResult.status === "aborted"`, and its `finally` guards `activeSessions.delete(ctx.nodeId)` by session identity (`activeSessions.get(ctx.nodeId) === session`) so a timed-out detached attempt's `finally` cannot evict a retry attempt's session.
+    - Note on detached-attempt debug logging: `WorkflowEvent` is a closed public union with no debug log variant, so detached late settlements log once at `debug` via `(options.parent?.prism ?? options.prism)?.log.debug(...)` (the package logger on `PackageAPI`).
+    - Tests: added 4 tests in `packages/extensions/workflows/src/__tests__/run.test.ts` (`node_timeout_is_enforced_when_signal_is_ignored` covering probe P6 plus late resolve/reject debug logging, `node_timeout_is_retried` covering signal-ignoring retry, signal-honouring `AbortError` retry, and retry exhaustion, `dag_failure_aborts_running_function_node_signal`, and `siblings_stopped_by_failure_are_aborted_not_failed` across both DAG and supersteps with function + agent siblings ordered before the failing node) and 1 test in `packages/extensions/workflows/src/__tests__/fan-out.test.ts` (`fan_out_failure_aborts_in_flight_items` covering 8 concurrent agent items and signal-ignoring function items). All 5 failed against the pre-task code and pass after (606 ms total).
+    - Checks: workflows suite 258/258 pass; `apps/prism-agent/src/__tests__/workflow.test.ts` 5/5 pass; `bun run typecheck` green across all workspaces and `examples`; `biome check` clean across all 9 touched source/test files; `bun scripts/retired-names.mjs` 0 hits in 2,312 files; `bun scripts/host-builder-index.mjs` regenerated `packages/hosts/host-builder/data/errors.json` for `ERR_PRISM_WORKFLOW_SIBLING_FAILED` and `ERR_PRISM_WORKFLOW_NODE_TIMEOUT` and `--check` reports fresh.
+    - No public export moved or changed: no compat baseline change, no retired-names sweep additions.
+    - Docs: updated `packages/extensions/workflows/README.md` (failure cancellation, `timeoutMs`, and `fanOut` item abort) and `CHANGELOG.md` `[Unreleased]` › Fixed.
+    - Later tasks:
+      - Task 9: `nodes/agent-node.ts` now throws on `runResult.status === "aborted"` and checks session identity in `finally` before deleting from `activeSessions`; preserve both when adding `session.close()` and `session.continue()`.
+      - Task 11: both `run/scheduler.ts` and `run/superstep.ts` now wire `abortAllSessions` as a listener on `state.runAbort.signal`, forward `options.signal` to `state.runAbort`, and share identical fatal-error recording and first-failure throw logic — fold that into `runSchedulerShell`.
 
-- [ ] Task 9: Agent nodes close what they open and continue what was interrupted
+- [x] Task 9: Agent nodes close what they open and continue what was interrupted
   - Acceptance Criteria:
     - Functional:
       - `executeAgentNode` (`nodes/agent-node.ts:51-188`) closes the session it opened (not one supplied by `node.session`) in its `finally`, also when the node suspends: every resume reopens the session by id (`:77-78`, `run/main.ts:374-392`).
@@ -393,8 +527,9 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
       agentNode({ agent, worktree: { dispose: "dispose" }, retries: 2 }); // each failed attempt's worktree is released before the next
       ```
     - Files to Create/Edit:
-      - `packages/extensions/workflows/src/nodes/agent-node.ts`, `job.ts` (shared helper)
+      - `packages/extensions/workflows/src/nodes/agent-node.ts`, `job.ts` (shared helper), `types.ts` (additive `WorkflowLoopIterationRecord.worktree?`), `checkpoints.ts` & `run/checkpoint.ts` (redact `iteration.worktree`), `run/node-execution.ts` (pass `maxIterationRecords`)
       - `packages/extensions/workflows/src/__tests__/agent-node.test.ts`, `agent-node-worktree.test.ts`, `kill-resume.test.ts`
+      - `scripts/compat-baseline/arnilo__prism-extensions.txt`, `packages/hosts/host-builder/data/api.json`
       - `packages/extensions/workflows/README.md`, `CHANGELOG.md`
     - References:
       - `ext-orchestration W10`, `ext-orchestration W12`; REPORT §3.5
@@ -411,8 +546,24 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
       - `CHANGELOG.md`: `## [Unreleased]`, Fixed
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-14):
+    - Unverified assumption measurement (100 sequential `agentNode` runs on one worker agent via `worker.inspect().sessions.open`): **100 before → 0 after**.
+    - What changed:
+      - `nodes/agent-node.ts`:
+        - Tracks `ownedSession = !node.session` and closes `session` (`await session.close().catch(() => undefined)`) in `finally`, including on failure and suspension (preserving Task 8's `activeSessions.get(ctx.nodeId) === session` identity guard and `runResult.status === "aborted"` throw). Supplied sessions (`node.session`) are never closed.
+        - Tracks `outcome` (`"succeeded" | "suspended" | "failed"`) and `worktreeDisposed` with one idempotent `disposeWorktree()` helper (preventing double-dispose on `profile_busy` + `dispose: "dispose"` and clearing `durable.nodeState.worktree` when disposed). Suspended runs keep their worktree until resumed; completed runs dispose under `dispose: "dispose"`; failed attempts that created their worktree (`createdHere`) dispose it before retry under `dispose: "dispose"`, reuse it via `workspace.worktree.bound` under `dispose: "keep"` when `node.session` is supplied, and otherwise record `{ path, branch }` on `durable.nodeState.iterations` (`recordFailedAttemptWorktree`, honouring `maxIterationRecords` and incrementing `nodeState.iteration` so `validateLoopCheckpointFields` stays valid).
+        - Extracted `continueOrRunSession({ session, priorLeafId, runOptions, nextInput })` (shared with `job.ts`) and `continueInterruptedChild`. On an interrupted `agentNode` resume with `resumeSession` and no `ctx.resume`, preserves `priorLeafId` (not overwritten during `durable.opened()` so a second kill before settle still sees the original pre-run leaf), calls `session.continue(runOptions)`, maps `AgentDecisionError` to a suspended `RunResult` (`child_session_suspended`), and on `SessionContinueError` reads `branchRunResult` when the leaf advanced (checking `messages.length > 0` if `priorLeafId` was absent, so a legacy/synthetic checkpoint without `leafId` whose session only has its `links` metadata entry still runs the input) or runs the input when the leaf is unchanged.
+      - `job.ts`: `startRun` now delegates its continue-or-run rule to `continueOrRunSession` imported from `./nodes/agent-node.js`.
+      - `types.ts`, `checkpoints.ts`, `run/checkpoint.ts`, `run/node-execution.ts`: added additive `readonly worktree?: AgentNodeWorktreeOutput;` to `WorkflowLoopIterationRecord` (redacted in `serializeIterationRecord` and `redactCheckpointOutputs`), and forwarded `maxIterationRecords: state.workflow.limits?.maxIterationRecords` in `AgentNodeDurability`.
+    - Tests: added `agent_node_closes_opened_session` (success, suspend + resume, and failure) and `agent_node_does_not_close_supplied_session` in `agent-node.test.ts`; `failed_attempt_worktree_disposed_before_retry` (`dispose: "dispose"`, `dispose: "keep"` fresh-session `iterations` record, and `dispose: "keep"` supplied-session reuse) in `agent-node-worktree.test.ts`; and `interrupted_agent_node_continues_not_resends` (in-flight kill continue, completed-before-checkpoint branch read, unchanged-leaf fresh run, and suspended-before-checkpoint suspension) in `kill-resume.test.ts`. All three new defect tests failed against pre-change code and pass after.
+    - Checks: workflows suite 262/262 pass (including `agent-job.test.ts`); `apps/prism-agent/src/__tests__/workflow.test.ts` 5/5 pass; `examples/workflow-sqlite-resume.ts` exits 0; `bun run typecheck` green across all workspaces and `examples`; `biome check` clean across all 9 touched source/test files; `bun scripts/retired-names.mjs` 0 hits in 2,311 files; `bun scripts/host-builder-index.mjs` regenerated `packages/hosts/host-builder/data/api.json` and `--check` reports fresh.
+    - Baseline diff (`bun scripts/release.mjs gate --update-baseline`): this task's only row is `./workflows WorkflowLoopIterationRecord`, adding `readonly worktree?: AgentNodeWorktreeOutput;` (additive, 0 removals). The release gate's pre-existing kernel / extensions budget ceiling reds from earlier uncommitted Phase 21 work remain unchanged (`src/` untouched).
+    - Docs: updated `packages/extensions/workflows/README.md` (`agentNode` session lifetime, failed-attempt worktree disposal/recording, and `"resume-session"` continue behavior) and `CHANGELOG.md` `[Unreleased]` › Fixed.
+    - Later tasks:
+      - Task 10: `WorkflowLoopIterationRecord` now has optional `worktree?`; loop iteration records are unaffected.
+      - Task 12: delegate's `rebind` worktree resume follows the same `workspace.worktree.rebind` pattern kept intact in `agent-node.ts`.
 
-- [ ] Task 10: A `loop` node revisited in a cycle runs a new visit (conditional on plan 249 Task 2's note)
+- [x] Task 10: A `loop` node revisited in a cycle runs a new visit (conditional on plan 249 Task 2's note)
   - Acceptance Criteria:
     - Functional:
       - Precondition: read plan 249 Task 2's note. If it recorded that a `loop` node revisited in a cycle does **not** replay, this task adds the regression test below and closes with that note. Otherwise the rest applies.
@@ -438,9 +589,9 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
       // checkpoint node record: { nodeId: "loop", status: "succeeded", iteration: 4, visitStart: 2, iterations: [ … ] }
       ```
     - Files to Create/Edit:
-      - `packages/extensions/workflows/src/run/{node-execution,superstep,checkpoint,main}.ts`, `types.ts`
-      - `packages/extensions/workflows/src/__tests__/loop.test.ts`, `cyclic-durability.test.ts`
-      - `scripts/compat-baseline/arnilo__prism-extensions.txt` (additive `visitStart?`); regenerate and record the diff
+      - `packages/extensions/workflows/src/run/{node-execution,superstep,checkpoint,main}.ts`, `checkpoint-core.ts`, `types.ts`
+      - `packages/extensions/workflows/src/__tests__/cyclic-durability.test.ts`, `nested-visits.test.ts` (note: `loop.test.ts` tests `workflowLoop`, not `loopNode`)
+      - `scripts/compat-baseline/arnilo__prism-extensions.txt` (additive `visitStart?`), `packages/hosts/host-builder/data/api.json`; regenerate and record the diff
       - `packages/extensions/workflows/README.md`, `CHANGELOG.md`
     - References:
       - `ext-orchestration W3` (the loop-node case found while drafting plan 249; plan 249 Task 2 tests it)
@@ -456,8 +607,26 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
       - `CHANGELOG.md`: `## [Unreleased]`, Fixed
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-14):
+    - Precondition checked: plan 249 Task 2's note (`plans/249-…md:136`) confirmed the replay defect (`loop_node_revisit_in_a_cycle_replays_its_last_output` in `nested-visits.test.ts` ran the body once across 3 visits, with or without checkpoints, and noted "Plan 249 Further Actions holds the fix; flip this then").
+    - What changed:
+      - `types.ts`: added additive `readonly visitStart?: number;` to `WorkflowNodeCheckpoint`.
+      - `checkpoint-core.ts`: preserved `visitStart` in `redactNodeForAdapter` (so adapters sharing a redactor do not strip it on save), included `visitStart` in `measureRedactedNodeBytes` skeleton for exact byte accounting, and validated `visitStart` in `validateLoopCheckpointFields` (non-negative safe integer and `visitStart <= (node.iteration ?? 0)`).
+      - `run/main.ts`: added `visitStart?: number` to `RuntimeNodeState` and extracted `hasDoneLoopVisit(node)` (`last?.done && last.iteration >= (node.visitStart ?? 0) && (node.iteration ?? 0) === last.iteration + 1`). Updated `resumeUnleased`'s `interrupted` filter to use `hasDoneLoopVisit` (so an `idempotent: "fail"` loop killed mid-visit-2 before visit 2 finishes is properly refused with `not_idempotent` rather than fooled by visit 1's done record), restored `visitStart`, and guarded `lastOutput` fallback to `saved.iterations.at(-1).output` so a resume at the start of a new visit (`last.iteration < visitStart`) starts with `lastOutput: undefined`. Prerequisite fix in `resumeReadySet`: in superstep mode, included `saved.status === "running"` alongside `saved.status === "failed"` so a `loop` node that crashed after persisting its done iteration and before the superstep wave barrier (excluded from `interrupted` and with `readyNodeIds: []`) is scheduled to replay its done output once instead of being silently skipped.
+      - `run/checkpoint.ts`: checked `node.visitStart !== c.visitStart` in `nodeMatchesCached`, and included `visitStart` in `syncNodeCheckpoint` (checkpoint and `nodeSkeleton`) and `measureProjectedNodeBytes` (`nodeSkeleton`) so cached and projected checkpoint byte counts remain exact.
+      - `run/superstep.ts`: in `resolvePendingActivations`, when a `loop` node with `status === "succeeded"` is activated again, sets `nodeState.visitStart = nodeState.iteration ?? nodeState.iterations?.length ?? 0` before setting `status = "ready"`.
+      - `run/node-execution.ts`: in `executeNode` `case "loop"`, scoped the replay guard via `hasDoneLoopVisit(nodeState)`, initialized `previousOutput = firstIteration > visitStart ? nodeState?.lastOutput : undefined`, and counted `maxIterations` per visit (`iteration - visitStart < maxIterations`) while keeping `iteration` and `iterationId` monotonically increasing across visits.
+    - Tests:
+      - Added 4 tests in `packages/extensions/workflows/src/__tests__/cyclic-durability.test.ts` (`loop node revisits in cycles (plan 260 Task 10)`): `loop_node_revisit_runs_a_new_visit` (both with and without checkpoints, asserting 6 body runs, 6 unique `iterationId`s, per-visit `previousOutput` reset, and persisted `iteration: 6, visitStart: 4`), `loop_node_crash_after_done_iteration_returns_it_once` (first visit crash after done before superstep barrier, revisit crash after done at `visitStart: 2`, revisit crash mid-visit with `idempotent: "fail"` rejecting `not_idempotent`, and kill right after the wave barrier with `visitStart: 2` resuming fresh), `loop_node_max_iterations_counts_per_visit` (6 iterations across 3 visits with `maxIterations: 2`, and `WorkflowLoopLimitError` after 2 iterations on visit 2), and `loop_checkpoint_without_visit_start_loads` (legacy checkpoint without `visitStart` resuming as `visitStart: 0`, plus fail-closed parse validation of negative / out-of-range `visitStart`).
+      - Flipped `loop_node_revisit_in_a_cycle_replays_its_last_output` → `loop_node_revisit_in_a_cycle_runs_each_visit` (`bodyRuns === 3`) in `packages/extensions/workflows/src/__tests__/nested-visits.test.ts`.
+      - All 5 tests failed against pre-change code and pass after.
+    - Checks: workflows suite 266/266 pass; `apps/prism-agent/src/__tests__/workflow.test.ts` 5/5 pass; `bun run typecheck` green across all workspaces and `examples`; `biome check` clean across all 8 touched source/test files; `bun scripts/retired-names.mjs` 0 hits in 2,313 files; `bun scripts/host-builder-index.mjs` regenerated `packages/hosts/host-builder/data/api.json` and `--check` reports fresh.
+    - Baseline diff (`bun scripts/release.mjs gate --update-baseline`): this task's only row is `./workflows WorkflowNodeCheckpoint`, adding `readonly visitStart?: number;` (additive, 0 removals). The release gate's pre-existing kernel / extensions budget ceiling reds from earlier uncommitted Phase 21 work remain unchanged (`src/` untouched).
+    - Docs: updated `packages/extensions/workflows/README.md` (loop revisits, `visitStart`, per-visit `maxIterations`, and crash-resume within the active visit) and `CHANGELOG.md` `[Unreleased]` › Fixed.
+    - Later tasks:
+      - Task 11: `resumeUnleased` now calls `hasDoneLoopVisit(node)` in `interrupted`, restores `visitStart` with the `visitStart`-guarded `lastOutput` fallback, and `resumeReadySet` schedules `saved.status === "running"` in superstep mode; preserve all three when splitting `resumeUnleased` into `loadForResume` / `rebuildNodeStates`.
 
-- [ ] Task 11: Workflows run modules — one scheduler shell and a split resume, without dead code
+- [x] Task 11: Workflows run modules — one scheduler shell and a split resume, without dead code
   - Acceptance Criteria:
     - Functional:
       - Preconditions: Tasks 5–10 and plan 241 Task 6 (`resumeReadySet`) are in the tree.
@@ -480,7 +649,8 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
       export async function executeSuperstepScheduler(state, options) { return runSchedulerShell(state, options, superstepWaves); }
       ```
     - Files to Create/Edit:
-      - `packages/extensions/workflows/src/run/{scheduler,superstep,main,skip,node-execution}.ts`, `run/shell.ts` (new, tentative name), `util.ts`
+      - `packages/extensions/workflows/src/run/{scheduler,superstep,main,skip,node-execution}.ts`, `run/shell.ts` (new), `util.ts`
+      - `packages/hosts/host-builder/data/errors.json` (regenerated: error-site file/line moves only)
     - References:
       - `ext-orchestration` complexity ("workflows/src/run/main.ts:248-526 `resumeUnleased`"; "node-execution.ts … scheduler.ts and superstep.ts repeat about 100 lines"); `ext-orchestration` simplification (dead `exactOwnershipKey`, unused `emit`)
   - Test Cases to Write:
@@ -491,8 +661,22 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
       - none — no behavior change
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-14):
+    - What changed:
+      - New `run/shell.ts`: `runSchedulerShell(state, options, body)` owns everything the two schedulers repeated: concurrency (`state.concurrency` is now set for superstep runs too; nothing in superstep mode read it before, because pacing reads it only when it is set), the nested-depth and node-count checks, `validateState`, the bus and emitter, the `abortAllSessions` listener on `state.runAbort` (Task 8), forwarding `options.signal`, `workflow_started` / `workflow_resumed`, the first checkpoint, the terminal persist, `workflow_finished`, the error mapping (`throwIfTerminalFailure`) and the result (`formatRunResult`). The body gets a `SchedulerShellContext` with three shared fatal-error writers: `recordNodeFailure` (Task 8's sibling-skip and first-failure rule, once instead of twice), `abortFromSignal`, and `failRun` (the `maxSupersteps` breach). `onAbort(cb)` lets the DAG loop register its `kick` so an abort still wakes it, as before.
+      - `run/scheduler.ts`: `executeScheduler` routes supersteps as before; the DAG path is `runSchedulerShell(state, options, dagReadyLoop)`, with `dagReadyLoop` (the ready-set loop plus kick/wait) and `finalizeDagState` (the status table). `executeSchedulerBody` is gone.
+      - `run/superstep.ts`: `executeSuperstepScheduler` initialises `superstep` / `pendingActivations`, then `runSchedulerShell(state, options, superstepWaves)`. The wave loop calls `finishIdleSuperstep`, `runSuperstepWave` (the worker pool) and `emitWaveFinished`. The local `formatResult` copy is gone. `abortRemaining` and `resolvePendingActivations` (with Task 10's `visitStart` rule) are unchanged.
+      - `run/main.ts`: `resumeUnleased` is now a ~90-line sequence: `loadForResume` (validate options, load, ownership, schemaVersion, definition hash), `checkInterruptedNodes` (Task 10's `hasDoneLoopVisit` filter, Task 7's `refusedBefore` check for `not_idempotent` and `ERR_PRISM_WORKFLOW_CHECKPOINT_BOUNDS`, and the `not_idempotent` save), `resolveResumeDecision` (resume input, saved approval, owner, suspensions), `rebuildNodeStates` / `rebuildSingleNodeState` (the per-node loop, keeping Task 10's `visitStart` restore and its guarded `lastOutput` fallback; `interrupted.some` became a `Set` lookup), the existing `resumeReadySet` (unchanged, so Task 10's `saved.status === "running"` superstep rule stays), `runRestoreHooks`, `restoreStateHistory`, and `applyNestedDeny`. `runWorkflow`'s ready-set build moved into `initialReadyNodes` / `collectReachable`. The lease wrapper (`resumeWorkflow`) is unchanged.
+      - `run/node-execution.ts` (needed to meet the complexity bar): `runNode` (92) is split into `hydrateLoopIterations`, `executeNodeAttempt` (signal, context and timeout race), `createLoopIterationStart` / `createLoopIterationFinish` (the two loop closures, Task 7's projection check unchanged), `handleAttemptFailure` + `waitForRetryBackoff` + `abortNode` (the sibling / abort / retry / `failNode` table; the three copies of the `aborted` + `node_failed` emit are now one helper), `suspendNode`, and `settleNodeOutput` (Task 7's pre-success projection). `executeNode` (100) is a dispatch over `executeRouteNode`, `executeFanOutNode`, `executeJoinNode`, `executeLoopNode`, and `executeNestedWorkflowNode`; one `NodeExecutionResult` interface replaces the inline return type.
+      - Dead code: `exactOwnershipKey` deleted from `util.ts` (no callers per `graft callers` / `graft grep`). `releaseSuccessors` lost its unused `emit` parameter and its `void emit`; its two callers (`skipNode`, `onNodeSucceeded`) were updated.
+    - Complexity (`biome lint --only=complexity/noExcessiveCognitiveComplexity packages/extensions/workflows/src/run/`): before, the largest were `resumeUnleased` 127, `executeNode` 100, `executeSuperstepScheduler` 98, `runNode` 92, `executeSchedulerBody` 79, the superstep `worker` 65, `runWorkflow` 40. After, the highest is 32 (`onNodeSucceeded`, untouched), then `resolvePendingActivations` 31, `superstepWaves` 30, `executeNestedWorkflowNode` 29. Every function is below the task's bar of 40.
+    - Checks: workflows suite 266/266 pass, unmodified (same count as before the task); `apps/prism-agent/src/__tests__/workflow.test.ts` and `observability/src/__tests__/workflow-spans.test.ts` pass (272/272 together with the workflows suite); `examples/workflow-sqlite-resume.ts`, `workflow-parallel-research.ts` and `workflow-event-sink.ts` exit 0; `bun run typecheck` is green across all workspaces and `examples`; `biome check` is clean on `run/` and `util.ts`; `bun scripts/retired-names.mjs` reports 0 hits in 2,312 files. No test changed, so there is no behavior change.
+    - Host-builder data: `bun scripts/host-builder-index.mjs` regenerated `errors.json`. The diff only moves error sites: `ERR_PRISM_WORKFLOW_FAILED` and `ERR_PRISM_WORKFLOW_NESTED_DEPTH` from `scheduler.ts` to `shell.ts`, plus `main.ts` line shifts for `ERR_PRISM_WORKFLOW_CHECKPOINT_BOUNDS` and `ERR_PRISM_WORKFLOW_SUSPEND`. `--check` now reports fresh.
+    - Compat baseline: `exactOwnershipKey` is not exported from `@arnilo/prism-extensions/workflows` (it is absent from `arnilo__prism-extensions.txt`). Its only baseline row is in the archived 0.12 `arnilo__prism-core.txt`, which has no live package. No export moved, so there is no baseline regeneration and no sweep addition.
+    - Docs: none (internal structure).
+    - Later tasks: none affected. Tasks 12–18 do not touch `run/`.
 
-- [ ] Task 12: Delegate — a suspended isolated child resumes after a restart
+- [x] Task 12: Delegate — a suspended isolated child resumes after a restart
   - Acceptance Criteria:
     - Functional:
       - `SuspendedChild` (`delegate/src/runtime.ts:119-126`) gains `worktree?: { path: string; branch: string; parentBranch: string }`, written by `finishLeg` when an isolated child suspends.
@@ -515,8 +699,9 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
       { child: "coder", delegationId: "dlg_3_ab12cd34", brief: "Fix the parser", worktree: { path: "/repo/.prism/worktrees/s_9", branch: "prism/s_9", parentBranch: "main" } }
       ```
     - Files to Create/Edit:
-      - `packages/extensions/delegate/src/runtime.ts`
-      - `packages/extensions/delegate/src/__tests__/isolation-resume.test.ts`: new (tentative name)
+      - `packages/extensions/delegate/src/{runtime,isolation}.ts`
+      - `packages/extensions/delegate/src/__tests__/{isolation,package}.test.ts` (reuse the Git and nested approval fixtures)
+      - `scripts/compat-baseline/arnilo__prism-extensions.txt` and `packages/hosts/host-builder/data/api.json`
       - `packages/extensions/delegate/README.md` (line 147's sentence), `CHANGELOG.md`
     - References:
       - `ext-orchestration D1`; `plans/backlog.md` "Rebind a recorded worktree after a process kill" (done for workflows; this task applies the same rebind to delegate) and "Resume a suspended delegated child" (`plans/backlog.md:668`; the runtime now has `resume`, so the entry is partly stale — the executor checks it after Tasks 12–13 and updates or removes it, naming the change in the task note)
@@ -531,8 +716,15 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
       - `CHANGELOG.md`: `## [Unreleased]`, Fixed
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-14):
+    - `finishLeg` saves the checkout path, child branch and parent branch. The parent close hook previously removed the checkout during agent disposal. It now leaves a suspended sync checkout intact when the workspace supports rebind. Abandoning that suspension leaves the checkout on disk. Async cleanup remains unchanged for Task 13.
+    - Resume uses the held handle first. After restart it asks the workspace to verify and bind the saved checkout once. Missing or throwing rebind, missing worktree data for an isolated child, changed isolation, and path or branch mismatches fail with `isolation_unavailable`. Checking the parent branch prevents a switch of the main checkout from redirecting the merge. Completion uses the existing `settle` and disposal path.
+    - The real Git test reproduced the old failure before the fix. Two agents on one store now preserve an uncommitted file, run the approved write in isolation, merge and release the checkout. The package tests cover missing, throwing and mismatched rebinds and a legacy record without worktree fields. The existing non-isolated restart test still passes.
+    - Checks passed for all 141 delegate and coding workspace tests (outside the sandbox for the CLI callback socket), `bun run typecheck`, Biome on the four TypeScript files, and the extensions compatibility gate with `--skip-tarball`.
+    - Baseline diff from `bun scripts/release.mjs gate --update-baseline --package @arnilo/prism-extensions` adds only `rebind?(request: { path: string; sessionId: string; branch: string; }): Promise<IsolatedWorktree>;` to `./delegate IsolationWorkspace.worktree`. No removals. Regenerated the host-builder API index. The full packaging check still reports the extensions packed size and five kernel budget overages recorded in Task 7. Budgets are unchanged.
+    - Updated the delegate README and Unreleased changelog. Reviewed the backlog entry “Resume a suspended delegated child”. Sync resume now covers isolated children. Reconcile the remaining async case after Task 13 as planned.
 
-- [ ] Task 13: Delegate — an async child that suspends returns its answer, and the three leg tails become one
+- [x] Task 13: Delegate — an async child that suspends returns its answer, and the three leg tails become one
   - Acceptance Criteria:
     - Functional:
       - Precondition: Task 12 is in the tree.
@@ -541,7 +733,7 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
       - The README's async paragraph (`README.md:230`) changes from "the host resumes that session directly with `agent.session({ id }).resume(decisions)`" to the service call. A host that still resumes the child session directly gets today's behavior (no answer to the parent), and the README says so.
       - `run`, `runOnAgent`, and `resume` (`runtime.ts:229-912`) share one `runLeg(input)` for the part they repeat (open or reopen, watch, drain events into a `ChildEnd`, last text, close, `finishLeg`).
     - Performance: One retained entry per suspended async delegation until it settles or the parent session closes.
-    - Code Quality: One leg tail; `lastAssistantText` uses Task 1's `finalAssistantMessage`.
+    - Code Quality: One leg tail; the child's answer is Task 1's `finalAssistantMessage(await session.messages()).text` (`lastAssistantText` was deleted in Task 1).
     - Security: The service resumes only children recorded on the calling session; an unknown id fails closed as today.
   - Approach:
     - Documentation Reviewed:
@@ -555,10 +747,10 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
       await prism.services.consume<DelegateService>("delegate")?.resume({ childSessionId, decisions, session: context.session });
       ```
     - Files to Create/Edit:
-      - `packages/extensions/delegate/src/{runtime,tools,service}.ts` (service file name as at execution)
+      - `packages/extensions/delegate/src/{runtime,tools,service}.ts`
       - `packages/extensions/delegate/src/__tests__/async-suspend.test.ts`: new
       - `scripts/compat-baseline/arnilo__prism-extensions.txt` (additive service method); regenerate and record the diff
-      - `packages/extensions/delegate/README.md`, `CHANGELOG.md`
+      - `packages/hosts/host-builder/data/api.json`, `packages/extensions/delegate/README.md`, `CHANGELOG.md`, `plans/backlog.md`
     - References:
       - `ext-orchestration D2`; `ext-orchestration` complexity ("delegate/src/runtime.ts:229-912: one closure; run, runOnAgent, resume repeat the same leg tail")
   - Test Cases to Write:
@@ -573,11 +765,17 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
       - `CHANGELOG.md`: `## [Unreleased]`, Fixed
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-14):
+    - `runLeg` handles local starts, host-supplied agents and resumes. Starts retain the kernel run result for status, usage and errors. Resumes drain the event stream into the same `ChildEnd`. All paths share the watcher, final assistant text, close, settlement and slot release.
+    - The parent records the mode. Legacy records default to sync. The service checks the calling session's async record and rejects concurrent resumes. A suspended wait keeps the delegation id until the answer is fully served or the parent closes. A direct child resume bypasses answer delivery and branch settlement.
+    - All 112 delegate tests passed outside the sandbox for the CLI callback socket. The three new cases cover answer delivery, worktree merge and disposal with a test workspace, and direct resume. They also check foreign sessions, duplicate resume and final release. `bun examples/delegate.ts`, `bun run typecheck`, Biome on the four TypeScript files, the extensions compatibility gate with `--skip-tarball` and the regenerated host-builder index check passed.
+    - Baseline diff from `bun scripts/release.mjs gate --update-baseline --package @arnilo/prism-extensions` adds only `resume(input: { readonly childSessionId: string; readonly decisions: readonly Decision[]; readonly session: SessionContext; readonly signal?: AbortSignal; }): Promise<DelegationOutcome>;` to `./delegate DelegateService`. No removals. Packaging still reports the extensions packed-size and five kernel budget overages from Task 12. Budgets are unchanged.
+    - Updated the README and Unreleased changelog and marked “Resume a suspended delegated child” done in `plans/backlog.md`.
 
-- [ ] Task 14: Advisor — per-run caps end with the run, not with the 17th concurrent run
+- [x] Task 14: Advisor — per-run caps end with the run, not with the 17th concurrent run
   - Acceptance Criteria:
     - Functional:
-      - `createConsultLedger` (`advisor/src/consult.ts:77-100`) drops a run's `consults` and `revised` entries on `run.completed` and `run.failed` for that run id. A suspended run keeps them (its resume continues the same run).
+      - `createConsultLedger` (`advisor/src/consult.ts:55-85`) drops a run's `consults` and `revised` entries on `run.completed` and `run.failed` for that run id. A suspended run keeps them (its resume continues the same run).
       - The count-based `trim` (`MAX_LEDGER_RUNS = 16`) is replaced by a safety bound of 1,024 runs; past it, the oldest entry is dropped with a `warn` status note naming the bound.
       - Scenario (code-read): 17 concurrent runs on one agent, `maxConsultsPerRun: 1`; run 1 consults, then 16 more runs start and consult; run 1's second consult is refused (today run 1's entry is trimmed and it consults again).
     - Performance: State size follows live runs.
@@ -585,18 +783,19 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
     - Security: n/a — a cost cap, not a trust boundary.
   - Approach:
     - Documentation Reviewed:
-      - `packages/extensions/advisor/src/consult.ts:60-110`, `advisor/src/index.ts` (hook registration); `src/hooks/catalog.ts:8-31` (`run.completed`, `run.failed`, `run.suspended` observe hooks)
+      - `packages/extensions/advisor/src/consult.ts:60-110`, `advisor/src/index.ts` (ledger setup); `src/hooks/catalog.ts:8-31` (`run.completed`, `run.failed`, `run.suspended` observe hooks)
     - Options Considered:
       - Raise `MAX_LEDGER_RUNS` — rejected: any count is wrong under enough concurrency.
     - Chosen Approach:
       - Evict on run end; keep a large safety bound.
     - API Notes and Examples:
       ```ts
-      prism.hooks.on("run.completed", (event) => ledger.end(event.runId));
+      prism.hooks.on("run.completed", end);
+      prism.hooks.on("run.failed", end);
       ```
     - Files to Create/Edit:
-      - `packages/extensions/advisor/src/consult.ts`, `index.ts`
-      - `packages/extensions/advisor/src/__tests__/consult.test.ts` (or the existing ledger test file)
+      - `packages/extensions/advisor/src/consult.ts`
+      - `packages/extensions/advisor/src/__tests__/consult.test.ts`
       - `CHANGELOG.md`
     - References:
       - `ext-orchestration A1`
@@ -610,8 +809,12 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
       - `packages/extensions/advisor/README.md`: only if it states the 16-run bound (grep at execution)
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-14):
+    - The ledger registers its own terminal hooks during package setup, so `index.ts` stays unchanged. One insertion-ordered map per agent holds each run's count and revision keys together. Suspension preserves both. A late revision cannot recreate a released entry.
+    - The 17-run test reproduced the extra consult before the fix. All 50 advisor tests passed, including completion, failure, suspension and eviction with a warning on run 1,025. `bun run typecheck`, `bun examples/advisor.ts` and Biome lint and format passed.
+    - Updated Unreleased in the changelog. The README's 16-block limit concerns evidence only. No public exports or retired names changed.
 
-- [ ] Task 15: Approval — what `effects: []` means, stated and tested, and no dead grant state
+- [x] Task 15: Approval — what `effects: []` means, stated and tested, and no dead grant state
   - Acceptance Criteria:
     - Functional:
       - Precondition: plan 244 Task 7 (token-wise grants) is in the tree.
@@ -644,6 +847,7 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
       - `ext-orchestration S3`; `ext-orchestration` simplification (approval `grants` written and never read); REPORT §3.8 (fail-open defaults row, now resolved as stated)
   - Test Cases to Write:
     - `undeclared_effects_tool_is_denied_in_deny_mode`: guards the kernel default.
+    - `undeclared_effects_tool_asks_in_ask_mode` verifies a confirm prompt.
     - `declared_empty_effects_tool_is_allowed_in_deny_mode`: pins the documented rule.
     - `always_grant_writes_no_session_state`.
   - Documentation/Wiki Assessment:
@@ -653,8 +857,12 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
       - `CHANGELOG.md`: `## [Unreleased]`, Changed
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-14):
+    - Verified plan 244 Task 7's token matching. Documented the existing effects rule in `decideApproval`, the README and Unreleased. The mode table tests explicit `[]` in all four modes. Agent tests cover explicit `[]` in `deny` and omitted effects in `deny` and `ask`.
+    - Extended the per-session grant test to inspect the memory store. It caught the `grants` entry before the fix. Removed the write and unused `session-state` capability. The in-memory grant still skips the next prompt only in the same session. Durable grants remain with plan 271.
+    - All 23 approval tests passed. The combined approval and docs run passed all 94 tests outside the sandbox after the sandboxed host-builder demo failed to load MCP tools. `bun run typecheck`, Biome and the host-builder index check passed. No public exports changed.
 
-- [ ] Task 16: Context files — root layers are bounded, and per-session caches are released
+- [x] Task 16: Context files — root layers are bounded, and per-session caches are released
   - Acceptance Criteria:
     - Functional:
       - Root layers (`AGENTS.md`, `SYSTEM.md`, and any configured layer read by `readLayer`, `context-files/src/layers.ts:133-152`) are read through a bounded reader: at most `maxLayerBytes + 1` bytes (new config field, default 65,536). Over the bound, the layer text is cut at the last line break before the bound, followed by `[truncated: <n> bytes omitted from <file>]`, and the package notes `warn` once per file and size. Today the whole file is read and injected (`readFileOrUndefined`, `:176-183`); nested files already have 16 KiB (`nested.ts:18`).
@@ -676,7 +884,7 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
       ```
     - Files to Create/Edit:
       - `packages/extensions/context-files/src/{layers,index,nested,config}.ts`
-      - `packages/extensions/context-files/src/__tests__/layers.test.ts` (or the existing layer test file)
+      - `packages/extensions/context-files/src/__tests__/package.test.ts` and `packages/hosts/host-builder/data/api.json`
       - `scripts/compat-baseline/arnilo__prism-extensions.txt` (additive config); regenerate and record the diff
       - `packages/extensions/context-files/README.md`, `CHANGELOG.md`
     - References:
@@ -692,8 +900,12 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
       - `CHANGELOG.md`: `## [Unreleased]`, Security
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-14):
+    - Checked `composeSystemPrompt` in `src/system-prompts.ts:18-38`. It sorts and combines layers without a byte cap. Root and nested files now share a reader limited to the configured bytes plus one. Root layers keep complete lines and a marker, with one warning per path and size per agent. Nested files retain the skip policy. Both maps delete the closed session.
+    - All three new tests failed before the fix. All 57 context-files tests passed, including the 1 MiB file, the five-byte read at a four-byte limit, exact fit, warning deduplication and independent cleanup of two sessions. Workspace typecheck, Biome, the regenerated host-builder index check and the extensions compatibility gate with `--skip-tarball` passed.
+    - Baseline diff from `bun scripts/release.mjs gate --update-baseline --package @arnilo/prism-extensions` adds `readonly maxLayerBytes?: number` to `ContextFilesConfig` and `ContextFileLayerOptions`, plus `readonly onTruncate?: (path: string, size: number, omitted: number) => void` to `ContextFileLayerOptions`. No removals. Packaging still reports the extensions packed-size and five kernel budget overages recorded in Tasks 12 and 13. Budgets are unchanged.
 
-- [ ] Task 17: Tool-result folding — sizes cached per call, summaries concurrent, failures not retried every turn
+- [x] Task 17: Tool-result folding — sizes cached per call, summaries concurrent, failures not retried every turn
   - Acceptance Criteria:
     - Functional:
       - Precondition: plan 243 (session-unique tool-call ids) is in the tree; every cache below is per session, keyed by call id.
@@ -715,11 +927,12 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
       - Cache per call id, bounded concurrency, record failures.
     - API Notes and Examples:
       ```ts
-      contextEngineering({ fold: { model: "mock/small", summaryConcurrency: 4 } });
+      contextEngineering({ fold: { summarize: { model: "mock/small" }, summaryConcurrency: 4 } });
       ```
     - Files to Create/Edit:
-      - `packages/extensions/context-engineering/src/{fold,handler,config,state}.ts`
-      - `packages/extensions/context-engineering/src/__tests__/fold-cache.test.ts`: new
+      - `packages/extensions/context-engineering/src/{fold,fold-row,handler,config,state,attention}.ts`
+      - `packages/extensions/context-engineering/src/__tests__/fold-cache.test.ts` (new) and `fold.test.ts`
+      - `packages/hosts/host-builder/data/api.json`, `scripts/retired-names.json`, and the caller fixture in `scripts/context-rot/run.test.mjs`
       - `scripts/compat-baseline/arnilo__prism-extensions.txt` (removal of `formatFoldedToolResult`, additive option); regenerate, then `bun scripts/retired-names.mjs --generate`; attribute in the task note
       - `packages/extensions/context-engineering/README.md` (concurrency knob and its cost), `CHANGELOG.md`
     - References:
@@ -736,8 +949,14 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
       - `CHANGELOG.md`: `## [Unreleased]`, Changed and Removed
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-14):
+    - Verified session-unique IDs in `src/agent-session/tool-call-ids.ts`. Batch planning, projection and attention share one session cache. Closing a session releases the cache. Exclusion, recency and age checks precede serialization. A conservative bound skips obviously short strings. Exact JSON sizes for other new payloads require one serialization. Building the provider view still walks the draft in order, while serialization and measurement scale with newly eligible rows.
+    - Workers preserve message order and default to four simultaneous summaries. A failure writes `{ id, failed: true }` and yields a summary-free stub. Reopening restores model outcomes beyond the attention ledger's 64-body window. Corrected the example to use `fold.summarize.model`.
+    - All three named regressions failed before the change. The 200-row test covers 50 builds and session cleanup. Four 100 ms calls finished within 250 ms, and an explicit limit of two held. The failure test covers five builds and a reopen after 65 more records. The context-rot grader now creates its missing fixture directory before writing records.
+    - All 111 context-engineering and context-rot tests passed. Workspace typecheck, extension typecheck, Biome, host-builder index check and the extensions compatibility gate with `--skip-tarball` passed. Regenerated the retired-name list. The sweep found zero hits in 2,314 files and all seven tests passed.
+    - Baseline diff from `bun scripts/release.mjs gate --update-baseline --package @arnilo/prism-extensions` adds optional `summaryConcurrency` to `ContextEngineeringFoldConfig` and `ToolResultFoldOptions`, its resolved value to both resolved types, and optional `rowCache` to `ResolvedToolResultFoldOptions`. Task 17 removes only `./context-engineering formatFoldedToolResult`, the deprecated identity function. Packaging still reports the extensions packed-size and five kernel budget overages recorded in Task 16. No budget changed.
 
-- [ ] Task 18: Compaction — the two summaries run concurrently, and a dead type is removed
+- [x] Task 18: Compaction — the two summaries run concurrently, and a dead type is removed
   - Acceptance Criteria:
     - Functional:
       - `createLlmCompactor.compact` (`compaction/src/strategy.ts:76-95`) starts the history summary and the split-turn prefix summary together (`Promise.all`) when both are needed; the combined summary text and order are unchanged.
@@ -760,7 +979,8 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
       ```
     - Files to Create/Edit:
       - `packages/extensions/compaction/src/strategy.ts`
-      - `packages/extensions/compaction/src/__tests__/strategy.test.ts` (or the existing compactor test)
+      - `packages/extensions/compaction/src/__tests__/strategy.test.ts`
+      - `packages/extensions/compaction/src/__tests__/runtime.test.ts`
       - `CHANGELOG.md`
     - References:
       - `ext-orchestration P4` (compaction part); `ext-orchestration` simplification (dead `ProviderRequestTransform`)
@@ -774,6 +994,10 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
       - `CHANGELOG.md`: `## [Unreleased]`, Changed (performance)
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-14):
+    - History and the optional split-turn prefix now run together with `Promise.all`. History still comes first in the combined text. Redaction, file operations, output limits and sequential history chunks are unchanged. Deleted the unused internal `ProviderRequestTransform`. No public baseline changed.
+    - The two 100 ms calls took 243 ms before the change and 101 ms in the final focused run. The regression checks both prompts and exact output order. The strategy and runtime tests now identify prompts independently of arrival order because the history call resolves its input limit first. A separate scripted check confirmed that abort reaches both requests and either failure rejects compaction.
+    - All 63 offline compaction tests passed. The live provider smoke test was skipped. Both compaction examples passed in the docs gate. Workspace typecheck, Biome on the changed files, host-builder index, transcript and export checks passed. The regenerated retired-name list yielded zero hits in 2,321 files and all seven sweep tests passed.
 
 ## Verification (whole plan)
 
@@ -788,10 +1012,16 @@ Cost knobs: Task 17 runs up to `fold.summaryConcurrency` (default 4) fold summar
 - `bun run test`
 - `bun scripts/release.mjs gate`
 
+### Verification results (2026-12-14)
+
+- Core build, typecheck, transcript and public export tests, docs and examples, host-builder index and retired-name checks passed. The extensions suite passed 1,552 tests with 71 skips. Prism Agent passed 84 with one skip.
+- `bun run test` passed five of nine stages, including workspace suites and examples. Failures remain in performance budgets, timing benchmarks, root suites (network and host import checks) and gate suites (including inventory, manifest, lint and generated docs checks). After the unused-export report refreshed, the deprecation check passed. The evidence check flags the unclassified workflow export `isNodeTimeoutError`.
+- `bun scripts/release.mjs gate` still reports the extensions packed-size and five kernel budget overages recorded in Tasks 16–17. No ceilings changed.
+
 ## Compromises Made
 
-- To be filled after tasks are completed and tests pass.
+- Split-turn compaction can have two model requests in flight. A caller abort cancels both. If one request fails, compaction rejects and the other request can still finish.
 
 ## Further Actions
 
-- To be filled after task completion with improvements, rationale, and priority.
+- Before release, resolve the repository checks listed above and rerun whole-plan verification.

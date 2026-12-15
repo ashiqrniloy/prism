@@ -3,7 +3,7 @@ import { type ArtifactBodyRef } from "@arnilo/prism/artifacts";
 import { resolveSandboxPath } from "../tools/filesystem.js";
 import { computePayloadDigest, extractDraftRecipients, validateApproval } from "./drafts.js";
 import { WorkToolError } from "./errors.js";
-import { artifactRef, readUploadBytes, sha256 } from "./file-bytes.js";
+import { artifactRef, sha256 } from "./file-bytes.js";
 import { identityKey } from "./idempotency.js";
 import { assertIdentityActive } from "./identity.js";
 import { resolveWorkLimits } from "./limits.js";
@@ -68,8 +68,15 @@ function artifactJson(ref: ArtifactBodyRef): JsonObject {
   };
 }
 
+/**
+ * Count the upload sources the model named. The model names a file only as a contained
+ * `sandboxPath` or an `artifact`; a raw host `filePath` is refused.
+ */
 export function sourceCount(args: JsonObject): number {
-  return Number(args.filePath !== undefined) + Number(args.artifact !== undefined) + Number(args.sandboxPath !== undefined);
+  if (args.filePath !== undefined) {
+    throw new WorkToolError("ERR_PRISM_WORK_INPUT", "filePath is not accepted; name the file as sandboxPath or artifact");
+  }
+  return Number(args.artifact !== undefined) + Number(args.sandboxPath !== undefined);
 }
 
 function fileLimit(options: WorkToolsOptions): number {
@@ -82,7 +89,7 @@ export async function fileDraftPayload(
   args: JsonObject,
   context: ToolExecutionContext,
 ): Promise<JsonObject> {
-  if (sourceCount(args) !== 1) throw new WorkToolError("ERR_PRISM_WORK_INPUT", "provide exactly one of filePath, artifact, or sandboxPath");
+  if (sourceCount(args) !== 1) throw new WorkToolError("ERR_PRISM_WORK_INPUT", "provide exactly one of artifact or sandboxPath");
   const maxBytes = fileLimit(options);
   const { sandboxPath, ...payload } = args;
   if (args.artifact !== undefined) {
@@ -111,8 +118,7 @@ export async function fileDraftPayload(
     if (provider === "microsoft365") reqString(args, "name");
     return { ...payload, artifact: artifactJson(artifact), contentHash, byteLength: bytes.byteLength };
   }
-  const source = await readUploadBytes(args, undefined, maxBytes, context.signal);
-  return { ...payload, contentHash: source.contentHash, byteLength: source.bytes.byteLength };
+  throw new WorkToolError("ERR_PRISM_WORK_INPUT", "provide exactly one of artifact or sandboxPath");
 }
 
 export async function fileGet(
@@ -128,7 +134,7 @@ export async function fileGet(
   if (!destPath && !options.artifacts)
     throw new WorkToolError("ERR_PRISM_WORK_INPUT", "file get requires destPath or a configured artifact store");
   if (!options.scanAttachment) throw new WorkToolError("ERR_PRISM_WORK_POLICY", "file get requires an attachment scan");
-  const raw = await adapter.runOp("file.get" as never, { id: itemId }, context.signal);
+  const raw = await adapter.runOp("file.get" as never, { id: itemId }, context.signal, context);
   if (!(raw instanceof Uint8Array)) throw new WorkToolError("ERR_PRISM_WORK_HTTP", "Connector file download was not bytes");
   const maxBytes = fileLimit(options);
   if (raw.byteLength > maxBytes) throw new WorkToolError("ERR_PRISM_WORK_LIMIT", "File exceeds byte limit");
@@ -312,14 +318,14 @@ export async function executeApprovedMutation(
   if (!idempotencyKey || !store) {
     throw new WorkToolError("ERR_PRISM_WORK_IDEMPOTENCY", "approved mutation requires core idempotency key and store");
   }
-  const claim = await store.begin({ identity: adapter.identity, key: idempotencyKey, op, signal: context.signal });
+  const claim = await store.begin({ identity: adapter.identity, key: idempotencyKey, op, signal: context.signal, caller: context });
   if (claim.outcome === "existing") return existingMutationResult(claim.record);
 
   let result: { draftId: string; revision: number; resourceId?: string };
   try {
     const markAppRes = adapter.markDraft(draft.draftId, "approved");
     draft = markAppRes instanceof Promise ? await markAppRes : markAppRes;
-    const value = await adapter.runOp(op as never, draft.payload, context.signal);
+    const value = await adapter.runOp(op as never, draft.payload, context.signal, context);
     const markExecRes = adapter.markDraft(draft.draftId, "executed");
     draft = markExecRes instanceof Promise ? await markExecRes : markExecRes;
     result = {

@@ -345,7 +345,7 @@ export interface SteerOptions {
   readonly softInterrupt?: boolean;
 }
 
-export interface Session {
+export interface Session extends AsyncDisposable {
   readonly id: string;
   /** Current branch leaf entry id; advances on every append/run and is re-pointed by `checkout`.
    *  Undefined until the first entry lands (a fresh session with no history). */
@@ -371,11 +371,14 @@ export interface Session {
    */
   subscribe(options?: SubscribeOptions): AsyncIterable<AgentEvent>;
   /**
-   * Session teardown: closes every subscriber (`acrossRuns` included); calling it twice is a no-op. Call after the
-   * active run settles. Subscriber-only teardown stays `break`ing the `for await` (or calling the
-   * iterator's `return()`). See [Agent/session runtime](agent-session-runtime.md).
+   * Session teardown (idempotent): aborts a live run with `session_closed` and waits for it within
+   * `limits.backgroundSettleMs`, then closes every subscriber (`acrossRuns` included). From the first call, work on
+   * the handle throws `SessionClosedError`. Subscriber-only teardown stays `break`ing the `for await` (or calling
+   * the iterator's `return()`). See [Agent/session runtime](agent-session-runtime.md).
    */
   close(): Promise<void>;
+  /** Calls `close()`: `await using session = await agent.session()` closes the handle at scope end, throw included. */
+  [Symbol.asyncDispose](): Promise<void>;
   abort(reason?: unknown): void;
   /**
    * The stored messages of the current branch (after `message.append`), never the `context.build`

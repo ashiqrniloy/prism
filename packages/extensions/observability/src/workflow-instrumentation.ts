@@ -48,6 +48,7 @@ export function createWorkflowInstrumentation(options: OpenTelemetryInstrumentat
         safe(() => {
           finishWhere(
             (item) => item.runId === event.runId && item !== active.get(key("workflow", event.runId)),
+            "error",
             "Workflow finished with child span open",
           );
           finish(key("workflow", event.runId), event.status === "succeeded" ? "ok" : "error");
@@ -60,7 +61,7 @@ export function createWorkflowInstrumentation(options: OpenTelemetryInstrumentat
         break;
       case "workflow_suspended":
         safe(() => {
-          finishWhere((item) => item.runId === event.runId, "Workflow suspended");
+          finishWhere((item) => item.runId === event.runId, "error", "Workflow suspended");
           startedAt.delete(event.runId);
         });
         break;

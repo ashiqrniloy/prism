@@ -1,5 +1,59 @@
 # Migration guide
 
+## 0.15.x → 0.16.0
+
+Upgrade the kernel, hosts, AI, extensions, tools and memory-system together to `0.16.0`. If you use knowledge, pin it to `0.16.0-experimental.0` from the `experimental` dist-tag. Third-party packages that support this kernel should peer `@arnilo/prism` at `^0.16.0`. These are the release candidate versions. Publication is pending.
+
+### Package definitions and host lifecycle
+
+- **Kernel API level advances to 3 (`KERNEL_API_LEVEL = 3`).** The kernel removes `isPathInsideReal` (replaced by `resolveContainedPath`) and advances `KERNEL_API_LEVEL` / `SUPPORTED_API_LEVELS` from `2` to `3`. A package declaring `requires: { api: 2 }` fails to load with `PackageLoadError` code `kernel_api` before `setup` runs. All first-party packages, templates, examples, and host-builder snippets now declare `requires: { api: 3 }`. Before updating `requires: { api: 3 }` in third-party packages, check the removed exports and signature changes below:
+  - `@arnilo/prism`: `isPathInsideReal` removed — call `resolveContainedPath(target, { roots: [root] })` and act on its returned `path` (lexical `isPathInside` remains). `Session` now extends `AsyncDisposable` (`[Symbol.asyncDispose]()`).
+  - `@arnilo/prism/driver-kit`: `GitExcludeFs` replaces `writeFile` with `open`/`rename`/`rm`, `MaterializeFs` adds `realpath`/`open`/`rename`, and `ProfileFs` adds `rename`.
+  - `@arnilo/prism/manifest`: `ManifestTrustRequest` now requires `digest` and `slots`, and expands `packages` to `ManifestTrustPackage[]`.
+  - `@arnilo/prism/provider-kit`: `anthropicMessagesEvents(body, options?)` drops the legacy bare `AbortSignal` second argument (pass `{ signal }`), and `serializeOpenAIChatMessage(message, options?, model?)` drops legacy `ModelCapabilities`/`boolean` forms.
+  - `@arnilo/prism-tools/coding`: `assertPathInsideRoots`, `isPathInside`, and `isPathInsideReal` removed (use kernel `resolveContainedPath` / `isPathInside`); `createAllTools` removed (use `createCodingTools`); `hasShellMetacharacters` and `evaluateCommandRules`'s third `options?: { denyMetacharacters?: boolean }` parameter removed (use `evaluateCommandRules(command, rules)`).
+  - `@arnilo/prism-extensions/context-engineering`: `formatFoldedToolResult` removed (use the summary string directly).
+  - `@arnilo/prism-extensions/governance`: `governancePackage` (and internal `GovernanceEvaluation`) removed (use default export `governance(config)`).
+  - `@arnilo/prism-extensions/hooks-json`: `defaultHookOutputDir` removed; pass an explicit `outputDir: string | SpillDir` to `createContextQueue(limitTokens, outputDir)` or let the package own its private spill directory.
+
+- **`@arnilo/prism-extensions/hooks-json` command hooks get a base environment.** A hook no longer inherits every variable of the host process: it starts from `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LC_*`, `TZ`, `TERM`, `TMPDIR` and `PWD` (on Windows also `SystemRoot`, `windir`, `PATHEXT`, `COMSPEC`, `TEMP`, `TMP`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`), plus the `env` refs. A hook that read another parent variable (`GIT_DIR`, `SSH_AUTH_SOCK`, a token) sees nothing now. Name it in host code: `hooksJson({ config, allowCommands, inheritEnv: ["GIT_DIR", "SSH_AUTH_SOCK"] })`, or pass a credential through an explicit `env` ref. `inheritEnv` is a factory option, never hooks-file config. Also: oversized hook context now spills to a private per-agent directory removed on dispose, not `<tmpdir>/hook_outputs`; `defaultHookOutputDir` is gone, and `createContextQueue` needs its `outputDir`. A `hookOutputDir` that is a symlink or group- or world-writable now fails the load. A handler that should fail closed sets `onFailure: "block"`. See [hooks-json](../packages/extensions/hooks-json/README.md#failure-behavior).
+
+### Package activation, authority and trust
+
+A disabled package now skips loading and setup entirely. If the host used `disable: { packages: [name] }` to hide contributions while retaining a service, provider or slot, keep the package enabled and disable the individual contributions by ID. A dependent can now fail with `missing_package` or `missing_service`. Use `agent.inspect()` to check the disabled package status. Packages that read another package's config through `prism.packages.instances()` must declare the `packages` capability. The returned config is a detached snapshot with secret refs.
+
+Move fields marked `x-prism-authority` from the project `.prism/packages.json` to the user manifest or trusted host code. A field left in the project layer fails with `config_scope_denied`, even if the host also supplies it. For example, move a project coding root into the host's package entry:
+
+```ts
+// 0.15.x: packages: ["@arnilo/prism-tools/coding"]
+// The project manifest supplied config.root.
+
+// 0.16.0: remove config.root from the project manifest.
+import coding from "@arnilo/prism-tools/coding";
+
+const packages = [coding({ root: workspaceRoot })];
+```
+
+Review each package schema for authority fields, including driver limits, policy rules, trusted MCP servers, credential storage and memory-system `ltm`. Use host code or the user manifest for those fields. Session memory remains available with LTM omitted or set to false.
+
+Installed optional dependencies and optional peers now contribute to package integrity. On an `integrity_mismatch`, compare the installed package and dependency closure with the reviewed versions and artifacts. Once verified, run `prism add <name>@<reviewed-version>` in its original scope, review the capability prompt and run `prism verify` again. Review project trust again against the new digest, package list and slot owners. The `trustProject` callback now receives these fields. `prism config` also requires trust before importing a project-installed package. See [manifest integrity](manifest.md#integrity).
+
+### Sessions and orchestration
+
+Serialize mutations on each session and finish or abort an active run before starting another, forking or compacting. Await `session.close()` or use `await using` so close can settle the active run and background work. A closed session rejects further work. Pass explicit session and principal context from the host when handling events, tools and credentials. On upgrade, drain outstanding work where possible. Test suspended workflows and delegations against a copy of their store before resuming them. Workflow limits now bound checkpoints and histories, and a fatal workflow failure cancels siblings.
+
+### Governance, hooks and work tools
+
+A field policy with `action: "tokenize"` now requires a nonempty host key. Configure `tokenKey: "env:PRISM_GOVERNANCE_TOKEN_KEY"` or a `keyring:` ref in the host or user scope. For direct field-policy helpers, pass the resolved key in the helper options. Missing keys fail closed. **Stored 0.15.x tokens cannot match 0.16.0 tokens.** The new tokens are keyed HMAC-SHA256 values. If you need to rebuild an index for token lookups, regenerate it from authorized original values using the new key. If those values are unavailable, retain the legacy data separately. See [governance](../packages/extensions/governance/README.md).
+
+Change upload tool calls from `{ filePath: "/host/workspace/report.pdf" }` to `{ sandboxPath: "report.pdf" }`, or pass an approved `artifact`. Configure the work filesystem on the host. Direct adapter construction needs its `filesystem` option for drafts backed by a file. Adapters recheck containment and the content hash at execution. Use `rootKind: "remote"` for a container root that exists only in the sandbox, and `"host"` for a root resolved on the host. See [work tools](../packages/tools/work/README.md).
+
+- **`@arnilo/prism-hosts/driver-process` line limits and fail-closed oversize handling.** `ProcessDriverConfig.maxLineBytes` (1,024–67,108,864 bytes) now defaults to **8 MiB** on `json-rpc` (1 MiB on `jsonl-stream`), and both `maxLineBytes` and `maxBufferedFrameBytes` (default 8 MiB) are `x-prism-authority` keys (refused from project manifests with `config_scope_denied`). Setup validates `maxBufferedFrameBytes >= maxLineBytes` before probing or spawning (`driver_definition_invalid`), so hosts that lower `maxBufferedFrameBytes` below the default line limit or raise `maxLineBytes` above 8 MiB must set both together (for example `{ maxLineBytes: 16_777_216, maxBufferedFrameBytes: 16_777_216 }`). Both transports now fail with `jsonl_line_too_long` (naming the transport, limit, `raise maxLineBytes`, and a recognized public RPC method when present) rather than silently skipping an oversized line. Standalone `readJsonl` and `createJsonRpcPeer` defaults are unchanged. See [driver-process README](../packages/hosts/driver-process/README.md#transports) and [drivers.md](drivers.md#process-and-protocol-helpers).
+
+### Rollback
+
+Before switching versions, stop writes and back up the manifests and lockfile, session stores, workflow checkpoints, audit data and credential vaults. An upgraded vault can write the version 2 envelope. To roll back, restore the 0.15.x package set and its matching pre-upgrade data snapshot. Retain newer audit records separately according to your retention policy.
+
 ## 0.14.x → 0.15.0
 
 0.15.0 is a hardening and memory-track release under semver 0.x ([compatibility.md](compatibility.md)). The kernel keeps API level **2** with no removed or narrowed kernel exports; several bundles introduce breaking security defaults, removals, and schema migrations listed below.

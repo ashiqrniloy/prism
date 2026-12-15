@@ -47,7 +47,7 @@
       "name": "MAX_LEDGER_RUNS",
       "file": "packages/extensions/advisor/src/consult.ts",
       "class": "format",
-      "default": 16,
+      "default": 1024,
       "reason": "storage shape: runs the consult ledger keeps in session state; a run's count is only read while it runs"
     },
     {
@@ -317,6 +317,13 @@
       "config": "packageConfig[\"@arnilo/prism-extensions/context-engineering\"].toolSearch.topK"
     },
     {
+      "name": "DEFAULT_SUMMARY_CONCURRENCY",
+      "file": "packages/extensions/context-engineering/src/fold-row.ts",
+      "class": "policy",
+      "default": 4,
+      "config": "packageConfig[\"@arnilo/prism-extensions/context-engineering\"].fold.summaryConcurrency / foldToolResults({ summaryConcurrency })"
+    },
+    {
       "name": "DEFAULT_FOLD_SUMMARY_INSTRUCTION",
       "file": "packages/extensions/context-engineering/src/fold.ts",
       "class": "format",
@@ -399,6 +406,13 @@
       "class": "policy",
       "default": 16,
       "config": "packageConfig[\"@arnilo/prism-extensions/context-engineering\"].toolSearch.topK"
+    },
+    {
+      "name": "DEFAULT_MAX_LAYER_BYTES",
+      "file": "packages/extensions/context-files/src/config.ts",
+      "class": "policy",
+      "default": 65536,
+      "config": "packageConfig[\"@arnilo/prism-extensions/context-files\"].maxLayerBytes"
     },
     {
       "name": "DEFAULT_NESTED_MAX_FILE_BYTES",
@@ -646,6 +660,13 @@
       "reason": "wire or storage format: field bounds of an approval requirement, decision and actor record"
     },
     {
+      "name": "MAX_DECIDE_ATTEMPTS",
+      "file": "packages/extensions/governance/src/policy/approvals.ts",
+      "class": "format",
+      "default": 8,
+      "reason": "CAS retry bound on the memory approval store prepare/apply loop during concurrent updates"
+    },
+    {
       "name": "AUDIT_EXPORT_LIMITS",
       "file": "packages/extensions/governance/src/policy/audit-export.ts",
       "class": "policy",
@@ -658,6 +679,20 @@
       "class": "policy",
       "default": "{ maxDecisionBytes: 8 * 1024, maxReasonBytes: 1024, maxEvidenceRefBytes: 1024, maxEvidenceRefs: 16, maxExportPageSize: 100, maxIdBytes: 128, maxPolicyIdBytes...",
       "config": "resolvePolicyLimits(input) / PolicyEngineOptions.limits"
+    },
+    {
+      "name": "DEFAULT_CACHE_MAX_AGE_MS",
+      "file": "packages/extensions/governance/src/policy/opa.ts",
+      "class": "policy",
+      "default": 60000,
+      "config": "createOpaPolicyEvaluator({ cacheMaxAgeMs }) / packageConfig[\"@arnilo/prism-extensions/governance\"].opa.cacheMaxAgeMs"
+    },
+    {
+      "name": "DEFAULT_CACHE_MAX_ENTRIES",
+      "file": "packages/extensions/governance/src/policy/opa.ts",
+      "class": "policy",
+      "default": 1024,
+      "config": "createOpaPolicyEvaluator({ cacheMaxEntries }) / packageConfig[\"@arnilo/prism-extensions/governance\"].opa.cacheMaxEntries"
     },
     {
       "name": "DEFAULT_OPA_LIMITS",
@@ -709,13 +744,6 @@
       "reason": "identifier length"
     },
     {
-      "name": "MAX_PATTERN_BYTES",
-      "file": "packages/extensions/guardrail-packs/src/compile.ts",
-      "class": "format",
-      "default": 4096,
-      "reason": "guardrail pack definition shape: one regex pattern (bounds regex compile cost)"
-    },
-    {
       "name": "MAX_RULE_ARG_PATHS",
       "file": "packages/extensions/guardrail-packs/src/compile.ts",
       "class": "format",
@@ -756,13 +784,6 @@
       "class": "format",
       "default": 16,
       "reason": "guardrail pack definition shape: detectors per content rule"
-    },
-    {
-      "name": "MAX_PATTERN_BYTES",
-      "file": "packages/extensions/guardrail-packs/src/content.ts",
-      "class": "format",
-      "default": 4096,
-      "reason": "guardrail pack definition shape: one regex pattern (bounds regex compile cost)"
     },
     {
       "name": "MAX_TRACKED_RUNS",
@@ -905,6 +926,13 @@
       "reason": "guardrail pack definition shape: validation tools per validation-respect pack option"
     },
     {
+      "name": "MAX_PATTERN_BYTES",
+      "file": "packages/extensions/guardrail-packs/src/patterns.ts",
+      "class": "format",
+      "default": 4096,
+      "reason": "guardrail pack definition shape: one regex pattern (bounds regex compile cost)"
+    },
+    {
       "name": "MAX_PINNED_FILE_BYTES",
       "file": "packages/extensions/hooks-json/src/compile.ts",
       "class": "format",
@@ -980,6 +1008,13 @@
       "class": "format",
       "default": 10,
       "reason": "algorithm parameter, not a limit: lock retry interval; lockTimeoutMs bounds the wait"
+    },
+    {
+      "name": "DEFAULT_SHARED_NAMES",
+      "file": "packages/extensions/keyring/src/index.ts",
+      "class": "format",
+      "default": "[\"kilo\", \"openai-codex\"]",
+      "reason": "not a limit"
     },
     {
       "name": "AUTH_TAG_BYTES",
@@ -1069,7 +1104,7 @@
       "name": "DEFAULT_SCRYPT_N",
       "file": "packages/extensions/keyring/src/types.ts",
       "class": "format",
-      "default": 32768,
+      "default": 131072,
       "reason": "cryptographic size (scrypt cost; createEncryptedCredentialStore({ kdf }) may raise it)"
     },
     {
@@ -1106,6 +1141,14 @@
       "class": "policy",
       "default": "Object.freeze({ discoveryBytes: 64 * 1024, discoveryCacheEntries: 16, discoveryCacheTtlMs: 600_000, tokenRecordBytes: 16 * 1024, stateBytes: 4 * 1024, handsh...",
       "config": "createMcpClientAuth({ limits: { discoveryBytes, discoveryCacheEntries, discoveryCacheTtlMs, tokenRecordBytes, stateBytes, handshakeTimeoutMs } })"
+    },
+    {
+      "name": "DEFAULT_CONNECT_TIMEOUT_MS",
+      "file": "packages/extensions/mcp/src/connect.ts",
+      "class": "policy",
+      "default": 15000,
+      "hint": "config.connectTimeoutMs",
+      "config": "packageConfig[\"@arnilo/prism-extensions/mcp\"].connectTimeoutMs / servers[].connectTimeoutMs"
     },
     {
       "name": "DEFAULT_MAX_APPS",
@@ -1269,17 +1312,11 @@
       "reason": "wire or storage format: one stored OAuth token record; createMcpClientAuth({ limits: { tokenRecordBytes } }) bounds what a server issues"
     },
     {
-      "name": "DEFAULT_CONNECT_TIMEOUT_MS",
-      "file": "packages/extensions/mcp/src/package.ts",
-      "class": "policy",
-      "default": 15000,
-      "config": "packageConfig[\"@arnilo/prism-extensions/mcp\"].connectTimeoutMs / servers[].connectTimeoutMs"
-    },
-    {
       "name": "DEFAULT_RECONNECT",
-      "file": "packages/extensions/mcp/src/package.ts",
+      "file": "packages/extensions/mcp/src/reconnect.ts",
       "class": "policy",
       "default": "{ attempts: 5, baseDelayMs: 1000, maxDelayMs: 30_000 }",
+      "hint": "reconnect.attempts",
       "config": "packageConfig[\"@arnilo/prism-extensions/mcp\"].reconnect.{attempts,baseDelayMs,maxDelayMs}"
     },
     {
@@ -1661,6 +1698,13 @@
       "config": "createSqlitePersistence({ busyTimeoutMs })"
     },
     {
+      "name": "JSON_NULL_BYTES",
+      "file": "packages/extensions/workflows/src/checkpoint-core.ts",
+      "class": "format",
+      "default": 4,
+      "reason": "UTF-8 byte length of the JSON null literal fallback when a checkpoint value is unserializable"
+    },
+    {
       "name": "DEFAULT_CHECKPOINT_RESTORE_TIMEOUT_MS",
       "file": "packages/extensions/workflows/src/checkpoint-restore.ts",
       "class": "policy",
@@ -1741,7 +1785,7 @@
       "name": "DEFAULT_MAX_CHECKPOINT_BYTES",
       "file": "packages/extensions/workflows/src/limits.ts",
       "class": "policy",
-      "default": 1048576,
+      "default": 8388608,
       "config": "WorkflowDefinition.limits.maxCheckpointBytes"
     },
     {
@@ -2747,10 +2791,31 @@
     },
     {
       "name": "DEFAULT_MAX_BUFFERED_FRAME_BYTES",
-      "file": "packages/hosts/driver-process/src/transports/json-rpc.ts",
+      "file": "packages/hosts/driver-process/src/transports/types.ts",
       "class": "ceiling",
       "default": 8388608,
       "config": "processDriver(adapter)({ maxBufferedFrameBytes })"
+    },
+    {
+      "name": "DEFAULT_MAX_LINE_BYTES",
+      "file": "packages/hosts/driver-process/src/transports/types.ts",
+      "class": "ceiling",
+      "default": 1048576,
+      "config": "processDriver(adapter)({ maxLineBytes }) (jsonl-stream default)"
+    },
+    {
+      "name": "DEFAULT_RPC_MAX_LINE_BYTES",
+      "file": "packages/hosts/driver-process/src/transports/types.ts",
+      "class": "ceiling",
+      "default": 8388608,
+      "config": "processDriver(adapter)({ maxLineBytes }) (json-rpc default)"
+    },
+    {
+      "name": "MAX_LINE_BYTES_CEILING",
+      "file": "packages/hosts/driver-process/src/transports/types.ts",
+      "class": "ceiling",
+      "default": 67108864,
+      "config": "ProcessDriverConfig.maxLineBytes (host ceiling)"
     },
     {
       "name": "DEFAULT_CANDIDATE_MAX_BYTES",
@@ -5367,6 +5432,14 @@
       "reason": "OAuth timing rule: refresh a token this long before it expires; not a bound on work"
     },
     {
+      "name": "OPENAI_CODEX_TOKEN_TIMEOUT_MS",
+      "file": "packages/providers/openai-codex/src/oauth.ts",
+      "class": "policy",
+      "default": 30000,
+      "hint": "config.tokenTimeoutMs",
+      "config": "exchangeOpenAiCodexCode / refreshOpenAiCodexToken / revokeOpenAiCodexToken({ tokenTimeoutMs })"
+    },
+    {
       "name": "REFRESH_REREAD_DELAYS_MS",
       "file": "packages/providers/openai-codex/src/oauth.ts",
       "class": "format",
@@ -6389,6 +6462,13 @@
       "config": "resolveRepositoryLimits({ maxTimeMs })"
     },
     {
+      "name": "DEFAULT_MAX_SPILL_BYTES_PER_SESSION",
+      "file": "packages/tools/coding/src/agent/limits.ts",
+      "class": "policy",
+      "default": 268435456,
+      "config": "packageConfig[\"@arnilo/prism-tools/coding\"].limits.maxSpillBytesPerSession / createSessionSpillStore({ maxBytesPerSession })"
+    },
+    {
       "name": "DEFAULT_MAX_TERMINAL_COLUMNS",
       "file": "packages/tools/coding/src/agent/limits.ts",
       "class": "policy",
@@ -6515,6 +6595,13 @@
       "reason": "identifier length: index revision"
     },
     {
+      "name": "MAX_STDERR_BYTES",
+      "file": "packages/tools/coding/src/agent/repository/ripgrep.ts",
+      "class": "format",
+      "default": 4096,
+      "reason": "diagnostic text bound: stderr captured from a ripgrep subprocess"
+    },
+    {
       "name": "DEFAULT_REPO_EXCLUDE",
       "file": "packages/tools/coding/src/agent/repository/types.ts",
       "class": "format",
@@ -6548,6 +6635,13 @@
       "class": "format",
       "default": 100,
       "reason": "algorithm parameter, not a limit: grace for stdio to drain after a child exits"
+    },
+    {
+      "name": "LEFTOVER_GROUP_GRACE_MS",
+      "file": "packages/tools/coding/src/agent/shell.ts",
+      "class": "format",
+      "default": 2000,
+      "reason": "POSIX signal teardown grace window between SIGTERM and SIGKILL for a leftover shell process group"
     },
     {
       "name": "DEFAULT_MAX_TODO_CONTENT_BYTES",
@@ -6613,6 +6707,20 @@
       "config": "truncateLine(line, maxChars)"
     },
     {
+      "name": "MAX_CACHED_ROOT_SETS",
+      "file": "packages/tools/coding/src/hard-deny.ts",
+      "class": "format",
+      "default": 64,
+      "reason": "in-memory LRU cache size for normalized hard-deny root sets; evicted entries re-normalize on miss"
+    },
+    {
+      "name": "MAX_CACHED_RESOLVERS",
+      "file": "packages/tools/coding/src/paths.ts",
+      "class": "format",
+      "default": 64,
+      "reason": "in-memory LRU cache size for coding contained-path resolvers; evicted entries rebuild on miss"
+    },
+    {
       "name": "DEFAULT_PROTECTED_READ",
       "file": "packages/tools/coding/src/protected-paths.ts",
       "class": "format",
@@ -6641,25 +6749,18 @@
       "reason": "wire or storage format invariant"
     },
     {
-      "name": "DEFAULT_APPROVAL_TIMEOUT_MS",
-      "file": "packages/tools/coding/src/security/approval.ts",
-      "class": "policy",
-      "default": 30000,
-      "config": "createCodingApprovalPolicy({ approvalTimeoutMs })"
-    },
-    {
-      "name": "MAX_APPROVAL_CACHE_ENTRIES",
-      "file": "packages/tools/coding/src/security/approval.ts",
-      "class": "format",
-      "default": 1000,
-      "reason": "in-memory bookkeeping bound: remembered approval decisions"
-    },
-    {
       "name": "MAX_COMMAND_RULE_PATTERN_LENGTH",
       "file": "packages/tools/coding/src/security/command-rules.ts",
       "class": "format",
       "default": 512,
       "reason": "wire or storage format invariant"
+    },
+    {
+      "name": "MAX_LEXED_COMMAND_CHARS",
+      "file": "packages/tools/coding/src/security/command-rules.ts",
+      "class": "format",
+      "default": 65536,
+      "reason": "fail-closed parser bound: shell commands longer than this are treated as unparseable (ask) rather than lexed"
     },
     {
       "name": "DEFAULT_MAX_OUTPUT_BYTES",
@@ -7761,13 +7862,6 @@
       "reason": "size-estimate constant"
     },
     {
-      "name": "ASK_PREVIEW_MAX_CHARS",
-      "file": "src/agent-session/session/assemble.ts",
-      "class": "format",
-      "default": 1024,
-      "reason": "diagnostic text bound: preview of the asked text in an approval event"
-    },
-    {
       "name": "PROMPT_VERSION_MAX_NAME_BYTES",
       "file": "src/agent-session/session/assemble.ts",
       "class": "format",
@@ -8146,11 +8240,40 @@
       "reason": "wire or storage format: requires-tools entries in SKILL.md frontmatter"
     },
     {
+      "name": "MAX_SKILL_NAME_LENGTH",
+      "file": "src/contribution-parsing.ts",
+      "class": "format",
+      "default": 64,
+      "reason": "identifier length"
+    },
+    {
+      "name": "DEFAULT_DECISION_TIMEOUT_MS",
+      "file": "src/driver-kit/broker.ts",
+      "class": "policy",
+      "default": 600000,
+      "hint": "options.decisionTimeoutMs",
+      "config": "createDriverDecisionBroker({ decisionTimeoutMs })"
+    },
+    {
       "name": "DEFAULT_PROBE_TIMEOUT_MS",
       "file": "src/driver-kit/define.ts",
       "class": "policy",
       "default": 5000,
       "config": "defineDriver({ probeTimeoutMs })"
+    },
+    {
+      "name": "LOCK_STALE_MS",
+      "file": "src/driver-kit/git-exclude.ts",
+      "class": "format",
+      "default": 30000,
+      "reason": "advisory lockfile staleness window for .git/info/exclude atomic edits"
+    },
+    {
+      "name": "LOCK_WAIT_MS",
+      "file": "src/driver-kit/git-exclude.ts",
+      "class": "format",
+      "default": 2000,
+      "reason": "advisory lockfile retry wait bound for .git/info/exclude atomic edits"
     },
     {
       "name": "DEFAULT_MAX_CONCURRENT_RUNS",
@@ -8160,11 +8283,25 @@
       "config": "createPolicyGuard({ defaultMaxConcurrentRuns }) (a stored profile's maxConcurrentRuns wins)"
     },
     {
+      "name": "MAX_FILE_BYTES",
+      "file": "src/driver-kit/materialize.ts",
+      "class": "format",
+      "default": 16777216,
+      "reason": "materialized skill-file safety bound per file when copying skills into a driver workspace"
+    },
+    {
       "name": "MAX_FILES",
       "file": "src/driver-kit/materialize.ts",
       "class": "format",
       "default": 256,
       "reason": "wire or storage format: resource files per skill in a materialized driver run directory"
+    },
+    {
+      "name": "MAX_SKILL_BYTES",
+      "file": "src/driver-kit/materialize.ts",
+      "class": "format",
+      "default": 67108864,
+      "reason": "materialized skill directory safety bound when copying skills into a driver workspace"
     },
     {
       "name": "DEFAULT_ENV_ALLOWLIST",
@@ -8186,6 +8323,13 @@
       "class": "policy",
       "default": 1048576,
       "config": "createJsonRpcPeer({ maxLineBytes })"
+    },
+    {
+      "name": "OVERSIZE_PREFIX_CHARS",
+      "file": "src/driver-kit/process/jsonl.ts",
+      "class": "format",
+      "default": 512,
+      "reason": "bounded prefix slice passed to formatOversizeError so oversized lines are never retained or scanned in full"
     },
     {
       "name": "RAW_PREVIEW_CHARS",
@@ -8265,6 +8409,13 @@
       "reason": "identifier length"
     },
     {
+      "name": "VALUE_CARRY_SCAN_LIMIT",
+      "file": "src/input.ts",
+      "class": "format",
+      "default": 10000,
+      "reason": "deduplication scan bound when checking whether a trusted tool result value already carries its text block"
+    },
+    {
       "name": "DEFAULT_CONTROLLER_TOOL_CONCURRENCY",
       "file": "src/loop/run-controller.ts",
       "class": "policy",
@@ -8277,6 +8428,35 @@
       "class": "format",
       "default": 65536,
       "reason": "diagnostic text bound: captured install-command output kept for the error message"
+    },
+    {
+      "name": "MAX_TARBALL_MANIFEST",
+      "file": "src/manifest/install.ts",
+      "class": "format",
+      "default": 1048576,
+      "reason": "tarball package.json size guard during manifest package inspection"
+    },
+    {
+      "name": "MAX_TARBALL_SCAN",
+      "file": "src/manifest/install.ts",
+      "class": "format",
+      "default": 67108864,
+      "reason": "uncompressed tarball byte scan limit while locating package.json during manifest install"
+    },
+    {
+      "name": "REVIEW_TIMEOUT_MS",
+      "file": "src/manifest/install.ts",
+      "class": "format",
+      "default": 60000,
+      "reason": "subprocess timeout for isolated package-review inspection during manifest install"
+    },
+    {
+      "name": "DEFAULT_CLOSURE_HASH_CONCURRENCY",
+      "file": "src/manifest/integrity.ts",
+      "class": "policy",
+      "default": 4,
+      "hint": "options.concurrency",
+      "config": "verifyPackageClosures({ concurrency })"
     },
     {
       "name": "MAX_CLOSURE_PACKAGES",
@@ -8342,32 +8522,39 @@
       "reason": "wire or storage format: requires.packages / requires.services entries in a package definition"
     },
     {
-      "name": "MAX_COMMAND_NAME",
-      "file": "src/packages/loader.ts",
-      "class": "format",
-      "default": 128,
-      "reason": "identifier length"
-    },
-    {
-      "name": "MAX_EVENT_NAME",
-      "file": "src/packages/loader.ts",
-      "class": "format",
-      "default": 128,
-      "reason": "identifier length"
-    },
-    {
       "name": "MAX_NOTE_LENGTH",
-      "file": "src/packages/loader.ts",
+      "file": "src/packages/loader-types.ts",
       "class": "format",
       "default": 1024,
       "reason": "wire or storage format invariant"
     },
     {
       "name": "MAX_STATUS_NOTES",
-      "file": "src/packages/loader.ts",
+      "file": "src/packages/loader-types.ts",
       "class": "format",
       "default": 200,
       "reason": "diagnostic text bound: ring of retained package status notes; older notes drop"
+    },
+    {
+      "name": "MAX_EVENT_NAME",
+      "file": "src/packages/package-api.ts",
+      "class": "format",
+      "default": 128,
+      "reason": "identifier length"
+    },
+    {
+      "name": "CATALOG_RETRY_MS",
+      "file": "src/packages/provider-registry.ts",
+      "class": "format",
+      "default": 60000,
+      "reason": "negative-cache backoff window after a provider models() catalog failure"
+    },
+    {
+      "name": "MAX_COMMAND_NAME",
+      "file": "src/packages/registrations.ts",
+      "class": "format",
+      "default": 128,
+      "reason": "identifier length"
     },
     {
       "name": "MAX_ERRORS",
@@ -8643,11 +8830,25 @@
       "reason": "wire or storage format invariant"
     },
     {
+      "name": "MIN_SUBSTRING_NEEDLE_CHARS",
+      "file": "src/redaction.ts",
+      "class": "format",
+      "default": 8,
+      "reason": "redaction matching invariant: needles shorter than 8 chars require word boundaries"
+    },
+    {
       "name": "SINGLE_PASS_MIN_CHARS",
       "file": "src/redaction.ts",
       "class": "format",
       "default": 16384,
       "reason": "algorithm parameter, not a limit"
+    },
+    {
+      "name": "DEFAULT_ASK_PREVIEW_CHARS",
+      "file": "src/run-limits.ts",
+      "class": "ceiling",
+      "default": 32768,
+      "config": "AgentConfig.ceilings.askPreviewChars"
     },
     {
       "name": "DEFAULT_BACKGROUND_SETTLE_MS",

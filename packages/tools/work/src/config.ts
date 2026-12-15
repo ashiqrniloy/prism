@@ -99,7 +99,7 @@ const connectorObject: JsonSchema = {
 export const toolsWorkConfigSchema: JsonSchema = {
   type: "object",
   properties: {
-    root: { type: "string", minLength: 1, maxLength: 4096 },
+    root: { "x-prism-authority": true, examples: ["/srv/work"], type: "string", minLength: 1, maxLength: 4096 },
     office: {
       type: "object",
       properties: {
@@ -108,6 +108,7 @@ export const toolsWorkConfigSchema: JsonSchema = {
       },
     },
     work: {
+      "x-prism-authority": true,
       type: "object",
       properties: {
         enabled: { type: "boolean", default: true },
@@ -117,6 +118,8 @@ export const toolsWorkConfigSchema: JsonSchema = {
       },
     },
     connectors: {
+      "x-prism-authority": true,
+      examples: [{}],
       type: "object",
       properties: {
         microsoft365: connectorObject,
@@ -124,6 +127,8 @@ export const toolsWorkConfigSchema: JsonSchema = {
       },
     },
     reader: {
+      "x-prism-authority": true,
+      examples: [{}],
       type: "object",
       properties: {
         formats: {
@@ -146,6 +151,6 @@ export const toolsWorkConfigSchema: JsonSchema = {
         },
       },
     },
-    env: { type: "object", additionalProperties: { type: "string", maxLength: 4096 } },
+    env: { "x-prism-authority": true, examples: [{}], type: "object", additionalProperties: { type: "string", maxLength: 4096 } },
   },
 };

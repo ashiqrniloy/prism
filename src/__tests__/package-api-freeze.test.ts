@@ -48,6 +48,8 @@ const FROZEN_CAPABILITIES: readonly Capability[] = [
   "credentials:write",
   // Plan 232 Task 2: `PackageAPI.sessions.open`.
   "sessions",
+  // Plan 256 Task 3: another package's config in `packages.instances` results.
+  "packages",
   "slot:loop",
   "slot:compaction",
   "slot:store",

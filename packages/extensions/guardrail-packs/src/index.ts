@@ -151,12 +151,22 @@ function install(prism: PackageAPI<GuardrailPacksConfig>, resolved: readonly Res
   // One `set` per observer change, never per call. The session's branch is the source of truth.
   const packsState = prism.state.session<JsonValue>("packs", {});
 
-  if (hasToolCallRules)
+  if (hasToolCallRules) {
+    // Guardrails per session, keyed on the identity of the persisted state value: an observer's `set`
+    // stores a new value, so the next call rebuilds; an unchanged state reuses the build (plan 259 Task 14).
+    const built = new Map<string, { readonly persisted: JsonValue | undefined; readonly guards: ReturnType<typeof packGuardrails> }>();
+    const guardsFor = (sessionId: string, persisted: JsonValue | undefined) => {
+      const cached = built.get(sessionId);
+      if (cached && cached.persisted === persisted) return cached.guards;
+      const guards = packGuardrails(resolved, readPackState(resolved, persisted), maxScanChars);
+      built.set(sessionId, { persisted, guards });
+      return guards;
+    };
+    prism.hooks.on("session.closed", (event) => void built.delete(event.sessionId), { id: "guardrail-packs-memo" });
     prism.hooks.on("tool.call", async (payload: ToolCallHookPayload, context: HookContext): Promise<ToolCallDecision | undefined> => {
       const session = context.session;
       if (!session) return undefined;
-      const state = readPackState(resolved, packsState.get(session));
-      const guards = packGuardrails(resolved, state, maxScanChars);
+      const guards = guardsFor(context.sessionId, packsState.get(session));
       if (guards.length === 0) return undefined;
       const result = await runGuardrailList({
         stage: "tool_input",
@@ -182,6 +192,7 @@ function install(prism: PackageAPI<GuardrailPacksConfig>, resolved: readonly Res
       }
       return { deny: guardrailRefusalText(terminal) ?? "Tool call blocked by guardrail" };
     });
+  }
 
   if (!hasObservers) return;
   prism.hooks.on(
@@ -229,7 +240,7 @@ function createDefinition() {
     name: PACKAGE,
     version: manifest.version,
     description: "Built-in guardrail packs: restrictive-only rules over tool calls, run input, model output, and tool results.",
-    requires: { api: 2 },
+    requires: { api: 3 },
     // `models` only for an instance with a judge rule (plan 237 Task 3).
     capabilities: ["session-state", "models"],
     capabilitiesFor: (config) => (hasJudgeRule(config) ? ["session-state", "models"] : ["session-state"]),

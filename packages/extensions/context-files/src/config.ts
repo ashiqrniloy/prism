@@ -1,5 +1,7 @@
 import type { JsonSchema } from "@arnilo/prism";
 
+export const DEFAULT_MAX_LAYER_BYTES = 65_536;
+
 /**
  * Package config for `@arnilo/prism-extensions/context-files`. `root` is required and is
  * checked in `setup` (not as a JSON Schema `required` entry) so a config that
@@ -18,6 +20,8 @@ export interface ContextFilesConfig {
   readonly trustedRoots?: readonly string[];
   /** Extra explicit instruction files (project-source layers). Each is trusted by being named. */
   readonly files?: readonly string[];
+  /** Bytes per root or explicit layer before truncation. Default 65,536. */
+  readonly maxLayerBytes?: number;
   /** Just-in-time nested `AGENTS.md` / `CLAUDE.md`. Default `true`. */
   readonly nested?:
     | boolean
@@ -40,11 +44,26 @@ export const contextFilesConfigSchema: JsonSchema = {
   type: "object",
   additionalProperties: false,
   properties: {
-    root: { type: "string", minLength: 1, maxLength: 4096, description: "Workspace root to read AGENTS.md / SYSTEM.md from." },
+    root: {
+      "x-prism-authority": true,
+      examples: ["/srv/repo"],
+      type: "string",
+      minLength: 1,
+      maxLength: 4096,
+      description: "Workspace root to read AGENTS.md / SYSTEM.md from.",
+    },
     agentsMd: { type: "boolean", default: true, description: "Load AGENTS.md layers." },
     systemMd: { type: "boolean", default: true, description: "Load the SYSTEM.md layer." },
-    globalRoot: { type: "string", minLength: 1, maxLength: 4096, description: "Global root holding .prism/agent/SYSTEM.md." },
+    globalRoot: {
+      "x-prism-authority": true,
+      examples: ["/home/user"],
+      type: "string",
+      minLength: 1,
+      maxLength: 4096,
+      description: "Global root holding .prism/agent/SYSTEM.md.",
+    },
     trustedRoots: {
+      "x-prism-authority": true,
       type: "array",
       items: { type: "string", minLength: 1, maxLength: 4096 },
       maxItems: 64,
@@ -57,6 +76,14 @@ export const contextFilesConfigSchema: JsonSchema = {
       maxItems: 64,
       default: [],
       description: "Extra explicit instruction files, trusted by being named.",
+    },
+    maxLayerBytes: {
+      "x-prism-authority": true,
+      type: "integer",
+      minimum: 1,
+      maximum: Number.MAX_SAFE_INTEGER,
+      default: DEFAULT_MAX_LAYER_BYTES,
+      description: "Bytes per root or explicit instruction layer before truncation.",
     },
     nested: {
       oneOf: [
@@ -84,6 +111,7 @@ export const contextFilesConfigSchema: JsonSchema = {
       description: "Load a subtree's AGENTS.md / CLAUDE.md after the first tool result that touches it.",
     },
     skills: {
+      "x-prism-authority": true,
       type: "object",
       additionalProperties: false,
       properties: {

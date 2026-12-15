@@ -2,22 +2,25 @@
  * `agent.inspect()` (roadmap §2.3): a snapshot of what loaded. Built from the loader's records at call
  * time, with no I/O. Hosts render it, and Phase 12's `doctor` serializes it.
  */
-import type { Agent, AgentConfig, SessionStoreCapability } from "../contracts.js";
-import { skillInfos, toolInfos } from "./views.js";
+
 import { isSessionScopedHookId } from "../agent-session/runtime-registry.js";
-import { sessionStoreCapabilities } from "../session-stores.js";
+import type { Agent, AgentConfig, SessionStoreCapability } from "../contracts.js";
 import type { HookBus } from "../hooks/index.js";
+import { deepFreeze } from "../json-safe.js";
 import type { PackageConfigSource } from "../packages/config.js";
 import type { LoadedPackages } from "../packages/loader.js";
 import type { SecretRedactor } from "../redaction.js";
+import { sessionStoreCapabilities } from "../session-stores.js";
 import { SLOT_NAMES, type SlotName, type SlotRegistry } from "../slots/index.js";
+import { skillInfos, toolInfos } from "./views.js";
 
 export interface InspectedPackage {
   readonly name: string;
   readonly version: string;
   readonly capabilities: readonly string[];
   readonly optional: boolean;
-  readonly status: "loaded" | "skipped";
+  /** `skipped`: an optional package whose `setup` threw. `disabled`: named in `disable.packages`, never set up. */
+  readonly status: "loaded" | "skipped" | "disabled";
   /** `code` (the host listed it) or `manifest:user` / `manifest:project` (`loadManifest` built it). */
   readonly source: "code" | "manifest:user" | "manifest:project";
   /** Where each config key's value came from. */
@@ -60,6 +63,7 @@ export interface AgentInspection {
     readonly skills: readonly string[];
     readonly commands: readonly string[];
     readonly hooks: readonly string[];
+    readonly packages: readonly string[];
   };
   readonly statusNotes: readonly {
     readonly package: string;
@@ -67,6 +71,8 @@ export interface AgentInspection {
     readonly message: string;
     readonly at: string;
   }[];
+  /** Open session handles (not distinct ids). A closing handle counts until its run settles. */
+  readonly sessions: { readonly open: number };
 }
 
 export interface InspectSources {
@@ -74,14 +80,8 @@ export interface InspectSources {
   readonly packages: LoadedPackages;
   readonly hooks: HookBus;
   readonly slots: SlotRegistry;
-}
-
-function deepFreeze<T>(value: T): T {
-  if (typeof value === "object" && value !== null && !Object.isFrozen(value)) {
-    for (const entry of Object.values(value)) deepFreeze(entry);
-    Object.freeze(value);
-  }
-  return value;
+  /** The size of the agent's open-handle registry at call time. */
+  readonly openSessions: number;
 }
 
 export function inspectAgent(agent: Agent, sources: InspectSources): AgentInspection {
@@ -96,7 +96,7 @@ export function inspectAgent(agent: Agent, sources: InspectSources): AgentInspec
   const assigned = (config.slots ?? {}) as Partial<Record<SlotName, unknown>>;
 
   const listing: AgentInspection = {
-    packages: [...packages.packages, ...packages.skippedPackages].map((entry) => ({
+    packages: [...packages.packages, ...packages.skippedPackages, ...packages.disabledPackages].map((entry) => ({
       name: entry.name,
       version: entry.version,
       capabilities: [...entry.capabilities],
@@ -125,8 +125,10 @@ export function inspectAgent(agent: Agent, sources: InspectSources): AgentInspec
       skills: [...(disable.skills ?? [])],
       commands: [...(disable.commands ?? [])],
       hooks: [...(disable.hooks ?? [])],
+      packages: [...(disable.packages ?? [])],
     },
     statusNotes: packages.statusNotes().map((note) => ({ package: note.package, level: note.level, message: note.message, at: note.at })),
+    sessions: { open: sources.openSessions },
   };
 
   // Plain JSON first (drops `undefined`), then the agent's redactor and every resolved secret: a configured

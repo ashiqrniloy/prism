@@ -319,7 +319,7 @@ function rebuildSessionContextCore(entries: readonly SessionEntry[], options: Se
 /**
  * Snapshots whose next appended entry `snapshotFromBranch` would include as-is: no compaction on
  * the branch, or every entry after the newest compaction's `throughEntryId` counts. Only these can
- * be extended in O(1) by {@link extendSnapshot}; any other snapshot is rebuilt.
+ * be extended by {@link extendSnapshot}; any other snapshot is rebuilt.
  */
 const extendableSnapshots = new WeakSet<SessionContextSnapshot>();
 
@@ -359,24 +359,66 @@ function snapshotFromBranch(branch: readonly SessionEntry[]): SessionContextSnap
 
 /**
  * Kernel-internal (plan 210 Task 0.3): the snapshot `snapshotFromBranch` would build for
- * `snapshot`'s branch plus `entry` appended at its tip, in O(1). `entry` must be a detached copy
- * whose `parentId` is `snapshot.leafId`. Returns `undefined` when the result could differ from a
- * rebuild (a compaction entry, or a snapshot whose tail is not past its compaction), so the
- * caller rebuilds. The result has new arrays; `snapshot` is never mutated.
+ * `snapshot`'s branch plus `entry` appended at its tip. `entry` must be a detached copy whose
+ * `parentId` is `snapshot.leafId`. Returns `undefined` when the result could differ from a rebuild
+ * (a compaction entry, or a snapshot whose tail is not past its compaction), so the caller rebuilds.
+ * `snapshot` is never mutated.
+ *
+ * Plan 255 Task 11: an append costs O(1) amortized, not three array copies. `entries` and `messages`
+ * are built on first read, in one copy from the nearest built ancestor plus the entries appended
+ * since; a run's several appends between reads share one pending tail. An array that did not change
+ * (`summaries` on a message append) is the parent's own.
  */
 export function extendSnapshot(snapshot: SessionContextSnapshot, entry: SessionEntry): SessionContextSnapshot | undefined {
   if (!extendableSnapshots.has(snapshot) || entry.kind === "compaction") return undefined;
   if (snapshot.leafId === undefined || entry.parentId !== snapshot.leafId) return undefined;
-  const next: SessionContextSnapshot = {
+  const entries = extendLazy(lazyEntries.get(snapshot), () => snapshot.entries, entry);
+  const message = entry.kind === "message" && entry.message ? entry.message : undefined;
+  const messages = message ? extendLazy(lazyMessages.get(snapshot), () => snapshot.messages, message) : undefined;
+  const parentMessages = messages ? undefined : lazyMessages.get(snapshot);
+  const next = {
     leafId: entry.id,
-    entries: [...snapshot.entries, entry],
-    messages: entry.kind === "message" && entry.message ? [...snapshot.messages, entry.message] : [...snapshot.messages],
-    summaries: entry.kind === "summary" && entry.summary ? [...snapshot.summaries, entry.summary] : [...snapshot.summaries],
-  };
+    summaries: entry.kind === "summary" && entry.summary ? [...snapshot.summaries, entry.summary] : snapshot.summaries,
+  } as SessionContextSnapshot;
+  Object.defineProperty(next, "entries", { enumerable: true, get: () => materialize(entries) });
+  if (messages) Object.defineProperty(next, "messages", { enumerable: true, get: () => materialize(messages) });
+  else if (parentMessages) Object.defineProperty(next, "messages", { enumerable: true, get: () => materialize(parentMessages) });
+  else Object.defineProperty(next, "messages", { enumerable: true, value: snapshot.messages });
+  lazyEntries.set(next, entries);
+  const lazy = messages ?? parentMessages;
+  if (lazy) lazyMessages.set(next, lazy);
   extendableSnapshots.add(next);
   const base = tailBases.get(snapshot);
   if (base) tailBases.set(next, base);
   return next;
+}
+
+/** A built array plus the items appended after it; `tail` is shared by a chain of extensions while each owns its `length`. */
+interface LazyArray<T> {
+  base: readonly T[];
+  readonly tail: T[];
+  readonly length: number;
+  built?: readonly T[];
+}
+
+const lazyEntries = new WeakMap<SessionContextSnapshot, LazyArray<SessionEntry>>();
+const lazyMessages = new WeakMap<SessionContextSnapshot, LazyArray<Message>>();
+
+function extendLazy<T>(parent: LazyArray<T> | undefined, read: () => readonly T[], item: T): LazyArray<T> {
+  if (!parent || parent.built) return { base: parent?.built ?? read(), tail: [item], length: 1 };
+  // The parent's pending tail is reused when nothing extended it yet (the usual chain); a fork copies its prefix.
+  const tail = parent.tail.length === parent.length ? parent.tail : parent.tail.slice(0, parent.length);
+  tail.push(item);
+  return { base: parent.base, tail, length: parent.length + 1 };
+}
+
+function materialize<T>(lazy: LazyArray<T>): readonly T[] {
+  if (!lazy.built) {
+    const built = lazy.base.concat(lazy.tail.slice(0, lazy.length));
+    lazy.built = built;
+    lazy.base = built;
+  }
+  return lazy.built;
 }
 
 export type MemorySessionSearchMode = "linear" | "unsupported";
@@ -772,12 +814,16 @@ function tipLeafId(entries: readonly SessionEntry[]): string | undefined {
   return best?.id;
 }
 
-function isCompactionEntryData(value: unknown): value is CompactionEntryData {
+/** A compaction entry's `data`: optional string `throughEntryId`, `strategy` and `trigger`, and string `keepEntryIds`. */
+export function isCompactionEntryData(value: unknown): value is CompactionEntryData {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const data = value as Record<string, unknown>;
   return (
     (data.throughEntryId === undefined || typeof data.throughEntryId === "string") &&
-    (data.keepEntryIds === undefined || (Array.isArray(data.keepEntryIds) && data.keepEntryIds.every((item) => typeof item === "string")))
+    (data.keepEntryIds === undefined ||
+      (Array.isArray(data.keepEntryIds) && data.keepEntryIds.every((item) => typeof item === "string"))) &&
+    (data.strategy === undefined || typeof data.strategy === "string") &&
+    (data.trigger === undefined || typeof data.trigger === "string")
   );
 }
 

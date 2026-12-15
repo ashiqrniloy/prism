@@ -50,7 +50,7 @@ export function citationDecision(
 export function withLedgerLine(result: ToolResult, line: string): ToolResult {
   const note = { type: "text" as const, text: line };
   // Untrusted results reach the model as their text content (the kernel envelope), so the line rides
-  // the text. Trusted results still drop text when `value` is set, so they keep the copy in `value`.
+  // the text. A trusted object value keeps the copy in `value`, and the kernel then sends the text block once.
   const untrusted = result.metadata?.trust === UNTRUSTED_EXTERNAL_TRUST;
   const value =
     !untrusted && typeof result.value === "object" && result.value !== null && !Array.isArray(result.value)

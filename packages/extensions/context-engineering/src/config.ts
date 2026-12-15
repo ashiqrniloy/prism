@@ -13,8 +13,9 @@
  * predicate axis uses the package's library exports, or registers its own `context.build` handler.
  */
 import type { JsonSchema, ModelRef } from "@arnilo/prism";
-import type { ContextBudget } from "./budget.js";
 import type { AttentionTrigger } from "./attention-types.js";
+import type { ContextBudget } from "./budget.js";
+import { DEFAULT_SUMMARY_CONCURRENCY } from "./fold-row.js";
 
 /** Input budget for the whole draft. At least one cap is required when the block is present. */
 export interface ContextEngineeringBudgetConfig {
@@ -30,6 +31,7 @@ export interface ContextEngineeringFoldConfig {
   readonly minAgeTurns?: number;
   readonly minBytes?: number;
   readonly maxSummaryBytes?: number;
+  readonly summaryConcurrency?: number;
   readonly summarize?: "truncate" | { readonly model?: ModelRef };
   /** Newest tool results that batch mode never folds. Default `3`. */
   readonly keepLast?: number;
@@ -88,6 +90,7 @@ export interface ResolvedContextEngineeringConfig {
     readonly minAgeTurns: number;
     readonly minBytes: number;
     readonly maxSummaryBytes: number;
+    readonly summaryConcurrency: number;
     readonly summarize: "truncate" | { readonly model?: ModelRef };
     readonly keepLast: number;
     readonly excludeTools: readonly string[];
@@ -155,6 +158,7 @@ export const contextEngineeringConfigSchema: JsonSchema = {
           minimum: 0,
           description: "Clear in batches of at least this many tokens; 0 folds every eligible result per turn.",
         },
+        summaryConcurrency: { type: "integer", minimum: 1 },
         summarize: {
           additionalProperties: true,
           oneOf: [
@@ -248,6 +252,7 @@ export function resolveContextEngineeringConfig(config: ContextEngineeringConfig
         keepLast: config.fold.keepLast ?? DEFAULT_FOLD_KEEP_LAST,
         excludeTools: [...(config.fold.excludeTools ?? [])],
         clearAtLeastTokens: config.fold.clearAtLeastTokens ?? DEFAULT_FOLD_CLEAR_AT_LEAST_TOKENS,
+        summaryConcurrency: config.fold.summaryConcurrency ?? DEFAULT_SUMMARY_CONCURRENCY,
         summarize: config.fold.summarize ?? ("truncate" as const),
       }
     : undefined;

@@ -201,7 +201,7 @@ describe("driver kit", () => {
       name: "other-package",
       version: "1.0.0",
       description: "provides a tool, a skill and a service",
-      requires: { api: 2 },
+      requires: { api: 3 },
       capabilities: [],
       async setup(prism) {
         prism.tools.register({

@@ -121,6 +121,8 @@ export {
   AgentDelegationSuspendedError,
   AgentLoopStateError,
   AgentRunStateError,
+  SESSION_CLOSED_CODE,
+  SessionClosedError,
   assertCompactionTrigger,
   assertDecisionRequest,
   assertDecisionsSupported,
@@ -341,7 +343,28 @@ export { createDefaultRetryPolicy, isTransientErrorInfo, waitForRetry } from "./
 // Node-only path helpers, exported from the root so an external context/files package can reuse
 // them instead of copying security-critical containment code. Importing them pulls node:fs/promises
 // into the root entry graph.
-export { createPathTrustPolicy, isPathInside, isPathInsideReal } from "./node/trust.js";
+export type {
+  ContainedPath,
+  ContainedPathCallOptions,
+  ContainedPathFs,
+  ContainedPathFsSync,
+  ContainedPathLinks,
+  ContainedPathOk,
+  ContainedPathOptions,
+  ContainedPathReason,
+  ContainedPathRefusal,
+  ContainedPathResolver,
+  ContainedPathStat,
+  ContainedPathSyncOptions,
+} from "./node/contained-path.js";
+export {
+  createContainedPathResolver,
+  PathContainmentError,
+  requireContainedPath,
+  resolveContainedPath,
+  resolveContainedPathSync,
+} from "./node/contained-path.js";
+export { createPathTrustPolicy, isPathInside } from "./node/trust.js";
 export { createProviderTurnMetadata, readProviderHttpStatus } from "./observability.js";
 export type { SecretRedactor } from "./redaction.js";
 export {
@@ -405,7 +428,15 @@ export {
   summaryLinkFields,
   validateSessionAppendBatch,
 } from "./session-stores.js";
-export { selectTranscript, type TranscriptOptions, type TranscriptSlice } from "./agent-session/transcript.js";
+export {
+  finalAssistantMessage,
+  type MessageTextOptions,
+  messageText,
+  renderTranscript,
+  selectTranscript,
+  type TranscriptOptions,
+  type TranscriptSlice,
+} from "./agent-session/transcript.js";
 export { createSessionIndex } from "./agent/sessions.js";
 export type { LoadedSkillSet, SkillCatalogOptions, SkillRenderContext, SkillsDisclosure } from "./skill-disclosure.js";
 export {
@@ -478,13 +509,14 @@ export {
 export { trimTrailingSlashes } from "./trim-trailing-slashes.js";
 
 export const name = "prism";
-export const version = "0.15.0";
+export const version = "0.16.0";
 export const description = "Agent harness for AI providers, agents, sessions, and tools.";
 export type { AgentInspection, InspectedContribution, InspectedHook, InspectedPackage } from "./agent/inspect.js";
 export type { Logger } from "./host/types.js";
 export type {
   Capability,
   JsonSchema,
+  CredentialCaller,
   ModelCallOptions,
   ModelClient,
   PackageAPI,

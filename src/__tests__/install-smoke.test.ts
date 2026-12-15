@@ -217,10 +217,10 @@ before(() => {
 import assert from "node:assert/strict";
 import {
   createAgent, createSecretRedactor, createToolParameterValidator, createToolRegistry, dispatchToolCall,
-  providerDone, providerTextDelta,
+  providerDone, providerTextDelta, resolveContainedPath,
 } from "@arnilo/prism";
 import { providerPackage } from "@arnilo/prism/provider-kit";
-import { createShellTool, createWriteTool, assertPathInsideRoots } from "@arnilo/prism-tools/coding";
+import { createShellTool, createWriteTool } from "@arnilo/prism-tools/coding";
 import { mapMcpToolsToDefinitions } from "@arnilo/prism-extensions/mcp";
 import { validateJsonSchema } from "@arnilo/prism";
 const createJsonSchemaToolArgumentValidator = () => ({
@@ -256,7 +256,7 @@ const containmentPolicy = ({ roots, readOnly = false }) => ({
   check: async (action) => {
     if (readOnly && action.kind !== "read") return { allowed: false, reason: "read-only" };
     for (const path of action.paths ?? []) {
-      if (!(await assertPathInsideRoots(roots, path))) return { allowed: false, reason: "path outside trusted roots: " + path };
+      if (!(await resolveContainedPath(path, { roots })).ok) return { allowed: false, reason: "path outside trusted roots: " + path };
     }
     if (action.kind === "shell") approvals.push(action.kind);
     return { allowed: true, exclusive: action.kind === "shell" };
@@ -956,6 +956,131 @@ after(() => {
 describe("install smoke (fresh offline tarball install)", () => {
   it("installs core plus all first-party packages with a satisfied @arnilo/prism peer", () => {
     assert.equal(result.installStatus, 0, result.smokeOut);
+  });
+
+  it("upgrade_from_015", () => {
+    writeFileSync(
+      join(consumer, "upgrade-from-015.mjs"),
+      `import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { createAgent, providerDone, providerTextDelta, validateJsonSchema } from "@arnilo/prism";
+import { hashPackageClosure, installedPackageDir, loadManifest, scopeDirs } from "@arnilo/prism/manifest";
+import { providerPackage } from "@arnilo/prism/provider-kit";
+import governance from "@arnilo/prism-extensions/governance";
+import { hooksJson } from "@arnilo/prism-extensions/hooks-json";
+import { createLocalWorkFilesystem, createWorkTools } from "@arnilo/prism-tools/work";
+
+const root = join(process.cwd(), "upgrade-project");
+const home = join(process.cwd(), "upgrade-home");
+const dirs = scopeDirs({ scope: "project", root });
+const name = "@acme/upgrade";
+const dir = installedPackageDir(dirs.packagesDir, name);
+mkdirSync(dir, { recursive: true });
+const writeDefinition = (api) => {
+  const entry = "index.js";
+  writeFileSync(join(dir, "package.json"), JSON.stringify({
+    name, version: "1.0.0", type: "module", exports: "./" + entry,
+    optionalDependencies: { "optional-fixture": "1.0.0" },
+  }));
+  writeFileSync(join(dir, entry),
+    'export default { name: "@acme/upgrade", version: "1.0.0", requires: { api: ' + api + ' }, setup() {} };');
+};
+const writeManifest = async (integrity) => {
+  mkdirSync(dirname(dirs.manifestPath), { recursive: true });
+  writeFileSync(dirs.manifestPath, JSON.stringify({
+    version: 1, packages: [{ name, version: "1.0.0", integrity, capabilities: [] }],
+  }));
+};
+const requests = [];
+const provider = providerPackage("upgrade-provider", [{
+  id: "mock",
+  async *generate(request) {
+    requests.push(request);
+    yield providerTextDelta("ok");
+    yield providerDone();
+  },
+}]);
+const model = { provider: "mock", model: "test" };
+let reviewed;
+const load = () => loadManifest({ root, home, trustProject(request) {
+  assert.match(request.digest, /^sha256-/);
+  assert.equal(request.packages[0].name, name);
+  assert.deepEqual(request.slots, {});
+  reviewed = request.digest;
+  return true;
+} });
+if (process.argv[2] === "legacy") {
+  await assert.rejects(createAgent({ model, packages: [provider, ...await load()] }), { code: "kernel_api" });
+  console.log(reviewed);
+  process.exit(0);
+}
+writeDefinition(2);
+await writeManifest(await hashPackageClosure(dirs.packagesDir, name, "project"));
+const legacy = Bun.spawnSync([process.execPath, import.meta.path, "legacy"]);
+assert.equal(legacy.exitCode, 0, legacy.stderr.toString());
+const previousDigest = legacy.stdout.toString().trim();
+
+writeDefinition(3);
+await writeManifest(await hashPackageClosure(dirs.packagesDir, name, "project"));
+const optionalDir = installedPackageDir(dirs.packagesDir, "optional-fixture");
+mkdirSync(optionalDir, { recursive: true });
+writeFileSync(join(optionalDir, "package.json"), '{"name":"optional-fixture","version":"1.0.0"}');
+await assert.rejects(load(), { code: "integrity_mismatch" });
+await writeManifest(await hashPackageClosure(dirs.packagesDir, name, "project"));
+const upgraded = await load();
+assert.notEqual(reviewed, previousDigest);
+
+process.env.PRISM_UPGRADE_CANARY = "allowed-hook-value";
+const config = { UserPromptSubmit: [{ hooks: [{
+  type: "command", command: process.execPath, args: ["-e",
+    'console.log(JSON.stringify({hookSpecificOutput:{additionalContext:process.env.PRISM_UPGRADE_CANARY ?? "unset-hook-value"}}))'],
+}] }] };
+for (const [inheritEnv, expected] of [[[], "unset-hook-value"], [["PRISM_UPGRADE_CANARY"], "allowed-hook-value"]]) {
+  const agent = await createAgent({ model, packages: [
+    provider, ...upgraded, hooksJson({ config, allowCommands: "all", inheritEnv }),
+  ] });
+  try {
+    await using session = await agent.session({ id: "upgrade-session", create: true });
+    await session.run("Check the upgrade");
+    assert.ok(JSON.stringify(requests.at(-1)).includes(expected));
+  } finally {
+    await agent.dispose();
+  }
+}
+
+delete process.env.PRISM_UPGRADE_MISSING_KEY;
+await assert.rejects(createAgent({ model, packages: [
+  provider, governance({ tokenKey: "env:PRISM_UPGRADE_MISSING_KEY" }),
+] }), /tokenKey/);
+
+let source;
+const microsoft365 = {
+  allowedOps: new Set(["file.add"]),
+  createDraft(op, payload) {
+    assert.equal(op, "file.add");
+    source = payload;
+    return { draftId: "upload", revision: 1, status: "draft" };
+  },
+};
+const upload = createWorkTools({ microsoft365, filesystem: createLocalWorkFilesystem(root) })
+  .find((tool) => tool.name === "m365_file_draft_upload");
+const draft = { folderUrl: "https://contoso.sharepoint.com/sites/a", name: "report.pdf" };
+assert.equal(validateJsonSchema(upload.parameters, { ...draft, filePath: "/outside/report.pdf" }).ok, false);
+const context = { sessionId: "upgrade-session", runId: "upgrade", toolCallId: "upload" };
+await assert.rejects(upload.execute({ ...draft, filePath: "/outside/report.pdf" }, context), { code: "ERR_PRISM_WORK_INPUT" });
+assert.equal(source, undefined);
+writeFileSync(join(root, "report.pdf"), "fixture");
+const migrated = { ...draft, sandboxPath: "report.pdf" };
+assert.equal(validateJsonSchema(upload.parameters, migrated).ok, true);
+const pending = await upload.execute(migrated, context);
+assert.equal(pending.value.status, "pending_approval");
+assert.equal(source.filePath, join(root, "report.pdf"));
+assert.match(source.contentHash, /^[a-f0-9]{64}$/);
+`,
+    );
+    const migration = run("bun", ["upgrade-from-015.mjs"], consumer);
+    assert.equal(migration.status, 0, migration.stdout + migration.stderr);
   });
 
   it("every documented core subpath and every first-party package imports", () => {

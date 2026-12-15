@@ -48,7 +48,7 @@ function providerPackage(provider: ModelProvider) {
   return definePackage({
     name: "@test/content-provider",
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       prism.providers.register(provider);
     },
@@ -315,7 +315,7 @@ describe("guardrail packs content stages", () => {
     const recorder = definePackage({
       name: "@test/ledger",
       version: "0.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       setup(prism) {
         prism.hooks.on("tool.result", (result) => {
           seen.push(JSON.stringify(result.value));
@@ -367,7 +367,8 @@ describe("guardrail packs content stages", () => {
     };
     assert.deepEqual(await hooksOf({ packs: [{ id: "output-secrets" }] }), { "model.response": 1 });
     assert.deepEqual(await hooksOf({ packs: ["injection-markers"] }), { "tool.result": 1 });
-    assert.deepEqual(await hooksOf({ packs: ["destructive-commands"] }), { "tool.call": 1 });
+    // `session.closed` drops the per-session guardrail memo (plan 259 Task 14).
+    assert.deepEqual(await hooksOf({ packs: ["destructive-commands"] }), { "tool.call": 1, "session.closed": 1 });
     const input = await hooksOf({ packs: [{ id: "pii", options: { stages: ["input"] } }] });
     assert.equal(input["run.input"], 1);
     assert.equal(input["model.response"], undefined);

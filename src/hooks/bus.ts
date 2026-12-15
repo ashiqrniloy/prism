@@ -1,6 +1,6 @@
 import type { AgentEvent, JsonObject, JsonValue } from "../contracts.js";
-import type { SessionContext } from "../session-context.js";
 import { errorToErrorInfo, redactSecrets } from "../redaction.js";
+import type { SessionContext } from "../session-context.js";
 import { type DecideCombination, HOOK_CATALOG, HOOK_COMBINATION } from "./catalog.js";
 import { packageEventFor, RAW_EMIT } from "./emit.js";
 import { HookError, HookRejectedError, UnknownHookError } from "./errors.js";
@@ -14,6 +14,7 @@ import type {
   HookBusOptions,
   HookContext,
   HookDecision,
+  HookDispatchIdentity,
   HookKind,
   HookName,
   HookOptions,
@@ -137,11 +138,12 @@ export function createHookBus(options: HookBusOptions = {}): HookBus {
     });
   };
 
-  const contextFor = (payload: unknown, identity?: { readonly sessionId?: string; readonly runId?: string }): HookContext => {
+  const contextFor = (payload: unknown, identity?: HookDispatchIdentity): HookContext => {
     const source = isRecord(payload) ? payload : {};
     return {
       sessionId: typeof source.sessionId === "string" ? source.sessionId : (identity?.sessionId ?? ""),
       runId: typeof source.runId === "string" ? source.runId : (identity?.runId ?? ""),
+      ...(identity?.signal === undefined ? {} : { signal: identity.signal }),
       // Replaced per registration by `viewOf`, which knows the owner; a bare context emits nothing.
       emit: () => undefined,
       reject: (reason: string): HookRejection => ({ __prismHookRejection: redactSecrets(reason, secrets) }),
@@ -259,7 +261,7 @@ export function createHookBus(options: HookBusOptions = {}): HookBus {
     const transform = async <N extends TransformHookName>(
       name: N,
       value: HookPayload<N>,
-      identity?: { readonly sessionId?: string; readonly runId?: string },
+      identity?: HookDispatchIdentity,
     ): Promise<HookTransformResult<N>> => {
       if (!entry(name)) throw new UnknownHookError(name);
       const list = sorted(name);
@@ -288,11 +290,15 @@ export function createHookBus(options: HookBusOptions = {}): HookBus {
       return current as HookTransformResult<N>;
     };
 
-    const decide = async <N extends DecideHookName>(name: N, payload: HookPayload<N>): Promise<HookDecision<N> | undefined> => {
+    const decide = async <N extends DecideHookName>(
+      name: N,
+      payload: HookPayload<N>,
+      identity?: HookDispatchIdentity,
+    ): Promise<HookDecision<N> | undefined> => {
       if (!entry(name)) throw new UnknownHookError(name);
       const list = sorted(name);
       if (list.length === 0) return undefined;
-      const context = contextFor(payload);
+      const context = contextFor(payload, identity);
       const views = viewsFor();
       const values: unknown[] = [];
       for (const registration of list) {
@@ -301,7 +307,10 @@ export function createHookBus(options: HookBusOptions = {}): HookBus {
           if (result !== undefined) values.push(result);
         } catch (error) {
           if (name === "tool.call") {
-            return { deny: `${registration.owner}:${name}: ${messageOf(error)}` } as unknown as HookDecision<N>;
+            // Fail closed with a fixed reason: the error text (hostnames, SQL, stacks) reaches observers
+            // through `hook.error`, never the model, the transcript, or the ledger.
+            emitError(onEvent, name, registration.owner, error, context);
+            return { deny: `${registration.owner}:tool.call failed` } as unknown as HookDecision<N>;
           }
           throw new HookError(messageOf(error), { owner: registration.owner, hook: name });
         }
@@ -313,7 +322,7 @@ export function createHookBus(options: HookBusOptions = {}): HookBus {
       name: N,
       payload: HookPayload<N>,
       terminal: (value: HookPayload<N>) => Promise<HookResult<N>>,
-      identity?: { readonly sessionId?: string; readonly runId?: string },
+      identity?: HookDispatchIdentity,
       call?: HookContext["call"],
     ): Promise<HookResult<N>> => {
       if (!entry(name)) throw new UnknownHookError(name);

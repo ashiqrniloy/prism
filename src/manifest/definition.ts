@@ -3,9 +3,10 @@ import { createRequire } from "node:module";
 import { join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { PackageDefinition } from "../packages/api.js";
-import { definePackage, MODULE_SPECIFIER, splitSpecifier } from "../packages/define.js";
+import { definePackage, definitionFields, MODULE_SPECIFIER, splitSpecifier } from "../packages/define.js";
 import { PackageLoadError } from "../packages/errors.js";
 import { ManifestError } from "./errors.js";
+import { resolvePackageExport } from "./exports-resolve.js";
 import type { ManifestScope } from "./format.js";
 import { installedPackageDir } from "./integrity.js";
 
@@ -34,15 +35,7 @@ export function toPackageDefinition(
   if (field(exported, "name") !== name) bad("its name differs from the specifier it was installed as");
   let definition: PackageDefinition<any>;
   try {
-    definition = definePackage({
-      name,
-      version: field(exported, "version") as string,
-      ...(field(exported, "description") !== undefined ? { description: field(exported, "description") as string } : {}),
-      ...(field(exported, "requires") !== undefined ? { requires: field(exported, "requires") as never } : {}),
-      ...(field(exported, "capabilities") !== undefined ? { capabilities: field(exported, "capabilities") as never } : {}),
-      ...(field(exported, "config") !== undefined ? { config: field(exported, "config") as never } : {}),
-      setup: field(exported, "setup") as never,
-    });
+    definition = definePackage({ ...definitionFields(exported as object), name, setup: field(exported, "setup") as never });
   } catch (error) {
     if (error instanceof PackageLoadError) return bad(error.message.slice(0, 200));
     throw error;
@@ -92,41 +85,7 @@ export async function importDefinition(
       notPackage(`Package ${entry.name} (${scope}) has no root package export.`);
     }
     // Bun's require.resolve can fall back to a private file even with exports present.
-    let target: unknown = exports;
-    let wildcard: string | undefined;
-    if (exports && typeof exports === "object" && !Array.isArray(exports) && Object.keys(exports).some((key) => key.startsWith("."))) {
-      const key = subpath === undefined ? "." : `./${subpath}`;
-      const map = exports as Record<string, unknown>;
-      const pattern = Object.keys(map)
-        .filter((candidate) => {
-          const star = candidate.indexOf("*");
-          return (
-            star >= 0 &&
-            key.startsWith(candidate.slice(0, star)) &&
-            key.endsWith(candidate.slice(star + 1)) &&
-            key.length >= candidate.length - 1
-          );
-        })
-        .sort((a, b) => b.indexOf("*") - a.indexOf("*") || b.length - a.length)[0];
-      target = Object.hasOwn(map, key) ? map[key] : pattern !== undefined ? map[pattern] : undefined;
-      if (!Object.hasOwn(map, key) && pattern !== undefined) {
-        wildcard = key.slice(pattern.indexOf("*"), key.length - (pattern.length - pattern.indexOf("*") - 1));
-      }
-    } else if (subpath !== undefined) target = undefined;
-    const targets = (value: unknown): string[] | undefined => {
-      if (typeof value === "string") return [wildcard === undefined ? value : value.replaceAll("*", wildcard)];
-      if (Array.isArray(value)) return value.flatMap((branch) => targets(branch) ?? []);
-      if (value && typeof value === "object") {
-        for (const [condition, branch] of Object.entries(value)) {
-          if (["bun", "node", "require", "default", "node-addons"].includes(condition)) {
-            const selected = targets(branch);
-            if (selected !== undefined) return selected;
-          }
-        }
-      }
-      return value === null ? [] : undefined;
-    };
-    const allowed = targets(target) ?? [];
+    const allowed = resolvePackageExport(metadata, subpath);
     if ((subpath !== undefined || exports !== undefined) && allowed.length === 0) throw new Error("The requested subpath is not exported.");
     const resolved = createRequire(join(packagesDir, "package.json")).resolve(entry.name);
     if (

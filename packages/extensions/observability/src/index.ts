@@ -45,6 +45,7 @@ export {
   type OpenTelemetryInstrumentation,
   type OpenTelemetryInstrumentationOptions,
   type OpenTelemetryTraceApi,
+  type PrismAttributeValue,
   type PrismContext,
   type PrismCounter,
   type PrismHistogram,
@@ -190,7 +191,7 @@ export function createObservabilityDefinition(load: OpenTelemetryApiLoader = loa
     name: PACKAGE,
     version: manifest.version,
     description: "OpenTelemetry spans and metrics over the agent event catalog. Exports nothing itself: the host registers the SDK.",
-    requires: { api: 2 },
+    requires: { api: 3 },
     config: observabilityConfigSchema,
     setup: (prism) => setup(prism, load),
   });

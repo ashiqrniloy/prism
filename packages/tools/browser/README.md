@@ -31,16 +31,16 @@ bun add playwright-core@1.63.0
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `headless` | `boolean` | `true` | Passed to `chromium.launch`. |
-| `executablePath` | `string` | none | Absolute path to a host-pinned browser binary. |
+| `executablePath` | `string` | none | Absolute path to a host-pinned browser binary. Host or user scope only. |
 | `channel` | `string` | none | Playwright channel (for example `"chromium"` or `"chrome"`). |
-| `allowOrigins` | `string[]` | none | When set, navigation and subrequests to any other origin are hard-denied. |
-| `containedProxy` | `{ proxyEndpoint, denyDirectEgress: true }` | none | Host attestation that egress is forced through an isolated proxy/firewall. Without it (or `directEgress`) every external request is denied (fail closed). |
-| `directEgress` | `boolean` | `false` | Browse without a proxy, for local development and evals. Every in-browser check still applies; a public name that resolves to a private address is not blocked. Setup writes a `warn` status note. Mutually exclusive with `containedProxy` (both set fails `createAgent` with `config_invalid`). |
-| `allowLoopback` | `boolean` | `false` | Allow loopback destinations: `localhost`, `*.localhost`, 127.0.0.0/8 and `::1`. IPv4-mapped forms such as `[::ffff:127.0.0.1]` stay denied. |
-| `allowPrivateHosts` | `boolean` | `false` | Allow every other destination the kernel SSRF classifier denies: private, link-local (cloud metadata such as `169.254.169.254` included), ULA, reserved and IPv4-mapped addresses, and the `.local`/`metadata` names. |
-| `uploadRoots` | `string[]` | none | Absolute roots uploads may read from (realpath-contained; symlink escapes rejected). |
-| `quarantine` | `string` | none | Absolute quarantine directory; enables download support when set. |
-| `cdp` | `"auto"` \| `"on"` \| `"off"` | `"auto"` | CDP capability gating for `browser_evaluate`, `browser_observe`, and the CDP actions. |
+| `allowOrigins` | `string[]` | none | When set, navigation and subrequests to any other origin are hard-denied. Host or user scope only. |
+| `containedProxy` | `{ proxyEndpoint, denyDirectEgress: true }` | none | Host attestation that egress is forced through an isolated proxy/firewall. Without it (or `directEgress`) every external request is denied (fail closed). Host or user scope only. |
+| `directEgress` | `boolean` | `false` | Browse without a proxy, for local development and evals. Every in-browser check still applies; a public name that resolves to a private address is not blocked. Setup writes a `warn` status note. Mutually exclusive with `containedProxy` (both set fails `createAgent` with `config_invalid`). Host or user scope only. |
+| `allowLoopback` | `boolean` | `false` | Allow loopback destinations: `localhost`, `*.localhost`, 127.0.0.0/8 and `::1`. IPv4-mapped forms such as `[::ffff:127.0.0.1]` stay denied. Host or user scope only. |
+| `allowPrivateHosts` | `boolean` | `false` | Allow every other destination the kernel SSRF classifier denies: private, link-local (cloud metadata such as `169.254.169.254` included), ULA, reserved and IPv4-mapped addresses, and the `.local`/`metadata` names. Host or user scope only. |
+| `uploadRoots` | `string[]` | none | Absolute roots uploads may read from (realpath-contained; symlink escapes rejected). Host or user scope only. |
+| `quarantine` | `string` | none | Absolute quarantine directory; enables download support when set. Host or user scope only. |
+| `cdp` | `"auto"` \| `"on"` \| `"off"` | `"auto"` | CDP capability gating for `browser_evaluate`, `browser_observe`, and the CDP actions. Host or user scope only. |
 | `limits` | `BrowserLimitOptions` | `DEFAULT_BROWSER_LIMITS` | Pages, actions, snapshots, timeouts, network requests, uploads, downloads, screenshots and evaluate/console bounds. Each is the host's value with no ceiling above it; the model's actions are bounded by it. |
 
 An unknown key fails `createAgent` with the kernel's config error naming the key. A missing

@@ -1,4 +1,4 @@
-import { MediaContentError, type MediaHostnameResolver } from "@arnilo/prism";
+import { MediaContentError, type MediaHostnameResolver, type ToolExecutionContext } from "@arnilo/prism";
 import { boundResponse, defaultResolver, pinnedFetch, requestPinned, resolvePinnedAddress } from "@arnilo/prism/net";
 import { WorkToolError } from "./errors.js";
 import { type AgentIdentity } from "./identity.js";
@@ -30,18 +30,17 @@ interface WorkHttpRequest {
   readonly followRedirect?: { readonly hosts: readonly string[] };
 }
 
-type WorkHttpClient = (request: WorkHttpRequest) => Promise<unknown>;
+export type WorkHttpClient = (request: WorkHttpRequest) => Promise<unknown>;
 
 /** Creates a bounded, pinned, token-at-the-edge HTTP client for work adapters. */
-export function createWorkHttpClient(options: WorkHttpClientOptions): WorkHttpClient {
+export function createWorkHttpClient(options: WorkHttpClientOptions): (caller?: ToolExecutionContext) => WorkHttpClient {
   const allowedOrigins = new Set(options.allowedOrigins);
 
-  return async (request) => {
+  const send = async (request: WorkHttpRequest, resolveToken: (signal?: AbortSignal) => Promise<string | undefined>) => {
     if (!allowedOrigins.has(request.url.origin)) {
       throw new WorkToolError("ERR_PRISM_WORK_POLICY", `Connector request origin ${request.url.origin} is not allowed`);
     }
-    const env = await options.tokenProvider.tokenEnv(options.identity, request.signal);
-    const token = env?.[options.accessEnvVar];
+    const token = await resolveToken(request.signal);
     if (typeof token !== "string" || !token) {
       throw new WorkToolError("ERR_PRISM_WORK_CREDENTIAL", "Connector credential unavailable, expired, or revoked");
     }
@@ -99,6 +98,17 @@ export function createWorkHttpClient(options: WorkHttpClientOptions): WorkHttpCl
     } catch {
       throw new WorkToolError("ERR_PRISM_WORK_HTTP", "Connector response was not valid JSON");
     }
+  };
+  return (caller) => {
+    // Page requests within one operation share its credential. The next operation resolves again.
+    let token: Promise<string | undefined> | undefined;
+    return (request) =>
+      send(request, (signal) => {
+        token ??= Promise.resolve(options.tokenProvider.tokenEnv(options.identity, signal, caller)).then(
+          (env) => env?.[options.accessEnvVar],
+        );
+        return token;
+      });
   };
 }
 

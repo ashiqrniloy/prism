@@ -72,7 +72,7 @@ export {
   writeCodingPlanFile,
 } from "./coding-checkpoint.js";
 export type { DeleteOperations, DeleteToolOptions, MutationStat } from "./delete.js";
-export { createDeleteTool } from "./delete.js";
+export { createDeleteTool, DELETE_ROOT_DENIED } from "./delete.js";
 export type {
   DiagnosticDelta,
   DiagnosticDeltaRequest,
@@ -273,7 +273,7 @@ export {
   detectSupportedImageMimeType,
   detectSupportedImageMimeTypeFromFile,
 } from "./read.js";
-export type { ReadPathSet } from "./read-path-set.js";
+export type { ReadPathSet, ReadPathSetSource } from "./read-path-set.js";
 export {
   createReadPathSet,
   createReadPathSetPersistence,
@@ -281,6 +281,7 @@ export {
   DEFAULT_MAX_PERSISTED_READ_PATHS,
   READ_PATH_SET_NAMESPACE,
 } from "./read-path-set.js";
+export { findRipgrep } from "./repository/ripgrep.js";
 export type {
   IndexedRepositoryOptions,
   IndexFacade,
@@ -336,6 +337,7 @@ export {
 } from "./repository.js";
 export type {
   BashExecOptions,
+  BashExecResult,
   BashOperations,
   BashSpawnContext,
   BashSpawnHook,
@@ -367,6 +369,12 @@ export {
 } from "./shell-background.js";
 export type { ShellOutputToolOptions } from "./shell-output.js";
 export { createShellOutputTool } from "./shell-output.js";
+export {
+  createSessionSpillStore,
+  type SessionSpillStore,
+  type SessionSpillStoreOptions,
+  type ShellSpillDir,
+} from "./shell-spill.js";
 export type {
   TodoContinuationDecision,
   TodoContinuationOptions,
@@ -408,7 +416,9 @@ export {
 } from "./execution-policy.js";
 export { withFileMutationQueue } from "./file-mutation-queue.js";
 export {
+  type CodingArgCeilings,
   DEFAULT_CHECK_TIMEOUT_MS,
+  DEFAULT_CODING_ARG_CEILINGS,
   DEFAULT_GIT_TIMEOUT_MS,
   DEFAULT_MAX_BYTES,
   DEFAULT_MAX_CHECK_CONCURRENCY,
@@ -464,6 +474,7 @@ export {
   DEFAULT_MAX_SEARCH_PATTERN_BYTES,
   DEFAULT_MAX_SEARCH_SCAN_BYTES,
   DEFAULT_MAX_SEARCH_TIME_MS,
+  DEFAULT_MAX_SPILL_BYTES_PER_SESSION,
   DEFAULT_MAX_TERMINAL_COLUMNS,
   DEFAULT_MAX_TERMINAL_RESIZES_PER_MINUTE,
   DEFAULT_MAX_TERMINAL_ROWS,
@@ -475,8 +486,6 @@ export {
   DEFAULT_MAX_WRITE_BYTES,
   DEFAULT_SHELL_TIMEOUT_SECONDS,
   LSP_RESTARTS_PER_SERVER,
-  type CodingArgCeilings,
-  DEFAULT_CODING_ARG_CEILINGS,
   type ResolvedCodingArgCeilings,
   resolveCodingArgCeilings,
 } from "./limits.js";
@@ -484,6 +493,7 @@ export {
 // --- aggregators ---
 
 import type { ToolDefinition } from "@arnilo/prism";
+import type { ReadRootsFn } from "../paths.js";
 import type { DeleteToolOptions } from "./delete.js";
 import { createDeleteTool } from "./delete.js";
 import type { EditToolOptions } from "./edit.js";
@@ -492,8 +502,8 @@ import type { ExecutionPolicy } from "./execution-policy.js";
 import type { GlobToolOptions } from "./glob.js";
 import { createGlobTool } from "./glob.js";
 import type { GrepToolOptions } from "./grep.js";
-import type { CodingArgCeilings } from "./limits.js";
 import { createGrepTool } from "./grep.js";
+import type { CodingArgCeilings } from "./limits.js";
 import type { MoveToolOptions } from "./move.js";
 import { createMoveTool } from "./move.js";
 import type { ReadToolOptions } from "./read.js";
@@ -538,6 +548,31 @@ export interface ToolsOptions {
    * results and depth, shell timeout, delete fan-out. A per-tool `ceilings` wins.
    */
   ceilings?: CodingArgCeilings;
+  /**
+   * Absolute roots beside `cwd` that `read`, `write`, `edit`, `delete` and `move` may act in (plan
+   * 253 Task 4). Default: `cwd` only. Each tool contains its own paths, hook or no hook. A per-tool
+   * `roots` wins.
+   */
+  roots?: readonly string[];
+  /**
+   * Read-only roots for `read` and `grep`, read per call with the caller's session (the package passes
+   * each skill's directory to `read`, and the session's shell spill directory to both). A per-tool `readRoots` wins.
+   */
+  readRoots?: ReadRootsFn;
+}
+
+function withRoots<T extends { roots?: readonly string[] }>(toolOptions: T, shared: ToolsOptions | undefined): T {
+  if (shared?.roots === undefined || toolOptions.roots !== undefined) return toolOptions;
+  return { ...toolOptions, roots: shared.roots };
+}
+
+function withReadRoots<T extends { readRoots?: ReadRootsFn }>(toolOptions: T, shared: ToolsOptions | undefined): T {
+  if (shared?.readRoots === undefined || toolOptions.readRoots !== undefined) return toolOptions;
+  return { ...toolOptions, readRoots: shared.readRoots };
+}
+
+function readOptions(options: ToolsOptions | undefined): ReadToolOptions {
+  return withReadRoots(withRoots(withSharedExecutionPolicy(options?.read, options?.executionPolicy), options), options);
 }
 
 function withCeilings<T extends { ceilings?: CodingArgCeilings }>(toolOptions: T, shared?: CodingArgCeilings): T {
@@ -577,20 +612,26 @@ function withRepositoryDefaults(
  */
 export function createCodingTools(cwd: string, options?: ToolsOptions): readonly ToolDefinition[] {
   const policy = options?.executionPolicy;
-  const searchOpts = withRepositoryDefaults(options?.grep ?? options?.search, options?.repository) as GrepToolOptions;
+  const searchOpts = withReadRoots(
+    withRepositoryDefaults(options?.grep ?? options?.search, options?.repository) as GrepToolOptions,
+    options,
+  );
   const globOpts = withRepositoryDefaults(options?.glob, options?.repository) as GlobToolOptions;
   const fileTools: ToolDefinition[] = [
-    createReadTool(cwd, withSharedExecutionPolicy(options?.read, policy)),
-    createWriteTool(cwd, withSharedExecutionPolicy(options?.write, policy)),
-    createEditTool(cwd, withSharedExecutionPolicy(options?.edit, policy)),
+    createReadTool(cwd, readOptions(options)),
+    createWriteTool(cwd, withRoots(withSharedExecutionPolicy(options?.write, policy), options)),
+    createEditTool(cwd, withRoots(withSharedExecutionPolicy(options?.edit, policy), options)),
     createGrepTool(cwd, withCeilings(withSharedExecutionPolicy(searchOpts, policy), options?.ceilings)),
     createGlobTool(cwd, withCeilings(withSharedExecutionPolicy(globOpts, policy), options?.ceilings)),
   ];
   if (options?.shellAvailable === false) {
     return [
       ...fileTools,
-      createDeleteTool(cwd, withCeilings(withSharedExecutionPolicy(options.delete, policy), options.ceilings)),
-      createMoveTool(cwd, withSharedExecutionPolicy(options.move, policy)),
+      createDeleteTool(
+        cwd,
+        withReadRoots(withRoots(withCeilings(withSharedExecutionPolicy(options.delete, policy), options.ceilings), options), options),
+      ),
+      createMoveTool(cwd, withRoots(withSharedExecutionPolicy(options.move, policy), options)),
     ];
   }
   const shellOptions = withCeilings(withSharedExecutionPolicy(options?.shell, policy), options?.ceilings);
@@ -605,16 +646,14 @@ export function createCodingTools(cwd: string, options?: ToolsOptions): readonly
 /** Read-only subset: `read`, `grep`, `glob`. Never mutating, never a shell. */
 export function createReadOnlyTools(cwd: string, options?: ToolsOptions): readonly ToolDefinition[] {
   const policy = options?.executionPolicy;
-  const searchOpts = withRepositoryDefaults(options?.grep ?? options?.search, options?.repository) as GrepToolOptions;
+  const searchOpts = withReadRoots(
+    withRepositoryDefaults(options?.grep ?? options?.search, options?.repository) as GrepToolOptions,
+    options,
+  );
   const globOpts = withRepositoryDefaults(options?.glob, options?.repository) as GlobToolOptions;
   return [
-    createReadTool(cwd, withSharedExecutionPolicy(options?.read, policy)),
+    createReadTool(cwd, readOptions(options)),
     createGrepTool(cwd, withCeilings(withSharedExecutionPolicy(searchOpts, policy), options?.ceilings)),
     createGlobTool(cwd, withCeilings(withSharedExecutionPolicy(globOpts, policy), options?.ceilings)),
   ];
-}
-
-/** Every tool this package provides — identical to {@link createCodingTools}. */
-export function createAllTools(cwd: string, options?: ToolsOptions): readonly ToolDefinition[] {
-  return createCodingTools(cwd, options);
 }

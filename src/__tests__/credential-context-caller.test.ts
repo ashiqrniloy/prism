@@ -18,7 +18,7 @@ import { resolveProviderApiKey } from "../provider-kit/routed-provider.js";
 
 type Loose = PackageDefinitionInput<any>;
 const pkg = (name: string, setup: Loose["setup"], extra: Partial<Loose> = {}) =>
-  definePackage<any>({ name, version: "1.0.0", requires: { api: 2 }, setup, ...extra });
+  definePackage<any>({ name, version: "1.0.0", requires: { api: 3 }, setup, ...extra });
 
 const OWNER: Principal = { kind: "user", id: "u-1" };
 const sse = (body: string) => new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
@@ -55,17 +55,22 @@ describe("credential context: the call's session and principal", () => {
     assert.equal((await session.run("a")).status, "completed");
     const other: Principal = { kind: "service", id: "svc" };
     await session.run("b", { principal: other });
+    assert.ok(seen[0]?.signal instanceof AbortSignal);
+    assert.ok(seen[1]?.signal instanceof AbortSignal);
+    assert.notEqual(seen[0].signal, seen[1].signal);
     assert.deepEqual(seen, [
-      { sessionId: session.id, principal: OWNER },
-      { sessionId: session.id, principal: other },
+      { sessionId: session.id, principal: OWNER, signal: seen[0].signal },
+      { sessionId: session.id, principal: other, signal: seen[1].signal },
     ]);
   });
 
   it("package_provider_passing_its_request_or_a_copy_gets_the_caller_and_a_plain_object_does_not", async () => {
     const { resolver, seen } = recording();
+    let signal: AbortSignal | undefined;
     const provider: ModelProvider = {
       id: "acme",
       async *generate(request) {
+        signal = request.signal;
         await creds.resolve("env:A", request);
         await creds.resolve("env:B", { ...request });
         await creds.resolve("env:C", { ...request, options: { sessionId: "forged" } } as ProviderRequest);
@@ -93,11 +98,12 @@ describe("credential context: the call's session and principal", () => {
     });
     const session = await agent.session();
     assert.equal((await session.run("hi")).status, "completed");
+    assert.ok(signal instanceof AbortSignal);
     assert.deepEqual(seen, [
-      { package: "@acme/provider", sessionId: session.id, principal: OWNER },
+      { package: "@acme/provider", sessionId: session.id, principal: OWNER, signal },
       // A provider's spread copy keeps the kernel's token; a session id it writes into `options` is not read.
-      { package: "@acme/provider", sessionId: session.id, principal: OWNER },
-      { package: "@acme/provider", sessionId: session.id, principal: OWNER },
+      { package: "@acme/provider", sessionId: session.id, principal: OWNER, signal },
+      { package: "@acme/provider", sessionId: session.id, principal: OWNER, signal },
       // An object the package built has no token, whatever it says.
       { package: "@acme/provider" },
       { package: "@acme/provider" },
@@ -107,6 +113,7 @@ describe("credential context: the call's session and principal", () => {
   it("a_kept_request_or_token_names_no_caller_after_its_stream_settles", async () => {
     const { resolver, seen } = recording();
     let kept: ProviderRequest | undefined;
+    let signal: AbortSignal | undefined;
     const provider: ModelProvider = {
       id: "acme",
       async *generate(request) {
@@ -117,6 +124,7 @@ describe("credential context: the call's session and principal", () => {
           const copy = {} as Record<symbol, unknown>;
           for (const key of Object.getOwnPropertySymbols(kept)) copy[key] = (kept as never)[key];
           await creds.resolve("env:COPY", { ...request, ...copy } as ProviderRequest);
+          signal = request.signal;
           await creds.resolve("env:LIVE", request);
         }
         yield providerTextDelta("ok");
@@ -150,7 +158,7 @@ describe("credential context: the call's session and principal", () => {
       { package: "@acme/provider" },
       // The copied symbol overwrites the live token with the revoked one: it names nobody, not the first session.
       { package: "@acme/provider" },
-      { package: "@acme/provider", sessionId: second.id, principal: OWNER },
+      { package: "@acme/provider", sessionId: second.id, principal: OWNER, signal },
     ]);
   });
 
@@ -178,9 +186,11 @@ describe("credential context: the call's session and principal", () => {
     // Plan 245 Task 6: a write made inside a model call names the call's session and principal, as `resolve` does.
     const { resolver, seen } = recording();
     let creds: any;
+    let signal: AbortSignal | undefined;
     const provider: ModelProvider = {
       id: "acme",
       async *generate(request) {
+        signal = request.signal;
         await creds.store("keyring:x", { type: "api_key", value: "rotated" }, request);
         await creds.store("keyring:x", { type: "api_key", value: "rotated-2" }, { ...request });
         await creds.delete("keyring:x", request);
@@ -205,7 +215,8 @@ describe("credential context: the call's session and principal", () => {
     });
     const session = await agent.session();
     assert.equal((await session.run("hi")).status, "completed");
-    const caller = { package: "@acme/provider", sessionId: session.id, principal: OWNER };
+    assert.ok(signal instanceof AbortSignal);
+    const caller = { package: "@acme/provider", sessionId: session.id, principal: OWNER, signal };
     assert.deepEqual(seen, [caller, caller, caller]);
   });
 

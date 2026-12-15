@@ -1,4 +1,4 @@
-import { readFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import type {
   AgentState,
@@ -13,7 +13,7 @@ import type {
 } from "@arnilo/prism";
 import { isPathInside, isTrusted } from "@arnilo/prism";
 import type { ContextFilesConfig } from "./config.js";
-import { agentFileCandidates } from "./layers.js";
+import { agentFileCandidates, readBounded } from "./layers.js";
 
 export const DEFAULT_NESTED_MAX_FILE_BYTES = 16_384;
 export const DEFAULT_NESTED_MAX_FILES = 16;
@@ -71,6 +71,7 @@ interface NestedSessionCache {
 export function installNested(prism: PackageAPI<ContextFilesConfig>, plan: NestedPlan, config: ResolvedNestedConfig): void {
   const insertions = prism.state.log<JsonValue>("nested");
   const sessions = prism.state.agent<Map<string, NestedSessionCache>>("nested-sessions", new Map());
+  prism.hooks.on("session.closed", (event) => void sessions.get().delete(event.sessionId));
   prism.hooks.on("context.build", (draft: ContextDraft, context: HookContext) =>
     projectNestedInstructions(draft, context, prism, plan, config, insertions, sessions),
   );
@@ -164,7 +165,7 @@ export async function projectNestedInstructions(
           );
           continue;
         }
-        const text = await readCached(probe, cache);
+        const text = await readCached(probe, cache, config.maxFileBytes);
         if (text === undefined) continue;
         if (Buffer.byteLength(text, "utf8") > config.maxFileBytes) {
           noteOnce(
@@ -299,17 +300,14 @@ async function probeAgentFile(directory: string): Promise<AgentFileProbe | undef
   return undefined;
 }
 
-async function readCached(probe: AgentFileProbe, cache: NestedSessionCache): Promise<string | undefined> {
+async function readCached(probe: AgentFileProbe, cache: NestedSessionCache, limit: number): Promise<string | undefined> {
   const cached = cache.files.get(probe.path);
   if (cached && cached.mtime === probe.mtime && cached.size === probe.size) return cached.text;
-  try {
-    const text = await readFile(probe.path, "utf8");
-    cache.files.set(probe.path, { mtime: probe.mtime, size: probe.size, text });
-    return text;
-  } catch (error) {
-    if (isEnoent(error)) return undefined;
-    throw error;
-  }
+  const file = await readBounded(probe.path, limit);
+  if (!file) return undefined;
+  const text = file.bytes.toString("utf8");
+  if (file.size <= limit) cache.files.set(probe.path, { mtime: probe.mtime, size: probe.size, text });
+  return text;
 }
 
 function withRecords(message: Message, records: readonly NestedInsertionRecord[]): Message {

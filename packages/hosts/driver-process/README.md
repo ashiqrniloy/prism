@@ -15,12 +15,13 @@ Create the profile first through `createProfiles({ driver: adapterDriver(adapter
 | Configuration | Default | Meaning |
 | --- | --- | --- |
 | `name`, `profile` | required | Agent name and existing profile |
-| `binary` | adapter command | Executable path override; command prefix arguments remain |
-| `args` | `[]` | Arguments before the adapter's configured arguments |
-| `cwd` | current directory | Working directory when no workspace is bound |
+| `binary` | adapter command | Executable path override; command prefix arguments remain Host or user scope only. |
+| `args` | `[]` | Arguments before the adapter's configured arguments Host or user scope only. |
+| `cwd` | current directory | Working directory when no workspace is bound Host or user scope only. |
 | `capture` | `mapped` | Mapped accounting or raw frame events |
 | `graceMs` | `5000` | Cleanup signal grace budget |
-| `maxBufferedFrameBytes` | `8388608` (8 MiB) | `json-rpc`: frame bytes buffered while an opening reply or a stdin drain is awaited (minimum 1024) |
+| `maxBufferedFrameBytes` | `8388608` (8 MiB) | `json-rpc`: aggregate frame bytes buffered while an opening reply or a stdin drain is awaited (minimum 1024; must be `>= maxLineBytes`, else `driver_definition_invalid` at setup). Host or user scope only. |
+| `maxLineBytes` | `8388608` (8 MiB) for `json-rpc`, `1048576` (1 MiB) for `jsonl-stream` | both transports: longest vendor stdout line accepted (1024 to 67108864). A longer line fails the run with `jsonl_line_too_long`, naming the transport, limit, `raise maxLineBytes`, and a recognized public RPC method when available (never payload or arbitrary method text). Host or user scope only. |
 | `vendor` | `{}` | Adapter-specific JSON Schema options; unknown keys fail closed |
 | `isolation` | `strict` | Workspace-file adapters require a bound worktree |
 | `prismTools`, `skills` | none | Selected tool and skill names (`skills` also accepts `all`) |
@@ -42,10 +43,10 @@ Export a plain `AgentAdapter` object with:
 - `configure(spec, ctx)` returning `LaunchPlan { args?, env?, files?, overlays? }`. Context includes the private `runDir`, profile `home`, `cwd`, selected materialized `skills`, optional MCP `endpoint`, and `hook: { argv, command }`. The command is POSIX quoted. Wrap the neutral skill layout by returning additional files or overlays.
 - `open?(ctx)` for initialization frames, and `encode.prompt(input, ctx)`, optional `encode.steer` and `encode.continue`. Encoding contexts carry optional session and turn IDs; opening also receives selected tool definitions and resume entries.
 - `decode(frame)` returning `Decoded { activity, turnEnd?, sessionId?, turnId?, stop?, unmapped? }`. Activities are observed sequentially. A session-ID signal is recorded in external state.
-- Optional `hooks: { codec, failClosed, timeoutMs? }` for relay callbacks, optional `permissionTool` for MCP permission prompts, and optional JSON-RPC `requests` handlers.
+- Optional `hooks: { codec, failClosed, timeoutMs?, decisionTimeoutMs? }` for relay callbacks (`timeoutMs` bounds the transport, default 5 s; `decisionTimeoutMs` bounds an approval, including its queue wait, default 10 min), optional `permissionTool` for MCP permission prompts, and optional JSON-RPC `requests` handlers.
 - `session: { strategy, archive?, restore? }`, `abort` steps (RPC, stdin close, signals), and optional `notices(activity)` limit classification.
 
-`adapterDriver(adapter)` exposes the driver-kit definition. `processDriver(adapter)` builds its native package and adds a `driver-process:<adapter.name>` service with `inspect()`. Setup status notes include adapter revision, binary version, transport, capture, deployment, isolation, and auth policy.
+`adapterDriver(adapter)` exposes the driver-kit definition. `processDriver(adapter)` builds its native package and adds a `driver-process:<adapter.name>` service with `inspect()`. The setup status note names the adapter, the binary path and its version (or that the binary was not found); the full inspection stays on the service.
 
 The driver supports both `jsonl-stream` and `json-rpc`.
 
@@ -65,7 +66,7 @@ Archived strings and object keys are checked against all declared protected cred
 
 A run abort executes the adapter's declared steps in order. RPC steps send JSON-RPC notifications, stdin steps close the input, and signal steps signal the child's process group. Each step receives a slice of `graceMs`, with two slices reserved for the fallback signal ladder; a hard SIGKILL deadline covers the whole abort budget. Failed interrupt writes do not prevent escalation. RPC steps require `json-rpc`.
 
-The vendor is spawned `detached`, so it leads its own process group, and every signal step, the fallback ladder and the hard SIGKILL go to that group (falling back to the vendor alone if the group is gone). Shell tools the vendor runs as children, such as a `sleep` or a dev server, stop with it. Once the vendor exits, on any path, the driver sends SIGKILL to the group once, so descendants that ignored the earlier signals do not outlive the run. The interrupt a Prism tool's `endRun` triggers signals the vendor only. On Windows there are no process groups: signals reach the vendor process alone. Because the vendor is no longer in the host's group, a terminal Ctrl-C reaches the host, not the vendor; the host's abort stops it.
+The vendor is spawned `detached`, so it leads its own process group, and every signal step, the fallback ladder and the hard SIGKILL go to that group (falling back to the vendor alone if the group is gone). Shell tools the vendor runs as children, such as a `sleep` or a dev server, stop with it. While any run is live, one process-wide `exit` handler and `SIGINT`/`SIGTERM`/`SIGHUP` listeners send SIGTERM to every live vendor group when the host exits normally or on a signal; a signal listener that is the only one for its signal removes itself and re-raises it, so the host still stops. A host killed with SIGKILL leaves the group running. Once the vendor exits, on any path, the driver sends SIGKILL to the group once, so descendants that ignored the earlier signals do not outlive the run. The interrupt a Prism tool's `endRun` triggers signals the vendor only. On Windows there are no process groups: signals reach the vendor process alone. Because the vendor is no longer in the host's group, a terminal Ctrl-C reaches the host, not the vendor; the host's abort stops it.
 
 Normal completion closes stdin and waits up to `graceMs` for flushing before using the fallback signal ladder. It can therefore take roughly twice the grace budget if escalation is needed. An abort during this final flush still executes the abort steps. Classified vendor limits also use the abort ladder, without retry.
 
@@ -77,11 +78,11 @@ The package claims `slot:loop` with `usesModel: false`, and declares `host-ui` w
 
 One process is probed at package setup and one is spawned per run, even for a short turn. `capture: "all"` emits one `agent.raw` event per unmapped frame; the default `capture: "mapped"` counts them and emits one notice. A `store` adapter writes an archive per completed turn; `none` avoids that write.
 
-The kit checks profiles, deployment policy, and required controls before spawn. Child environments use the kit's allow list and strip protected variables. The broker token reaches the child only in the MCP endpoint's named environment variable; neither the endpoint nor inspection contains it. Activity and errors mask the token and configured environment values.
+The kit checks profiles, deployment policy, and required controls before spawn. Child environments use the kit's allow list and strip protected variables. The broker token reaches the child only in the MCP endpoint's named environment variable; neither the endpoint nor inspection contains it. Activity, errors, stderr tails and stored state mask the token, the auth modes' protected environment values, and the `plan.env` values a launch plan names in `secretEnv`. Other `plan.env` values are not masked, so an ordinary value such as `FOO=1` cannot corrupt activity text or a stored vendor session id. A `secretEnv` name that `env` does not set fails the launch with `profile_invalid`. A secret split across two stderr reads is still masked.
 
 Files must be relative to the private run directory. Overlays go through `RunDirectory.overlay`, including Git exclude blocks, and must target disposable workspace paths. All handles close in reverse order. Process cleanup closes stdin and applies the kit's signal ladder before removing materialized files.
 
-Malformed adapters throw `ProcessDriverError` `adapter_invalid`, naming the member. Missing or unparsable binaries produce a status note and `driver_unavailable` on run. An exit before the decoded `turnEnd` fails with `vendor_process_exited` and a bounded redacted stderr tail. Stdout JSONL lines are capped at 1 MiB. Invalid JSON is treated as unmapped.
+Malformed adapters throw `ProcessDriverError` `adapter_invalid`, naming the member. Missing or unparsable binaries produce a status note and `driver_unavailable` on run. An exit before the decoded `turnEnd` fails with `vendor_process_exited` and a bounded redacted stderr tail. Stdout lines are capped at `maxLineBytes` (8 MiB for `json-rpc`, 1 MiB for `jsonl-stream`; up to 64 MiB); an oversized line fails the run with `jsonl_line_too_long` without retaining the payload. Invalid JSON is treated as unmapped.
 
 ## Gating and fail-closed responses
 
@@ -108,7 +109,9 @@ The default `capture: "mapped"` counts unmapped frames and emits one `unmapped_f
 
 `open(ctx)` frames run sequentially before the first prompt. Each request waits for its reply and applies decoded session/turn IDs before the next opening frame or prompt. Prompt, steer, and continuation requests keep the reader running while replies are outstanding, so approval callbacks and turn-completion notifications cannot deadlock a pending request. A decoded result can also end a turn without a completion notification.
 
-Both transports share capture, steering, stop/continue, redaction, and process cleanup. JSON-RPC lines retain the 1 MiB cap. Notification frames apply backpressure: once the run consumes frames, reading stdout pauses at 256 waiting frames and resumes at 128, so a vendor that floods stdout blocks on a full pipe instead of failing the run. While an opening request waits for its reply (which sits behind earlier notifications) or a stdin write waits for `drain` (a vendor blocked on stdout may stop reading stdin), reading does not pause; frames buffer up to `maxBufferedFrameBytes` (8 MiB), and past that the run fails with `vendor_request_failed: pending frame limit exceeded` rather than dropping frames.
+Both transports share capture, steering, stop/continue, redaction, and process cleanup. A stdout line over `maxLineBytes` (8 MiB by default for `json-rpc`, 1 MiB for `jsonl-stream`, host or user scope only, 1,024 to 67,108,864 bytes) fails the run with `jsonl_line_too_long` (naming the transport, effective byte limit, `raise maxLineBytes`, and a recognized public method when present in a bounded prefix—never payload fragments or arbitrary method text) and settles pending requests and child cleanup promptly rather than skipping a reply and stranding the run. Notification frames apply backpressure: once the run consumes frames, reading stdout pauses at 256 waiting frames and resumes at 128, so a vendor that floods stdout blocks on a full pipe instead of failing the run. While an opening request waits for its reply (which sits behind earlier notifications) or a stdin write waits for `drain` (a vendor blocked on stdout may stop reading stdin), reading does not pause; frames buffer up to `maxBufferedFrameBytes` (8 MiB by default, host or user scope only), and past that the run fails with `vendor_request_failed: pending frame limit exceeded` rather than dropping frames.
+
+Setup validates `maxBufferedFrameBytes >= maxLineBytes` before probing or spawning and fails with `driver_definition_invalid` when the buffer is smaller than a single allowed line. When raising `maxLineBytes` above 8 MiB for a coding agent that emits large command-output frames, raise `maxBufferedFrameBytes` to at least the same value (for example `{ maxLineBytes: 16_777_216, maxBufferedFrameBytes: 16_777_216 }`, or higher if bursts of notifications can queue during opening/drain): `maxLineBytes` caps one wire line, while `maxBufferedFrameBytes` caps aggregate queued bytes across concurrent buffered frames, so raising either increases peak per-run memory accordingly.
 
 ## Server-to-client requests
 
@@ -147,7 +150,7 @@ Object members (`binary`, `profile`, `encode`, `hooks`, `session`, `requests`) m
 
 Auth overrides may remove modes or deployments, add hosted acknowledgements, or add protected paths and variables. They cannot introduce modes, change a mode's kind or home variable, remove acknowledgements or protections, or enable another deployment (`adapter_invalid: policy_widened`). The merged adapter is validated, and setup checks `requires` against its descriptor. Adapters remain trusted host code: keep their policy data unchanged after definition.
 
-The result records `extends: { name, revision, extends? }`. Inspection status notes and the `driver-process:<name>` service include the full chain beside the extension's identity.
+The result records `extends: { name, revision, extends? }`. The `driver-process:<name>` service's inspection includes the full chain beside the extension's identity; the status note names only the outermost adapter.
 
 ## Testing your adapter
 
@@ -188,7 +191,15 @@ import { processDriver } from "@arnilo/prism-hosts/driver-process";
 import { adapter } from "./my-adapter.ts";
 
 const agent = await createAgent({
-  packages: [processDriver(adapter)({ name: "worker", profile: "me" })],
+  packages: [
+    processDriver(adapter)({
+      name: "worker",
+      profile: "me",
+      // Optional: raise both limits together for coding agents with large RPC output frames.
+      maxLineBytes: 16_777_216,
+      maxBufferedFrameBytes: 16_777_216,
+    }),
+  ],
 });
 ```
 

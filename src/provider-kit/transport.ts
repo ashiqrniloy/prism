@@ -100,6 +100,9 @@ export function classifyProviderFailure(error: unknown): ProviderFailureClass {
   if (status !== undefined && CONTEXT_OVERFLOW_STATUSES.has(status) && isContextOverflowMessage(errorMessage(error))) {
     return "context_overflow";
   }
+  // 408 (request timeout; OpenRouter answers it for an upstream timeout) and 425 (too early) succeed on a
+  // later attempt; every other 4xx repeats its answer (plan 257 Task 3).
+  if (status === 408 || status === 425) return "transient";
   if (status !== undefined) return status >= 500 ? "transient" : status >= 400 ? "permanent" : "unknown";
   const cause = readField(error, "cause");
   if (isTransientNetworkCode(readField(error, "code")) || isTransientNetworkCode(readField(cause, "code"))) return "transient";
@@ -355,6 +358,8 @@ function idleTimedBody(
     else {
       clearTimeout(timer);
       timer = setTimeout(onIdle, idleMs);
+      // A stream nobody reads must not keep the process alive.
+      (timer as { unref?: () => unknown }).unref?.();
     }
   };
   return new ReadableStream<Uint8Array>({
@@ -552,15 +557,16 @@ export async function* readSseEvents(body: ReadableStream<Uint8Array>, options?:
       }
     }
   } finally {
-    try {
-      reader.releaseLock();
-    } catch {
-      // already released
-    }
+    // Cancel while the lock is held: a released reader's cancel() rejects, leaving the body open.
     try {
       await reader.cancel();
     } catch {
       // stream may already be closed
+    }
+    try {
+      reader.releaseLock();
+    } catch {
+      // already released
     }
   }
 }
@@ -616,15 +622,16 @@ export async function readBoundedResponseText(response: Response, options?: Read
     parts.push(decoder.decode());
     return redactSecrets(parts.join(""), secrets);
   } finally {
-    try {
-      reader.releaseLock();
-    } catch {
-      // already released
-    }
+    // Cancel while the lock is held: a released reader's cancel() rejects, leaving the body open.
     try {
       await reader.cancel();
     } catch {
       // stream may already be closed
+    }
+    try {
+      reader.releaseLock();
+    } catch {
+      // already released
     }
   }
 }

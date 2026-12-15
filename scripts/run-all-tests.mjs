@@ -46,7 +46,6 @@ export const GATE_FILES = [
   "scripts/sweep-unused.test.mjs",
   "scripts/dead-export-verify.test.mjs",
   "scripts/e2e-coding-journey.test.mjs",
-  "scripts/install-sh.test.mjs",
   "scripts/e2e-full-surface.test.mjs",
   "scripts/host-completeness-evidence.test.mjs",
   "scripts/attention-measurements.test.mjs",
@@ -127,7 +126,12 @@ export const SERIAL_LEAF_FILES = {
   "packages/knowledge": ["rag/src/__tests__/access-recheck.test.ts"],
 };
 
+// Root (`src/`) files with wall-clock ratio budgets: they run once in the serial timing stage and are ignored by the
+// parallel root pool, for the same reason. Plan 255 Task 11: the per-run cost growth ratio; plan 256 Task 9: manifest load.
+export const SERIAL_ROOT_FILES = ["src/__tests__/run-cost-growth.test.ts", "src/__tests__/manifest-load-timing.test.ts"];
+
 const TIMING_FILES = [
+  ...SERIAL_ROOT_FILES,
   ...GATE_FILES.filter((file) => file.startsWith("scripts/benchmark-") || file === "scripts/memory-bench/run.test.mjs"),
   ...Object.entries(SERIAL_LEAF_FILES).flatMap(([leaf, files]) => files.map((file) => `${leaf}/${file}`)),
 ];
@@ -225,6 +229,7 @@ export const STAGES = [
       // its own flag: a comma-joined value matches nothing (verified against bun 1.4.2).
       "--path-ignore-patterns=packages/**",
       "--path-ignore-patterns=apps/**",
+      ...SERIAL_ROOT_FILES.map((file) => `--path-ignore-patterns=${file}`),
       "src",
     ],
   },

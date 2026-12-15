@@ -31,11 +31,11 @@ bun add -g @agent-sh/computer-use-linux   # the host-owned binary; Prism never d
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `command` | `string` | `"computer-use-linux"` | Absolute path or a bare name resolved against absolute `PATH` entries. A missing command writes a `warn` note and registers nothing. |
-| `args` | `string[]` | `["mcp"]` | MCP server arguments. |
+| `command` | `string` | `"computer-use-linux"` | Absolute path or a bare name resolved against absolute `PATH` entries. A missing command writes a `warn` note and registers nothing. Host or user scope only. |
+| `args` | `string[]` | `["mcp"]` | MCP server arguments. Host or user scope only. |
 | `display` | `string` | none | Sets `DISPLAY` in the child environment. |
 | `includeSetupTools` | `boolean` | `false` | Exposes the host-only `setup_accessibility` / `setup_window_targeting` tools. |
-| `approved` | `boolean` | `false` | Host approval for mutating calls. Mutating calls are denied in-tool until this is `true`. |
+| `approved` | `boolean` | `false` | Host approval for mutating calls. Mutating calls are denied in-tool until this is `true`. Host or user scope only. |
 | `device.enabled` | `boolean` | `false` | Deny-by-default: device admission fails unless this is explicitly `true`. |
 | `device.requireApproval` | `boolean` | `true` | Admission requires `approved` when set. |
 | `device.sandbox` | `string` | none (required) | Host-owned sandbox identifier; admission fails closed without it. |

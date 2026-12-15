@@ -24,6 +24,8 @@ export type DriverErrorCode =
   | "profile_invalid"
   /** Strict isolation with a `workspace-files` driver and no worktree. */
   | "worktree_required"
+  /** An overlay would replace a worktree file this run did not create (a tracked file, or another live run's overlay). */
+  | "overlay_conflict"
   /** A path is not a git worktree: no `.git`, a malformed `gitdir` line, or a target that is not a git directory. */
   | "worktree_not_git"
   /** A skill selection names a skill the agent has not registered. */

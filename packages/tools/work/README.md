@@ -19,8 +19,8 @@ const agent = await createAgent({
 | Office documents | `office_parse`, `office_import`, `office_diff`, `office_preview` | `read` | `office.enabled` (default `true`) |
 | Office documents | `office_generate`, `office_patch` | `write` | `office.enabled` (default `true`) |
 | Sandbox exec | `work_exec` | `execute` | `work.enabled` (default `true`) plus a host `work.sandbox` service |
-| Connectors (reads) | `m365_*` / `gws_*` list and get tools | `network` | a resolvable `connectors.*.credential` ref |
-| Connectors (writes) | `*_draft_*` | `network` + `external` | a resolvable credential plus the host services below |
+| Connectors (reads) | `m365_*` / `gws_*` list and get tools | `network` | a configured `connectors.*.credential` ref |
+| Connectors (writes) | `*_draft_*` | `network` + `external` | a configured credential plus the host services below |
 
 `office_parse` / `office_import` return results tagged `trust: "untrusted_external"`, which the kernel
 wraps in its envelope (`docs/tools.md`).
@@ -69,7 +69,7 @@ A write tool whose services are missing is not registered, and setup writes one 
 const hostServices = definePackage({
   name: "my-host-work-services",
   version: "1.0.0",
-  requires: { api: 2 },
+  requires: { api: 3 },
   setup: (prism) => {
     prism.services.provide("work.idempotency", createMemoryIdempotencyStore());
     prism.services.provide("work.approval", { isApproved: (draft) => approvals.has(draft.draftId) });
@@ -89,21 +89,25 @@ The sandbox image (`sandbox/Dockerfile`) installs the pdf skill's libraries at p
 
 | Field | Default | Notes |
 | --- | --- | --- |
-| `root` | — | **Required.** Absolute workspace root the file-touching tools stay inside. |
+| `root` | — | **Required.** Absolute workspace root the file-touching tools stay inside. Host or user scope only. |
 | `office.enabled` | `true` | `false` registers no `office_*` tool. |
 | `office.maxBytes` | document cap default | OOXML byte cap. |
-| `work.enabled` | `true` | `false` drops `work_exec`. |
+| `work.enabled` | `true` | `false` drops `work_exec`. The whole `work` key is host or user scope only. |
 | `work.maxOutputBytes` | `65536` | Bytes of combined output `work_exec` returns (positive integer; the host value is the cap). |
 | `work.timeoutMs` | `120000` | Wall timeout of one `work_exec` call. |
 | `work.skillsRoot` | `/opt/prism-work/skills` | Absolute path of the vendored skills inside the sandbox; named in each skill's script-root line. |
-| `reader.formats` | all four | `["pdf", "docx", "xlsx", "pptx"]` subset. A format whose optional peer is missing is dropped with one warn note. |
+| `reader.formats` | all four | `["pdf", "docx", "xlsx", "pptx"]` subset. A format whose optional peer is missing is dropped with one warn note. The whole `reader` key is host or user scope only. |
 | `reader.maxBytes` / `maxPages` / `maxTextBytes` | reader defaults | Hard caps. |
 | `reader.ocr` | off | `{ provider: "mistral", apiKey: "env:MISTRAL_API_KEY" }`; **one external call per page**. |
-| `connectors.microsoft365` | none | `{ credential: "keyring:m365", binary?, configDir, identity, allowedOps? }`. |
+| `connectors.microsoft365` | none | `{ credential: "keyring:m365", binary?, configDir, identity, allowedOps? }`. The whole `connectors` key is host or user scope only. |
 | `connectors.google` | none | `{ credential: "keyring:gws", binary?, configDir, identity, allowedOps? }`. |
-| `env` | `{}` | Non-token env for the sandbox. `M365_*` / `GOOGLE_*` names are refused. |
+| `env` | `{}` | Non-token env for the sandbox. `M365_*` / `GOOGLE_*` names are refused. Host or user scope only. |
 
 `connectors.*.credential` and `reader.ocr.apiKey` are ref-only (`env:NAME` or `keyring:NAME`) and resolved through `prism.credentials.resolve`; a literal fails config validation and a resolved value is redacted from events, notes, logs, errors, and tool results. A credential that resolves to a JSON object is injected as the connector's token env map; any other value becomes the provider's default access-token variable.
+
+Work resolves a connector's credential for the calling tool on every operation. With the [keyring's principal namespace](../../extensions/keyring/README.md#per-principal-secrets), callers use their own grants and a refreshed grant takes effect on the next call. Work warns when the setup check cannot resolve a ref. Keyring-backed tools can still register and require the ref to resolve at call time. A missing `env:` ref at setup skips that connector. A call whose credential is unavailable fails before invoking the CLI or sending a request.
+
+Custom token providers receive the live tool context as the optional third argument to `tokenEnv(identity, signal, caller)`. Pass that context unchanged when resolving a ref through the credentials slot.
 
 ## Optional peers
 
@@ -127,7 +131,8 @@ bun add @arnilo/prism @arnilo/prism-tools
 
 ## Security and cost
 
-- File tools stay inside `root`; paths are resolved and contained before any read or write.
+- File tools stay inside `root`. Every path argument (`office_*` `path`/`outputPath`, `*_file_get` `destPath`, upload `sandboxPath`) is resolved by the kernel's `resolveContainedPath` and the tool acts on the returned path, so a symlink in the root (from a checked-out repository or from `work_exec`) cannot carry a read or write outside it; a refusal is `ERR_PRISM_WORK_INPUT` "path escapes the configured root". `createLocalWorkFilesystem` opens with `O_NOFOLLOW`, so a link swapped in after the check fails with `ELOOP`. A filesystem whose `root` lives inside a container (it does not exist on the host) sets `rootKind: "remote"` and is contained lexically; a host root that does not resolve refuses every path.
+- Uploads (`m365_file_draft_upload`, `gws_file_draft_upload`) name their source only as a contained `sandboxPath` or an `artifact`; there is no `filePath` parameter. A draft built from `sandboxPath` records the resolved `filePath` and its `contentHash`. At execution every adapter re-resolves that `filePath` through its `filesystem` option (the package passes the `root` filesystem; an adapter without one refuses `filePath`), reads it under the byte cap and checks the hash: a file changed after approval fails with `ERR_PRISM_WORK_DRAFT_DIGEST` and nothing is sent. The CLI adapters then hand the vendor binary a private `0600` copy of the verified bytes in a fresh temp directory, removed after the call, never the original path. Cost: one extra temp-file write per CLI upload, bounded by `maxFileBytes`.
 - Connector credentials and the OCR key are ref-only and redacted everywhere after resolution.
 - The worker pool starts lazily and is closed in `onDispose`.
 - OOXML is bounded before it is inflated. Every Office parse (`office_*` tools, the reader's DOCX/XLSX/PPTX parsers, `parseDocument`/`importDocument`) first reads the ZIP central directory and refuses ZIP64, more than 8,192 entries, declared uncompressed sizes over `maxUncompressedBytes` (default 64 MiB, in total and per part), and a part over 1 MiB whose compression ratio exceeds `maxCompressionRatio` (default 200). It then inflates each XML part the parser reads under its declared size, one part at a time (a part that inflates past it is refused), and counts worksheet cells against `maxCells`, `word/document.xml` paragraphs against `maxBlocks + maxCells`, and slide parts against `maxSlides`, before the library builds anything. Each refusal is a `DocumentsCapError` naming the limit and the part. Both caps are `DocumentCaps` fields (`resolveDocumentCaps`); the host's value is the cap. The check costs one extra inflate of the read parts: about 12% of the parse time on a 500,000-cell sheet.

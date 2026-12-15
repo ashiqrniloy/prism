@@ -10,7 +10,6 @@
 
 import { createHash } from "node:crypto";
 import {
-  AgentDecisionError,
   type Decision,
   type JsonObject,
   type JsonValue,
@@ -20,13 +19,12 @@ import {
   type RunOptions,
   type RunResult,
   type Session,
-  SessionContinueError,
   SessionLimitError,
 } from "@arnilo/prism";
 import { defineWorkflow } from "./define.js";
 import { WorkflowCheckpointError, WorkflowRuntimeError } from "./errors.js";
+import { continueOrRunSession, resumeChild } from "./nodes/agent-node.js";
 import { functionNode, routeNode } from "./nodes.js";
-import { branchRunResult, resumeChild } from "./nodes/agent-node.js";
 import { resumeWorkflow, runWorkflow, suspend } from "./run.js";
 import { createWorkflowRuntime, WORKFLOWS_SERVICE, type WorkflowRuntime } from "./services.js";
 import type {
@@ -279,20 +277,20 @@ function createDriver(session: Session, spec: AgentJobSpec, start: AgentJobState
     const options = { ...spec.runOptions, signal: ctx.signal };
     const leafChanged = session.leafId !== state.leafId;
     if (state.runs === 0 && !leafChanged) return { result: await session.run(spec.input, options) };
-    try {
-      return { result: await session.continue(options) };
-    } catch (error) {
-      if (error instanceof AgentDecisionError) {
-        // The process died while a run waited on an approval: the job waits for the same decisions.
-        return { suspend: suspend({ reason: "approval_required", data: { state: state as unknown as JsonValue } }) };
-      }
-      if (!(error instanceof SessionContinueError)) throw error;
+    const outcome = await continueOrRunSession({
+      session,
+      priorLeafId: state.leafId,
+      runOptions: options,
+      nextInput: () => spec.next?.(view()),
+    });
+    if (outcome.kind === "suspended") {
+      // The process died while a run waited on an approval: the job waits for the same decisions.
+      return { suspend: suspend({ reason: "approval_required", data: { state: state as unknown as JsonValue } }) };
     }
-    // A run finished after the last checkpoint: record it from the branch instead of running again.
-    if (leafChanged) return { result: await branchRunResult(session, "completed", "") };
-    const message = await spec.next?.(view());
-    if (message === undefined) return { stop: { status: "stopped", reason: "nothing_to_continue" } };
-    return { result: await session.run(message, options) };
+    if (outcome.kind === "nothing_to_continue") {
+      return { stop: { status: "stopped", reason: "nothing_to_continue" } };
+    }
+    return { result: outcome.result };
   };
 
   const record = async (result: RunResult): Promise<AgentJobState> => {

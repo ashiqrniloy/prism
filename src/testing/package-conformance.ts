@@ -5,18 +5,25 @@
  * kernel's own modules.
  */
 
-import { providerPackage } from "../provider-kit/package.js";
 import type { AgentInspection } from "../agent/inspect.js";
 import { createAgent } from "../agent-session/create-agent.js";
-import type { AgentConfig, ModelProvider, JsonObject } from "../contracts.js";
+import type { Agent, AgentConfig, JsonObject, ModelProvider } from "../contracts.js";
 import type { HostPort } from "../host/types.js";
 import { createMockProvider } from "../mock-provider.js";
-import type { PackageAPI, PackageDefinition, PackageInput, PackageInstance } from "../packages/api.js";
-import type { Capability } from "../packages/capabilities.js";
-import { definePackage } from "../packages/define.js";
-import { PackageLoadError } from "../packages/errors.js";
-import { assertJsonSchemaSupported, type JsonSchema, SECRET_REF, schemaDefaults, validateJsonSchema } from "../packages/schema.js";
 import { providerDone, providerTextDelta } from "../models/events.js";
+import type { PackageAPI, PackageDefinition, PackageInput, PackageInstance } from "../packages/api.js";
+import { resolvePackageConfig } from "../packages/config.js";
+import { bindManifestInstance, definePackage, definitionFields } from "../packages/define.js";
+import { PackageLoadError } from "../packages/errors.js";
+import {
+  assertJsonSchemaSupported,
+  configAuthorityKeys,
+  type JsonSchema,
+  SECRET_REF,
+  schemaDefaults,
+  validateJsonSchema,
+} from "../packages/schema.js";
+import { providerPackage } from "../provider-kit/package.js";
 import { createMemorySessionStore } from "../session-stores.js";
 import { SLOT_NAMES } from "../slots/index.js";
 import { createScriptedHostUi } from "./host-ui.js";
@@ -25,6 +32,7 @@ export type PackageConformanceCheckName =
   | "setup_dispose_idempotent"
   | "no_leaks_after_dispose"
   | "config_schema_valid"
+  | "authority_fields_refused_from_project"
   | "capabilities_cover_usage"
   | "no_secret_in_inspect"
   | "unavailable_fails_closed";
@@ -82,10 +90,11 @@ export async function loadProviderPackage(instance: PackageInstance): Promise<vo
  */
 function recordingInstance(instance: PackageInstance, used: Set<string>): PackageInstance {
   const source = instance.definition;
-  const gated = <T extends object>(target: T, member: string, capability: string): T =>
+  // `members` maps each gated member name to the capabilities the loader requires for it.
+  const gated = <T extends object>(target: T, members: Readonly<Record<string, readonly string[]>>): T =>
     new Proxy(target, {
       get(target, prop) {
-        if (prop === member) used.add(capability);
+        if (typeof prop === "string" && Object.hasOwn(members, prop)) for (const capability of members[prop]) used.add(capability);
         return Reflect.get(target, prop);
       },
     });
@@ -93,23 +102,20 @@ function recordingInstance(instance: PackageInstance, used: Set<string>): Packag
     new Proxy(prism, {
       get(target, prop) {
         if (prop === "models") {
-          const models = target.models;
-          return new Proxy(models, {
-            get(target, member) {
-              if (member === "client" || member === "embeddings") used.add("models");
-              return Reflect.get(target, member);
-            },
-          });
+          return gated(target.models, { client: ["models"], embeddings: ["models"], decisions: ["models"] });
         }
-        if (prop === "credentials") return gated(target.credentials, "resolve", "credentials");
-        if (prop === "state") return gated(target.state, "session", "session-state");
-        if (prop === "host") return gated(target.host, "ui", "host-ui");
-        if (prop === "sessions") return gated(target.sessions, "open", "sessions");
+        if (prop === "credentials") {
+          const write = ["credentials", "credentials:write"];
+          return gated(target.credentials, { resolve: ["credentials"], store: write, delete: write });
+        }
+        if (prop === "state") return gated(target.state, { session: ["session-state"], log: ["session-state"] });
+        if (prop === "host") return gated(target.host, { ui: ["host-ui"] });
+        if (prop === "sessions") return gated(target.sessions, { open: ["sessions"] });
         if (prop === "slots") {
           return new Proxy(target.slots, {
             get(slots, slot) {
               if (typeof slot === "string" && (SLOT_NAMES as readonly string[]).includes(slot)) {
-                return gated(Reflect.get(slots, slot), "provide", `slot:${slot}`);
+                return gated(Reflect.get(slots, slot), { provide: [`slot:${slot}`] });
               }
               return Reflect.get(slots, slot);
             },
@@ -118,16 +124,10 @@ function recordingInstance(instance: PackageInstance, used: Set<string>): Packag
         return Reflect.get(target, prop);
       },
     });
-  const wrapped = definePackage<any>({
-    name: source.name,
-    version: source.version,
-    ...(source.description !== undefined ? { description: source.description } : {}),
-    ...(source.requires !== undefined ? { requires: source.requires } : {}),
-    ...(source.capabilities !== undefined ? { capabilities: [...source.capabilities] } : {}),
-    ...(source.config !== undefined ? { config: source.config } : {}),
-    setup: (prism) => source.setup(recording(prism)),
-  });
-  return wrapped(instance.config, { optional: instance.optional });
+  const wrapped = definePackage<any>({ ...definitionFields(source), setup: (prism) => source.setup(recording(prism)) });
+  return instance.source === undefined
+    ? wrapped(instance.config, { optional: instance.optional })
+    : bindManifestInstance(wrapped, instance.config, { optional: instance.optional, source: instance.source });
 }
 
 /** The `x-prism-secret` fields of a schema, as `[path, ref]` pairs. `ref` is the config value. */
@@ -191,6 +191,44 @@ function leaksOf(inspection: AgentInspection, name: string): string[] {
   return leaks;
 }
 
+function authorityCheck(definition: PackageDefinition, config: Readonly<Record<string, unknown>> | undefined): ConformanceCheck {
+  const name = "authority_fields_refused_from_project";
+  const schema = definition.config;
+  if (schema === undefined) return PASS(name);
+  let keys: readonly string[];
+  let defaults: JsonObject;
+  try {
+    keys = configAuthorityKeys(schema);
+    defaults = schemaDefaults(schema);
+  } catch (error) {
+    return FAIL(name, messageOf(error));
+  }
+  const problems: string[] = [];
+  for (const key of keys) {
+    const property = schema.properties?.[key] as JsonSchema;
+    const sample = property.examples !== undefined && property.examples.length > 0 ? property.examples[0] : defaults[key];
+    if (sample === undefined) {
+      problems.push(`${key} needs a default or examples`);
+      continue;
+    }
+    const layers = { manifest: { [key]: sample }, ...(config !== undefined ? { code: config } : {}) };
+    try {
+      resolvePackageConfig(definition, { ...layers, manifestScopes: { [key]: "project" } });
+      problems.push(`${key} was accepted from the project manifest`);
+    } catch (error) {
+      if (!(error instanceof PackageLoadError && error.code === "config_scope_denied")) {
+        problems.push(`${key} from the project manifest failed with ${messageOf(error)}`);
+      }
+    }
+    try {
+      resolvePackageConfig(definition, { ...layers, manifestScopes: { [key]: "user" } });
+    } catch (error) {
+      problems.push(`${key} from the user manifest failed: ${messageOf(error)}`);
+    }
+  }
+  return problems.length === 0 ? PASS(name) : FAIL(name, problems.join("; "));
+}
+
 export async function packageConformance(input: PackageInput, options: PackageConformanceOptions = {}): Promise<PackageConformanceResult> {
   const checks: ConformanceCheck[] = [];
   const instance = asInstance(input, options.config);
@@ -220,6 +258,10 @@ export async function packageConformance(input: PackageInput, options: PackageCo
     checks.push(FAIL("config_schema_valid", messageOf(error)));
   }
 
+  // --- authority_fields_refused_from_project: each `x-prism-authority` key, set to a sample value (its schema
+  // `default`, or `examples[0]`), is refused from a project-scope manifest layer and accepted from a user-scope one.
+  checks.push(authorityCheck(definition, options.config));
+
   // --- env sentinels for the secret check.
   const fields: { path: string; ref: unknown }[] = [];
   if (schema !== undefined) {
@@ -241,7 +283,6 @@ export async function packageConformance(input: PackageInput, options: PackageCo
   let inspectAfter: AgentInspection | undefined;
   let loadError: unknown;
   let runError: unknown;
-  const capabilities: readonly Capability[] = definition.capabilities ?? [];
 
   try {
     // --- load, dispose, load again, dispose twice.
@@ -273,9 +314,12 @@ export async function packageConformance(input: PackageInput, options: PackageCo
     checks.push(FAIL("setup_dispose_idempotent", `load or dispose threw: ${messageOf(error)}`));
   }
 
-  // --- capabilities_cover_usage: every gated member the recording proxy saw is declared, and the
-  // kernel's own enforcement did not fire during load or the session run.
-  const missing = [...used].filter((capability) => !capabilities.includes(capability as Capability));
+  // --- capabilities_cover_usage: every gated member the recording proxy saw is held, and the
+  // kernel's own enforcement did not fire during load or the session run. The held set is what the
+  // loader granted (the declared set narrowed by `capabilitiesFor`), or the declared set if the load failed.
+  const held = inspectBefore?.packages.find((view) => view.name === definition.name)?.capabilities;
+  const capabilities: readonly string[] = held ?? definition.capabilities ?? [];
+  const missing = [...used].filter((capability) => !capabilities.includes(capability));
   if (loadError instanceof PackageLoadError && loadError.code === "capability_missing") {
     checks.push(FAIL("capabilities_cover_usage", messageOf(loadError)));
   } else if (runError instanceof PackageLoadError && runError.code === "capability_missing") {
@@ -311,8 +355,9 @@ export async function packageConformance(input: PackageInput, options: PackageCo
   // failing closed; an untyped throw is the violation this check exists to catch — reading
   // `res.value` off an `unavailable` answer instead of branching on `status`.
   const scripted = createScriptedHostUi();
+  let closed: Agent | undefined;
   try {
-    const closed = await createAgent(agentConfig({ ui: scripted.ui }));
+    closed = await createAgent(agentConfig({ ui: scripted.ui }));
     const session = await closed.session({ id: "package-conformance-unavailable", create: true });
     await session.run("conformance");
     for (const command of closed.commands.list()) {
@@ -325,10 +370,12 @@ export async function packageConformance(input: PackageInput, options: PackageCo
       }
     }
     await session.close();
-    await closed.dispose();
     checks.push(PASS("unavailable_fails_closed"));
   } catch (error) {
     checks.push(FAIL("unavailable_fails_closed", `setup, a run, or a command did not fail closed on unavailable: ${messageOf(error)}`));
+  } finally {
+    // Disposing closes any session the failed leg left open, so a failure leaks no agent.
+    await closed?.dispose().catch(() => undefined);
   }
 
   restore();

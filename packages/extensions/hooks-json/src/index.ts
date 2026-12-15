@@ -18,12 +18,7 @@ import manifest from "../../package.json" with { type: "json" };
 
 import { compileHooks, type HooksJsonConfig, type HooksJsonOptions } from "./compile.js";
 
-export {
-  type ContextQueue,
-  createContextQueue,
-  defaultHookOutputDir,
-  estimateContextTokens,
-} from "./async-queue.js";
+export { type ContextQueue, createContextQueue, estimateContextTokens, type SpillDir } from "./async-queue.js";
 export { type HooksJsonConfig, type HooksJsonOptions, type HooksWarning, hookCommandHash } from "./compile.js";
 export {
   type CommandHandlerOptions,
@@ -49,6 +44,7 @@ export {
   HOOK_EVENT_NAMES,
   type HookDefinition,
   type HookEventName,
+  type HookFailurePolicy,
   type HookHandler,
   type HooksConfig,
   HooksConfigError,
@@ -67,6 +63,7 @@ const commandHandler: JsonSchema = {
     asyncRewake: { type: "boolean" },
     statusMessage: { type: "string" },
     additionalContextLimit: { type: "integer", minimum: 0 },
+    onFailure: { enum: ["continue", "block"] },
   },
   required: ["type", "command"],
   additionalProperties: false,
@@ -82,6 +79,7 @@ const mcpHandler: JsonSchema = {
     timeout: { type: "number", minimum: 0.001 },
     async: { type: "boolean" },
     additionalContextLimit: { type: "integer", minimum: 0 },
+    onFailure: { enum: ["continue", "block"] },
   },
   required: ["type", "server", "tool"],
   additionalProperties: false,
@@ -132,7 +130,7 @@ function definitionFor(options: HooksJsonOptions) {
     name: "@arnilo/prism-extensions/hooks-json",
     version: manifest.version,
     description: "Claude/Codex hooks.json compiled onto Prism hooks.",
-    requires: { api: 2 },
+    requires: { api: 3 },
     capabilities: ["credentials"],
     config: hooksConfigSchema,
     setup: (prism) => compileHooks(prism, options),
@@ -145,7 +143,7 @@ const definition = definitionFor({});
 export default definition;
 
 /**
- * Instance with factory-only options (`allowCommands`, `env`, `mcpClient`, `cwd`, `onWarning`). Config is the hooks
+ * Instance with factory-only options (`allowCommands`, `env`, `inheritEnv`, `hookOutputDir`, `mcpClient`, `cwd`, `onWarning`). Config is the hooks
  * file: definitions only, so a file can never trust its own commands.
  */
 export function hooksJson(options: HooksJsonOptions & { readonly config?: HooksJsonConfig } = {}): PackageInstance {

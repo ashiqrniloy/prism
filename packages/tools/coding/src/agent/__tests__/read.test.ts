@@ -188,12 +188,14 @@ test("first line exceeds byte limit → shell-fallback notice, no dump", async (
   }
 });
 
-test("absolute path outside cwd is still readable (no sandbox)", async () => {
+test("absolute path outside cwd is refused unless a root holds it (plan 253 Task 4)", async () => {
   const cwd = await tmp();
   const outside = await tmp();
   try {
     await writeFile(join(outside, "ext.txt"), "external");
-    const tool = createReadTool(cwd);
+    const refused = await createReadTool(cwd).execute({ path: join(outside, "ext.txt") }, ctx());
+    assert.match(refused.error?.message ?? "", /path escapes workspace root/);
+    const tool = createReadTool(cwd, { roots: [outside] });
     const r = await tool.execute({ path: join(outside, "ext.txt") }, ctx());
     assert.equal(r.error, undefined);
     assert.equal(textOf(r), "1\texternal");

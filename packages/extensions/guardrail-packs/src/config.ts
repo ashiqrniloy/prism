@@ -74,6 +74,7 @@ export const guardrailPacksConfigSchema: JsonSchema = {
   additionalProperties: false,
   properties: {
     packs: {
+      "x-prism-authority": true,
       type: "array",
       // `additionalProperties: true` keeps the schema compiler from rejecting the object branch's
       // keys before `oneOf` runs (a `oneOf` node with no `type` also runs object validation).

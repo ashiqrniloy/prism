@@ -131,6 +131,8 @@ export const delegateConfigSchema = {
   type: "object",
   properties: {
     children: {
+      "x-prism-authority": true,
+      examples: [{}],
       type: "object",
       additionalProperties: {
         type: "object",
@@ -192,8 +194,8 @@ export const delegateConfigSchema = {
         additionalProperties: false,
       },
     },
-    agentsRoot: { type: "string", minLength: 1 },
-    defaultInherit: { type: "array", items: { type: "string" } },
+    agentsRoot: { "x-prism-authority": true, examples: [".agents/agents"], type: "string", minLength: 1 },
+    defaultInherit: { "x-prism-authority": true, examples: [[]], type: "array", items: { type: "string" } },
     // Retired (plan 232 Task 4): kept in the schema only so `setup` can fail the load with a message naming the replacement.
     ownership: { description: "Retired: a child session inherits the parent session's ownership scope." },
     maxDepth: { type: "integer", minimum: 1, maximum: HARD_MAX_DEPTH },

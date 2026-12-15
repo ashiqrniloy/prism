@@ -46,7 +46,7 @@ m.__prismImported = [...(m.__prismImported ?? []), ${JSON.stringify(name)}];
 export default {
   name: ${JSON.stringify(name)},
   version: "1.0.0",
-  requires: { api: 2 },
+  requires: { api: 3 },
   capabilities: ${JSON.stringify(options.capabilities ?? [])},
   config: { type: "object", properties: { greeting: { type: "string", default: "hello" }, apiKey: { type: "string", "x-prism-secret": true } } },
   setup(prism: any) { ${options.setup ?? ""} },
@@ -179,9 +179,11 @@ describe("loadManifest", () => {
     assert.ok(seen);
     assert.equal(seen.path, scopeDirs({ scope: "project", root }).manifestPath);
     assert.deepEqual(seen.packages, [
-      { name: "@acme/p", version: "^1.0.0", capabilities: ["models"] },
-      { name: "@acme/hello", version: "^1.2.3", capabilities: ["host-ui"] },
+      { name: "@acme/p", kind: "install", version: "^1.0.0", capabilities: ["models"], configKeys: ["apiKey", "greeting"] },
+      { name: "@acme/hello", kind: "override", version: "^1.2.3", capabilities: ["host-ui"], configKeys: [], enabled: false },
     ]);
+    assert.deepEqual(seen.slots, {});
+    assert.match(seen.digest, /^sha256-[0-9a-f]{64}$/);
     assert.equal(JSON.stringify(seen).includes("LITERAL-CONFIG-VALUE"), false);
     assert.equal(JSON.stringify(seen).includes("SECRET_REF_NAME"), false);
   });

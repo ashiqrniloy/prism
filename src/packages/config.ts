@@ -1,6 +1,7 @@
 import type { JsonObject, JsonValue } from "../contracts.js";
+import { mergeJson } from "../json-safe.js";
 import { PackageLoadError, type PackageLoadErrorCode } from "./errors.js";
-import { type JsonSchema, type SchemaError, schemaDefaults, toJsonValue, validateJsonSchema } from "./schema.js";
+import { configAuthorityKeys, type JsonSchema, type SchemaError, schemaDefaults, toJsonValue, validateJsonSchema } from "./schema.js";
 
 /** What config resolution needs from a package definition. */
 export interface PackageConfigDefinition {
@@ -52,16 +53,6 @@ function isObject(value: JsonValue): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Deep-merges objects and replaces arrays and scalars, returning a fresh value. */
-export function merge(base: JsonObject, over: JsonObject): JsonObject {
-  const out: Record<string, JsonValue> = { ...base };
-  for (const [key, value] of Object.entries(over)) {
-    const current = out[key];
-    out[key] = current !== undefined && isObject(current) && isObject(value) ? merge(current, value) : value;
-  }
-  return out;
-}
-
 function layerObject(name: string, label: string, value: unknown): JsonObject {
   if (value === undefined) return {};
   const json = toJsonValue(value);
@@ -82,7 +73,8 @@ function layerObject(name: string, label: string, value: unknown): JsonObject {
 
 /**
  * Resolves one package's config: schema defaults, then the manifest layer, then `packageConfig`,
- * deep-merging objects and replacing arrays, then validates the result. Fails closed with a
+ * deep-merging objects and replacing arrays, then validates the result. A key the schema marks
+ * `x-prism-authority` that the project manifest layer sets fails `config_scope_denied`. Fails closed with a
  * `PackageLoadError` whose message names the path and rule, never the value.
  *
  * A package with no `config` schema accepts no config: any supplied key is `config_unknown_key`.
@@ -100,8 +92,10 @@ export function resolvePackageConfig(definition: PackageConfigDefinition, layers
     });
   }
   let defaults: JsonObject;
+  let authority: readonly string[];
   try {
     defaults = schemaDefaults(schema);
+    authority = configAuthorityKeys(schema);
   } catch (error) {
     if (error instanceof PackageLoadError)
       throw new PackageLoadError(error.code, `Package ${name}: ${error.message}`, {
@@ -110,7 +104,7 @@ export function resolvePackageConfig(definition: PackageConfigDefinition, layers
       });
     throw error;
   }
-  const merged = merge(merge(merge(defaults, manifest), code), host);
+  const merged = mergeJson(mergeJson(mergeJson(defaults, manifest), code), host);
   let result: ReturnType<typeof validateJsonSchema>;
   try {
     result = validateJsonSchema(schema, merged);
@@ -129,6 +123,17 @@ export function resolvePackageConfig(definition: PackageConfigDefinition, layers
       package: name,
       path: first.path,
     });
+  }
+  // Authority keys come only from host, code, or user scope. The rule fires when the project layer sets the key,
+  // whatever wins the merge, so a host value for part of an object key cannot launder the project's part.
+  for (const key of authority) {
+    if (!Object.hasOwn(manifest, key)) continue;
+    if ((layers.manifestScopes?.[key] ?? layers.manifestScope ?? "project") !== "project") continue;
+    throw new PackageLoadError(
+      "config_scope_denied",
+      `Package ${name} config key ${key} grants authority and cannot be set by the project manifest.`,
+      { package: name, path: `/${key}` },
+    );
   }
   const sources: Record<string, PackageConfigSource> = {};
   for (const key of Object.keys(result.value)) {

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   type Agent,
+  askEveryTool,
   createAgent,
   createMemorySessionStore,
   type JsonObject,
@@ -9,9 +10,12 @@ import {
   type Principal,
   providerDone,
   providerTextDelta,
+  providerToolCall,
   type SessionStore,
+  toolCallContent,
 } from "@arnilo/prism";
 import { providerPackage } from "@arnilo/prism/provider-kit";
+import { principalIsolationConformance } from "@arnilo/prism/testing";
 import { createDispatcher, createMemoryTransportPair, RemoteError } from "../index.js";
 import { createServerState, principalKeyOf, type ServeAgentOptions, serveConnection } from "../serve.js";
 import { MODEL, until } from "./helpers.js";
@@ -127,5 +131,131 @@ describe("prism-remote principal-derived ownership (plan 247 Task 7, HP-S1)", ()
     const stored = await store.list("s-alice");
     expect(stored.length).toBeGreaterThan(0);
     expect(stored.every((entry) => entry.metadata?.userId === "service-account")).toBe(true);
+  });
+
+  test("principal_isolation_remote", async () => {
+    const store = createMemorySessionStore();
+    let callSeq = 0;
+    const executed: string[] = [];
+    const agent = await createAgent({
+      id: "remote-principal-isolation",
+      model: MODEL,
+      slots: { store },
+      hooks: askEveryTool("approval required"),
+      packages: [
+        providerPackage("mock-pi-remote", [
+          {
+            id: "mock",
+            async *generate(request) {
+              const last = request.messages.at(-1);
+              if (last?.role === "tool") {
+                yield providerTextDelta("approved");
+                yield providerDone();
+                return;
+              }
+              const text =
+                last?.role === "user"
+                  ? last.content
+                      .filter((p): p is { readonly type: "text"; readonly text: string } => p.type === "text")
+                      .map((p) => p.text)
+                      .join(" ")
+                  : "";
+              if (text.startsWith("suspend:")) {
+                yield providerToolCall(toolCallContent(`remote-call-${++callSeq}`, "gated_op", { text }));
+                yield providerDone();
+                return;
+              }
+              yield providerTextDelta(`reply:${text}`);
+              yield providerDone();
+            },
+          },
+        ]),
+      ],
+      tools: {
+        add: [
+          {
+            name: "gated_op",
+            parameters: { type: "object" },
+            execute: (_args, context) => {
+              executed.push(context.toolCallId);
+              return { toolCallId: context.toolCallId, name: "gated_op", value: "ok" };
+            },
+          },
+        ],
+      },
+    });
+
+    const connect = server(agent);
+    const pendingBySession = new Map<string, string>();
+    let seq = 0;
+
+    try {
+      const result = await principalIsolationConformance(
+        {
+          surface: "remote",
+          isNotFound: (error) => error instanceof RemoteError && error.code === "session_not_found",
+          snapshot: (id) => store.list(id),
+          skipReasons: {
+            search: "remote wire exposes no session search method",
+            fork: "remote wire exposes no session fork method",
+            delete: "remote wire exposes no session delete method",
+          },
+          open: async (principal) => {
+            const client = await connect(principal);
+            return {
+              async create({ marker }) {
+                const id = `remote-${principal.id}-${++seq}`;
+                const before = client.settled.length;
+                await client.call("sessions.open", { id, create: true });
+                await client.call("run", { sessionId: id, input: `hello ${marker}` });
+                await until(() => client.settled.length > before);
+                return id;
+              },
+              async createSuspended({ marker }) {
+                const id = `remote-${principal.id}-susp-${++seq}`;
+                const before = client.settled.length;
+                await client.call("sessions.open", { id, create: true });
+                await client.call("run", { sessionId: id, input: `suspend:${marker}` });
+                await until(() => client.settled.length > before);
+                const settled = client.settled.at(-1) as
+                  | { result?: { status?: string; pending?: Array<{ approvalId: string }> } }
+                  | undefined;
+                const approvalId = settled?.result?.pending?.[0]?.approvalId;
+                if (settled?.result?.status !== "suspended" || !approvalId) {
+                  throw new Error(`expected suspended remote run; got ${JSON.stringify(settled)}`);
+                }
+                pendingBySession.set(id, approvalId);
+                return id;
+              },
+              async list() {
+                return listedIds(await client.call("sessions.list", {}));
+              },
+              async read(id) {
+                return await client.call("sessions.messages", { sessionId: id });
+              },
+              async resume(id) {
+                const before = client.settled.length;
+                const approvalId = pendingBySession.get(id) ?? "missing-approval";
+                await client.call("sessions.resume", {
+                  sessionId: id,
+                  decisions: [{ approvalId, outcome: "allow_once" }],
+                });
+                await until(() => client.settled.length > before);
+                return client.settled.at(-1);
+              },
+              close: () => client.close(),
+            };
+          },
+        },
+        { principals: [ALICE, BOB] },
+      );
+
+      expect(result.failures).toEqual([]);
+      expect(result.ok).toBe(true);
+      expect(result.skipped.map((c) => c.operation).sort()).toEqual(["delete", "delete", "fork", "fork", "search", "search"]);
+      expect(executed.length).toBe(2);
+    } finally {
+      await agent.dispose();
+    }
   });
 });

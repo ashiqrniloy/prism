@@ -61,7 +61,7 @@ It tells the model that a child holds only what the brief and any forwarded cont
 
 | Field | Description |
 | --- | --- |
-| `children.<name>.inherit` | Package names loaded in the agent whose registered tools the child may call. `[]` gives no tools. A name that is not loaded fails the delegation. Listing `@arnilo/prism-extensions/delegate` fails `createAgent`. Hooks of every loaded package apply to the child either way. Required unless `agent` is set. |
+| `children.<name>.inherit` | Package names loaded in the agent whose registered tools the child may call. `[]` gives no tools. A name that is not loaded fails the delegation. Listing `@arnilo/prism-extensions/delegate` fails `createAgent`. Hooks of every loaded package apply to the child either way. Required unless `agent` is set. The whole `children` key is host or user scope only. |
 | `children.<name>.agent` | A host-supplied agent by name: the child runs as a session of that agent instead of the parent's. See [Children on another agent](#children-on-another-agent). |
 | `children.<name>.description` | One line the parent model reads to choose this child; it appears in the `delegate` tool description. Defaults to the first sentence of `instructions`; without either, `(no description)` and a setup note. |
 | `children.<name>.instructions` | The child's instructions, after the report contract ("Finish with a concise report for the parent…"), which is always prepended. They replace the agent's own instructions and system-prompt layers for the child's run (`systemPrompt: { source: "run", mode: "replace" }`); package context (`AGENTS.md`, memory) still applies. |
@@ -72,8 +72,8 @@ It tells the model that a child holds only what the brief and any forwarded cont
 | `children.<name>.report` | `on-complete` (default), `milestones` (each child turn), or `stream` (each turn and tool, plus bounded [`delegate.activity`](#delegateactivity-events) events). |
 | `children.<name>.skills` | `"inherit"` (default) gives the child every agent skill whose `requiresTools` its tools hold, `"none"` gives none, and a name list gives exactly those (`RunOptions.skills`). An unknown name fails the delegation. |
 | `children.<name>.isolation` | `"worktree"` runs the child in its own git worktree of the agent's `workspace` service and merges its branch into the parent's current branch when it completes. `"none"` (default) leaves the child in the agent's tree. See [Worktree isolation](#worktree-isolation). |
-| `agentsRoot` | A directory holding subagent files: `<agentsRoot>/.agents/agents/*.md` then `<agentsRoot>/.claude/agents/*.md`, each becoming a child. No home-directory scan. See [Children from subagent files](#children-from-subagent-files). |
-| `defaultInherit` | The packages file-defined children inherit. Required when `agentsRoot` is set; a file never names a package. |
+| `agentsRoot` | A directory holding subagent files: `<agentsRoot>/.agents/agents/*.md` then `<agentsRoot>/.claude/agents/*.md`, each becoming a child. No home-directory scan. See [Children from subagent files](#children-from-subagent-files). Host or user scope only. |
+| `defaultInherit` | The packages file-defined children inherit. Required when `agentsRoot` is set; a file never names a package. Host or user scope only. |
 | `children.<name>.context` | `"none"` (default), `"summary"`, or `{ lastTurns, maxChars? }` (`lastTurns` ≥ 1, `maxChars` default 24,000; the host's value is the cap). How much of the parent's conversation the child is given. Host config only: the tool has no argument for it. See [Context](#context). |
 | `children.<name>.hidden` | `true` leaves the child out of the `delegate` description and `child` enum, so the model cannot reach it; only the `delegate` service can start it. A file-defined child is never hidden. |
 | `ownership` | Retired: a child session inherits the parent session's ownership scope. Setting it fails the load with a message saying so. |
@@ -143,8 +143,9 @@ An async child outlives the tool call that started it, and a model that forgets 
 - When the child completes, its branch is merged into the parent's checked-out branch (`WorkspaceWorktree.parentBranch`, recorded at creation) with the commit subject `delegate(<child>): <first line of the input>`. A child that fails, is cancelled, or hits a limit merges nothing.
 - The result's status line carries the outcome: `merged <sha> (N files)`, `merge conflict: <files> (branch <b> kept)`, `merge refused: <reason> (branch <b> kept)`, or `branch <b> kept`. A conflict or refusal leaves both trees exactly as they were; the delegate never resolves a conflict, never pushes, and never deletes an unmerged branch.
 - Before a branch is kept, its worktree's pending changes are committed onto it, so a kept branch carries the child's edits and not just its commits.
-- The worktree is disposed on every path, after a merge or after the branch is recorded; a merged branch is deleted by the service, an unmerged one stays.
-- A suspended isolated child keeps its worktree bound while this process runs, so its resume continues there; the parent session's close records and releases it (`branch kept`). A resume in a new process finds no worktree and fails closed (`isolation_unavailable`) instead of running in the parent's tree.
+- After the child finishes, the delegate disposes the worktree. The service deletes merged branches and keeps unmerged ones.
+- When a sync child suspends, the parent records the worktree path and both branch names. If the workspace supports `worktree.rebind`, closing the parent leaves the checkout and its uncommitted edits in place until resume. After a restart, reopen the parent on the same store and repository and call `session.resume(decisions)`. The workspace must verify and rebind the original checkout to the child session. A missing record, unavailable rebind, or change of path or branch fails with `isolation_unavailable` before the child runs.
+- A suspended async child or a workspace without rebind support keeps the checkout only until the parent closes. Closing the parent records the edits on the branch and releases the checkout.
 - Parallel isolated children each get their own worktree (bounded by the service's `maxWorktrees`), and merges run one at a time so two compare-and-swap ref updates never race.
 - Cost: one `git worktree add` and one merge per isolated delegation; nothing for `isolation: "none"`.
 
@@ -190,6 +191,7 @@ await service?.wait(delegationId, context.session);
 
 - `start({ child, input, mode, session, principal?, signal? })` needs the caller's session as the kernel handed it (`session_required` otherwise; the child is linked to it and charged to its run) and returns the same outcome shape as the tool, or `{ delegationId, status: "running" }` for `mode: "async"`. A suspended outcome carries the child's `sessionId`, `runId` and `pending`.
 - `wait(delegationId, session, signal?)` awaits one delegation of that session.
+- `resume({ childSessionId, decisions, session, signal? })` continues a suspended async child and returns its next outcome. Pass the parent session that started the delegation. An unknown child session, a child of another parent, or a sync suspension is rejected.
 - It only starts children the host configured: a caller cannot pass a package set, model, or limits, so holding the service grants no capability the host did not configure.
 - A hidden child is only reachable here. When every child is hidden, the three tools are not registered and setup notes why; the service is still provided.
 
@@ -227,7 +229,8 @@ A child's `ask` (from any `tool.call` hook of any loaded package) is handled lik
 - **Interactive parent with a host UI:** the ask reaches the host as a request whose `sessionId` is the child's session, so a host tells a child's request from the parent's by session (and `agent.sessions.list({ parentSessionId })`).
 - **Headless parent (`interactive: false`, or no host UI), `sync` call:** the child suspends, and so does the parent run. `run.suspended` lists the child's decisions under parent-level approval ids, each with `attribution.path` `[delegateCallId, childSessionId]`. `session.resume(decisions)` on the parent routes them to the child through the tool's `resumeNested` (kernel plan 232 Task 3): the child resumes and the `delegate` call settles with its answer, or the parent suspends again. Sticky `allow_for_run` / `reject_for_run` decisions cover the same child's later asks.
 - This works after a restart: the suspended child is recorded on the parent session (`package_state`), and `resumeNested` reopens it from the store (`sessions.open({ parent, id })`).
-- **`async` call:** the child suspends on its own. `delegate_wait` reports `suspended` with the child session id, and the `finished` step carries its approval ids; the host resumes that session directly with `agent.session({ id }).resume(decisions)`.
+- **`async` call:** The child suspends independently. `delegate_wait` reports `suspended` and the child session id. The `finished` step carries the approval ids. While the parent is open, call `await prism.services.require<DelegateService>("delegate").resume({ childSessionId, decisions, session: context.session })` with the child's decisions. Use the original delegation id with `delegate_wait` to read the answer and any merge result. If the child suspends again, repeat with the new decisions.
+- Resuming the child directly with `agent.session({ id })` followed by `child.resume(decisions)` bypasses the delegate. The answer stays in the child session, `delegate_wait` still reports `suspended`, and the delegate cannot merge the child's branch.
 - An unknown or no longer configured child, or a missing record, fails the resume closed: the `delegate` call gets an error result.
 
 ## `delegate.step` events

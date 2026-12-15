@@ -17,19 +17,19 @@
  * A ref that resolves to nothing records a `warn` status note and registers the provider anyway, so
  * `agent.models` still lists the catalog; a run then fails with `credential_unavailable`.
  */
-import { type JsonSchema, type ModelConfig, type PackageInstance, type ProviderRequest } from "@arnilo/prism";
+import { type JsonSchema, type ModelConfig, type PackageInstance } from "@arnilo/prism";
 import {
   baseUrlProperty,
   defineProviderPackage,
   modelsProperty,
-  providerPackageInstance,
   type ProviderTransportConfig,
-  refSource,
+  providerPackageInstance,
+  registerKeyedProvider,
   secretRefProperty,
   transportProperty,
 } from "@arnilo/prism/provider-kit";
 
-import { listHyperModels } from "./models.js";
+import { hyperModels, listHyperModels } from "./models.js";
 import { createHyperProvider } from "./provider.js";
 
 /** The `apiKey` ref used when config names none. */
@@ -71,29 +71,17 @@ function definitionFor(options: HyperProviderPackageOptions) {
     name: "@arnilo/prism-ai/hyper",
     description: "Charm Hyper provider package for Prism.",
     config: configSchema,
-    setup: async (prism) => {
+    setup: (prism) => {
       const id = options.id ?? "hyper";
-      const ref = prism.config.apiKey ?? HYPER_DEFAULT_API_KEY_REF;
-      const resolve = (target: string, request?: ProviderRequest) => prism.credentials.resolve(target, request);
-      const apiKey = refSource(resolve, ref);
-      // Register regardless: a credential problem must not turn into `Unknown provider`, and the
-      // catalog should still list. The note is what a host shows the user.
-      if ((await resolve(ref)) === undefined) prism.status.note("warn", `hyper: no API key at ${ref}`);
-      const baseUrl = prism.config.baseUrl;
-      const provider = createHyperProvider({
-        ...(prism.config.transport === undefined ? {} : { transport: prism.config.transport }),
+      return registerKeyedProvider(prism, {
         id,
-        baseUrl,
-        apiKey,
+        ref: HYPER_DEFAULT_API_KEY_REF,
+        label: "hyper",
+        create: ({ apiKey, baseUrl, transport }) =>
+          createHyperProvider({ ...(transport === undefined ? {} : { transport }), id, baseUrl, apiKey, fetch: options.fetch }),
+        list: listHyperModels,
+        offline: hyperModels,
         fetch: options.fetch,
-      });
-      const configured = prism.config.models;
-      prism.providers.register({
-        ...provider,
-        async models() {
-          if (configured !== undefined) return configured;
-          return listHyperModels({ provider: id, baseUrl, apiKey, fetch: options.fetch });
-        },
       });
     },
   });
@@ -123,9 +111,9 @@ export {
 } from "./models.js";
 export {
   createHyperProvider,
-  type HyperProviderOptions,
   HYPER_CHAT_ROUTE,
   HYPER_MESSAGES_ROUTE,
+  type HyperProviderOptions,
   withHyperCost,
 } from "./provider.js";
 export { type GetHyperCreditsOptions, getHyperCredits, type HyperCreditsBalance } from "./quota.js";

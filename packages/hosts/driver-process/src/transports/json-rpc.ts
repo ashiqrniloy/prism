@@ -3,12 +3,10 @@ import type { JsonValue } from "@arnilo/prism";
 import { bridgeTools, createJsonRpcPeer, type DriverRunContext, JsonRpcError } from "@arnilo/prism/driver-kit";
 import type { AgentAdapter, EncodeContext, OutboundFrame, ProcessDriverConfig, RpcFrame } from "../adapter.js";
 import { ProcessDriverError } from "../errors.js";
-import type { Transport, TransportItem } from "./types.js";
+import { formatOversizeLineError, recognizedJsonRpcMethods, resolveLineLimits, type Transport, type TransportItem } from "./types.js";
 
 const HIGH_WATER = 256;
 const LOW_WATER = 128;
-/** Frame bytes buffered while reading cannot pause; `ProcessDriverConfig.maxBufferedFrameBytes` sets it. */
-const DEFAULT_MAX_BUFFERED_FRAME_BYTES = 8 * 1024 * 1024;
 
 export function jsonRpc(
   child: ChildProcessWithoutNullStreams,
@@ -22,7 +20,8 @@ export function jsonRpc(
   // request or a stdin write is outstanding, pausing could deadlock (the reply sits behind the
   // notifications; a vendor blocked on stdout may stop reading stdin), so frames buffer under a byte bound.
   const frames: { readonly item: TransportItem; readonly bytes: number }[] = [];
-  const maxBufferedBytes = ctx.config.maxBufferedFrameBytes ?? DEFAULT_MAX_BUFFERED_FRAME_BYTES;
+  const { maxLineBytes, maxBufferedFrameBytes: maxBufferedBytes } = resolveLineLimits("json-rpc", ctx.config);
+  const safeMethods = recognizedJsonRpcMethods(adapter);
   let bufferedBytes = 0;
   let wake: (() => void) | undefined;
   let resume: (() => void) | undefined;
@@ -43,8 +42,8 @@ export function jsonRpc(
     next?.();
   };
   const fail = (error: unknown) => {
-    rejectFailure(error);
     failure ??= error;
+    rejectFailure(failure);
     wake?.();
     release();
   };
@@ -93,6 +92,9 @@ export function jsonRpc(
     readable: child.stdout,
     writable: child.stdin,
     maxConcurrentRequests: 8,
+    maxLineBytes,
+    oversize: "fail",
+    formatOversizeError: (prefix) => formatOversizeLineError("json-rpc", maxLineBytes, prefix, safeMethods, (text) => redact(text)),
     onNotification: (method, params) => {
       const value = { jsonrpc: "2.0", method, ...(params === undefined ? {} : { params }) };
       push({ kind: "value", value }, Buffer.byteLength(JSON.stringify(value)));
@@ -151,15 +153,18 @@ export function jsonRpc(
   };
   return {
     async open(outbound) {
+      if (failure) throw failure;
       const frame = rpc(outbound);
       opening++;
       release();
       try {
         if (frame.notify) {
-          await peer.notify(frame.method, frame.params);
+          await Promise.race([peer.notify(frame.method, frame.params), failed]);
+          if (failure) throw failure;
           return drain();
         }
         const item = result(frame, await Promise.race([peer.request(frame.method, frame.params), failed]));
+        if (failure) throw failure;
         // Notifications received before this reply must be applied before the next opening request.
         return [...drain(), ...(item ? [item] : [])];
       } finally {
@@ -167,9 +172,11 @@ export function jsonRpc(
       }
     },
     async send(outbound) {
+      if (failure) throw failure;
       const frame = rpc(outbound);
       if (frame.notify) {
-        await writes(peer.notify(frame.method, frame.params));
+        await Promise.race([writes(peer.notify(frame.method, frame.params)), failed]);
+        if (failure) throw failure;
         return;
       }
       // Keep reading notifications and callbacks while a turn request is outstanding.

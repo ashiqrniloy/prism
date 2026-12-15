@@ -163,6 +163,44 @@ describe("run limits", () => {
     farOut.dispose();
   });
 
+  // Plan 255 Task 3 (K15): a resumed run reports its stored wall counter plus the time since resume.
+  it("resumed_run_wall_counter_continues", () => {
+    const deadlineAt = new Date(Date.now() + 60_000).toISOString();
+    const resumed = new RunLimitTracker(resolveRunLimits(undefined, { maxWallTimeMs: 120_000 }), {
+      snapshot: { wallTimeMs: 5_000 } as never,
+      deadlineAt,
+    });
+    const wall = resumed.snapshot().wallTimeMs;
+    assert.ok(wall >= 5_000 && wall < 5_000 + 1_000, `wall ${wall}`);
+    resumed.dispose();
+    // Still capped at maxWallTimeMs.
+    const capped = new RunLimitTracker(resolveRunLimits(undefined, { maxWallTimeMs: 1_000 }), {
+      snapshot: { wallTimeMs: 5_000 } as never,
+      deadlineAt,
+    });
+    assert.equal(capped.snapshot().wallTimeMs, 1_000);
+    capped.dispose();
+  });
+
+  it("stored_deadline_still_decides_the_wall_limit", () => {
+    // A stored counter below the cap does not shorten or extend the stored deadline.
+    const past = new Date(Date.now() - 1).toISOString();
+    const expired = new RunLimitTracker(resolveRunLimits(undefined, { maxWallTimeMs: 120_000 }), {
+      snapshot: { wallTimeMs: 10 } as never,
+      deadlineAt: past,
+    });
+    assert.equal(expired.breach?.limit, "maxWallTimeMs");
+    expired.dispose();
+    const future = new Date(Date.now() + 60_000).toISOString();
+    const live = new RunLimitTracker(resolveRunLimits(undefined, { maxWallTimeMs: 1_000 }), {
+      snapshot: { wallTimeMs: 5_000 } as never,
+      deadlineAt: future,
+    });
+    assert.equal(live.deadlineAt, future);
+    assert.equal(live.breach, undefined, "the counter at the cap does not breach; the deadline does");
+    live.dispose();
+  });
+
   it("breaches finite token caps on cumulative usage across rounds", () => {
     const tracker = new RunLimitTracker(
       resolveRunLimits(undefined, { maxInputTokens: null, maxOutputTokens: null, maxTotalTokens: 5_000_000 }),

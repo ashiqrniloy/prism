@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
@@ -44,9 +44,17 @@ export const EMPTY_MANIFEST: PrismManifestV1 = Object.freeze({ version: 1, packa
 
 /** Reads and validates one scope's manifest. `undefined` when the file does not exist. */
 export async function readManifest(dirs: ScopeDirs): Promise<PrismManifestV1 | undefined> {
-  let text: string;
+  return (await readManifestFile(dirs))?.manifest;
+}
+
+/**
+ * `readManifest` plus `digest`: `sha256-<hex>` of the exact bytes parsed, so a trust answer can be keyed on
+ * the content that loads. Module-internal (not re-exported).
+ */
+export async function readManifestFile(dirs: ScopeDirs): Promise<{ manifest: PrismManifestV1; digest: string } | undefined> {
+  let bytes: Buffer;
   try {
-    text = await readFile(dirs.manifestPath, "utf8");
+    bytes = await readFile(dirs.manifestPath);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw new ManifestError("manifest_invalid", `Manifest (${dirs.scope}, ${dirs.manifestPath}) could not be read.`, {
@@ -56,7 +64,7 @@ export async function readManifest(dirs: ScopeDirs): Promise<PrismManifestV1 | u
   }
   let json: unknown;
   try {
-    json = JSON.parse(text);
+    json = JSON.parse(bytes.toString("utf8"));
   } catch {
     // The parser's message can quote file content, so it is not forwarded.
     throw new ManifestError("manifest_invalid", `Manifest (${dirs.scope}, ${dirs.manifestPath}) is not valid JSON.`, {
@@ -64,7 +72,8 @@ export async function readManifest(dirs: ScopeDirs): Promise<PrismManifestV1 | u
       path: dirs.manifestPath,
     });
   }
-  return parseManifest(json, { scope: dirs.scope, path: dirs.manifestPath });
+  const manifest = parseManifest(json, { scope: dirs.scope, path: dirs.manifestPath });
+  return { manifest, digest: `sha256-${createHash("sha256").update(bytes).digest("hex")}` };
 }
 
 export interface WriteIo {

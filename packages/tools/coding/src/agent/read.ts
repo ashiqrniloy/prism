@@ -22,6 +22,7 @@ import { Buffer } from "node:buffer";
 import { constants } from "node:fs";
 import { access as fsAccess, stat as fsStat, open } from "node:fs/promises";
 import type { JsonObject, ToolDefinition, ToolExecutionContext, ToolResult } from "@arnilo/prism";
+import { type CodingToolRootsOptions, linksFor, type ReadRootsFn, resolveToolPath } from "../paths.js";
 import { readFileBounded } from "./bounded-file.js";
 import { CODING_OBSERVATION_EFFECT } from "./effects.js";
 import type { ExecutionPolicy } from "./execution-policy.js";
@@ -33,8 +34,7 @@ import {
   DEFAULT_MAX_TEXT_SCAN_BYTES,
   validateCodingLimit,
 } from "./limits.js";
-import { resolveReadPathAsync, resolveToCwd } from "./path-utils.js";
-import type { ReadPathSet } from "./read-path-set.js";
+import { type ReadPathSetSource, readPathSetFor } from "./read-path-set.js";
 import { formatSize, type TruncationResult } from "./truncate.js";
 
 // --- magic-byte image MIME detection (faithful port of pi utils/mime.js, pure JS, no deps) ---
@@ -224,7 +224,12 @@ export interface ReadOperations {
   detectImageMimeType?: (absolutePath: string) => Promise<string | null | undefined>;
 }
 
-export interface ReadToolOptions {
+export interface ReadToolOptions extends CodingToolRootsOptions {
+  /**
+   * Read-only roots beside `cwd` and `roots`, read per call with the caller's session (the package
+   * passes each skill's directory and the session's shell spill directory). Default: none.
+   */
+  readRoots?: ReadRootsFn;
   /** Structured pre-execution policy checked before filesystem access. */
   executionPolicy?: ExecutionPolicy;
   /** Reject image reads larger than this many bytes (default {@link DEFAULT_MAX_IMAGE_BYTES}). */
@@ -240,7 +245,7 @@ export interface ReadToolOptions {
   /** Max bytes kept from the head (default 50KB). */
   maxBytes?: number;
   /** When set, successful reads record the resolved absolute path for read-before-write guards. */
-  readPathSet?: ReadPathSet;
+  readPathSet?: ReadPathSetSource;
   /**
    * Optional host-selected document reader (PDF/Office literal-text extraction).
    * Additive: absent reader means exactly the 0.1.5 text/image behavior.
@@ -490,6 +495,8 @@ export function createReadTool(cwd: string, options?: ReadToolOptions): ToolDefi
     throw new TypeError('Read tool: "autoResizeImages" was removed in 0.1.5; use "transformImage" instead.');
   }
   const ops = options?.operations ?? defaultReadOperations;
+  const links = linksFor(options?.operations);
+  const readRootsOf = options?.readRoots;
   const maxLines = validateCodingLimit("maxLines", options?.maxLines ?? DEFAULT_MAX_LINES);
   const maxBytes = validateCodingLimit("maxBytes", options?.maxBytes ?? DEFAULT_MAX_BYTES);
   const maxImageBytes = validateCodingLimit("maxImageBytes", options?.maxImageBytes ?? DEFAULT_MAX_IMAGE_BYTES);
@@ -545,7 +552,12 @@ export function createReadTool(cwd: string, options?: ReadToolOptions): ToolDefi
       try {
         let startLine = validateCodingLimit("offset", offset ?? 1, Number.MAX_SAFE_INTEGER);
         const requestedLines = limit === undefined ? undefined : validateCodingLimit("limit", limit);
-        const absolutePath = options?.operations ? resolveToCwd(path, cwd) : await resolveReadPathAsync(path, cwd);
+        // Host reads try the variant fallbacks; the hook expands the same way (`expandCodingPath`).
+        const readRoots = readRootsOf?.({ sessionId: context.sessionId }) ?? [];
+        const roots = readRoots.length === 0 ? options?.roots : [...(options?.roots ?? []), ...readRoots];
+        const resolved = await resolveToolPath("read", path, cwd, { roots, links, hostReads: links === "follow" });
+        if (!resolved.ok) return errorResult(toolCallId, resolved.message);
+        const absolutePath = resolved.path;
 
         const policyCheck = await enforceExecutionPolicy(
           options?.executionPolicy,
@@ -572,7 +584,7 @@ export function createReadTool(cwd: string, options?: ReadToolOptions): ToolDefi
             transformImage: options?.transformImage,
             signal: context.signal,
           });
-          options?.readPathSet?.add(allowedPath);
+          readPathSetFor(options?.readPathSet, context.sessionId)?.add(allowedPath);
           return {
             toolCallId,
             name: "read",
@@ -605,7 +617,7 @@ export function createReadTool(cwd: string, options?: ReadToolOptions): ToolDefi
             if (Buffer.byteLength(extracted.text, "utf8") > documentReader.maxTextBytes) {
               throw new Error("DocumentReader.extract returned text beyond its maxTextBytes cap");
             }
-            options?.readPathSet?.add(allowedPath);
+            readPathSetFor(options?.readPathSet, context.sessionId)?.add(allowedPath);
             return {
               toolCallId,
               name: "read",
@@ -690,7 +702,7 @@ export function createReadTool(cwd: string, options?: ReadToolOptions): ToolDefi
           }
         }
 
-        options?.readPathSet?.add(allowedPath);
+        readPathSetFor(options?.readPathSet, context.sessionId)?.add(allowedPath);
         return {
           toolCallId,
           name: "read",

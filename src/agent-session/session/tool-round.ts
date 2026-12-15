@@ -9,17 +9,15 @@ import {
   pathsEqual,
 } from "../../agent-approval.js";
 import { toolElicitationRequest } from "../../agent-tool-dispatch.js";
-import type { SessionContext } from "../../session-context.js";
-import { toolOwner } from "../runtime-registry.js";
 import type {
   AgentRunInterruption,
   AgentRunRef,
+  EventOrigin,
+  JsonObject,
   NestedRunOutcome,
   NestedRunRef,
   PendingDecision,
   ResumeNestedRun,
-  EventOrigin,
-  JsonObject,
   StickyDecision,
   ToolCallContent,
   ToolExecutionContext,
@@ -31,14 +29,31 @@ import { AgentDecisionError, AgentDelegationSuspendedError, MAX_ATTRIBUTION_DEPT
 import { toToolResultMessage } from "../../input.js";
 import { isRunControlError, settleOutstandingToolCalls } from "../../loop/index.js";
 import { ceilingsOf } from "../../run-limits.js";
+import type { SessionContext } from "../../session-context.js";
 import { canonicalToolEffectJson, toolEffectArgumentsHash } from "../../tool-effects.js";
-import { dispatchToolCall, resolveToolEffectDeclaration } from "../../tools.js";
+import { dispatchToolCallWithCaller, resolveToolEffectDeclaration } from "../../tools.js";
 import { randomId } from "../helpers.js";
-import { persistDurable, suspendDurable } from "./persist.js";
+import { toolOwner, tryAgentRuntime } from "../runtime-registry.js";
+import { suspendDurable } from "./persist.js";
 import type { RoundContext, SessionHost } from "./types.js";
 
+/**
+ * The consumed-approval key of the resumed suspension's unspent pending entry for `callId`: its
+ * `approvalId`, or the call id for a legacy single `pending`. `undefined` when no unspent entry owns
+ * the call (a fresh turn's call, or one this run already executed).
+ */
+export function resumedPendingKey(ctx: RoundContext, callId: string): string | undefined {
+  const state = ctx.resumed?.state;
+  const entry = state?.pendingCalls?.find(
+    (pending) => pending.call.id === callId && pending.status === "ready" && !ctx.consumedResumed.has(pending.approvalId),
+  );
+  if (entry) return entry.approvalId;
+  const legacy = state?.pending;
+  return legacy?.call.id === callId && legacy.status === "ready" && !ctx.consumedResumed.has(callId) ? callId : undefined;
+}
+
 export function matchNestedSticky(session: SessionHost, decision: PendingDecision): StickyDecision | undefined {
-  const stickies = session.activeDurable?.state?.stickyDecisions;
+  const stickies = session.durable?.state?.stickyDecisions;
   return stickies?.find(
     (sticky) =>
       sticky.attribution !== undefined &&
@@ -48,9 +63,9 @@ export function matchNestedSticky(session: SessionHost, decision: PendingDecisio
 }
 
 export function matchStickyDecision(session: SessionHost, call: ToolCallContent, registry: ToolRegistry): StickyDecision | undefined {
-  const stickies = session.activeDurable?.state?.stickyDecisions;
+  const stickies = session.durable?.state?.stickyDecisions;
   if (!stickies?.length) return undefined;
-  const identityRef = decisionPrincipalRef(session.activePrincipal);
+  const identityRef = decisionPrincipalRef(session.runScope?.principal);
   let argumentsHash: string | undefined;
   let effectKind: import("../../contracts.js").ToolEffectKind | undefined;
   let effectResolved = false;
@@ -83,22 +98,6 @@ export function matchStickyDecision(session: SessionHost, call: ToolCallContent,
   });
 }
 
-/**
- * The durable `dispatched` mark is a read-modify-write of `durable.state`; calls of one round that run
- * together (a custom loop passing `concurrency`) must not interleave it, or a later write would drop an
- * earlier call's mark. One promise chain per run serializes them.
- */
-const durableMarkChains = new WeakMap<object, Promise<void>>();
-export function serializeDurableMark(owner: object, mark: () => Promise<void>): Promise<void> {
-  const previous = durableMarkChains.get(owner) ?? Promise.resolve();
-  const next = previous.then(mark);
-  durableMarkChains.set(
-    owner,
-    next.catch(() => undefined),
-  );
-  return next;
-}
-
 export function buildPendingDecision(
   session: SessionHost,
   call: ToolCallContent,
@@ -118,7 +117,7 @@ export function buildPendingDecision(
         metadata,
       })
     : undefined;
-  const identityRef = decisionPrincipalRef(session.activePrincipal);
+  const identityRef = decisionPrincipalRef(session.runScope?.principal);
   const elicitation = toolElicitationRequest(tool, call.arguments, {
     sessionId: session.id,
     runId,
@@ -148,7 +147,6 @@ interface NestedSurface {
   readonly ref: AgentRunRef;
   readonly call: Pick<ToolCallContent, "id" | "name">;
   readonly resume: ResumeNestedRun;
-  readonly context: ToolExecutionContext;
   readonly origin?: EventOrigin;
 }
 
@@ -187,6 +185,21 @@ function attributeNested(
   };
 }
 
+async function resumeNestedCall(
+  ctx: RoundContext,
+  surface: NestedSurface,
+  request: Parameters<ResumeNestedRun>[0],
+  decisions: Parameters<ResumeNestedRun>[1],
+): Promise<NestedRunOutcome> {
+  const context = toolExecutionContext(ctx, surface.call);
+  const revoke = tryAgentRuntime(ctx.session.agent)?.packages.markCredentialCaller(context, context);
+  try {
+    return await surface.resume(request, decisions, context);
+  } finally {
+    revoke?.();
+  }
+}
+
 /**
  * Drive one nested outcome until it settles the call or must reach the host. A suspension whose every
  * ask a sticky `allow_for_run` / `reject_for_run` of this run already covers is resumed through the tool
@@ -203,12 +216,13 @@ async function driveNested(ctx: RoundContext, surface: NestedSurface, first: Nes
     const { entry, decisions } = attributeNested(surface, outcome.pendingDecisions);
     const stickies = decisions.map((decision) => matchNestedSticky(ctx.session, decision));
     if (resumes >= MAX_NESTED_STICKY_RESUMES || stickies.some((sticky) => sticky === undefined)) {
-      ctx.session.activeNestedRound ??= new Map();
-      ctx.session.activeNestedRound.set(surface.call.id, { entry, decisions });
+      (ctx.scope.nestedRound ??= new Map()).set(surface.call.id, { entry, decisions });
       ctx.session.emit({ type: "decision.pending", sessionId: ctx.session.id, runId: ctx.runId, decisions });
       return undefined;
     }
-    outcome = await surface.resume(
+    outcome = await resumeNestedCall(
+      ctx,
+      surface,
       { ref: surface.ref, toolCallId: surface.call.id, path: entry.path },
       entry.approvals.map((approval, index) => {
         const sticky = stickies[index]!;
@@ -218,7 +232,6 @@ async function driveNested(ctx: RoundContext, surface: NestedSurface, first: Nes
           ...(sticky.reason !== undefined ? { reason: sticky.reason } : {}),
         };
       }),
-      surface.context,
     );
   }
 }
@@ -249,7 +262,6 @@ async function surfaceNested(
   ctx: RoundContext,
   call: ToolCallContent,
   error: AgentDelegationSuspendedError,
-  context: ToolExecutionContext,
   origin?: EventOrigin,
 ): Promise<ToolResult | undefined> {
   const resume = ctx.registry.get(call.name)?.resumeNested;
@@ -265,7 +277,7 @@ async function surfaceNested(
   }
   return driveNested(
     ctx,
-    { ref: error.ref, call, resume, context, ...(origin ? { origin } : {}) },
+    { ref: error.ref, call, resume, ...(origin ? { origin } : {}) },
     {
       status: "suspended",
       pendingDecisions: error.pendingDecisions,
@@ -293,9 +305,9 @@ async function resumeNestedEntry(ctx: RoundContext, entry: NestedRunRef): Promis
   });
   const call = { id: entry.toolCallId, name: entry.toolName };
   const ref: AgentRunRef = { runId: entry.runId, ...(entry.sessionId ? { sessionId: entry.sessionId } : {}) };
-  const context = toolExecutionContext(ctx, call);
-  const outcome = await resume({ ref, toolCallId: entry.toolCallId, path: entry.path }, decisions, context);
-  const result = await driveNested(ctx, { ref, call, resume, context }, outcome);
+  const surface = { ref, call, resume };
+  const outcome = await resumeNestedCall(ctx, surface, { ref, toolCallId: entry.toolCallId, path: entry.path }, decisions);
+  const result = await driveNested(ctx, surface, outcome);
   if (!result) return;
   ctx.toolResults.push(result);
   await replayToolResult(ctx, result);
@@ -332,8 +344,7 @@ export function stageAskDecisions(
   for (const { call, reason } of requests) {
     const approvalId = randomId("approval");
     const base = buildPendingDecision(ctx.session, call, approvalId, ctx.registry, ctx.runId, ctx.metadata, ctx.controller.signal);
-    ctx.session.activeGatedRound ??= new Map();
-    ctx.session.activeGatedRound.set(call.id, {
+    (ctx.scope.gatedRound ??= new Map()).set(call.id, {
       entry: { call, status: "ready", approvalId },
       decision: { ...base, reason: base.kind === "elicitation" ? base.reason : reason },
     });
@@ -344,7 +355,7 @@ export function stageAskDecisions(
     type: "decision.pending",
     sessionId: ctx.session.id,
     runId: ctx.runId,
-    decisions: [...(ctx.session.activeGatedRound?.values() ?? [])].map((gatedCall) => gatedCall.decision),
+    decisions: [...(ctx.scope.gatedRound?.values() ?? [])].map((gatedCall) => gatedCall.decision),
   });
 }
 
@@ -353,8 +364,8 @@ export function stageAskDecisions(
  * several children that suspend in one parallel round surface as one parent suspension.
  */
 export async function suspendGatedRound(ctx: RoundContext): Promise<void> {
-  const gated = ctx.session.activeGatedRound;
-  const nested = ctx.session.activeNestedRound;
+  const gated = ctx.scope.gatedRound;
+  const nested = ctx.scope.nestedRound;
   if (!gated?.size && !nested?.size) return;
   const entries = [...(gated?.values() ?? [])];
   const nestedEntries = [...(nested?.values() ?? [])];
@@ -405,7 +416,7 @@ export async function replayToolResult(ctx: RoundContext, result: ToolResult): P
  */
 async function executeApproved(ctx: RoundContext, calls: readonly ToolCallContent[]): Promise<void> {
   if (calls.length === 0) return;
-  // A resumed round stays serial: its durable `pendingCalls` are marked dispatched one call at a time.
+  // A resumed round replays serially, in the stored `pendingCalls` order.
   await ctx.runController.executeTools(calls, { concurrency: 1 });
 }
 
@@ -467,7 +478,7 @@ export function bindChargeStallRound(ctx: RoundContext): (calls: readonly ToolCa
     if (calls.length === 0) return;
     if (results.some((result) => (result.metadata as { approvalPending?: unknown } | undefined)?.approvalPending === true)) return;
     const byId = new Map(results.map((result) => [result.toolCallId, result]));
-    const recent = ctx.session.activeRecentToolCalls;
+    const recent = ctx.scope.recentToolCalls;
     const parts: string[] = [];
     let unique = false;
     for (const call of calls) {
@@ -492,7 +503,8 @@ export function bindChargeStallRound(ctx: RoundContext): (calls: readonly ToolCa
 const RECENT_TOOL_CALL_LIMIT = 10;
 
 function recordRecentToolCall(session: SessionHost, call: ToolCallContent): void {
-  const recent = (session.activeRecentToolCalls ??= []);
+  const recent = session.runScope?.recentToolCalls;
+  if (!recent) return;
   recent.push({ id: call.id, name: call.name, argHash: `sha256:${toolEffectArgumentsHash(call.arguments)}` });
   if (recent.length > RECENT_TOOL_CALL_LIMIT) recent.shift();
 }
@@ -519,7 +531,7 @@ function toolExecutionContext(ctx: RoundContext, call: Pick<ToolCallContent, "id
       // What this turn advertised (`when`, per-turn clamps), so `load_skill` cannot load a skill whose tools are hidden.
       advertisedToolNames: ctx.turnAllow ?? ctx.tools.map((tool) => tool.name),
     },
-    principal: ctx.session.activePrincipal,
+    principal: ctx.scope.principal,
     interactive: ctx.options.interactive ?? true,
   };
 }
@@ -543,62 +555,47 @@ export function bindDispatchToolCall(ctx: RoundContext): (call: ToolCallContent,
         error: { code: "approval_rejected", message: sticky.reason ?? "Rejected for this run" },
       };
     }
-    if (ctx.session.activeGatedRound?.has(call.id)) {
+    if (ctx.scope.gatedRound?.has(call.id)) {
       return { toolCallId: call.id, name: call.name, metadata: { approvalPending: true } };
     }
     ctx.toolCalls += 1;
     recordRecentToolCall(ctx.session, call);
     const context = toolExecutionContext(ctx, call);
+    const packages = tryAgentRuntime(ctx.session.agent)?.packages;
+    const { sessionId, principal } = context;
     try {
-      const result = await dispatchToolCall({
-        call,
-        registry: ctx.registry,
-        context,
-        emit: (event) => ctx.session.emit(origin ? { ...event, origin } : event),
-        trust: ctx.session.agent.config.trust,
-        redactor: ctx.session.activeRedactor,
-        ledger: ctx.session.activeLedger,
-        effectStore: ctx.session.activeEffectStore,
-        ownership: ctx.session.activeOwnership,
-        principal: ctx.session.activePrincipal,
-        ...dispatchFilter(ctx),
-        limitTracker: ctx.limits,
-        beforeExecute: (mediatedCall) =>
-          serializeDurableMark(ctx.session, async () => {
-            const durable = ctx.session.activeDurable;
-            if (!durable) return;
-            const pendingCalls = durable.state?.pendingCalls;
-            const matched = pendingCalls?.find((entry) => entry.call.id === mediatedCall.id && entry.status === "ready");
-            if (matched) {
-              await persistDurable(ctx.session, {
-                ...durable.state!,
-                status: "running",
-                pendingCalls: pendingCalls!.map((entry) => (entry === matched ? { ...entry, status: "dispatched" as const } : entry)),
-                interruption: undefined,
-              });
-              return;
-            }
-            const pending = durable.state?.pending;
-            if (pending?.call.id === mediatedCall.id && pending.status === "ready") {
-              await persistDurable(ctx.session, {
-                ...durable.state!,
-                status: "running",
-                pending: { ...pending, status: "dispatched" },
-                interruption: undefined,
-              });
-              return;
-            }
-          }),
-        validate: ctx.validate,
-        validation: ctx.validation,
-      });
+      const result = await dispatchToolCallWithCaller(
+        {
+          call,
+          registry: ctx.registry,
+          context,
+          emit: (event) => ctx.session.emit(origin ? { ...event, origin } : event),
+          trust: ctx.session.agent.config.trust,
+          redactor: ctx.scope.redactor,
+          ledger: ctx.scope.ledger,
+          effectStore: ctx.scope.effectStore,
+          ownership: ctx.scope.ownership,
+          principal: ctx.scope.principal,
+          ...dispatchFilter(ctx),
+          limitTracker: ctx.limits,
+          // Plan 241 Task 9 / plan 255 Task 8: a resumed pending entry answers once. Executing its call
+          // spends it in the run's consumed-approval set, so a later call that repeats the id asks again.
+          beforeExecute: (mediatedCall) => {
+            const key = resumedPendingKey(ctx, mediatedCall.id);
+            if (key !== undefined) ctx.consumedResumed.add(key);
+          },
+          validate: ctx.validate,
+          validation: ctx.validation,
+        },
+        packages && ((context, signal) => packages.markCredentialCaller(context, { sessionId, principal, signal })),
+      );
       ctx.toolResults.push(result);
       return result;
     } catch (error) {
       if (!(error instanceof AgentDelegationSuspendedError)) throw error;
       error.toolCall ??= call;
       // The child's suspension is staged like a gated ask: the round's other calls still run.
-      const settled = await surfaceNested(ctx, call, error, context, origin);
+      const settled = await surfaceNested(ctx, call, error, origin);
       if (!settled) return { toolCallId: call.id, name: call.name, metadata: { approvalPending: true } };
       ctx.toolResults.push(settled);
       emitNestedCompleted(ctx, settled, origin);
@@ -618,13 +615,13 @@ export async function replayDurableNestedAndPending(ctx: RoundContext): Promise<
   const resumePendingCalls = resumed?.state?.pendingCalls;
   const nestedRuns = resumed?.state?.nestedRuns ?? [];
   if (nestedRuns.length > 0) {
-    if (session.activeDurable?.state) session.activeDurable.state = { ...session.activeDurable.state, nestedRuns: undefined };
+    if (session.durable?.state) session.durable.state = { ...session.durable.state, nestedRuns: undefined };
     for (const entry of nestedRuns) await resumeNestedEntry(ctx, entry);
   }
   const approved: ToolCallContent[] = [];
   if (resumePendingCalls?.length) {
     for (const entry of resumePendingCalls) {
-      if (entry.status !== "ready") continue;
+      if (entry.status !== "ready" || ctx.consumedResumed.has(entry.approvalId)) continue;
       const decision = entry.decision ?? resumed?.decisions?.get(entry.approvalId);
       if (decision && (decision.outcome === "reject_once" || decision.outcome === "reject_for_run")) {
         await replayRejected(ctx, {
@@ -642,7 +639,7 @@ export async function replayDurableNestedAndPending(ctx: RoundContext): Promise<
       // gate still runs on it in `executeApproved`, exactly like a rewrite.
       approved.push(decision?.modifiedArguments ? { ...entry.call, arguments: decision.modifiedArguments } : entry.call);
     }
-  } else if (resumed?.state?.pending?.status === "ready") {
+  } else if (resumed?.state?.pending?.status === "ready" && !ctx.consumedResumed.has(resumed.state.pending.call.id)) {
     approved.push(resumed.state.pending.call);
   }
   await executeApproved(ctx, approved);

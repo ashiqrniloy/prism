@@ -15,13 +15,14 @@ import {
   assertStructuredOutputRequestSupported,
   budgetProviderMedia,
   bytesToBase64,
+  cleanObject,
   createToolNameMap,
   DEFAULT_MAX_BUFFER_BYTES,
   fetchWithStreamTimeouts,
   normalizeUsage,
-  parseRetryAfterMs,
+  type ProviderMediaCache,
   productToolName,
-  providerHttpError,
+  providerHttpErrorMapper,
   readBoundedResponseText,
   resolvePreserveThinking,
   resolveProviderApiKey,
@@ -40,6 +41,8 @@ import { ollamaCloudThink } from "./models.js";
  */
 export const OLLAMA_CLOUD_MAX_LINE_BYTES = 1_048_576;
 
+const utf8 = new TextEncoder();
+
 export interface OllamaCloudNativePreparedRequest {
   readonly body: JsonObject;
   readonly toolNames: ToolNameMap;
@@ -49,11 +52,18 @@ export interface OllamaCloudNativePreparedRequest {
  * Serializes a Prism request to the native `/api/chat` body. Text, thinking, tool
  * calls/results, images, structured output, and `num_predict` are the fields measured in Task 1.
  */
-export async function ollamaCloudNativeBody(request: ProviderRequest): Promise<OllamaCloudNativePreparedRequest> {
+export async function ollamaCloudNativeBody(
+  request: ProviderRequest,
+  bodyOptions: { readonly mediaCache?: ProviderMediaCache } = {},
+): Promise<OllamaCloudNativePreparedRequest> {
   assertStructuredOutputRequestSupported(request.model, request.options);
   const toolNames = createToolNameMap(request.tools);
   const messages = budgetProviderMedia(request.messages);
-  const media = await resolveProviderMediaMessages(messages, request.model, { signal: request.signal });
+  const media = await resolveProviderMediaMessages(messages, request.model, {
+    signal: request.signal,
+    cache: bodyOptions.mediaCache,
+    scope: { sessionId: request.options?.sessionId },
+  });
   const preserveThinking = resolvePreserveThinking(request);
   const { maxTokens, ...parameters } = request.model.parameters ?? {};
   const options: Record<string, unknown> = { ...(parameters as Record<string, unknown>) };
@@ -80,7 +90,7 @@ export async function ollamaCloudNativeBody(request: ProviderRequest): Promise<O
     ...(tools && tools.length > 0 ? { tools } : {}),
     ...(Object.keys(options).length > 0 ? { options } : {}),
   };
-  return { body: clean(body) as JsonObject, toolNames };
+  return { body: cleanObject(body) as JsonObject, toolNames };
 }
 
 function serializeNativeMessage(
@@ -93,7 +103,7 @@ function serializeNativeMessage(
     const result = message.content.find((part): part is Extract<ContentBlock, { type: "tool_result" }> => part.type === "tool_result");
     const image = message.content.find((part) => part.type === "image");
     if (image) throw new Error("Ollama Cloud native does not support images in tool results");
-    return clean({
+    return cleanObject({
       role: "tool",
       tool_name: result?.name ? wireToolName(result.name, toolNames) : undefined,
       content: serializeToolResultText(message),
@@ -123,7 +133,7 @@ function serializeNativeMessage(
     }
   }
 
-  return clean({
+  return cleanObject({
     role: message.role,
     content: text.join(""),
     ...(thinking.length > 0 ? { thinking: thinking.join("") } : {}),
@@ -142,6 +152,8 @@ export async function* ollamaCloudNativeEvents(
     readonly fetch?: typeof fetch;
     /** NDJSON line ceiling; default {@link OLLAMA_CLOUD_MAX_LINE_BYTES}. */
     readonly maxLineBytes?: number;
+    /** The provider instance's media cache (plan 257 Task 10). */
+    readonly mediaCache?: ProviderMediaCache;
   },
 ): AsyncIterable<ProviderEvent> {
   assertNotAborted(request.signal);
@@ -150,7 +162,7 @@ export async function* ollamaCloudNativeEvents(
   try {
     apiKey = await resolveProviderApiKey(options.apiKey, undefined, request);
     secrets.push(apiKey);
-    const prepared = await ollamaCloudNativeBody(request);
+    const prepared = await ollamaCloudNativeBody(request, { mediaCache: options.mediaCache });
     const headers = nativeHeaders(request, apiKey);
     const response = await fetchWithStreamTimeouts(
       `${options.baseUrl}/api/chat`,
@@ -170,7 +182,10 @@ export async function* ollamaCloudNativeEvents(
 
     const structured = request.options?.structuredOutput !== undefined;
     let structuredText = "";
+    let structuredBytes = 0;
     let sawDone = false;
+    // Counts every tool call in the response, so an id-less call's fallback id never repeats.
+    let callCount = 0;
     for await (const line of readNdjsonLines(response.body, request.signal, options.maxLineBytes ?? OLLAMA_CLOUD_MAX_LINE_BYTES)) {
       let frame: NativeChatFrame;
       try {
@@ -189,13 +204,14 @@ export async function* ollamaCloudNativeEvents(
       if (message?.content) {
         if (structured) {
           structuredText += message.content;
-          if (new TextEncoder().encode(structuredText).byteLength > DEFAULT_MAX_BUFFER_BYTES) {
+          structuredBytes += utf8.encode(message.content).byteLength;
+          if (structuredBytes > DEFAULT_MAX_BUFFER_BYTES) {
             throw new Error(`Ollama Cloud native structured output exceeded ${DEFAULT_MAX_BUFFER_BYTES} bytes`);
           }
         } else yield providerTextDelta(message.content);
       }
-      for (const [index, call] of (message?.tool_calls ?? []).entries()) {
-        yield providerToolCall(nativeToolCall(call, index, prepared.toolNames));
+      for (const call of message?.tool_calls ?? []) {
+        yield providerToolCall(nativeToolCall(call, callCount++, prepared.toolNames));
       }
 
       if (frame.done) {
@@ -251,11 +267,11 @@ interface NativeChatFrame {
 
 function nativeToolCall(
   call: NonNullable<NonNullable<NativeChatFrame["message"]>["tool_calls"]>[number],
-  index: number,
+  ordinal: number,
   toolNames: ToolNameMap,
 ) {
   const name = productToolName(call.function?.name ?? "", toolNames);
-  const id = call.id ?? `call_${index}_1`;
+  const id = call.id || `call_${ordinal}`;
   const args = call.function?.arguments;
   if (args && typeof args === "object" && !Array.isArray(args)) {
     return toolCallContent(id, name, args as JsonObject);
@@ -281,16 +297,14 @@ function nativeStreamError(error: unknown): Error {
 }
 
 /** Response errors share the classifier; unknown model and auth carry the vendor's own next step. */
+const OLLAMA_AUTH_HINT = "Check the OLLAMA_API_KEY ref and that the key is active. ";
+const OLLAMA_CLOUD_HTTP_ERROR = providerHttpErrorMapper({
+  name: "Ollama Cloud",
+  hints: { 401: OLLAMA_AUTH_HINT, 403: OLLAMA_AUTH_HINT, 404: "Unknown model; list models with GET /api/tags. " },
+});
+
 export function ollamaCloudHttpError(response: Response, bodyText: string, secrets: readonly (string | undefined)[]): Error {
-  let hint = "";
-  if (response.status === 401 || response.status === 403) hint = "Check the OLLAMA_API_KEY ref and that the key is active. ";
-  else if (response.status === 404) hint = "Unknown model; list models with GET /api/tags. ";
-  return providerHttpError(
-    "Ollama Cloud",
-    { status: response.status, code: response.status, retryAfterMs: parseRetryAfterMs(response.headers) },
-    `${hint}${bodyText}`,
-    secrets,
-  );
+  return OLLAMA_CLOUD_HTTP_ERROR(response, bodyText, secrets);
 }
 
 /** Trims a whole-response Markdown fence around JSON (the measured `format` reply from gemma4:31b). */
@@ -308,25 +322,34 @@ async function* readNdjsonLines(
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  // UTF-8 length of `buffer`, kept as text is appended and lines are cut, so no chunk re-encodes the buffer.
+  let bufferBytes = 0;
   try {
     while (true) {
       if (signal?.aborted) throw signal.reason ?? new Error("aborted");
       const { done, value } = await reader.read();
       if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+      const text = decoder.decode(value, { stream: true });
+      buffer += text;
+      bufferBytes += utf8.encode(text).byteLength;
       let newline = buffer.indexOf("\n");
       while (newline >= 0) {
-        const line = buffer.slice(0, newline).replace(/\r$/, "");
+        const raw = buffer.slice(0, newline);
         buffer = buffer.slice(newline + 1);
-        assertLineBound(line, maxLineBytes);
+        const rawBytes = utf8.encode(raw).byteLength;
+        bufferBytes -= rawBytes + 1;
+        const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+        assertLineBound(rawBytes - (raw.length - line.length), maxLineBytes);
         if (line.trim()) yield line;
         newline = buffer.indexOf("\n");
       }
-      assertLineBound(buffer, maxLineBytes);
+      assertLineBound(bufferBytes, maxLineBytes);
     }
-    buffer += decoder.decode();
-    const line = buffer.replace(/\r$/, "");
-    assertLineBound(line, maxLineBytes);
+    const tail = decoder.decode();
+    buffer += tail;
+    bufferBytes += utf8.encode(tail).byteLength;
+    const line = buffer.endsWith("\r") ? buffer.slice(0, -1) : buffer;
+    assertLineBound(bufferBytes - (buffer.length - line.length), maxLineBytes);
     if (line.trim()) yield line;
   } finally {
     try {
@@ -339,12 +362,8 @@ async function* readNdjsonLines(
   }
 }
 
-function assertLineBound(line: string, maxLineBytes: number): void {
-  if (new TextEncoder().encode(line).byteLength > maxLineBytes) {
+function assertLineBound(lineBytes: number, maxLineBytes: number): void {
+  if (lineBytes > maxLineBytes) {
     throw new Error(`Ollama Cloud native NDJSON line exceeded ${maxLineBytes} bytes`);
   }
-}
-
-function clean(value: Record<string, unknown>): JsonObject {
-  return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as JsonObject;
 }

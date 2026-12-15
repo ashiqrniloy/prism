@@ -12,6 +12,8 @@ export interface OutputAccumulatorOptions {
   maxBytes?: number;
   maxTotalOutputBytes?: number;
   tempFilePrefix?: string;
+  /** Path for the spill file, asked once on the first spill (default: a new file in `os.tmpdir()`). A throw is a storage error. */
+  tempFilePath?: () => string;
   onLimit?: () => void;
   onStorageError?: () => void;
 }
@@ -36,6 +38,7 @@ export class OutputAccumulator {
   private readonly maxTotalOutputBytes: number;
   private readonly maxRollingBytes: number;
   private readonly tempFilePrefix: string;
+  private readonly tempFilePathOf?: () => string;
   private readonly onLimit?: () => void;
   private readonly onStorageError?: () => void;
   private readonly decoder = new TextDecoder();
@@ -67,6 +70,7 @@ export class OutputAccumulator {
     if (!/^[A-Za-z0-9._-]+$/.test(this.tempFilePrefix)) {
       throw new Error("tempFilePrefix may contain only letters, numbers, dot, underscore, and hyphen");
     }
+    this.tempFilePathOf = options.tempFilePath;
     this.onLimit = options.onLimit;
     this.onStorageError = options.onStorageError;
   }
@@ -97,6 +101,8 @@ export class OutputAccumulator {
     this.finished = true;
     this.appendDecodedText(this.decoder.decode());
     if (this.shouldUseTempFile()) this.ensureTempFile();
+    // No write follows a finish, so the descriptor goes now; `readRaw` opens the file by path.
+    this.closeTempFd();
   }
 
   snapshot(options: { persistIfTruncated?: boolean } = {}): OutputSnapshot {
@@ -127,15 +133,7 @@ export class OutputAccumulator {
   }
 
   async closeTempFile(): Promise<void> {
-    if (this.tempFileFd !== undefined) {
-      const fd = this.tempFileFd;
-      this.tempFileFd = undefined;
-      try {
-        closeSync(fd);
-      } catch (error) {
-        this.recordTempError(error);
-      }
-    }
+    this.closeTempFd();
     if (this.tempFileError) throw this.tempFileError;
   }
 
@@ -261,8 +259,8 @@ export class OutputAccumulator {
 
   private ensureTempFile(): void {
     if (this.tempFilePath || this.tempFileError) return;
-    const path = defaultTempFilePath(this.tempFilePrefix);
     try {
+      const path = this.tempFilePathOf?.() ?? defaultTempFilePath(this.tempFilePrefix);
       this.tempFileFd = openSync(path, "wx", 0o600);
       this.tempFilePath = path;
       for (const chunk of this.rawChunks) this.writeTemp(chunk);
@@ -270,6 +268,19 @@ export class OutputAccumulator {
       this.recordTempError(error);
     } finally {
       this.rawChunks = [];
+      // A spill made after `finish` (a truncated snapshot) has nothing more to write.
+      if (this.finished) this.closeTempFd();
+    }
+  }
+
+  private closeTempFd(): void {
+    if (this.tempFileFd === undefined) return;
+    const fd = this.tempFileFd;
+    this.tempFileFd = undefined;
+    try {
+      closeSync(fd);
+    } catch (error) {
+      this.recordTempError(error);
     }
   }
 

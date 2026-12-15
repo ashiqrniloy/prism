@@ -1,9 +1,11 @@
-import { type JsonObject } from "@arnilo/prism";
+import { type JsonObject, type ToolExecutionContext } from "@arnilo/prism";
 import { type ArtifactBodyStore } from "@arnilo/prism/artifacts";
 import type { CheckpointStore } from "@arnilo/prism-extensions/workflows";
+import type { WorkSandboxFilesystem } from "../tools/filesystem.js";
 import { assertSafeArgv, createCliRunner, parseCliJson, parseCliNdjson } from "./cli.js";
 import { createCheckpointWorkDraftStore, createMemoryWorkDraftStore } from "./drafts.js";
 import { WorkToolError } from "./errors.js";
+import { withVerifiedUploadCopy } from "./file-bytes.js";
 import { type AgentIdentity, assertIdentityActive } from "./identity.js";
 import { resolveWorkLimits } from "./limits.js";
 import type { GoogleWorkspaceAdapter, GoogleWorkspaceOp, WorkCliRunner, WorkDraftStore, WorkLimits, WorkTokenProvider } from "./types.js";
@@ -345,6 +347,12 @@ export interface GoogleWorkspaceCliAdapterOptions {
   readonly draftStore?: WorkDraftStore;
   readonly checkpoints?: CheckpointStore;
   readonly bodies?: ArtifactBodyStore;
+  /**
+   * The contained filesystem an upload's `filePath` is re-resolved and read through. The CLI
+   * receives a private, hash-checked copy, never the original path; without a filesystem
+   * `filePath` is refused.
+   */
+  readonly filesystem?: WorkSandboxFilesystem;
   readonly ephemeralDrafts?: boolean;
 }
 
@@ -379,49 +387,63 @@ export function createGoogleWorkspaceCliAdapter(options: GoogleWorkspaceCliAdapt
 
   // Resolve the per-identity token env; a configured provider returning undefined means the
   // credential is missing/expired/revoked, so the call fails closed before any side effect.
-  const tokenEnv = async (signal?: AbortSignal): Promise<Readonly<Record<string, string>> | undefined> => {
+  const tokenEnv = async (signal?: AbortSignal, caller?: ToolExecutionContext): Promise<Readonly<Record<string, string>> | undefined> => {
     if (!options.tokenProvider) return undefined;
-    const envVars = await options.tokenProvider.tokenEnv(options.identity, signal);
+    const envVars = await options.tokenProvider.tokenEnv(options.identity, signal, caller);
     if (!envVars) throw new WorkToolError("ERR_PRISM_WORK_CREDENTIAL", "Connector credential unavailable, expired, or revoked");
     return envVars;
   };
 
-  return {
+  const checkVersion = async (signal: AbortSignal | undefined, env: Readonly<Record<string, string>> | undefined) => {
+    if (readyVersion) return readyVersion;
+    assertAllowed("version");
+    const argv = buildGoogleWorkspaceArgv("version", {});
+    assertSafeArgv(argv);
+    const result = await runner.exec(argv, { signal, env });
+    if (result.exitCode !== 0) throw new WorkToolError("ERR_PRISM_WORK_CLI", `gws version failed (exit ${result.exitCode})`);
+    const version = result.stdout.trim() || String(parseCliJson(result.stdout, limits) ?? "");
+    if (options.minVersion && version.replace(/^v/, "") < options.minVersion.replace(/^v/, "")) {
+      throw new WorkToolError("ERR_PRISM_WORK_VERSION", `CLI version ${version} below required ${options.minVersion}`);
+    }
+    readyVersion = version;
+    return version;
+  };
+
+  const runCli = async (op: GoogleWorkspaceOp, args: JsonObject, signal?: AbortSignal, caller?: ToolExecutionContext): Promise<unknown> => {
+    const env = await tokenEnv(signal, caller);
+    await checkVersion(signal, env);
+    const argv = buildGoogleWorkspaceArgv(op, args);
+    assertSafeArgv(argv);
+    const body = typeof args.body === "string" ? args.body : "";
+    if (Buffer.byteLength(body) > limits.maxRequestBytes) {
+      throw new WorkToolError("ERR_PRISM_WORK_LIMIT", "Request body exceeds byte limit");
+    }
+    const result = await runner.exec(argv, { signal, env });
+    if (result.exitCode !== 0) {
+      throw new WorkToolError("ERR_PRISM_WORK_CLI", `gws ${op} failed (exit ${result.exitCode})`);
+    }
+    if (argv.includes("--page-all")) {
+      return parseCliNdjson(result.stdout, limits);
+    }
+    return parseCliJson(result.stdout, limits);
+  };
+
+  const adapter: GoogleWorkspaceAdapter = {
     provider: "google-workspace",
     identity: options.identity,
     allowedOps,
     draftStore,
-    async ensureReady(signal) {
+    async ensureReady(signal, caller) {
       if (readyVersion) return readyVersion;
-      assertAllowed("version");
-      const argv = buildGoogleWorkspaceArgv("version", {});
-      assertSafeArgv(argv);
-      const result = await runner.exec(argv, { signal, env: await tokenEnv(signal) });
-      if (result.exitCode !== 0) throw new WorkToolError("ERR_PRISM_WORK_CLI", `gws version failed: ${result.stderr.slice(0, 200)}`);
-      const version = result.stdout.trim() || String(parseCliJson(result.stdout, limits) ?? "");
-      if (options.minVersion && version.replace(/^v/, "") < options.minVersion.replace(/^v/, "")) {
-        throw new WorkToolError("ERR_PRISM_WORK_VERSION", `CLI version ${version} below required ${options.minVersion}`);
-      }
-      readyVersion = version;
-      return version;
+      return checkVersion(signal, await tokenEnv(signal, caller));
     },
-    async runOp(op, args, signal) {
+    async runOp(op, args, signal, caller) {
       assertAllowed(op);
-      await this.ensureReady(signal);
-      const argv = buildGoogleWorkspaceArgv(op, args);
-      assertSafeArgv(argv);
-      const body = typeof args.body === "string" ? args.body : "";
-      if (Buffer.byteLength(body) > limits.maxRequestBytes) {
-        throw new WorkToolError("ERR_PRISM_WORK_LIMIT", "Request body exceeds byte limit");
-      }
-      const result = await runner.exec(argv, { signal, env: await tokenEnv(signal) });
-      if (result.exitCode !== 0) {
-        throw new WorkToolError("ERR_PRISM_WORK_CLI", `gws ${op} failed (exit ${result.exitCode})`);
-      }
-      if (argv.includes("--page-all")) {
-        return parseCliNdjson(result.stdout, limits);
-      }
-      return parseCliJson(result.stdout, limits);
+      if (op !== "file.add") return runCli(op, args, signal, caller);
+      // Read, contain and hash-check the source before any CLI call; the CLI gets the verified copy.
+      return withVerifiedUploadCopy(args, options, limits.maxFileBytes, signal, (copyPath) =>
+        runCli(op, { ...args, filePath: copyPath }, signal, caller),
+      );
     },
     createDraft(op, payload, draftOpts) {
       assertAllowed(op);
@@ -462,4 +484,5 @@ export function createGoogleWorkspaceCliAdapter(options: GoogleWorkspaceCliAdapt
       });
     },
   };
+  return adapter;
 }

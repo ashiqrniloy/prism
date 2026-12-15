@@ -4,8 +4,8 @@ import { constants as fsConstants } from "node:fs";
 import { access } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { PassThrough } from "node:stream";
+import { resolveContainedPath } from "@arnilo/prism";
 import { assertAbsoluteExecutable, createSecretRedactor } from "./docker-cli.js";
-import { assertPathInsideRoots } from "./path-containment.js";
 import type {
   DisposableSandbox,
   SandboxCapabilities,
@@ -238,10 +238,11 @@ export async function validateCwdAndEnv(
   limits: ResolvedNativeSandboxLimits,
 ): Promise<{ cwd: string; env: Record<string, string> }> {
   const cwd = request.cwd ?? root;
-  if (!isAbsolute(cwd) || !(await assertPathInsideRoots([root], cwd))) {
+  const contained = isAbsolute(cwd) ? await resolveContainedPath(cwd, { roots: [root] }) : undefined;
+  if (contained?.ok !== true) {
     throw new NativeSandboxError("cwd must be an absolute path inside the sandbox root");
   }
-  return { cwd, env: validateEnv(request.env as Readonly<Record<string, string>> | undefined, limits) };
+  return { cwd: contained.path, env: validateEnv(request.env as Readonly<Record<string, string>> | undefined, limits) };
 }
 
 async function preflightUnshare(unshare: string): Promise<NativeUnshareMode> {
@@ -380,7 +381,7 @@ class NativeSandboxSession implements DisposableSandbox {
     };
   }
 
-  async exec(request: SandboxExecRequest): Promise<{ exitCode: number | null }> {
+  async exec(request: SandboxExecRequest): Promise<{ exitCode: number | null; signal?: NodeJS.Signals }> {
     return this.run({
       command: request.command,
       cwd: request.cwd,
@@ -392,7 +393,7 @@ class NativeSandboxSession implements DisposableSandbox {
   }
 
   async execFile(request: SandboxExecFileRequest): Promise<{ exitCode: number | null }> {
-    return this.run({
+    const { exitCode } = await this.run({
       file: request.file,
       args: request.args,
       cwd: request.cwd,
@@ -402,9 +403,10 @@ class NativeSandboxSession implements DisposableSandbox {
       timeout: request.timeout,
       ...(request.stdin !== undefined ? { stdin: request.stdin } : {}),
     });
+    return { exitCode };
   }
 
-  private async run(request: NativeRunRequest): Promise<{ exitCode: number | null }> {
+  private async run(request: NativeRunRequest): Promise<{ exitCode: number | null; signal?: NodeJS.Signals }> {
     this.assertActive();
     validateRunArgs(request);
     if (this.commandCount >= this.opts.limits.maxCommands) {
@@ -431,7 +433,7 @@ class NativeSandboxSession implements DisposableSandbox {
       const timeoutMs = request.timeout !== undefined ? Math.min(request.timeout, this.remainingWallMs()) : this.remainingWallMs();
       const result = await this.spawnWithCaps(command, request, timeoutMs);
       this.touch();
-      return { exitCode: result };
+      return result;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       throw new NativeSandboxError(this.redact(message));
@@ -440,7 +442,11 @@ class NativeSandboxSession implements DisposableSandbox {
     }
   }
 
-  private spawnWithCaps(command: NativeSpawnCommand, request: NativeRunRequest, timeoutMs: number): Promise<number | null> {
+  private spawnWithCaps(
+    command: NativeSpawnCommand,
+    request: NativeRunRequest,
+    timeoutMs: number,
+  ): Promise<{ exitCode: number | null; signal?: NodeJS.Signals }> {
     return new Promise((resolve, reject) => {
       let settled = false;
       let child: ChildProcess;
@@ -460,12 +466,12 @@ class NativeSandboxSession implements DisposableSandbox {
       }
       this.active.add(child);
 
-      const finalize = (exitCode: number | null) => {
+      const finalize = (exitCode: number | null, signal: NodeJS.Signals | null) => {
         if (settled) return;
         settled = true;
         cleanup();
         this.active.delete(child);
-        resolve(exitCode);
+        resolve(signal ? { exitCode, signal } : { exitCode });
       };
       const fail = (error: Error) => {
         if (settled) return;
@@ -499,7 +505,7 @@ class NativeSandboxSession implements DisposableSandbox {
       let outputBytes = 0;
 
       child.on("error", (error) => fail(error));
-      child.on("close", (code) => finalize(code));
+      child.on("close", (code, signal) => finalize(code, signal));
       request.signal?.addEventListener("abort", onAbort, { once: true });
       child.stdout?.on("data", (chunk: Buffer) => {
         noteBytes(chunk);

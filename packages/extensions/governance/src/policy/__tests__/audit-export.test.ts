@@ -1,6 +1,8 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { createSign, generateKeyPairSync } from "node:crypto";
+import type { AuditHeldPages, AuditPageRead } from "../audit-export.js";
+import { buildBatch, commitCursor, deliver, readPage, signAndWrite } from "../audit-export.js";
 import type {
   AuditCursor,
   AuditCursorStore,
@@ -537,5 +539,171 @@ describe("audit export", () => {
     assert.ok(badLast.errors.some((error) => error.includes("last sequence")));
     const wrongTenant = verifyAuditBatch({ artifactBytes: result.artifactBytes, publicKey: publicKeyPem, expectedTenantId: "another" });
     assert.equal(wrongTenant.ok, false);
+  });
+});
+
+describe("audit export verifier pins its hash (plan 259 Task 5)", () => {
+  it("verifier_rejects_artifact_naming_another_hash", async () => {
+    const sha512 = createAuditExporter({
+      source: recordSource([{ id: "a" }]),
+      cursorStore: createMemoryAuditCursorStore(),
+      signer: { keyId: "k1", algorithm: "sha512", sign: (bytes: Uint8Array) => createSign("sha512").update(bytes).sign(keys.privateKey) },
+      wormSink: worm().sink,
+    });
+    const result = await sha512.exportNext({ tenantId: TENANT });
+    assert.ok(result.artifactBytes);
+    const rejected = run(result.artifactBytes);
+    assert.equal(rejected.ok, false);
+    assert.ok(
+      rejected.errors.some((error) => error.includes("signature algorithm mismatch")),
+      rejected.errors.join("; "),
+    );
+    const pinned = verifyAuditBatch({
+      artifactBytes: result.artifactBytes,
+      publicKey: publicKeyPem,
+      expectedTenantId: TENANT,
+      signatureAlgorithm: "sha512",
+    });
+    assert.ok(pinned.ok, pinned.errors.join("; "));
+  });
+
+  it("a relabelled artifact cannot choose the hash", async () => {
+    const result = await exporter(createMemoryAuditCursorStore(), recordSource([{ id: "a" }]), worm().sink).exportNext({
+      tenantId: TENANT,
+    });
+    const artifact = JSON.parse(Buffer.from(result.artifactBytes!).toString("utf8"));
+    for (const algorithm of ["sha1", undefined]) {
+      const relabelled = { ...artifact, signature: { ...artifact.signature, algorithm } };
+      if (algorithm === undefined) delete relabelled.signature.algorithm;
+      const verified = run(new Uint8Array(Buffer.from(canonicalJson(relabelled), "utf8")));
+      assert.equal(verified.ok, false);
+      assert.ok(verified.errors.some((error) => error.includes("signature algorithm mismatch")));
+    }
+  });
+});
+
+describe("exportNext steps (plan 259 Task 5)", () => {
+  const items = Array.from({ length: 6 }, (_, index) => ({ record: { id: `s${index}`, blob: "y".repeat(400) } }));
+  const genesis: AuditCursor = { tenantId: TENANT, cursor: "", lastSequence: 0, lastDigest: "0".repeat(64), version: 0, siemPending: [] };
+
+  it("read_page_holds_the_tail", async () => {
+    let reads = 0;
+    const source: AuditPageSource = {
+      async read() {
+        reads += 1;
+        return { items, nextCursor: "next" };
+      },
+    };
+    const store = createMemoryAuditCursorStore();
+    await store.save({ ...genesis, cursor: "t1", pageOffset: 2 });
+    const held: AuditHeldPages = new Map();
+    const fresh = await readPage(source, store, held, { tenantId: TENANT, maxRecords: 10, maxBytes: 1_000 });
+    assert.equal(reads, 1);
+    assert.deepEqual(
+      fresh.items.map((item) => item.record.id),
+      ["s2", "s3", "s4", "s5"],
+      "the restart skips the exported head",
+    );
+    assert.deepEqual(fresh.budgets, { maxRecords: 10, maxBytes: 1_000 });
+
+    held.set(TENANT, { token: "t1", page: { items: items.slice(0, 4) }, budgets: { maxRecords: 3, maxBytes: 9_000 } });
+    const kept = await readPage(source, store, held, { tenantId: TENANT, maxRecords: 10, maxBytes: 1_000 });
+    assert.equal(reads, 1, "a held page is not re-read");
+    assert.deepEqual(
+      kept.items.map((item) => item.record.id),
+      ["s2", "s3"],
+    );
+    assert.deepEqual(kept.budgets, { maxRecords: 3, maxBytes: 9_000 }, "the held batch keeps its own budgets");
+
+    held.set(TENANT, { token: "moved", page: { items: [] } });
+    await readPage(source, store, held, { tenantId: TENANT, maxRecords: 10, maxBytes: 1_000 });
+    assert.equal(reads, 2, "a held page under another token is stale");
+    assert.equal(held.has(TENANT), false);
+
+    const bad = createMemoryAuditCursorStore();
+    await bad.save({ ...genesis, cursor: "t1", pageOffset: -1 });
+    await assert.rejects(
+      readPage(source, bad, new Map(), { tenantId: TENANT, maxRecords: 10, maxBytes: 1_000 }),
+      (error: AuditExportError) => error.code === "ERR_PRISM_POLICY_AUDIT_STATE",
+    );
+  });
+
+  it("build_batch_cuts_on_bytes_and_records", () => {
+    const byRecords = buildBatch(TENANT, genesis, items, { maxRecords: 2, maxBytes: 1_000_000 });
+    assert.equal(byRecords?.records.length, 2);
+    assert.equal(byRecords?.firstSequence, 1);
+    assert.equal(byRecords?.lastSequence, 2);
+    assert.equal(byRecords?.nextDigest, byRecords?.records[1]?.digest);
+    const byBytes = buildBatch(TENANT, genesis, items, { maxRecords: 6, maxBytes: 2_200 });
+    assert.ok(byBytes && byBytes.records.length > 0 && byBytes.records.length < 6, "the byte budget cuts the batch");
+    assert.ok(byBytes.document.byteLength <= 2_200);
+    assert.equal(buildBatch(TENANT, genesis, items, { maxRecords: 0, maxBytes: 1_000_000 }), undefined);
+    assert.equal(buildBatch(TENANT, genesis, [], { maxRecords: 6, maxBytes: 1_000_000 }), undefined);
+    assert.throws(
+      () => buildBatch(TENANT, genesis, items, { maxRecords: 6, maxBytes: 100 }),
+      (error: AuditExportError) => error.code === "ERR_PRISM_POLICY_AUDIT_CAP",
+    );
+    const again = buildBatch(TENANT, genesis, items, { maxRecords: 2, maxBytes: 1_000_000 });
+    assert.equal(again?.batchId, byRecords?.batchId, "the batch id is stable");
+  });
+
+  it("commit_cursor_only_after_ack", async () => {
+    const store = createMemoryAuditCursorStore();
+    const held: AuditHeldPages = new Map();
+    const read: AuditPageRead = {
+      cursor: genesis,
+      page: { items, nextCursor: "next" },
+      pageOffset: 0,
+      items,
+      budgets: { maxRecords: 4, maxBytes: 1_000_000 },
+    };
+    const built = buildBatch(TENANT, genesis, items, read.budgets)!;
+
+    // A mis-acknowledging WORM sink stops the step before any cursor movement.
+    const liar: AuditWormSink = { write: async (input) => ({ batchId: input.batchId, digest: "f".repeat(64) }) };
+    await assert.rejects(
+      signAndWrite(signer, liar, TENANT, built),
+      (error: AuditExportError) => error.code === "ERR_PRISM_POLICY_AUDIT_WORM",
+    );
+    assert.equal(await store.load(TENANT), undefined);
+
+    const { digest } = await signAndWrite(signer, worm().sink, TENANT, built);
+    await commitCursor(store, held, read, built, []);
+    const cut = await store.load(TENANT);
+    assert.equal(cut?.cursor, "", "a cut page keeps its own token");
+    assert.equal(cut?.pageOffset, 4);
+    assert.equal(cut?.lastDigest, built.nextDigest);
+    assert.equal(held.get(TENANT)?.token, "", "the tail stays held");
+    assert.equal(held.get(TENANT)?.budgets, undefined, "the next batch takes the next call's budgets");
+    assert.ok(digest.length === 64);
+
+    // A raced save drops the held page so a retry cannot re-sign the batch.
+    const racing: AuditCursorStore = {
+      load: store.load,
+      save: async () => {
+        throw new Error("version moved");
+      },
+    };
+    await assert.rejects(
+      commitCursor(racing, held, read, built, []),
+      (error: AuditExportError) => error.code === "ERR_PRISM_POLICY_AUDIT_CURSOR",
+    );
+    assert.equal(held.has(TENANT), false);
+  });
+
+  it("deliver_keeps_a_bounded_replay_list", async () => {
+    const write = { tenantId: TENANT, batchId: "b2", digest: "d2", firstSequence: 3, lastSequence: 4, artifactBytes: new Uint8Array([1]) };
+    const older = [{ batchId: "b1", digest: "d1", firstSequence: 1, lastSequence: 2 }];
+    assert.deepEqual(await deliver(undefined, 8, older, write), { siemStatus: "disabled", siemPending: older });
+    const ok = siem();
+    assert.deepEqual(await deliver(ok.sink, 8, older, write), { siemStatus: "sent", siemPending: older });
+    ok.fail = true;
+    const pending = await deliver(ok.sink, 1, older, write);
+    assert.equal(pending.siemStatus, "pending");
+    assert.deepEqual(
+      pending.siemPending.map((entry) => entry.batchId),
+      ["b2"],
+      "newest first, bounded",
+    );
   });
 });

@@ -1,10 +1,14 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { mkdir, mkdtemp, open, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createGunzip } from "node:zlib";
 import { MODULE_SPECIFIER, splitSpecifier } from "../packages/define.js";
+import { parseRange } from "../packages/semver.js";
 import { redactSecrets } from "../redaction.js";
-import { importDefinition } from "./definition.js";
 import { ManifestError } from "./errors.js";
 import type { ManifestEntry, ManifestRecord, ManifestScope, PrismManifestV1 } from "./format.js";
 import { hashPackageClosure, installedPackageDir } from "./integrity.js";
@@ -31,16 +35,24 @@ export interface InstallOptions extends InstallLocation {
   /** Resolves a relative `file:` spec. Default: the current directory. */
   readonly cwd?: string;
   /**
-   * Called with what the package declares after it is imported and before the manifest is written.
-   * Throwing aborts the install and rolls it back. `prism add` prints the capabilities here.
+   * Called with what the package declares, read by importing it in a child `bun` process whose environment
+   * holds only `PATH`, `HOME`, `TMPDIR` and `PRISM_HOME`, and before the manifest is written. Throwing (a
+   * declined review) aborts the install and rolls it back. `prism add` asks the person here.
    */
   readonly review?: (entry: ManifestEntry) => void | Promise<void>;
 }
 
-const VERSION_RANGE = /^[A-Za-z0-9^~<>=*.|+_-][A-Za-z0-9^~<>=*.|+_ -]{0,127}$(?![\s\S])/;
 const MAX_OUTPUT = 64 * 1024;
 const SECRET_ENV = /TOKEN|SECRET|PASSWORD|PASSWD|AUTH|API_?KEY|CREDENTIAL/i;
+/** The only variables the review child inherits: no registry token or other secret reaches package code. */
+const REVIEW_ENV = ["PATH", "HOME", "TMPDIR", "PRISM_HOME"] as const;
+const REVIEW_TIMEOUT_MS = 60_000;
+const REVIEW_CHILD = fileURLToPath(new URL("./review-child.ts", import.meta.url));
 const BUN_FLAGS = ["--ignore-scripts", "--backend=copyfile"] as const; // copy, not hardlink: a managed file must not share its inode with Bun's cache
+/** A tarball's `package.json` larger than this is refused. */
+const MAX_TARBALL_MANIFEST = 1024 * 1024;
+/** How much of a tarball (uncompressed) is scanned for its `package.json` before giving up. */
+const MAX_TARBALL_SCAN = 64 * 1024 * 1024;
 
 function fail(code: "install_failed" | "package_missing", scope: ManifestScope, message: string, pkg?: string): never {
   throw new ManifestError(code, message, { scope, ...(pkg !== undefined ? { package: pkg } : {}) });
@@ -52,9 +64,13 @@ interface RunResult {
   readonly stderr: string;
 }
 
+function bunExecutable(location: InstallLocation): string {
+  return location.bun ?? (process.versions.bun !== undefined ? process.execPath : "bun");
+}
+
 /** Runs `bun` with an argument array (no shell), an explicit cwd, and bounded output. */
 function runBun(location: InstallLocation, args: readonly string[], cwd: string): Promise<RunResult> {
-  const executable = location.bun ?? (process.versions.bun !== undefined ? process.execPath : "bun");
+  const executable = bunExecutable(location);
   const env = location.env ?? process.env;
   return new Promise((resolvePromise, reject) => {
     const child = spawn(executable, [...args], { cwd, env, shell: false, stdio: ["ignore", "pipe", "pipe"] });
@@ -112,6 +128,91 @@ async function bunStep(
   return result;
 }
 
+function killGroup(pid: number | undefined): void {
+  if (pid === undefined) return;
+  try {
+    // The child leads its own process group (`detached`), so anything the module started goes with it.
+    process.kill(-pid, "SIGKILL");
+  } catch {
+    // ESRCH: already gone.
+  }
+}
+
+const REVIEW_CODES = new Set(["not_a_package", "import_failed"]);
+
+/**
+ * Imports the installed definition in a child `bun` process and returns what it declares. The child gets only
+ * {@link REVIEW_ENV}, a fresh temporary directory as its cwd, and a time limit; it and its process group are
+ * killed when it exits or times out. The outcome comes back through a result file. Any failure is a
+ * `ManifestError` (`not_a_package` or `import_failed`), never a pass.
+ */
+async function reviewImport(
+  location: InstallLocation,
+  packagesDir: string,
+  entry: { readonly name: string; readonly integrity: string },
+  scope: ManifestScope,
+): Promise<{ readonly version: string; readonly capabilities: readonly string[] }> {
+  const failed = (message: string): never => {
+    throw new ManifestError("import_failed", `Package ${entry.name} (${scope}) could not be reviewed: ${message}`, {
+      scope,
+      package: entry.name,
+    });
+  };
+  const source = location.env ?? process.env;
+  const env: NodeJS.ProcessEnv = {};
+  for (const key of REVIEW_ENV) if (typeof source[key] === "string") env[key] = source[key];
+  const work = await mkdtemp(join(tmpdir(), "prism-review-"));
+  const resultFile = join(work, "result.json");
+  try {
+    let timedOut = false;
+    const code = await new Promise<number | null>((resolvePromise) => {
+      const child = spawn(
+        bunExecutable(location),
+        ["--no-install", REVIEW_CHILD, packagesDir, entry.name, entry.integrity, scope, resultFile],
+        { cwd: work, env, shell: false, detached: true, stdio: "ignore" },
+      );
+      const timer = setTimeout(() => {
+        timedOut = true;
+        killGroup(child.pid);
+      }, REVIEW_TIMEOUT_MS);
+      child.once("error", () => {
+        clearTimeout(timer);
+        resolvePromise(null);
+      });
+      child.once("close", (exit) => {
+        clearTimeout(timer);
+        killGroup(child.pid);
+        resolvePromise(exit);
+      });
+    });
+    if (timedOut) return failed(`the import did not finish within ${REVIEW_TIMEOUT_MS / 1000}s.`);
+    let result: unknown;
+    try {
+      result = JSON.parse(await readFile(resultFile, "utf8"));
+    } catch {
+      return failed(`the review process exited (${code ?? "signal"}) without a result.`);
+    }
+    const record = (result ?? {}) as Record<string, unknown>;
+    if (record.ok === false) {
+      const childCode = typeof record.code === "string" && REVIEW_CODES.has(record.code) ? record.code : "import_failed";
+      const message = typeof record.message === "string" ? record.message.slice(0, 600) : "unknown error.";
+      throw new ManifestError(childCode as "import_failed", message, { scope, package: entry.name });
+    }
+    if (
+      record.ok !== true ||
+      record.name !== entry.name ||
+      typeof record.version !== "string" ||
+      !Array.isArray(record.capabilities) ||
+      !record.capabilities.every((capability) => typeof capability === "string")
+    ) {
+      return failed("the review result is malformed.");
+    }
+    return { version: record.version, capabilities: record.capabilities as string[] };
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+}
+
 interface ManagedPackageJson {
   dependencies?: Record<string, string>;
   [key: string]: unknown;
@@ -142,6 +243,124 @@ async function ensureManaged(dirs: ScopeDirs): Promise<void> {
   }
 }
 
+/** Fails with `install_failed` unless the manifest could store `range` (`parseRange`, the one range grammar). */
+function assertRange(range: string, scope: ManifestScope): void {
+  try {
+    parseRange(range);
+  } catch {
+    fail(
+      "install_failed",
+      scope,
+      `Version range "${range.slice(0, 64).replace(/[^\x20-\x7e]/g, "?")}" is not supported (use ^, ~, comparators, or an exact version).`,
+    );
+  }
+}
+
+function tarString(block: Buffer, start: number, length: number): string {
+  const field = block.subarray(start, start + length);
+  const end = field.indexOf(0);
+  return field.subarray(0, end < 0 ? field.length : end).toString("utf8");
+}
+
+/** The `path` record of a pax extended header, if any. */
+function paxPath(body: Buffer): string | undefined {
+  let offset = 0;
+  while (offset < body.length) {
+    const space = body.indexOf(0x20, offset);
+    if (space < 0) return undefined;
+    const length = Number.parseInt(body.subarray(offset, space).toString("ascii"), 10);
+    if (!Number.isSafeInteger(length) || length <= 0 || offset + length > body.length) return undefined;
+    const record = body.subarray(space + 1, offset + length - 1).toString("utf8");
+    const equals = record.indexOf("=");
+    if (equals > 0 && record.slice(0, equals) === "path") return record.slice(equals + 1);
+    offset += length;
+  }
+  return undefined;
+}
+
+/**
+ * Reads the npm root a `file:` tarball names, from its top-level `<dir>/package.json` (npm tarballs use
+ * `package/`). Streams the archive (gzip or plain tar) and stops at that entry; the entry is bounded to
+ * {@link MAX_TARBALL_MANIFEST} and the scan to {@link MAX_TARBALL_SCAN}.
+ */
+async function readTarballName(path: string, scope: ManifestScope): Promise<string> {
+  const refuse = (why: string): never => fail("install_failed", scope, `The file: tarball ${why}.`);
+  const head = Buffer.alloc(2);
+  try {
+    const handle = await open(path, "r");
+    try {
+      await handle.read(head, 0, 2, 0);
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return refuse("could not be read");
+  }
+  const file = createReadStream(path);
+  const source: AsyncIterable<Buffer> = head[0] === 0x1f && head[1] === 0x8b ? file.pipe(createGunzip()) : file;
+  let pending: Buffer = Buffer.alloc(0);
+  let skip = 0;
+  let scanned = 0;
+  let nextPath: string | undefined;
+  try {
+    for await (const chunk of source) {
+      scanned += chunk.length;
+      if (scanned > MAX_TARBALL_SCAN) return refuse(`holds no package.json in its first ${MAX_TARBALL_SCAN / 1024 / 1024} MiB`);
+      pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk]);
+      for (;;) {
+        if (skip > 0) {
+          const dropped = Math.min(skip, pending.length);
+          pending = pending.subarray(dropped);
+          skip -= dropped;
+          if (skip > 0) break;
+        }
+        if (pending.length < 512) break;
+        const header = pending.subarray(0, 512);
+        if (header.every((byte) => byte === 0)) return refuse("holds no package.json");
+        const sizeField = tarString(header, 124, 12).trim();
+        const size = /^[0-7]+$/.test(sizeField) ? Number.parseInt(sizeField, 8) : Number.NaN;
+        if (!Number.isSafeInteger(size)) return refuse("is not a valid tar archive");
+        const type = String.fromCharCode(header[156] ?? 0);
+        const prefix = tarString(header, 257, 6).startsWith("ustar") ? tarString(header, 345, 155) : "";
+        const name = nextPath ?? (prefix ? `${prefix}/${tarString(header, 0, 100)}` : tarString(header, 0, 100));
+        const parts = name.replace(/^\.\//, "").split("/");
+        const isManifest = (type === "0" || type === "\0") && parts.length === 2 && parts[0] !== "" && parts[1] === "package.json";
+        const extended = type === "x" || type === "L";
+        const consumed = 512 + Math.ceil(size / 512) * 512;
+        if (isManifest || extended) {
+          if (size > MAX_TARBALL_MANIFEST) return refuse(isManifest ? "has a package.json over 1 MiB" : "has an oversize extended header");
+          if (pending.length < 512 + size) break; // wait for the whole body
+          const body = pending.subarray(512, 512 + size);
+          if (isManifest) {
+            let parsed: unknown;
+            try {
+              parsed = JSON.parse(body.toString("utf8"));
+            } catch {
+              return refuse("has a package.json that is not JSON");
+            }
+            const pkgName = ((parsed ?? {}) as { name?: unknown }).name;
+            if (typeof pkgName !== "string" || !MODULE_SPECIFIER.test(pkgName) || splitSpecifier(pkgName).subpath !== undefined)
+              return refuse("has a package.json without a valid package name");
+            return pkgName;
+          }
+          nextPath = type === "x" ? paxPath(body) : tarString(body, 0, body.length);
+        } else {
+          nextPath = undefined;
+        }
+        const now = Math.min(consumed, pending.length);
+        pending = pending.subarray(now);
+        skip = consumed - now;
+      }
+    }
+  } catch (error) {
+    if (error instanceof ManifestError) throw error;
+    return refuse("is not a valid tar archive");
+  } finally {
+    file.destroy();
+  }
+  return refuse("holds no package.json");
+}
+
 /**
  * Turns the caller's spec into what `bun add` receives. A `file:` directory is packed into a tarball
  * first, because Bun installs a `file:` directory as symlinks back to the source and a symlinked tree
@@ -156,6 +375,8 @@ async function resolveSpec(
   if (typeof spec !== "string" || spec.length === 0 || spec.length > 1024 || /[\0\r\n]/.test(spec) || spec.startsWith("-")) {
     return fail("install_failed", scope, "The install spec is empty, too long, or looks like a command-line flag.");
   }
+  // Ranges first, so one the manifest could not store fails before `bun add` and the import.
+  if (options.version !== undefined) assertRange(options.version, scope);
   if (spec.startsWith("file:")) {
     if (options.packFrom !== undefined) return fail("install_failed", scope, "packFrom requires a module specifier.");
     const target = resolve(options.cwd ?? process.cwd(), spec.slice("file:".length));
@@ -165,7 +386,7 @@ async function resolveSpec(
     } catch {
       return fail("install_failed", scope, `The file: spec ${spec.slice(0, 120)} does not exist.`);
     }
-    if (!info.isDirectory()) return { add: `file:${target}` };
+    if (!info.isDirectory()) return { add: `file:${target}`, name: await readTarballName(target, scope) };
     const tarballs = join(dirs.packagesDir, ".tarballs");
     await mkdir(tarballs, { recursive: true, mode: 0o700 });
     const filename = `pack-${randomBytes(6).toString("hex")}.tgz`;
@@ -182,13 +403,10 @@ async function resolveSpec(
   const name = rangeAt < 0 ? spec : spec.slice(0, rangeAt);
   const range = rangeAt < 0 ? undefined : spec.slice(rangeAt + 1);
   const version = options.version ?? range;
-  if (
-    !MODULE_SPECIFIER.test(name) ||
-    (range !== undefined && !VERSION_RANGE.test(range)) ||
-    (version !== undefined && !VERSION_RANGE.test(version))
-  ) {
+  if (!MODULE_SPECIFIER.test(name)) {
     return fail("install_failed", scope, "Only module specifiers and file: paths can be installed (no URLs, git, or aliases).");
   }
+  if (range !== undefined) assertRange(range, scope);
   const { root } = splitSpecifier(name);
   if (options.packFrom !== undefined) {
     const local = await resolveSpec(`file:${options.packFrom}`, { ...options, packFrom: undefined }, dirs);
@@ -203,8 +421,9 @@ function changedDependency(before: Record<string, string>, after: Record<string,
 
 /**
  * Installs a package into the scope's managed directory and records it. Runs `bun add`, hashes the
- * installed tree, imports the definition once (this is the user's trust decision, roadmap §1.4), and
- * writes the entry atomically. A default export that is not a package rolls the install back.
+ * installed tree, imports the definition once in a child process with a scrubbed environment, calls
+ * `review` (this is the user's trust decision, roadmap §1.4), and writes the entry atomically. A default
+ * export that is not a package, or a declined review, rolls the install back.
  */
 export async function install(spec: string, options: InstallOptions): Promise<ManifestEntry> {
   const dirs = scopeDirs(options);
@@ -247,7 +466,7 @@ export async function install(spec: string, options: InstallOptions): Promise<Ma
     const integrity = await hashPackageClosure(dirs.packagesDir, name, scope);
     const installed = JSON.parse(await readFile(join(dir, "package.json"), "utf8")) as { version?: unknown };
     if (typeof installed.version !== "string") return fail("install_failed", scope, `Package ${name} has no version.`, name);
-    const definition = await importDefinition(dirs.packagesDir, { name, integrity }, scope);
+    const definition = await reviewImport(options, dirs.packagesDir, { name, integrity }, scope);
     const range = options.version ?? (installed.version.includes("-") ? installed.version : `^${installed.version}`);
 
     const entry: ManifestEntry = {
@@ -255,7 +474,7 @@ export async function install(spec: string, options: InstallOptions): Promise<Ma
       name,
       version: range,
       integrity,
-      capabilities: [...(definition.capabilities ?? [])],
+      capabilities: [...definition.capabilities] as ManifestEntry["capabilities"],
     };
     await options.review?.(entry);
     const refreshed: ManifestRecord[] = manifest.packages.map((record) => {
@@ -268,9 +487,22 @@ export async function install(spec: string, options: InstallOptions): Promise<Ma
     await writeManifest(dirs, next);
     return entry;
   } catch (error) {
-    await rollback();
+    try {
+      await rollback();
+    } catch (rollbackError) {
+      throw withRollbackFailure(error, rollbackError);
+    }
     throw error;
   }
+}
+
+/** Keeps the install error primary: the rollback error rides along as `cause` and in the message. */
+function withRollbackFailure(error: unknown, rollbackError: unknown): unknown {
+  if (!(error instanceof Error)) return error;
+  const detail = rollbackError instanceof Error ? rollbackError.message : String(rollbackError);
+  error.message = `${error.message} (rollback also failed: ${detail.slice(0, 400)})`;
+  Object.defineProperty(error, "cause", { value: rollbackError, configurable: true, writable: true, enumerable: false });
+  return error;
 }
 
 /**

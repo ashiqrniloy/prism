@@ -99,5 +99,8 @@
   ],
   "phase20": [
     "SESSION_CONFLICT_CODE"
+  ],
+  "phase21": [
+    "resolveContainedPathSync"
   ]
 }

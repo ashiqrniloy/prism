@@ -263,6 +263,30 @@ export function initialAgentRunState(input: {
   };
 }
 
+const REQUIRED_RUN_COUNTERS = [
+  "turns",
+  "providerAttempts",
+  "toolRounds",
+  "toolCalls",
+  "wallTimeMs",
+  "requestBytes",
+  "responseBytes",
+  "inputTokens",
+  "outputTokens",
+  "totalTokens",
+  "cost",
+] as const satisfies readonly (keyof RunLimitCounters)[];
+
+/** Every required counter present; every member finite, non-negative, and (except `cost`) a safe integer. */
+function isRunCounters(value: unknown): value is RunLimitCounters {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const counters = value as Record<string, unknown>;
+  if (REQUIRED_RUN_COUNTERS.some((key) => !(key in counters))) return false;
+  return Object.entries(counters).every(
+    ([key, count]) => typeof count === "number" && Number.isFinite(count) && count >= 0 && (key === "cost" || Number.isSafeInteger(count)),
+  );
+}
+
 /**
  * Fail-closed parse of a stored run state. `bounds` comes from the agent's ceilings (default the shipped ones):
  * a state larger than a lowered `ceilings.runStateBytes` throws `AgentRunStateError`.
@@ -286,6 +310,12 @@ export function parseAgentRunState(
     !state.counters
   ) {
     throw new AgentRunStateError("Malformed agent run state");
+  }
+  // Plan 255 Task 3: a corrupt counter or deadline fails here, before a resume claims the session or
+  // spends the suspension, never later inside `RunLimitTracker`.
+  if (!isRunCounters(state.counters)) throw new AgentRunStateError("Malformed agent run counters");
+  if (state.deadlineAt !== undefined && (typeof state.deadlineAt !== "string" || !Number.isFinite(Date.parse(state.deadlineAt)))) {
+    throw new AgentRunStateError("Malformed agent run deadline");
   }
   if (
     state.pendingCalls !== undefined &&

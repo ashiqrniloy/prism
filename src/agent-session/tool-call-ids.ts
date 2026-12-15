@@ -9,6 +9,8 @@ import { createId } from "../ids.js";
  */
 export class RunToolCallIds {
   private readonly ids = new Set<string>();
+  /** The branch's ids, kept by the session's history repair and shared, not copied (plan 255 Task 11). Read only. */
+  private readonly bases: ReadonlySet<string>[] = [];
   /**
    * Set when the run's starting branch begins at a compaction: ids before it are invisible to the
    * walk while package state may still hold them, so every provider call is assigned.
@@ -18,7 +20,14 @@ export class RunToolCallIds {
   private readonly claimed = new Set<string>();
 
   has(id: string): boolean {
-    return this.ids.has(id);
+    if (this.ids.has(id)) return true;
+    for (const base of this.bases) if (base.has(id)) return true;
+    return false;
+  }
+
+  /** Adds every id of `ids` without copying it. The holder may add to it later; the set only grows. */
+  addBase(ids: ReadonlySet<string>): void {
+    if (!this.bases.includes(ids)) this.bases.push(ids);
   }
 
   add(id: string): void {
@@ -43,7 +52,7 @@ export class RunToolCallIds {
 
   /** @internal The id for a provider id, given the ids the current turn already used. */
   pick(providerId: string, turnIds: ReadonlySet<string>): { readonly id: string; readonly providerId?: string } {
-    if (!this.assignAll && providerId !== "" && !this.ids.has(providerId) && !turnIds.has(providerId)) return { id: providerId };
+    if (!this.assignAll && providerId !== "" && !this.has(providerId) && !turnIds.has(providerId)) return { id: providerId };
     return { id: createId("call"), providerId };
   }
 

@@ -172,10 +172,9 @@ describe("a nested workflow gets a child run per visit", () => {
     }
   });
 
-  // The loop-node check the plan asks for (W3 fixture with a loop in the cycle). It records today's behavior: a
-  // revisited loop whose last iteration is done returns that output without running its body again, with or
-  // without checkpoints (`executeNode` "loop" case). Plan 249 Further Actions holds the fix; flip this then.
-  it("loop_node_revisit_in_a_cycle_replays_its_last_output", async () => {
+  // Plan 260 Task 10 (flipped from plan 249 Task 2's pinned check): a revisited loop starts a new visit
+  // instead of replaying its previous visit's done output, with or without checkpoints.
+  it("loop_node_revisit_in_a_cycle_runs_each_visit", async () => {
     for (const checkpoints of [undefined, createMemoryWorkflowCheckpoints()]) {
       let bodyRuns = 0;
       let checks = 0;
@@ -205,7 +204,7 @@ describe("a nested workflow gets a child run per visit", () => {
       });
       const result = await runWorkflow(parent, {}, { checkpoints, runId: "run1" });
       assert.equal(result.status, "succeeded");
-      assert.equal(bodyRuns, 1, checkpoints ? "with checkpoints" : "without checkpoints");
+      assert.equal(bodyRuns, 3, checkpoints ? "with checkpoints" : "without checkpoints");
     }
   });
 });

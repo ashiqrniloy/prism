@@ -179,6 +179,12 @@ export interface ConnectMcpToolsOptions {
    * (`isClosed` is true whether or not this is set).
    */
   readonly onConnectionLost?: (error: unknown) => void;
+  /**
+   * Called after a refresh whose listing changed a tool the bridge already listed: its schema, effect,
+   * description, title or annotations. Gets the remote tool names, sorted. Calls through the old definition
+   * are refused with "MCP tool definition changed".
+   */
+  readonly onToolsChanged?: (remoteNames: readonly string[]) => void;
 }
 
 /** Protocol-era negotiation selector (see {@linkcode ConnectMcpToolsOptions.protocolVersion}). */

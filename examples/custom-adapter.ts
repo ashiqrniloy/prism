@@ -24,8 +24,14 @@ import { pathToFileURL } from "node:url";
 import { type AgentEvent, createAgent, createMemorySessionStore, definePackage, type PackageInstance, type Skill } from "@arnilo/prism";
 import { createProfiles } from "@arnilo/prism/driver-kit";
 import { createScriptedCli, createScriptedHostUi, type ScriptedRecordEntry, type ScriptStep } from "@arnilo/prism/testing";
-import { type AgentAdapter, adapterDriver, extendAdapter, processDriver } from "@arnilo/prism-hosts/driver-process";
 import approval from "@arnilo/prism-extensions/approval";
+import {
+  type AgentAdapter,
+  adapterDriver,
+  extendAdapter,
+  type ProcessDriverInspection,
+  processDriver,
+} from "@arnilo/prism-hosts/driver-process";
 import toolsCoding, { type WorkspaceService } from "@arnilo/prism-tools/coding";
 import { rpcServerDialect } from "./adapters/rpc-server.dialect.js";
 import { rpcServer } from "./adapters/rpc-server.js";
@@ -90,18 +96,27 @@ const VENDOR_SCRIPT: readonly ScriptStep[] = [
 
 const reviewNotes: Skill = { name: "review-notes", description: "Review before editing.", instructions: "Read the notes first." };
 
-/** Reads the package's `workspace` service once the packages are set up, so the example can bind a worktree. */
-function workspaceProbe(): { readonly package: PackageInstance; readonly service: () => WorkspaceService | undefined } {
+/**
+ * Reads the package's `workspace` service once the packages are set up, so the example can bind a worktree, and
+ * the driver's `driver-process:<adapter>` inspection service.
+ */
+function workspaceProbe(adapter: string): {
+  readonly package: PackageInstance;
+  readonly service: () => WorkspaceService | undefined;
+  readonly inspection: () => ProcessDriverInspection | undefined;
+} {
   let service: WorkspaceService | undefined;
+  let inspector: { inspect(): ProcessDriverInspection } | undefined;
   const instance = definePackage({
     name: "custom-adapter-workspace-probe",
     version: "1.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup: ({ services }) => {
       service = services.consume<WorkspaceService>("workspace");
+      inspector = services.consume<{ inspect(): ProcessDriverInspection }>(`driver-process:${adapter}`);
     },
   })();
-  return { package: instance, service: () => service };
+  return { package: instance, service: () => service, inspection: () => inspector?.inspect() };
 }
 
 const eventName = (event: AgentEvent): string => (event.type === "package.event" ? event.name : event.type);
@@ -135,7 +150,7 @@ export async function demo(): Promise<Record<string, unknown>> {
   const evidence: Evidence = { materializedSkills: [] };
   const extended = extendRpcServer(evidence);
   const cli = createScriptedCli({ dialect: rpcServerDialect, script: VENDOR_SCRIPT });
-  const probe = workspaceProbe();
+  const probe = workspaceProbe(extended.name);
   const profilesRoot = join(base, "p");
 
   // The scripted terminal allows the first edit (confirm, then select `once`) and declines the second.
@@ -165,6 +180,10 @@ export async function demo(): Promise<Record<string, unknown>> {
           profile: "custom",
           profilesRoot,
           principal: "u1",
+          // Raise both caps together for coding agents that emit large command-output frames.
+          // `maxBufferedFrameBytes` bounds aggregate queued frames while an opening reply or stdin drain is awaited.
+          maxLineBytes: 16_777_216,
+          maxBufferedFrameBytes: 16_777_216,
           systemPrompt: { replace: "You are the custom agent." },
           prismTools: ["edit"],
           skills: ["review-notes"],
@@ -199,15 +218,7 @@ export async function demo(): Promise<Record<string, unknown>> {
 
     const { changes, truncated } = await workspace.diff(worktree.path);
     const worktreeFile = readFileSync(join(worktree.path, "a.txt"), "utf8").trim();
-    const view = agent.inspect();
-    const note = view.statusNotes.find((entry) => entry.package === extended.name);
-    const inspection = (note === undefined ? {} : JSON.parse(note.message)) as {
-      readonly adapter?: {
-        readonly name: string;
-        readonly revision: string;
-        readonly extends?: { readonly name: string; readonly revision: string };
-      };
-    };
+    const inspection: Partial<ProcessDriverInspection> = probe.inspection() ?? {};
     await worktree.dispose({ force: true });
     await agent.dispose();
 

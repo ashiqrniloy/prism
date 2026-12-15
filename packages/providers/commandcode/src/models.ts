@@ -1,5 +1,5 @@
 import { type JsonObject, type ModelConfig, type ModelCost, redactSecrets, trimTrailingSlashes } from "@arnilo/prism";
-import { readBoundedResponseJson, readBoundedResponseText, type ThinkingCompatFamily, type SecretSource } from "@arnilo/prism/provider-kit";
+import { readBoundedResponseJson, readBoundedResponseText, type SecretSource, type ThinkingCompatFamily } from "@arnilo/prism/provider-kit";
 
 /** Official Command Code Provider API base (`/chat/completions`, `/responses`, `/messages`, `/models`). */
 export const COMMAND_CODE_DEFAULT_BASE_URL = "https://api.commandcode.ai/provider/v1";
@@ -33,6 +33,8 @@ export interface CommandCodeModelConfig extends Omit<ModelConfig, "provider" | "
 }
 
 export interface ListCommandCodeModelsOptions {
+  /** The catalog body ceiling (`transport.maxCatalogBytes`); defaults to the transport's non-streamed body bound (64 KiB). */
+  readonly maxBodyBytes?: number;
   readonly apiKey?: SecretSource;
   readonly fetch?: typeof fetch;
   /** Defaults to official `https://api.commandcode.ai/provider/v1`. */
@@ -176,7 +178,9 @@ export async function listCommandCodeModels(options: ListCommandCodeModelsOption
     const body = await readBoundedResponseText(response, { secrets: [token] });
     throw new Error(`Command Code model discovery failed: ${response.status} ${redactSecrets(body, [token])}`);
   }
-  const payload = await readBoundedResponseJson<CommandCodeModelsResponse>(response);
+  const payload = await readBoundedResponseJson<CommandCodeModelsResponse>(response, {
+    ...(options.maxBodyBytes === undefined ? {} : { maxResponseBodyBytes: options.maxBodyBytes }),
+  });
   if (!Array.isArray(payload.data)) throw new Error("Command Code model discovery response missing data array");
   return payload.data.map((entry) => mapCommandCodeModel(entry, { provider }));
 }

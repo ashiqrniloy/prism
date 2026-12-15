@@ -1,12 +1,15 @@
 import type { JsonObject, ModelProvider, ProviderEvent, ProviderRequest, Usage } from "../contracts.js";
-import type { SecretSource } from "./provider-package.js";
-import { SECRET_SOURCE_FOR_REQUEST } from "./secret-source.js";
 import { providerError } from "../models/events.js";
 import { trimTrailingSlashes } from "../trim-trailing-slashes.js";
+import { raceAbort } from "./abort-race.js";
 import { type AnthropicMessagesRouteHooks, anthropicMessagesBody, anthropicMessagesEvents } from "./codecs/anthropic-messages.js";
 import { type OpenAIChatCodecOptions, openAIChatBody, openAIChatEvents } from "./codecs/openai-chat.js";
 import { type OpenAIResponsesCodecOptions, openAIResponsesBody, openAIResponsesEvents } from "./codecs/openai-responses.js";
+import { createProviderMediaCache } from "./media.js";
+import { assembleProviderHeaders } from "./provider-headers.js";
+import type { SecretSource } from "./provider-package.js";
 import { ProviderRequirementError } from "./provider-request-policy.js";
+import { SECRET_SOURCE_FOR_REQUEST } from "./secret-source.js";
 import { createToolNameMap } from "./tool-names.js";
 import { type BoundedStreamLimits, fetchWithStreamTimeouts, httpStatusError, readBoundedResponseText } from "./transport.js";
 
@@ -47,6 +50,8 @@ export interface RoutedProviderOptions {
     readonly sessionId?: boolean;
   };
   readonly extraHeaders?: (request: ProviderRequest) => Record<string, string>;
+  /** Resolves provider-owned headers after the API key and before route headers. */
+  readonly resolveExtraHeaders?: (request: ProviderRequest) => Promise<Record<string, string>>;
   readonly requestFailedPrefix?: string;
   readonly mapHttpError?: (response: Response, bodyText: string, secrets: readonly (string | undefined)[]) => Error;
   readonly mapUsage?: (usage: unknown, chunk?: JsonObject) => Usage | undefined;
@@ -73,14 +78,18 @@ export function assertNotAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw signal.reason ?? new Error("aborted");
 }
 
-/** Resolves an API key from the per-request resolver, else the `SecretSource`. */
+/**
+ * Resolves an API key from the per-request resolver, else the `SecretSource`. With a `request.signal`, the
+ * await is raced against it: an abort ends the call at once with the abort reason, while the resolution
+ * itself (a shared refresh other turns may wait on) keeps running.
+ */
 export async function resolveProviderApiKey(
   source: SecretSource | undefined,
   resolveCustom?: (request: ProviderRequest) => string | undefined | Promise<string | undefined>,
   request?: ProviderRequest,
 ): Promise<string | undefined> {
   if (resolveCustom && request) {
-    return resolveCustom(request);
+    return raceAbort(resolveCustom(request), request.signal);
   }
   const forRequest =
     request && source
@@ -88,7 +97,7 @@ export async function resolveProviderApiKey(
           SECRET_SOURCE_FOR_REQUEST
         ]
       : undefined;
-  return forRequest ? forRequest(request as ProviderRequest) : source?.();
+  return raceAbort(forRequest ? forRequest(request as ProviderRequest) : source?.(), request?.signal);
 }
 
 /**
@@ -98,6 +107,8 @@ export async function resolveProviderApiKey(
 export function createRoutedProvider(options: RoutedProviderOptions): RoutedProvider {
   const providerId = options.id ?? "routed-provider";
   const baseUrl = trimTrailingSlashes(options.baseUrl);
+  // Media resolutions for this instance's Messages route, shared by `generate` and `encode` (plan 257 Task 10).
+  const mediaCache = createProviderMediaCache();
 
   /** Route selection shared by `generate` and `encode`. */
   const selectRoute = (request: ProviderRequest): { readonly routeKey: string; readonly route: RoutedProviderRoute } => {
@@ -127,7 +138,7 @@ export function createRoutedProvider(options: RoutedProviderOptions): RoutedProv
     toolNames: ReturnType<typeof createToolNameMap>,
   ): Promise<JsonObject> => {
     if (route.format === "anthropic-messages") {
-      return anthropicMessagesBody(request, { ...(route.codec as AnthropicMessagesRouteHooks | undefined), toolNames });
+      return anthropicMessagesBody(request, { ...(route.codec as AnthropicMessagesRouteHooks | undefined), toolNames, mediaCache });
     }
     if (route.format === "openai-chat") {
       return openAIChatBody(request, { ...(route.codec as OpenAIChatCodecOptions | undefined), toolNames });
@@ -181,69 +192,11 @@ export function createRoutedProvider(options: RoutedProviderOptions): RoutedProv
         const toolNames = createToolNameMap(request.tools);
         const body = await serializeBody(routeKey, route, request, toolNames);
 
-        // 6. Header assembly
-        // Caller headers first, then extra/route headers, and provider-owned headers win last.
-        const headers: Record<string, string> = {};
-        if (request.options?.headers) {
-          for (const [key, value] of Object.entries(request.options.headers)) {
-            if (typeof value === "string") {
-              headers[key] = value;
-            }
-          }
-        }
-        const applyOwned = (incoming?: Record<string, string>) => {
-          if (!incoming) return;
-          for (const [key, value] of Object.entries(incoming)) {
-            const lower = key.toLowerCase();
-            for (const existing of Object.keys(headers)) {
-              if (existing.toLowerCase() === lower) {
-                delete headers[existing];
-              }
-            }
-            headers[key] = value;
-          }
-        };
-
-        if (options.extraHeaders) {
-          applyOwned(options.extraHeaders(request));
-        }
-        if (route.headers) {
-          applyOwned(route.headers(request));
-        }
-        if (route.affinity) {
-          applyOwned(route.affinity(request));
-        } else if ((route.codec as any)?.affinity) {
-          applyOwned((route.codec as any).affinity(request));
-        }
-
-        // Strip any casing of provider-owned header names from caller so provider-owned values cannot be shadowed
-        for (const key of Object.keys(headers)) {
-          const lower = key.toLowerCase();
-          if (
-            lower === "content-type" ||
-            lower === "authorization" ||
-            lower === "x-api-key" ||
-            lower === "api-key" ||
-            lower === "anthropic-version"
-          ) {
-            delete headers[key];
-          }
-        }
-
-        // Apply provider-owned auth and content-type headers
-        headers["content-type"] = "application/json";
-        const auth = route.auth ?? "bearer";
-        if (apiKey) {
-          if (auth === "bearer") {
-            headers.authorization = `Bearer ${apiKey}`;
-          } else if (auth === "x-api-key" || auth === "x-api-key+bearer") {
-            if (auth === "x-api-key+bearer") headers.authorization = `Bearer ${apiKey}`;
-            headers["x-api-key"] = apiKey;
-            headers["anthropic-version"] = "2023-06-01";
-          } else if (auth === "api-key") {
-            headers["api-key"] = apiKey;
-          }
-        }
+        // 6. Header assembly (the resolved extra headers are the one async input)
+        const resolvedExtraHeaders = options.resolveExtraHeaders
+          ? await raceAbort(options.resolveExtraHeaders(request), request.signal)
+          : undefined;
+        const headers = assembleProviderHeaders(request, route, options, apiKey, resolvedExtraHeaders);
 
         // 7. Determine request URL
         const url = route.url ? route.url(request, baseUrl) : `${baseUrl}${route.path.startsWith("/") ? "" : "/"}${route.path}`;

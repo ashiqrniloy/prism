@@ -19,17 +19,22 @@ import type {
   ToolDefinition,
   Usage,
 } from "../../contracts.js";
-import { AgentLoopStateError, AgentRunStateError, isSessionAppendConflict, SESSION_CONFLICT_CODE } from "../../contracts.js";
+import {
+  AgentLoopStateError,
+  AgentRunStateError,
+  isSessionAppendConflict,
+  SESSION_CONFLICT_CODE,
+  SessionClosedError,
+} from "../../contracts.js";
 import { packageEventFor } from "../../hooks/emit.js";
 import { HookError } from "../../hooks/errors.js";
 import { jsonEqual } from "../../hooks/json.js";
-import { requestHostUi } from "../../host/response.js";
+import { redactUiText, requestHostUi } from "../../host/response.js";
 import type { AgentInput, PromptInstruction } from "../../input.js";
-import { assembleProviderInput } from "../../input.js";
+import { terminalAbortCode } from "../../loop/dispatch.js";
 import type { AskRequest, AskResolution, LoopStrategy, RunTurnOptions } from "../../loop/index.js";
 import { createRunController } from "../../loop/index.js";
-import { applyRequestTransforms } from "../../loop/request-draft.js";
-import { estimateAssemblyTokens, estimateRequestExtrasTokens, estimateTextTokens } from "../../models/estimate.js";
+import { estimateMessageTokens, estimateRequestExtrasTokens, estimateTextTokens } from "../../models/estimate.js";
 import { packageCallSeamOf } from "../../package-call-seam.js";
 import { applyDefaultProviderRequestOptions } from "../../provider-kit/provider-request-policy.js";
 import {
@@ -42,36 +47,32 @@ import {
 import { errorToErrorInfo, redactRunLedgerRecord } from "../../redaction.js";
 import { ceilingsOf, describeBudgetExhaustion, RunLimitError, RunLimitTracker, resolveRunLimits } from "../../run-limits.js";
 import { createSessionEntry } from "../../session-stores.js";
-import { applyRestoredSkillBodies, createLoadSkillTool } from "../../skill-load.js";
+import { createLoadSkillTool } from "../../skill-load.js";
 import { createSkillRegistry } from "../../skills.js";
 import { composeSystemPrompt, mergeSystemPromptConfig } from "../../system-prompts.js";
-import { clampTurnToolNames, createToolRegistry, resolveToolConcurrency, resolveToolEffects, selectRunTools } from "../../tools.js";
-import { ContextOverflowError, contextOverflowMessage, ProviderOverflowRecovery } from "../context-overflow.js";
+import { ALL_TOOL_CAPABILITY_KINDS, createToolRegistry, resolveToolConcurrency, resolveToolEffects, selectRunTools } from "../../tools.js";
+import { ProviderOverflowRecovery } from "../context-overflow.js";
 import { settleContinuationTip } from "../continue.js";
-import {
-  bridgeAbort,
-  createUsageAccumulator,
-  finalAssistantMessage,
-  inputToMessages,
-  isDurableLoop,
-  isSteerSoftInterrupt,
-  throwIfAborted,
-} from "../helpers.js";
+import { bridgeAbort, createUsageAccumulator, inputToMessages, isDurableLoop, isSteerSoftInterrupt, throwIfAborted } from "../helpers.js";
 import { ModelError } from "../model-errors.js";
-import { assignedLoop, tryAgentRuntime } from "../runtime-registry.js";
+import { finalAssistantMessage } from "../transcript.js";
+import { assignedLoop } from "../runtime-registry.js";
 import { RunToolCallIds } from "../tool-call-ids.js";
 import { cleanupRun, persistDurable, persistSucceeded, writeRunCheckpoint } from "./persist.js";
 import { chargeAncestor, generateWithRetry, recordPackageCallUsage, recordProviderUsage } from "./provider-round.js";
+import { createRunScope, liveRun, type RunScope } from "./run-scope.js";
 import {
   bindChargeStallRound,
   bindChargeToolRound,
   bindDispatchToolCall,
   matchStickyDecision,
   replayDurableNestedAndPending,
+  resumedPendingKey,
   runLoopUntilSettled,
   stageAskDecisions,
   suspendGatedRound,
 } from "./tool-round.js";
+import { retryAfterOverflow, TurnRequestBuilder } from "./turn-request.js";
 import type { RoundContext, SessionHost } from "./types.js";
 
 /**
@@ -80,35 +81,55 @@ import type { RoundContext, SessionHost } from "./types.js";
  * same estimators as the vote, so the two add up to the request the trigger guards.
  */
 function requestOverheadTokens(request: import("../../contracts.js").ProviderRequest, summaryTokens: number): number {
-  const system = estimateAssemblyTokens(request.messages.filter((message) => message.role === "system"));
-  const tools = estimateRequestExtrasTokens(request.tools, undefined, estimateTextTokens);
-  return Math.max(0, system + tools - summaryTokens);
+  // Walked in place, no filtered copy. System messages are not cached: instructions and carried summaries are
+  // rebuilt for every send, so an identity key would never hit.
+  let system = 0;
+  for (const message of request.messages) if (message.role === "system") system += estimateMessageTokens(message);
+  return Math.max(0, system + toolDeclarationTokens(request.tools) - summaryTokens);
+}
+
+/**
+ * Plan 255 Task 11: the tool-declaration estimate, kept per `tools` array (identity key). A run reuses one array for
+ * every send; a new array (a narrowed or refreshed tool set) recomputes. Tool definitions are not changed in place.
+ */
+const toolTokenCache = new WeakMap<readonly ToolDefinition[], number>();
+
+/** @internal Exported for the identity-key test (plan 255 Task 11). */
+export function toolDeclarationTokens(tools: readonly ToolDefinition[] | undefined): number {
+  if (!tools) return 0;
+  let tokens = toolTokenCache.get(tools);
+  if (tokens === undefined) {
+    tokens = estimateRequestExtrasTokens(tools, undefined, estimateTextTokens);
+    toolTokenCache.set(tools, tokens);
+  }
+  return tokens;
 }
 
 const PROMPT_VERSION_MAX_NAME_BYTES = 256;
 const PROMPT_VERSION_HASH_PATTERN = /^sha256:[0-9a-f]{64}$/;
-/** Capabilities reported to `tool.call` for a tool the registry does not know (fail closed). */
-const ALL_TOOL_CAPABILITY_KINDS = [
-  "read",
-  "write",
-  "execute",
-  "network",
-  "external",
-] as const satisfies readonly import("../../contracts.js").ToolCapabilityKind[];
 
-/** Bound for the redacted argument preview in a `host.ui` confirm detail. */
-const ASK_PREVIEW_MAX_CHARS = 1024;
+/** Object keys in code-unit order, so one call renders the same preview every time. */
+function sortedKeysReplacer(_key: string, value: unknown): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(value).sort()) out[key] = (value as Record<string, unknown>)[key];
+  return out;
+}
 
-/** Redacted, bounded argument preview for a `host.ui` confirm detail. Never the raw arguments. */
-function askArgumentPreview(session: SessionHost, args: JsonObject): string {
-  const redacted = session.activeRedactor?.redact(args) ?? args;
+/**
+ * Redacted argument preview for a `host.ui` confirm detail (plan 255 Task 10): the whole call as sorted, indented
+ * JSON, never cut. `undefined` when it is longer than `ceilings.askPreviewChars` or cannot be rendered; the caller
+ * then sends no confirm and treats the call as unanswered, so the host never approves from a partial view.
+ */
+function askArgumentPreview(session: SessionHost, args: JsonObject): string | undefined {
+  const redacted = session.runScope?.redactor?.redact(args) ?? args;
   let text: string;
   try {
-    text = JSON.stringify(redacted);
+    text = JSON.stringify(redacted, sortedKeysReplacer, 2);
   } catch {
-    text = "[unserializable arguments]";
+    return undefined;
   }
-  return text.length > ASK_PREVIEW_MAX_CHARS ? `${text.slice(0, ASK_PREVIEW_MAX_CHARS)}\u2026` : text;
+  return text.length > ceilingsOf(session.agent).askPreviewChars ? undefined : text;
 }
 
 /**
@@ -118,9 +139,9 @@ function askArgumentPreview(session: SessionHost, args: JsonObject): string {
  * arguments, so a rewrite that moved the call after approval is staged again (fail closed).
  * `undefined` means the call was not pending when the run suspended (a fresh turn's call).
  *
- * Plan 241 Task 9: a pending entry answers once. It matches only while its live durable status is
- * `ready`; the `dispatched` mark (`beforeExecute`) or the driver path's answer (`consumedResumed`) spends
- * it, so a later call that repeats the id and arguments is a fresh call that asks again.
+ * Plan 241 Task 9: a pending entry answers once. Executing its call (`beforeExecute`) or the driver
+ * path's answer spends it in `consumedResumed` (plan 255 Task 8), so a later call that repeats the id
+ * and arguments is a fresh call that asks again.
  */
 function resumedAsk(
   ctx: RoundContext,
@@ -128,13 +149,10 @@ function resumedAsk(
 ): { readonly resolution: AskResolution; readonly key: string } | { readonly stale: true } | undefined {
   const resumed = ctx.resumed;
   if (!resumed?.decisions?.size) return undefined;
-  const entry = resumed.state?.pendingCalls?.find((pending) => pending.call.id === call.id && pending.status === "ready");
-  const legacyPending = resumed.state?.pending;
-  const legacy = legacyPending?.call.id === call.id && legacyPending.status === "ready" ? legacyPending.call : undefined;
-  const approvedCall = entry?.call ?? legacy;
-  if (!approvedCall) return undefined;
-  const key = entry?.approvalId ?? call.id;
-  if (ctx.consumedResumed.has(key)) return undefined;
+  const key = resumedPendingKey(ctx, call.id);
+  if (key === undefined) return undefined;
+  const entry = resumed.state?.pendingCalls?.find((pending) => pending.approvalId === key);
+  const approvedCall = entry?.call ?? resumed.state!.pending!.call;
   const decision = resumed.decisions.get(key);
   if (!decision) return { stale: true };
   if (decision.outcome === "reject_once" || decision.outcome === "reject_for_run") {
@@ -174,7 +192,7 @@ async function resolveAskDecisions(
     }
     const prior = resumedAsk(ctx, request.call);
     if (prior !== undefined && "resolution" in prior) {
-      // The driver path has no kernel dispatch to mark the entry `dispatched`: its answer spends it.
+      // The driver path has no kernel dispatch (`beforeExecute`) to spend the entry: its answer spends it.
       if (options.consume && prior.resolution.kind === "allow") ctx.consumedResumed.add(prior.key);
       resolutions.set(request.call.id, prior.resolution);
       continue;
@@ -196,12 +214,26 @@ async function resolveAskDecisions(
       continue;
     }
     const { call, reason } = request;
-    const response = await requestHostUi(ui, {
-      kind: "confirm",
-      title: `Approve tool "${call.name}"`,
-      detail: `${reason}\n${askArgumentPreview(ctx.session, call.arguments)}`,
-      sessionId: ctx.session.id,
-    });
+    const preview = askArgumentPreview(ctx.session, call.arguments);
+    if (preview === undefined) {
+      // Too long (or unrenderable) to show whole: unanswered, like `unavailable`.
+      toSuspend.push(request);
+      continue;
+    }
+    // The hook-supplied `reason` is redacted with the same rule as package prompts (plan 256 Task 5).
+    const redactor = ctx.session.runScope?.redactor;
+    const response = await requestHostUi(
+      ui,
+      redactUiText(
+        {
+          kind: "confirm",
+          title: `Approve tool "${call.name}"`,
+          detail: `${reason}\n${preview}`,
+          sessionId: ctx.session.id,
+        },
+        (text) => redactor?.redact(text) ?? text,
+      ),
+    );
     if (response.status === "answered") {
       resolutions.set(call.id, response.value ? { kind: "allow" } : { kind: "deny", reason: `Denied by host: ${reason}` });
       inlineResolved.push({ toolCallId: call.id, outcome: response.value ? "allow" : "deny" });
@@ -213,7 +245,15 @@ async function resolveAskDecisions(
     }
   }
   if (inlineResolved.length > 0) {
-    ctx.session.emit({ type: "decision.resolved", sessionId: ctx.session.id, runId: ctx.runId, decisions: inlineResolved, via: "inline" });
+    const principal = ctx.scope.principal ?? ctx.session.agent.config.principal;
+    ctx.session.emit({
+      type: "decision.resolved",
+      sessionId: ctx.session.id,
+      runId: ctx.runId,
+      decisions: inlineResolved,
+      via: "inline",
+      ...(principal !== undefined ? { principal } : {}),
+    });
   }
   if (toSuspend.length > 0 && ctx.options.approvals === "deny") {
     // The run denies what nobody answered instead of suspending (`RunOptions.approvals`).
@@ -283,16 +323,6 @@ type LoopInternals = {
 /** Cap on the host stop detail that reaches the result, ledger, and timeline (plan 084 Task 2). */
 const TURN_STOP_DETAIL_MAX_BYTES = 256;
 
-function _lastAssistantText(history: readonly Message[]): string | undefined {
-  for (let i = history.length - 1; i >= 0; i -= 1) {
-    const message = history[i];
-    if (message?.role !== "assistant") continue;
-    const text = message.content.map((block) => (block.type === "text" ? block.text : "")).join("");
-    if (text) return text;
-  }
-  return undefined;
-}
-
 /**
  * Redact and bound a `turn.before` stop reason. A `turn.before` handler returning a stop is a
  * host decision that ends the run cleanly, so its reason rides `stopDetail` on the result — it is
@@ -344,17 +374,20 @@ async function assembleRoundContext(params: {
   metadata: Readonly<Record<string, unknown>>;
   limits: RunLimitTracker;
   runUsage: RoundContext["runUsage"];
+  /** The run's scope (plan 255 Task 12), the one `executeRun` claimed the session with. */
+  scope: RunScope;
   /** A `session.continue()` run: settle the tip's unanswered calls before the history is rebuilt. */
   continued?: boolean;
 }): Promise<RoundContext> {
   const { session, input, options, runId, resumed, controller, model, startedAt, promptVersion, metadata, limits, runUsage, continued } =
     params;
+  const run = params.scope;
   const loop = session.slots().resolve("loop", session.agent.config.slots?.loop);
   if (options.model && loop.runModel === "none") {
     throw new ModelError("run_model_unsupported", `Loop "${loop.name}" does not accept RunOptions.model`);
   }
   // A loop that never takes a turn has no use for a Prism provider: `RunOptions.model` is only passed through.
-  session.resolveRunProvider(options, loop.usesModel === false);
+  run.provider = session.resolveRunProvider(options, loop.usesModel === false);
   throwIfAborted(controller.signal);
   session.emit({
     type: "run.started",
@@ -369,13 +402,13 @@ async function assembleRoundContext(params: {
     branchId: session.currentLeafId,
     model,
     ...(model ? { provider: model.provider } : {}),
-    idempotencyKey: session.activeIdempotencyKey,
+    idempotencyKey: session.runScope?.idempotencyKey,
     status: "running",
     startedAt,
     ...(promptVersion ? { promptVersion } : {}),
-    ...session.activeOwnership,
+    ...session.runScope?.ownership,
   };
-  await session.activeLedger?.appendRun(redactRunLedgerRecord(startRecord, session.activeRedactor));
+  await session.runScope?.ledger?.appendRun(redactRunLedgerRecord(startRecord, session.runScope?.redactor));
 
   // Plan 243 Task 2: the run's tool-call id set, filled by the history walk below, the messages the run
   // appends, the calls it ingests, and the calls a resumed suspension owns.
@@ -383,7 +416,7 @@ async function assembleRoundContext(params: {
   for (const entry of resumed?.state?.pendingCalls ?? []) callIds.add(entry.call.id);
   if (resumed?.state?.pending) callIds.add(resumed.state.pending.call.id);
   for (const nested of resumed?.state?.nestedRuns ?? []) callIds.add(nested.toolCallId);
-  session.activeToolCallIds = callIds;
+  run.toolCallIds = callIds;
   // Plan 231 Task 2: persisted results for the calls a stopped run left unanswered, so the repair below finds none.
   if (continued) await settleContinuationTip(session, runId);
   const repairedCalls = await session.rebuildHistory();
@@ -395,7 +428,7 @@ async function assembleRoundContext(params: {
   }
   const { tools: listed } = activeTools(session.agent);
   const selected = selectRunTools(listed, options.tools?.only, resumed?.state?.toolNames);
-  session.activeToolNames = selected.grant;
+  run.toolNames = selected.grant;
   // Run-local snapshot: concurrent runs and MCP refresh must not mutate this registry.
   const activeToolList = selected.tools;
   const activeSkills = session.resolveRunSkills(activeToolList, options.skills);
@@ -411,8 +444,7 @@ async function assembleRoundContext(params: {
   const tools = loadSkill ? [...activeToolList, loadSkill] : activeToolList;
   // `duplicate: "error"` fails closed when a host tool already owns `load_skill`/`search_tools`.
   const registry = createToolRegistry(tools, { duplicate: "error" });
-  session.activeRunSkills = activeSkills;
-  session.tailSegments.clear();
+  run.skills = activeSkills;
   if (options.model && JSON.stringify(options.model) !== JSON.stringify(session.agent.config.model)) {
     await session.appendEntry(
       createSessionEntry({
@@ -429,7 +461,7 @@ async function assembleRoundContext(params: {
     ...(await session.hooks().transform(
       "run.input",
       inputToMessages(input).map((message) => session.redact(message)),
-      { sessionId: session.id, runId },
+      { sessionId: session.id, runId, signal: controller.signal },
     )),
   ];
   for (const message of inputMessages) await session.appendMessage(message, runId);
@@ -456,10 +488,10 @@ async function assembleRoundContext(params: {
     ceilings.toolConcurrency,
   );
   const inputLayout = options.inputLayout ?? session.agent.config.inputLayout;
-  session.activeLoopTurn = 1;
 
   const ctx = {
     session,
+    scope: run,
     input,
     options,
     runId,
@@ -488,90 +520,12 @@ async function assembleRoundContext(params: {
     runUsage,
   } as RoundContext;
 
-  session.activeLoopHistory = session.history;
+  run.loopHistory = session.history;
 
   const dispatchBound = bindDispatchToolCall(ctx);
   ctx.dispatchToolCall = dispatchBound;
 
-  /** Assemble one request without the per-turn bookkeeping, so overflow recovery can rebuild it. */
-  const buildTurnRequest = async (
-    nextInput: AgentInput,
-    toolResults: readonly import("../../contracts.js").ToolResult[] | undefined,
-    turn: number | undefined,
-    runOptions?: RunTurnOptions,
-  ): Promise<import("../../contracts.js").ProviderRequest> => {
-    const turnIndex = turn ?? 1;
-    let turnTools = tools;
-    // Package tools hidden by their `when` predicate for this session: not advertised and not
-    // callable (`dispatchFilter` allows only `turnAllow`), unless `allowHiddenToolCalls` is set.
-    const hidden = hiddenPackageTools(session, tools);
-    if (hidden) {
-      turnTools = tools.filter((tool) => !hidden.has(tool.name));
-      ctx.turnAllow = hidden.size > 0 ? turnTools.map((tool) => tool.name) : undefined;
-    }
-    const requestedTools = runOptions?.tools;
-    if (requestedTools === false) {
-      turnTools = [];
-      ctx.turnAllow = [];
-    } else if (Array.isArray(requestedTools)) {
-      const clamped = clampTurnToolNames(turnTools, requestedTools);
-      if (clamped.dropped.length > 0) {
-        session.emit({
-          type: "package.event",
-          sessionId: session.id,
-          runId,
-          package: "kernel",
-          name: "tools.clamped",
-          data: { turn: turnIndex, dropped: clamped.dropped } as unknown as JsonValue,
-        });
-      }
-      turnTools = clamped.tools;
-      ctx.turnAllow = turnTools.map((tool) => tool.name);
-    }
-    const turnModel = options.model ?? session.agent.config.model;
-    if (!turnModel) throw new ModelError("no_model", "A provider turn needs a model, and this agent was created without one");
-    const summaries = (await session.snapshot()).summaries;
-    lastSummaryTokens = summaries.reduce((sum, summary) => sum + estimateTextTokens(summary), 0);
-    const request = await assembleProviderInput({
-      model: turnModel,
-      input: nextInput,
-      history: session.history,
-      summaries,
-      toolResults: toolResults ?? [],
-      turn,
-      inputLayout,
-      systemInstructions: runOptions?.system ?? systemInstructions,
-      skills: session.restoredSkillBodies.length
-        ? applyRestoredSkillBodies(activeSkills, session.restoredSkillBodies, {
-            bodyBytes: ceilings.skillInstructionBytes,
-            totalBytes: ceilings.runStateBytes,
-          })
-        : activeSkills,
-      skillsDisclosure: session.agent.config.skills?.disclosure,
-      skillsCatalog: session.agent.config.skills?.catalog,
-      deferSkillsCatalog: true,
-      loadedSkills: session.loadedSkills,
-      tailSegments: session.tailSegments,
-      tools: turnTools,
-      resourceLoader: session.agent.config.resourceLoader,
-      trust: session.agent.config.trust,
-      providerOptions: requestProviderOptions,
-      ...(structuredInstruction ? { instructions: structuredInstruction } : {}),
-      redactor: session.activeRedactor,
-      sessionId: session.id,
-      runId,
-      metadata,
-      signal: controller.signal,
-    });
-    ctx.assembledTurn = true;
-    return request;
-  };
-
-  /** The carried summaries' tokens in the last assembly, as the compaction vote estimates them. */
-  let lastSummaryTokens = 0;
-
-  /** The inputs of the last assembly: an overflow retry rebuilds from these, not from the old bytes. */
-  let lastAssembly: { readonly nextInput: AgentInput; readonly turn: number; readonly runOptions?: RunTurnOptions } | undefined;
+  const turnRequests = new TurnRequestBuilder(ctx, requestProviderOptions, structuredInstruction);
 
   const loopInternals: LoopInternals = {
     sessionId: session.id,
@@ -584,17 +538,9 @@ async function assembleRoundContext(params: {
     maxToolRounds,
     restoredLoopState: resumed?.state?.loopState?.snapshot,
     recordLoopState: (value) => {
-      session.activeLoopCheckpoint = { value };
+      run.loopCheckpoint = { value };
     },
-    assemble: async (nextInput, toolResults, turn, runOptions) => {
-      limits.charge("maxTurns");
-      const turnIndex = turn ?? 1;
-      if (turnIndex > 1) {
-        await session.autoCompactTurn(runId, options, controller.signal, turnIndex);
-      }
-      lastAssembly = { nextInput, turn: turnIndex, ...(runOptions === undefined ? {} : { runOptions }) };
-      return buildTurnRequest(nextInput, toolResults, turn, runOptions);
-    },
+    assemble: (nextInput, toolResults, turn, runOptions) => turnRequests.assemble(nextInput, toolResults, turn, runOptions),
     chargeToolRound: bindChargeToolRound(ctx),
     onToolRoundSettled: bindChargeStallRound(ctx),
     // Plan 231 Task 3: one checkpoint per completed tool round. A round that staged an ask suspends next and
@@ -602,7 +548,7 @@ async function assembleRoundContext(params: {
     ...(session.agent.config.durability === "turn"
       ? {
           onToolRoundComplete: async () => {
-            if (session.activeGatedRound?.size || session.activeNestedRound?.size) return;
+            if (session.runScope?.gatedRound?.size || session.runScope?.nestedRound?.size) return;
             await writeRunCheckpoint(session, { runId, model, limits });
           },
         }
@@ -618,7 +564,10 @@ async function assembleRoundContext(params: {
       const send = (candidate: import("../../contracts.js").ProviderRequest, secrets: readonly (string | undefined)[]) => {
         // What this turn sends beside the branch (after `context.build` and `model.request`): the compaction vote
         // adds it (`SessionHost.requestOverheadTokens`).
-        session.requestOverheadTokens = requestOverheadTokens(candidate, lastSummaryTokens);
+        // Measured only when read (plan 255 Task 11): with compaction off nothing reads it, and the walk is per send.
+        const summaryTokens = turnRequests.lastSummaryTokens;
+        let overhead: number | undefined;
+        session.requestOverheadTokens = () => (overhead ??= requestOverheadTokens(candidate, summaryTokens));
         const stamped = applyDefaultProviderRequestOptions(candidate, {
           sessionId: session.id,
           thinkingLevel: options.thinkingLevel ?? session.agent.config.thinkingLevel,
@@ -631,7 +580,7 @@ async function assembleRoundContext(params: {
           options,
           controller.signal,
           [...secrets],
-          session.activeLoopTurn,
+          run.loopTurn,
           (turnUsage, turn, attempt) => recordProviderUsage(ctx, turnUsage, turn, attempt, redactedRequest),
           ctx.toolResults,
         );
@@ -643,32 +592,7 @@ async function assembleRoundContext(params: {
           return { content: [], calls: [], started: false, usage: undefined };
         }
         if (!(error instanceof ProviderOverflowRecovery)) throw error;
-        // The provider rejected the request for size before any output. Compact once (the provider
-        // already decided; `compaction.when` is not consulted), rebuild from the shrunken branch,
-        // and retry the same turn exactly once. No `maxTurns` charge: this is still one turn.
-        if (!lastAssembly) {
-          const counts = { ...error.counts, afterCompaction: true };
-          throw new ContextOverflowError(contextOverflowMessage(counts), counts, error.info);
-        }
-        try {
-          await session.compactOverflow(runId, options, controller.signal, ctx.inputMessages);
-        } catch (compactionError) {
-          // An abort during recovery propagates (the run appends nothing); only a real compaction
-          // failure becomes the terminal overflow error.
-          throwIfAborted(controller.signal);
-          const counts = { ...error.counts, compactionFailed: true };
-          throw new ContextOverflowError(contextOverflowMessage(counts), counts, compactionError);
-        }
-        throwIfAborted(controller.signal);
-        const rebuilt = await buildTurnRequest(lastAssembly.nextInput, undefined, lastAssembly.turn, lastAssembly.runOptions);
-        const retry = await applyRequestTransforms(session.hooks(), { sessionId: session.id, runId }, rebuilt);
-        try {
-          return await send(retry.request, retry.secrets);
-        } catch (retryError) {
-          if (!(retryError instanceof ProviderOverflowRecovery)) throw retryError;
-          const counts = { ...retryError.counts, afterCompaction: true };
-          throw new ContextOverflowError(contextOverflowMessage(counts), counts, retryError.info);
-        }
+        return await retryAfterOverflow(ctx, turnRequests, error, send);
       }
     },
     // Serial unless every call's tool is known, declares `effects`, and is not `exclusive`: undeclared
@@ -682,13 +606,15 @@ async function assembleRoundContext(params: {
     externalCallId: (vendorId) => {
       // A resumed suspension's ready calls: the vendor's re-ask must reach the stored entry (plan 241's driver resume).
       const state = resumed?.state;
-      const ready = (state?.pendingCalls ?? []).filter((entry) => entry.status === "ready").map((entry) => entry.call);
-      if (state?.pending?.status === "ready") ready.push(state.pending.call);
+      const ready = (state?.pendingCalls ?? [])
+        .filter((entry) => entry.status === "ready" && !ctx.consumedResumed.has(entry.approvalId))
+        .map((entry) => entry.call);
+      if (state?.pending?.status === "ready" && !ctx.consumedResumed.has(state.pending.call.id)) ready.push(state.pending.call);
       return callIds.external(vendorId, ready);
     },
     appendMessage: (message) => session.appendMessage(message, runId),
-    hasPendingSteers: () => session.pendingSteers.length > 0,
-    applyPendingSteers: () => session.applyPendingSteers(runId, metadata, controller.signal),
+    hasPendingSteers: () => run.steers.length > 0,
+    applyPendingSteers: () => session.applyPendingSteers(runId, controller.signal),
     drainSteers: () => session.drainSteers(runId, controller.signal),
     onSteer: (listener) => session.onSteer(listener),
     addUsage: async (usage) => {
@@ -698,14 +624,14 @@ async function assembleRoundContext(params: {
       await chargeAncestor(session, model ?? { provider: "external", model: session.agent.id }, usage);
     },
     onTurnStart: (turn) => {
-      session.activeLoopTurn = turn;
+      run.loopTurn = turn;
     },
     emit: (event) => session.emit(event),
   };
   /** Structured-output repairs queued this run; counted apart from `maxContinuations`. */
   let structuredRepairs = 0;
   ctx.loop = session.slots().resolve("loop", session.agent.config.slots?.loop);
-  session.activeLoop = ctx.loop;
+  run.loop = ctx.loop;
   ctx.runController = createRunController({
     ...loopInternals,
     session: session as unknown as import("../../contracts.js").Session,
@@ -761,30 +687,6 @@ async function assembleRoundContext(params: {
 }
 
 /**
- * Package tools whose `when` predicate hides them from this session this turn, or `undefined` when no
- * package tool has a predicate. A predicate that throws or answers falsy hides the tool (fail closed).
- */
-function hiddenPackageTools(session: SessionHost, tools: readonly ToolDefinition[]): Set<string> | undefined {
-  const entries = tryAgentRuntime(session.agent)
-    ?.packages.tools()
-    .filter((entry) => entry.when);
-  if (!entries?.length) return undefined;
-  const present = new Set(tools.map((tool) => tool.name));
-  const hidden = new Set<string>();
-  for (const { owner, tool, when } of entries) {
-    if (!present.has(tool.name)) continue;
-    let visible = false;
-    try {
-      visible = Boolean(when?.(session.sessionContextFor(owner)));
-    } catch {
-      visible = false;
-    }
-    if (!visible) hidden.add(tool.name);
-  }
-  return hidden;
-}
-
-/**
  * Active runs per strategy object that keeps loop state on itself (`snapshot`/`restore`, no `state: "run"`).
  * Module-level because one strategy object can be shared across agents (plan 231 Task 4).
  */
@@ -795,14 +697,21 @@ function strategyStateLoop(loop: LoopStrategy | undefined): LoopStrategy | undef
   return typeof loop.snapshot === "function" || typeof loop.restore === "function" ? loop : undefined;
 }
 
-export async function executeRun(
+/**
+ * Plan 255 Task 6: every refusal a run can raise before it claims the session, in one place. `executeRun` calls it
+ * right before its claim; `resume()` calls it before it writes its claim entry and restores the stored session
+ * state, so a refused resume changes nothing and its suspension stays resumable.
+ */
+export function assertRunCanStart(
   session: SessionHost,
-  input: AgentInput,
   options: ResolvedRunOptions,
   runId: string,
   resumed?: ActiveDurableRun,
-  continued = false,
-): Promise<RunResult> {
+): {
+  readonly promptVersion: ReturnType<typeof assertPromptVersionRef>;
+  readonly resolvedLimits: ReturnType<typeof resolveRunLimits>;
+  readonly sharedStateLoop: LoopStrategy | undefined;
+} {
   const promptVersion = assertPromptVersionRef(options.promptVersion);
   const requestedLimits = options.limits;
   const ceilings = ceilingsOf(session.agent);
@@ -835,10 +744,10 @@ export async function executeRun(
       );
     }
   }
-  if (session.activeRun) {
-    const error = new Error("Agent session already has an active run");
-    session.emit({ type: "run.failed", sessionId: session.id, runId, error: errorToErrorInfo(error) });
-    throw error;
+  // Plan 255 Task 6: a refused run never started, so it emits nothing (a `run.failed` here would reach the live run's
+  // subscribers and ledger under a foreign run id). A `resume()` reservation holds the session for its own run id.
+  if (liveRun(session) || (session.runReservation !== undefined && session.runReservation !== runId)) {
+    throw new Error("Agent session already has an active run");
   }
   // Plan 231 Task 4: a strategy that keeps its state on the strategy object serves one run at a time.
   const sharedStateLoop = strategyStateLoop(assignedLoop(session.agent));
@@ -849,29 +758,25 @@ export async function executeRun(
     );
   }
   session.checkSessionLimitsForStart();
+  // Plan 255 Task 4: a handle whose `close()` began never claims a run (the last synchronous check before the claim).
+  if (session.isClosing()) throw new SessionClosedError();
+  return { promptVersion, resolvedLimits, sharedStateLoop };
+}
 
+export async function executeRun(
+  session: SessionHost,
+  input: AgentInput,
+  options: ResolvedRunOptions,
+  runId: string,
+  resumed?: ActiveDurableRun,
+  continued = false,
+): Promise<RunResult> {
+  const { promptVersion, resolvedLimits, sharedStateLoop } = assertRunCanStart(session, options, runId, resumed);
+
+  // Plan 255 Task 3: build everything that can throw (a package redactor factory, the limit tracker on a
+  // stored counter or deadline) before the session is claimed, so a throw leaves no active run behind.
   const controller = new AbortController();
-  const cleanupSignal = bridgeAbort(options.signal, controller);
-  session.activeRun = controller;
-  session.activeRunId = runId;
-  session.pendingSteers = [];
-  session.pendingSteerBytes = 0;
-  session.pendingSoftInterrupt = false;
-  session.activeRunMessages = [];
-  session.activeRedactor = session.runRedactor(options.redactor ?? session.agent.config.redactor);
-  session.activeLedger = options.runLedger ?? session.agent.config.runLedger;
-  session.activeEffectStore = options.effectStore ?? session.agent.config.effectStore;
-  session.activeOwnership = options.ownership;
-  session.activePrincipal = options.principal ?? session.agent.config.principal;
-  // Plan 232 Task 2: the ancestor `chargeTo` names was checked before this run started (`runInternal`).
-  session.activeChargeTo = options.chargeTo ? packageCallSeamOf(options.chargeTo) : undefined;
-  session.activeIdempotencyKey = options.idempotencyKey ?? session.agent.config.idempotencyKey;
-  session.activeDurable = resumed;
-  session.activeLoopCheckpoint = resumed?.state?.loopState ? { value: resumed.state.loopState.snapshot } : undefined;
-  session.activeGatedRound = undefined;
-  session.activeNestedRound = undefined;
-  if (resumed) session.invalidateSnapshot();
-
+  const redactor = session.runRedactor(options.redactor ?? session.agent.config.redactor);
   const model = options.model ?? session.agent.config.model;
   const startedAt = new Date().toISOString();
   let runError: ErrorInfo | undefined;
@@ -886,8 +791,6 @@ export async function executeRun(
     ...session.metadata,
     ...options.metadata,
   };
-  session.activeMetadata = metadata;
-  session.activePromptVersion = promptVersion;
   const limits = new RunLimitTracker(resolvedLimits, {
     onExceeded: (breach) => {
       // No event here: the run's single `run.failed` (with `limit` and `attribution`) is emitted by
@@ -900,13 +803,34 @@ export async function executeRun(
     sessionDeadlineAt: session.resolvedSessionLimits.deadline ?? undefined,
     session: session.sessionLimitsTracker.runLimitTracker,
   });
+  if (resumed) session.invalidateSnapshot();
+
+  // The claim: nothing between here and the `try` throws.
+  const cleanupSignal = bridgeAbort(options.signal, controller);
+  if (session.runReservation === runId) session.runReservation = undefined;
+  const runScope = createRunScope({
+    id: runId,
+    controller,
+    redactor,
+    ledger: options.runLedger ?? session.agent.config.runLedger,
+    effectStore: options.effectStore ?? session.agent.config.effectStore,
+    ownership: options.ownership,
+    principal: options.principal ?? session.agent.config.principal,
+    // Plan 232 Task 2: the ancestor `chargeTo` names was checked before this run started (`runInternal`).
+    chargeTo: options.chargeTo ? packageCallSeamOf(options.chargeTo) : undefined,
+    idempotencyKey: options.idempotencyKey ?? session.agent.config.idempotencyKey,
+    metadata,
+    promptVersion,
+    limits,
+    // Deltas stream live unless a layer opts into `limits.bufferOutput` (plan 228 Task 2).
+    limitOutputBuffer: resolvedLimits.bufferOutput,
+    loopCheckpoint: resumed?.state?.loopState ? { value: resumed.state.loopState.snapshot } : undefined,
+  });
+  session.runScope = runScope;
+  session.durable = resumed;
   session.sessionLimitsTracker.setRunExceededHandler((breach) => {
     controller.abort(new RunLimitError(breach));
   });
-  session.activeLimits = limits;
-  session.activeRecentToolCalls = [];
-  // Deltas stream live unless a layer opts into `limits.bufferOutput` (plan 228 Task 2).
-  session.activeLimitOutputBuffer = resolvedLimits.bufferOutput;
 
   if (sharedStateLoop) strategyStateRuns.set(sharedStateLoop, (strategyStateRuns.get(sharedStateLoop) ?? 0) + 1);
   try {
@@ -923,10 +847,11 @@ export async function executeRun(
       metadata,
       limits,
       runUsage,
+      scope: runScope,
       continued,
     });
     // From here a package's model call that passes this session is charged to this run (plan 225 Task 5).
-    session.activePackageUsage = async (callModel, callUsage, callRequest, scope) => {
+    runScope.packageUsage = async (callModel, callUsage, callRequest, scope) => {
       await recordPackageCallUsage(ctx, callModel, callUsage, callRequest, scope);
     };
 
@@ -961,8 +886,8 @@ export async function executeRun(
     // Plan 230 Task 2: another writer moved the session's tip (or removed the parent) under this run.
     if (isSessionAppendConflict(error) && error.conflict.idempotencyDuplicate !== true)
       runError = { ...runError, code: SESSION_CONFLICT_CODE };
-    // A dispose abort wins over whatever the interrupted await threw, so the run's code is stable.
-    if (controller.signal.aborted && (controller.signal.reason as { code?: unknown } | null)?.code === "agent_disposed") {
+    // A terminal abort (dispose or close) wins over whatever the interrupted await threw, so the run's code is stable.
+    if (terminalAbortCode(controller.signal) !== undefined) {
       runError = errorToErrorInfo(controller.signal.reason);
     }
     const breach =
@@ -971,7 +896,7 @@ export async function executeRun(
         : (limits.breach ??
           (controller.signal.aborted && controller.signal.reason instanceof RunLimitError ? controller.signal.reason.breach : undefined));
     // Built once: the event and the terminal result carry the same attribution payload (plan 108 T5).
-    const exhaustion = breach ? describeBudgetExhaustion(limits, breach, session.activeRecentToolCalls ?? []) : undefined;
+    const exhaustion = breach ? describeBudgetExhaustion(limits, breach, runScope.recentToolCalls) : undefined;
     // Terminal attribution before the terminal `error`/finish records, so a subscriber that stops
     // at the first terminal event still sees why the run died (plan 087 T2).
     // One terminal record: `run.failed` carries the redacted error plus, when a ceiling ended the
@@ -994,9 +919,9 @@ export async function executeRun(
         : {}),
     });
     runStatus = breach ? "failed" : controller.signal.aborted ? "aborted" : "failed";
-    const runState = session.activeDurable?.state
+    const runState = session.durable?.state
       ? await persistDurable(session, {
-          ...session.activeDurable.state,
+          ...session.durable.state,
           status: runStatus,
           interruption: undefined,
           loopState: undefined,
@@ -1026,6 +951,6 @@ export async function executeRun(
       if (active > 0) strategyStateRuns.set(sharedStateLoop, active);
       else strategyStateRuns.delete(sharedStateLoop);
     }
-    await cleanupRun({ session, controller, cleanupSignal, runId, model, startedAt, runStatus, runError, stopReason, stopDetail });
+    await cleanupRun({ session, scope: runScope, cleanupSignal, model, startedAt, runStatus, runError, stopReason, stopDetail });
   }
 }

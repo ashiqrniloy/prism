@@ -1,10 +1,10 @@
+import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, it } from "bun:test";
 import { createAgent, PackageLoadError, providerDone, providerTextDelta } from "@arnilo/prism";
-import { packageConformance, mockProvider } from "@arnilo/prism/testing";
+import { mockProvider, packageConformance } from "@arnilo/prism/testing";
 import hooksJsonDefault, { hookCommandHash, hooksJson } from "../index.js";
 
 const node = process.execPath;

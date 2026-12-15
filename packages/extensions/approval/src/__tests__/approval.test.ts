@@ -86,7 +86,7 @@ function repeatingNotePackage() {
   return definePackage({
     name: "@test/note-provider",
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       prism.providers.register(repeatingNote());
     },
@@ -183,6 +183,7 @@ describe("approval package", () => {
   it("approval_mode_table", () => {
     const modes: ApprovalMode[] = ["deny", "ask", "edits", "auto"];
     const cells: Array<{ effects: readonly string[]; inside: boolean; expected: Record<ApprovalMode, "allow" | "ask" | "deny"> }> = [
+      { effects: [], inside: false, expected: { deny: "allow", ask: "allow", edits: "allow", auto: "allow" } },
       { effects: ["read"], inside: true, expected: { deny: "allow", ask: "allow", edits: "allow", auto: "allow" } },
       { effects: ["write"], inside: true, expected: { deny: "deny", ask: "ask", edits: "allow", auto: "allow" } },
       { effects: ["write"], inside: false, expected: { deny: "deny", ask: "ask", edits: "ask", auto: "allow" } },
@@ -201,6 +202,31 @@ describe("approval package", () => {
     assert.equal(decideApproval({ mode: "deny", effects: ["write"], inside: true, granted: true }), "deny");
     assert.equal(decideApproval({ mode: "ask", effects: ["write"], inside: false, granted: true }), "allow");
   });
+
+  for (const [name, mode, declaration, expected] of [
+    ["undeclared_effects_tool_is_denied_in_deny_mode", "deny", {}, /approval mode is deny/],
+    ["undeclared_effects_tool_asks_in_ask_mode", "ask", {}, /approval dismissed/],
+    ["declared_empty_effects_tool_is_allowed_in_deny_mode", "deny", { effects: [] }, /wrote/],
+  ] as const) {
+    it(name, async () => {
+      const ui = scriptedUi([]);
+      const agent = await createAgent({
+        model: { provider: "mock", model: "m" },
+        host: { ui },
+        tools: { add: [{ name: "note", execute: writeTool.execute, ...declaration }] },
+        packages: [noteCall(), approvalPackage({ mode })],
+      });
+      try {
+        const session = await agent.session({ id: "effects", create: true });
+        const result = await session.run("note");
+        assert.match(JSON.stringify(result.messages), expected);
+        assert.deepEqual(ui.kinds, mode === "ask" ? ["confirm"] : []);
+        await session.close();
+      } finally {
+        await agent.dispose();
+      }
+    });
+  }
 
   it("approval_ask_inline_confirm", async () => {
     const yes = scriptedUi([
@@ -269,7 +295,8 @@ describe("approval package", () => {
     }
   });
 
-  it("approval_always_grant_is_per_session", async () => {
+  it("always_grant_writes_no_session_state", async () => {
+    const store = createMemorySessionStore();
     const ui = scriptedUi([
       { status: "answered", value: true },
       { status: "answered", value: "always" },
@@ -278,6 +305,7 @@ describe("approval package", () => {
     ]);
     const agent = await createAgent({
       model: { provider: "mock", model: "m" },
+      slots: { store },
       host: { ui },
       tools: { add: [writeTool] },
       packages: [repeatingNotePackage(), approvalPackage({ mode: "ask" })],
@@ -288,6 +316,10 @@ describe("approval package", () => {
       assert.equal(ui.kinds.length, 2);
       await session.run("write again");
       assert.equal(ui.kinds.length, 2, "a session grant skips the next prompt");
+      assert.deepEqual(
+        (await store.list(session.id)).filter((entry) => entry.kind === "package_state"),
+        [],
+      );
       const other = await agent.session({ id: "grant-other", create: true });
       await other.run("write");
       assert.equal(ui.kinds.length, 4, "a new session asks again");
@@ -395,7 +427,7 @@ describe("approval package", () => {
       definePackage({
         name: "@test/coding-targets",
         version: "0.0.0",
-        requires: { api: 2 },
+        requires: { api: 3 },
         setup(prism) {
           prism.services.provide("coding.targets", createCodingTargets(root, [], workspace));
         },
@@ -467,7 +499,7 @@ describe("approval package", () => {
     const targetsPackage = definePackage({
       name: "@test/coding-targets",
       version: "0.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       setup(prism) {
         prism.services.provide("coding.targets", createCodingTargets(root, []));
       },

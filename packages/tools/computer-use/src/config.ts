@@ -43,11 +43,11 @@ export interface ToolsComputerUseConfig {
 export const toolsComputerUseConfigSchema: JsonSchema = {
   type: "object",
   properties: {
-    command: { type: "string", minLength: 1, maxLength: 4096 },
-    args: { type: "array", items: { type: "string" } },
+    command: { "x-prism-authority": true, examples: ["/usr/local/bin/computer-use-server"], type: "string", minLength: 1, maxLength: 4096 },
+    args: { "x-prism-authority": true, examples: [[]], type: "array", items: { type: "string" } },
     display: { type: "string", minLength: 1, maxLength: 256 },
     includeSetupTools: { type: "boolean", default: false },
-    approved: { type: "boolean", default: false },
+    approved: { "x-prism-authority": true, type: "boolean", default: false },
     device: {
       type: "object",
       properties: {

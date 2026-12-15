@@ -23,7 +23,14 @@ import type { AgentInput } from "../input.js";
 import { toToolResultMessage } from "../input.js";
 import type { RunLimitTracker } from "../run-limits.js";
 import type { ExternalStateHandle } from "../session/external-state.js";
-import { dispatchableToolCalls, dispatchToolCallsInOrder, isRunControlError, syntheticFailureResult, throwIfAborted } from "./dispatch.js";
+import {
+  dispatchableToolCalls,
+  dispatchToolCallsInOrder,
+  isRunControlError,
+  syntheticFailureResult,
+  terminalAbortCode,
+  throwIfAborted,
+} from "./dispatch.js";
 import { applyRequestTransforms } from "./request-draft.js";
 import {
   EXTERNAL_ACTIVITY_EVENTS,
@@ -381,31 +388,31 @@ export function createRunController(internals: RunControllerInternals): RunContr
     effects: readonly ToolCapabilityKind[],
     origin: EventOrigin | undefined,
   ): Promise<{ readonly decision: ToolCallDecision | undefined; readonly call: ToolCallContent }> => {
-    const first = (await internals.hooks.decide("tool.call", gatePayload(call, call.arguments, effects, origin))) as
-      | ToolCallDecision
-      | undefined;
+    const first = (await internals.hooks.decide("tool.call", gatePayload(call, call.arguments, effects, origin), {
+      signal: internals.signal,
+    })) as ToolCallDecision | undefined;
     if (!isRewrite(first)) return { decision: first, call };
     const rewritten: ToolCallContent = { ...call, arguments: first.rewrite };
-    const second = (await internals.hooks.decide("tool.call", gatePayload(call, rewritten.arguments, effects, origin))) as
-      | ToolCallDecision
-      | undefined;
+    const second = (await internals.hooks.decide("tool.call", gatePayload(call, rewritten.arguments, effects, origin), {
+      signal: internals.signal,
+    })) as ToolCallDecision | undefined;
     if (isRewrite(second)) return { decision: { deny: "rewrite_unstable" }, call: rewritten };
     return { decision: second, call: rewritten };
   };
 
   /**
-   * Plan 177 Task 5: whether `dispose()` aborted this run (its abort reason carries `agent_disposed`).
-   * Only that abort denies here: a plain `session.abort()` keeps its existing behaviour, and the
-   * deny exists so a loop that ignores the dispose signal cannot execute a tool after `dispose()`.
+   * Plan 177 Task 5, plan 255 Task 4: whether `dispose()` or `session.close()` aborted this run. Only those aborts
+   * deny here: a plain `session.abort()` keeps its existing behaviour, and the deny exists so a loop that ignores
+   * the signal cannot execute a tool after `dispose()` or `close()` began. Each denies with its own code.
    */
-  const disposedAbort = (): boolean => {
-    const reason: unknown = internals.signal.reason;
-    return internals.signal.aborted && reason instanceof Error && (reason as { code?: unknown }).code === "agent_disposed";
-  };
-  const disposedResult = (call: ToolCallContent): ToolResult => ({
+  const terminalAbort = (): boolean => terminalAbortCode(internals.signal) !== undefined;
+  const terminalAbortResult = (call: ToolCallContent): ToolResult => ({
     toolCallId: call.id,
     name: call.name,
-    error: { code: "agent_disposed", message: (internals.signal.reason as Error).message },
+    error: {
+      code: terminalAbortCode(internals.signal) ?? "agent_disposed",
+      message: internals.signal.reason instanceof Error ? internals.signal.reason.message : String(internals.signal.reason),
+    },
   });
 
   const executeTools = async (
@@ -413,11 +420,11 @@ export function createRunController(internals: RunControllerInternals): RunContr
     options?: { readonly concurrency?: number; readonly origin?: EventOrigin },
   ): Promise<readonly ToolResult[]> => {
     if (calls.length === 0) return [];
-    // Plan 177 Task 5: a loop that ignores the dispose signal must not execute tools after `dispose()`.
+    // Plan 177 Task 5, plan 255 Task 4: a loop that ignores the signal must not execute tools after `dispose()` or `close()`.
     // The disposed results are written, not only returned, so the branch never keeps the calls unanswered.
-    if (disposedAbort()) {
+    if (terminalAbort()) {
       for (const call of calls) outstanding.delete(call.id);
-      return settleCalls(calls, disposedResult);
+      return settleCalls(calls, terminalAbortResult);
     }
     // A tool already ended this run (a driver's vendor may keep calling): refuse, and record the refusal.
     if (endedByTool !== undefined) {
@@ -511,8 +518,8 @@ export function createRunController(internals: RunControllerInternals): RunContr
     askResolutions: ReadonlyMap<string, AskResolution>,
     origin: EventOrigin | undefined,
   ): Promise<ToolResult> => {
-    // A dispose can land while the round is gated: the check runs again per call, before execution.
-    if (disposedAbort()) return disposedResult(call);
+    // A dispose or close can land while the round is gated: the check runs again per call, before execution.
+    if (terminalAbort()) return terminalAbortResult(call);
     if (decision !== undefined && decision !== "allow") {
       if (typeof decision === "object" && "deny" in decision) return blocked(call, decision.deny);
       if (typeof decision === "object" && "ask" in decision) {
@@ -550,11 +557,15 @@ export function createRunController(internals: RunControllerInternals): RunContr
       }
       throw error;
     }
-    const transformed = await internals.hooks.transform("tool.result", {
-      ...executed,
-      sessionId: internals.sessionId,
-      runId: internals.runId,
-    });
+    const transformed = await internals.hooks.transform(
+      "tool.result",
+      {
+        ...executed,
+        sessionId: internals.sessionId,
+        runId: internals.runId,
+      },
+      { signal: internals.signal },
+    );
     // The stamp is dispatch context only: never leak it into the stored result.
     const {
       sessionId: _sessionId,
@@ -569,15 +580,19 @@ export function createRunController(internals: RunControllerInternals): RunContr
 
   const end = async (): Promise<RunEndResult> => {
     const usage = internals.usage();
-    const decision = await internals.hooks.decide("run.end", {
-      sessionId: internals.sessionId,
-      runId: internals.runId,
-      ...(internals.finishReason() ? { finishReason: internals.finishReason()! } : {}),
-      ...(usage ? { usage } : {}),
-      history: internals.history,
-      turn: turnCount,
-      continuations,
-    });
+    const decision = await internals.hooks.decide(
+      "run.end",
+      {
+        sessionId: internals.sessionId,
+        runId: internals.runId,
+        ...(internals.finishReason() ? { finishReason: internals.finishReason()! } : {}),
+        ...(usage ? { usage } : {}),
+        history: internals.history,
+        turn: turnCount,
+        continuations,
+      },
+      { signal: internals.signal },
+    );
     const asked = (decision as RunEndDecision | undefined)?.continue;
     if (!asked || typeof asked.reason !== "string" || asked.reason.length === 0) {
       // The hook declined: an invalid structured-output reply gets a bounded repair turn. In the

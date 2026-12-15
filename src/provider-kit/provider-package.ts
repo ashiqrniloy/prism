@@ -7,15 +7,17 @@
  * Nothing here is vendor-specific: a package supplies its own config schema, provider factory, and
  * `setup` body (plan 152 follow-up, replacing ~70 hand-copied lines per package).
  */
-import type { Capability } from "../packages/capabilities.js";
+
+import type { ModelConfig } from "../contracts-core/content.js";
+import type { AuthMethod, ModelProvider, ProviderRequest } from "../contracts-core/provider.js";
+import type { Secret } from "../contracts-core/resources.js";
+import { CredentialUnavailableError } from "../credentials/errors.js";
 import type { PackageAPI, PackageDefinition, PackageInstance } from "../packages/api.js";
+import type { Capability } from "../packages/capabilities.js";
 import { definePackage } from "../packages/define.js";
 import type { JsonSchema } from "../packages/schema.js";
-import type { Secret } from "../contracts-core/resources.js";
-import type { ProviderRequest } from "../contracts-core/provider.js";
-import { SECRET_SOURCE_FOR_REQUEST } from "./secret-source.js";
-import { CredentialUnavailableError } from "../credentials/errors.js";
 import { KERNEL_API_LEVEL, KERNEL_VERSION } from "../version.js";
+import { SECRET_SOURCE_FOR_REQUEST } from "./secret-source.js";
 
 /** The description every ref-only secret property carries unless a vendor passes its own. */
 const DEFAULT_SECRET_REF_DESCRIPTION = "An `env:` or `keyring:` ref the credentials slot resolves. A literal key is rejected.";
@@ -192,4 +194,125 @@ export function providerPackageInstance<Config extends object, Options extends o
   }
   const target = Object.keys(factory).length === 0 ? definition : definitionFor(factory as Options);
   return target(config as Partial<Config>);
+}
+
+/** The config keys {@link registerKeyedProvider} reads; a package's own keys ride alongside. */
+export interface KeyedProviderConfig {
+  /** An `env:`/`keyring:` ref; defaults to the spec's `ref`. */
+  readonly apiKey?: string;
+  readonly baseUrl?: string;
+  readonly transport?: ProviderTransportConfig;
+  /** A static catalog: when set, `models()` answers it and never discovers. */
+  readonly models?: readonly ModelConfig[];
+}
+
+/** What {@link keyedCatalog} answers from. */
+export interface KeyedCatalogSpec {
+  /** The provider id; offline entries are re-stamped with it. */
+  readonly id: string;
+  /** The host's static catalog: answered as is when set. */
+  readonly configured?: readonly ModelConfig[];
+  /** Live discovery. A throw (no key, HTTP error, oversize body) falls back to `offline`. */
+  readonly list?: () => Promise<readonly ModelConfig[]>;
+  /** The package's curated catalog. Without it, a failed `list` rethrows, so the loader asks again later. */
+  readonly offline?: readonly ModelConfig[];
+}
+
+/**
+ * The one keyed-catalog rule: the configured list; else live discovery; else (discovery failed, or there is none) the
+ * offline catalog. With no offline catalog a discovery failure rethrows: the loader does not cache a rejection.
+ */
+export async function keyedCatalog(spec: KeyedCatalogSpec): Promise<readonly ModelConfig[]> {
+  if (spec.configured !== undefined) return spec.configured;
+  const offline = spec.offline?.map((model) => (model.provider === spec.id ? model : { ...model, provider: spec.id }));
+  if (spec.list === undefined) return offline ?? [];
+  try {
+    return await spec.list();
+  } catch (error) {
+    if (offline !== undefined) return offline;
+    throw error;
+  }
+}
+
+/** The options {@link RegisterKeyedProviderSpec.list} receives. */
+export interface KeyedProviderListOptions {
+  readonly provider: string;
+  readonly apiKey: SecretSource;
+  readonly baseUrl?: string;
+  /** `transport.maxCatalogBytes`, when the host set it; the package's own default applies otherwise. */
+  readonly maxBodyBytes?: number;
+  readonly fetch?: typeof fetch;
+}
+
+export interface RegisterKeyedProviderSpec {
+  /** The provider id. */
+  readonly id: string;
+  /** The default `apiKey` ref, used when config names none. */
+  readonly ref: string;
+  /** The name in the missing-key status note. */
+  readonly label: string;
+  /** The note recorded when the ref resolves to nothing; defaults to `warn` `<label>: no API key at <ref>`. */
+  readonly missingKeyNote?: (ref: string) => { readonly level: "info" | "warn"; readonly message: string };
+  /** Builds the provider. `apiKey` resolves the ref through the credentials slot with each request. */
+  create(options: {
+    readonly apiKey: SecretSource;
+    readonly baseUrl?: string;
+    readonly transport?: ProviderTransportConfig;
+  }): ModelProvider;
+  /** Live discovery behind `models()`. Discovery has no request, so the ref resolves without one. */
+  readonly list?: (options: KeyedProviderListOptions) => Promise<readonly ModelConfig[]>;
+  /** The package's curated catalog: the answer when discovery fails or there is none. */
+  readonly offline?: readonly ModelConfig[];
+  /** Declared auth methods for the configured ref (a host's login UI). */
+  readonly auth?: (ref: string) => readonly AuthMethod[];
+  /** Test seam passed to `list`. */
+  readonly fetch?: typeof fetch;
+}
+
+/**
+ * The keyed provider package's `setup`: resolves the configured ref (notes a missing key, registers regardless, so a
+ * credential problem never becomes `Unknown provider`), builds the provider with a request-aware secret source, and
+ * answers `models()` through {@link keyedCatalog} with discovery bounded by `transport.maxCatalogBytes`.
+ */
+export async function registerKeyedProvider<Config extends KeyedProviderConfig>(
+  prism: PackageAPI<Config>,
+  spec: RegisterKeyedProviderSpec,
+): Promise<void> {
+  const ref = prism.config.apiKey ?? spec.ref;
+  const resolve = (target: string, request?: ProviderRequest) => prism.credentials.resolve(target, request);
+  const apiKey = refSource(resolve, ref);
+  if ((await resolve(ref)) === undefined) {
+    const note = spec.missingKeyNote?.(ref) ?? { level: "warn" as const, message: `${spec.label}: no API key at ${ref}` };
+    prism.status.note(note.level, note.message);
+  }
+  const { baseUrl, transport, models: configured } = prism.config;
+  const provider = spec.create({
+    apiKey,
+    ...(baseUrl === undefined ? {} : { baseUrl }),
+    ...(transport === undefined ? {} : { transport }),
+  });
+  const list = spec.list;
+  const maxBodyBytes = transport?.maxCatalogBytes;
+  prism.providers.register({
+    ...provider,
+    ...(spec.auth === undefined ? {} : { auth: spec.auth(ref) }),
+    models: () =>
+      keyedCatalog({
+        id: spec.id,
+        ...(configured === undefined ? {} : { configured }),
+        ...(spec.offline === undefined ? {} : { offline: spec.offline }),
+        ...(list === undefined
+          ? {}
+          : {
+              list: () =>
+                list({
+                  provider: spec.id,
+                  apiKey,
+                  ...(baseUrl === undefined ? {} : { baseUrl }),
+                  ...(maxBodyBytes === undefined ? {} : { maxBodyBytes }),
+                  ...(spec.fetch === undefined ? {} : { fetch: spec.fetch }),
+                }),
+            }),
+      }),
+  });
 }

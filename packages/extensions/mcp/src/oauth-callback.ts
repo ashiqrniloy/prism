@@ -61,15 +61,15 @@ export function callbackParamsFromUrl(raw: string, redirectUri: string, state: s
 
 export interface McpOAuthCallbackListener {
   readonly redirectUri: string;
-  /** Settles on the first request to the callback path, then the listener closes. */
+  /** Settles on the first callback carrying the expected `state`, then the listener closes. Others get 400. */
   readonly result: Promise<URLSearchParams>;
-  /** Sets the `state` the callback must carry; a callback before this is refused. */
+  /** Sets the `state` the callback must carry; a callback before this is refused with 400. */
   expect(state: string): void;
   close(): void;
 }
 
 /**
- * A loopback listener on `127.0.0.1` that accepts one callback. The saved port is tried first so a
+ * A loopback listener on `127.0.0.1` that accepts one callback: the one carrying the expected `state`. The saved port is tried first so a
  * registered redirect URI keeps working; a busy port falls back to a random one, and the caller then
  * registers again. Answers are static: nothing from the query is echoed into the page.
  */
@@ -120,18 +120,16 @@ export async function openMcpOAuthCallbackListener(preferredPort: number | undef
       response.writeHead(404, HTML).end("<p>Not found.</p>");
       return;
     }
+    // Only the callback carrying this sign-in's `state` settles it. Anything else (a stray local page on
+    // a reused port, or a request before sign-in started) is refused and the listener keeps waiting.
+    if (expectedState === undefined || url.searchParams.get("state") !== expectedState) {
+      response.writeHead(400, HTML).end("<p>This callback does not belong to the current sign-in.</p>");
+      return;
+    }
     const current = settle;
     settle = undefined;
-    try {
-      if (expectedState === undefined)
-        throw new McpOAuthError("ERR_PRISM_MCP_OAUTH_STATE", "OAuth callback arrived before sign-in started");
-      const params = callbackParamsFromUrl(url.href, redirectUri, expectedState);
-      response.writeHead(200, HTML).end("<p>Signed in. Close this tab and return to the host.</p>");
-      current.resolve(params);
-    } catch (error) {
-      response.writeHead(400, HTML).end("<p>Sign-in did not complete. Return to the host.</p>");
-      current.reject(error);
-    }
+    response.writeHead(200, HTML).end("<p>Signed in. Close this tab and return to the host.</p>");
+    current.resolve(url.searchParams);
     close();
   });
   return {

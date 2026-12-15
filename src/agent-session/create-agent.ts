@@ -393,11 +393,13 @@ export async function createAgentWith(input: AgentConfig, internals: CreateAgent
       // Idempotent: the first call owns the unwind, a second awaits it. `disposed` flips synchronously.
       disposing ??= (async () => {
         disposed = true;
+        if (runtime) runtime.disposed = true;
         // A reload in flight either commits first or unwinds itself once it sees `disposed`.
         await reloading?.catch(() => undefined);
         // Abort first, so no tool runs after this point even if a loop ignores its signal.
         for (const session of [...openSessions]) session.abort(agentDisposedAbort());
-        for (const session of [...openSessions]) await session.close();
+        // Plan 255 Task 4: together, so dispose waits for the slowest session, not the sum.
+        await Promise.allSettled([...openSessions].map((session) => session.close()));
         // The kernel's own catalog registration goes too, so a disposed agent carries no hooks.
         currentHooks.removeOwner("kernel");
         await currentPackages.dispose();
@@ -406,7 +408,14 @@ export async function createAgentWith(input: AgentConfig, internals: CreateAgent
       })();
       await disposing;
     },
-    inspect: () => inspectAgent(agent, { config: currentConfig, packages: currentPackages, hooks: currentHooks, slots: currentSlots }),
+    inspect: () =>
+      inspectAgent(agent, {
+        config: currentConfig,
+        packages: currentPackages,
+        hooks: currentHooks,
+        slots: currentSlots,
+        openSessions: openSessions.size,
+      }),
   };
   runtime = {
     hooks: currentHooks,

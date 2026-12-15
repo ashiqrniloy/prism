@@ -2,9 +2,9 @@
  * Shared diff computation utilities for the edit and similar tools.
  *
  * Behavioral port of pi's core/tools/edit-diff for @arnilo/prism-tools/coding.
- * The `diff` package provides unified-patch / display-diff generation.
- * Exact matching, BOM/line-ending handling and the changed-line preview are
- * dep-free.
+ * The `diff` package computes one structured patch per edit; the unified patch,
+ * display diff and changed-line preview are rendered from it. Exact matching
+ * and BOM/line-ending handling are dep-free.
  */
 import * as Diff from "diff";
 
@@ -239,18 +239,25 @@ export function spliceReplacementsIntoOriginal(original: string, replacements: r
   return result + original.slice(cursor);
 }
 
-/** Generate a standard unified patch. */
-export function generateUnifiedPatch(path: string, oldContent: string, newContent: string, contextLines = 4): string {
-  return Diff.createTwoFilesPatch(path, path, oldContent, newContent, undefined, undefined, {
-    context: contextLines,
-    headerOptions: Diff.FILE_HEADERS_ONLY,
-  });
+/** Context lines in the unified patch and the display diff. */
+const PATCH_CONTEXT_LINES = 4;
+
+/** The one line diff of an edit; the unified patch, display diff and preview are all rendered from it. */
+export type EditPatch = Diff.StructuredPatch;
+
+/** Compute the edit's line diff once: a structured patch with `PATCH_CONTEXT_LINES` lines of context. */
+export function computeEditPatch(path: string, oldContent: string, newContent: string): EditPatch {
+  return Diff.structuredPatch(path, path, oldContent, newContent, undefined, undefined, { context: PATCH_CONTEXT_LINES });
 }
 
-interface DiffPart {
-  value: string;
-  added?: boolean;
-  removed?: boolean;
+/** Render a structured patch as a standard unified patch (file headers only). */
+export function renderUnifiedPatch(patch: EditPatch): string {
+  return Diff.formatPatch(patch, Diff.FILE_HEADERS_ONLY);
+}
+
+/** Generate a standard unified patch. */
+export function generateUnifiedPatch(path: string, oldContent: string, newContent: string): string {
+  return renderUnifiedPatch(computeEditPatch(path, oldContent, newContent));
 }
 
 export interface EditDiffResult {
@@ -258,120 +265,58 @@ export interface EditDiffResult {
   firstChangedLine: number | undefined;
 }
 
-/**
- * Generate a display-oriented diff string with line numbers and context.
- * Returns both the diff string and the first changed line number (in the new file).
- */
-export function generateDiffString(oldContent: string, newContent: string, contextLines = 4): EditDiffResult {
-  const parts = Diff.diffLines(oldContent, newContent) as DiffPart[];
-  const output: string[] = [];
-  const oldLines = oldContent.split("\n");
-  const newLines = newContent.split("\n");
-  const maxLineNum = Math.max(oldLines.length, newLines.length);
-  const lineNumWidth = String(maxLineNum).length;
-  let oldLineNum = 1;
-  let newLineNum = 1;
-  let lastWasChange = false;
-  let firstChangedLine: number | undefined;
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i];
-    const raw = part.value.split("\n");
-    if (raw[raw.length - 1] === "") {
-      raw.pop();
-    }
-    if (part.added || part.removed) {
-      // Capture the first changed line (in the new file).
-      if (firstChangedLine === undefined) {
-        firstChangedLine = newLineNum;
-      }
-      for (const line of raw) {
-        if (part.added) {
-          const lineNum = String(newLineNum).padStart(lineNumWidth, " ");
-          output.push(`+${lineNum} ${line}`);
-          newLineNum++;
-        } else {
-          const lineNum = String(oldLineNum).padStart(lineNumWidth, " ");
-          output.push(`-${lineNum} ${line}`);
-          oldLineNum++;
-        }
-      }
-      lastWasChange = true;
-    } else {
-      // Context lines - only show a few before/after changes.
-      const nextPartIsChange = i < parts.length - 1 && (parts[i + 1].added || parts[i + 1].removed);
-      const hasLeadingChange = lastWasChange;
-      const hasTrailingChange = nextPartIsChange;
-      if (hasLeadingChange && hasTrailingChange) {
-        if (raw.length <= contextLines * 2) {
-          for (const line of raw) {
-            const lineNum = String(oldLineNum).padStart(lineNumWidth, " ");
-            output.push(` ${lineNum} ${line}`);
-            oldLineNum++;
-            newLineNum++;
-          }
-        } else {
-          const leadingLines = raw.slice(0, contextLines);
-          const trailingLines = raw.slice(raw.length - contextLines);
-          const skippedLines = raw.length - leadingLines.length - trailingLines.length;
-          for (const line of leadingLines) {
-            const lineNum = String(oldLineNum).padStart(lineNumWidth, " ");
-            output.push(` ${lineNum} ${line}`);
-            oldLineNum++;
-            newLineNum++;
-          }
-          output.push(` ${"".padStart(lineNumWidth, " ")} ...`);
-          oldLineNum += skippedLines;
-          newLineNum += skippedLines;
-          for (const line of trailingLines) {
-            const lineNum = String(oldLineNum).padStart(lineNumWidth, " ");
-            output.push(` ${lineNum} ${line}`);
-            oldLineNum++;
-            newLineNum++;
-          }
-        }
-      } else if (hasLeadingChange) {
-        const shownLines = raw.slice(0, contextLines);
-        const skippedLines = raw.length - shownLines.length;
-        for (const line of shownLines) {
-          const lineNum = String(oldLineNum).padStart(lineNumWidth, " ");
-          output.push(` ${lineNum} ${line}`);
-          oldLineNum++;
-          newLineNum++;
-        }
-        if (skippedLines > 0) {
-          output.push(` ${"".padStart(lineNumWidth, " ")} ...`);
-          oldLineNum += skippedLines;
-          newLineNum += skippedLines;
-        }
-      } else if (hasTrailingChange) {
-        const skippedLines = Math.max(0, raw.length - contextLines);
-        if (skippedLines > 0) {
-          output.push(` ${"".padStart(lineNumWidth, " ")} ...`);
-          oldLineNum += skippedLines;
-          newLineNum += skippedLines;
-        }
-        for (const line of raw.slice(skippedLines)) {
-          const lineNum = String(oldLineNum).padStart(lineNumWidth, " ");
-          output.push(` ${lineNum} ${line}`);
-          oldLineNum++;
-          newLineNum++;
-        }
-      } else {
-        // Skip these context lines entirely.
-        oldLineNum += raw.length;
-        newLineNum += raw.length;
-      }
-      lastWasChange = false;
-    }
-  }
-  return { diff: output.join("\n"), firstChangedLine };
-}
-
 /** Lines of `value` when split like the diff does (a trailing newline is not a line). */
 function diffLineCount(value: string): number {
   if (value.length === 0) return 0;
   const lines = value.split("\n");
   return lines[lines.length - 1] === "" ? lines.length - 1 : lines.length;
+}
+
+const NO_NEWLINE_MARKER = "\\";
+
+/**
+ * Render a display-oriented diff with line numbers from a structured patch: each hunk's lines,
+ * `...` where unchanged lines are skipped (before the first hunk, between hunks, after the last).
+ * Returns the diff and the first changed line number (in the new file).
+ */
+export function renderDiffString(patch: EditPatch, oldContent: string, newContent: string): EditDiffResult {
+  const output: string[] = [];
+  const lineNumWidth = String(Math.max(oldContent.split("\n").length, newContent.split("\n").length)).length;
+  const skipped = ` ${"".padStart(lineNumWidth, " ")} ...`;
+  const number = (n: number) => String(n).padStart(lineNumWidth, " ");
+  let firstChangedLine: number | undefined;
+  let oldEnd = 1;
+  for (const [index, hunk] of patch.hunks.entries()) {
+    if (index > 0 || hunk.oldStart > 1) output.push(skipped);
+    let oldLine = hunk.oldStart;
+    let newLine = hunk.newStart;
+    for (const line of hunk.lines) {
+      const marker = line[0];
+      const text = line.slice(1);
+      if (marker === NO_NEWLINE_MARKER) continue;
+      if (marker === "+") {
+        firstChangedLine ??= newLine;
+        output.push(`+${number(newLine++)} ${text}`);
+      } else if (marker === "-") {
+        firstChangedLine ??= newLine;
+        output.push(`-${number(oldLine++)} ${text}`);
+      } else {
+        output.push(` ${number(oldLine++)} ${text}`);
+        newLine++;
+      }
+    }
+    oldEnd = hunk.oldStart + hunk.oldLines;
+  }
+  if (patch.hunks.length > 0 && diffLineCount(oldContent) >= oldEnd) output.push(skipped);
+  return { diff: output.join("\n"), firstChangedLine };
+}
+
+/**
+ * Generate a display-oriented diff string with line numbers and context.
+ * Returns both the diff string and the first changed line number (in the new file).
+ */
+export function generateDiffString(oldContent: string, newContent: string): EditDiffResult {
+  return renderDiffString(computeEditPatch("", oldContent, newContent), oldContent, newContent);
 }
 
 export interface ChangedLinePreview {
@@ -382,21 +327,17 @@ export interface ChangedLinePreview {
 }
 
 /**
- * Preview of the new file around its changed lines: `read`'s `N\ttext` format,
- * `contextLines` lines either side of each region, at most `maxLines` lines
- * total. `more` counts the changed lines the cap left out.
+ * Preview of the new file around its changed lines, from a structured patch: `read`'s `N\ttext`
+ * format, `contextLines` lines either side of each region, at most `maxLines` lines total.
+ * `more` counts the changed lines the cap left out.
  */
-export function generateChangedLinePreview(oldContent: string, newContent: string, contextLines = 2, maxLines = 40): ChangedLinePreview {
-  const parts = Diff.diffLines(oldContent, newContent) as DiffPart[];
+export function renderChangedLinePreview(patch: EditPatch, newContent: string, contextLines = 2, maxLines = 40): ChangedLinePreview {
   const changed: number[] = [];
-  let newLineNumber = 1;
-  for (const part of parts) {
-    const count = diffLineCount(part.value);
-    if (part.added) {
-      for (let i = 0; i < count; i++) changed.push(newLineNumber + i);
-      newLineNumber += count;
-    } else if (!part.removed) {
-      newLineNumber += count;
+  for (const hunk of patch.hunks) {
+    let newLine = hunk.newStart;
+    for (const line of hunk.lines) {
+      if (line[0] === "+") changed.push(newLine++);
+      else if (line[0] === " ") newLine++;
     }
   }
   if (changed.length === 0) return { text: "", more: 0 };
@@ -414,15 +355,21 @@ export function generateChangedLinePreview(oldContent: string, newContent: strin
     }
     windows.push([start, end]);
   }
+  const changedSet = new Set(changed);
   const shown: string[] = [];
   const shownChanged = new Set<number>();
   for (const [start, end] of windows) {
     for (let line = start; line <= end; line++) {
       if (shown.length >= maxLines) break;
       shown.push(`${line}\t${newLines[line - 1]}`);
-      if (changed.includes(line)) shownChanged.add(line);
+      if (changedSet.has(line)) shownChanged.add(line);
     }
     if (shown.length >= maxLines) break;
   }
   return { text: shown.join("\n"), more: changed.length - shownChanged.size };
+}
+
+/** Preview of the new file around its changed lines (see `renderChangedLinePreview`). */
+export function generateChangedLinePreview(oldContent: string, newContent: string, contextLines = 2, maxLines = 40): ChangedLinePreview {
+  return renderChangedLinePreview(computeEditPatch("", oldContent, newContent), newContent, contextLines, maxLines);
 }

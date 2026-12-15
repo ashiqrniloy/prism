@@ -598,7 +598,7 @@ export async function runLifecycle(input = {}) {
           definePackage({
             name: "lifecycle-events",
             version: "0.13.0",
-            requires: { api: 2 },
+            requires: { api: 3 },
             setup(api) {
               const pending = [];
               api.hooks.on("model.request", (request) => {

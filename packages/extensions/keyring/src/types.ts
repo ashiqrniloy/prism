@@ -1,10 +1,17 @@
-export const ENVELOPE_VERSION = 1 as const;
+/**
+ * The passphrase-vault envelope version written today. Version 2 binds associated data (the
+ * `"prism-keyring-vault:v2"` label and the KDF parameters, salt included) into the AES-GCM tag;
+ * version 1 had none. A version-1 file still opens and is rewritten as version 2 on the next write.
+ */
+export const ENVELOPE_VERSION = 2 as const;
 export const VAULT_VERSION = 1 as const;
 
-export const DEFAULT_SCRYPT_N = 32768;
+/** 2^17 (OWASP 2024: scrypt N=2^17, r=8, p=1): 128 MiB per derivation. */
+export const DEFAULT_SCRYPT_N = 131072;
 export const DEFAULT_SCRYPT_R = 8;
 export const DEFAULT_SCRYPT_P = 1;
 export const DEFAULT_SCRYPT_KEY_LENGTH = 32;
+/** The weakest accepted scrypt cost: vaults written at older defaults keep opening. */
 export const MIN_SCRYPT_N = 16384;
 
 export const DEFAULT_FILE_MODE = 0o600;
@@ -28,7 +35,8 @@ export interface ScryptParameters {
 }
 
 export interface EncryptedEnvelope {
-  readonly version: typeof ENVELOPE_VERSION;
+  /** `ENVELOPE_VERSION` (2) when written; 1 is read for vaults written before associated data. */
+  readonly version: typeof ENVELOPE_VERSION | 1;
   readonly kdf: {
     readonly algorithm: "scrypt";
     readonly N: number;

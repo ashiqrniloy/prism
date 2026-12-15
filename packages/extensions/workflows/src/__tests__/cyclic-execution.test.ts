@@ -18,6 +18,36 @@ import {
 } from "../index.js";
 
 describe("cyclic workflow execution (Plan 130 Task 3)", () => {
+  it("state_history_is_a_window_not_a_lifetime_cap", async () => {
+    // Plan 260 Task 5: `a` updates state once per visit; the gate sends it back 40 times. Default limits keep 32
+    // versions, so this failed at update 31 when maxStateHistory was a lifetime cap.
+    let visits = 0;
+    const workflow = defineWorkflow({
+      id: "state-history-window",
+      revision: "1",
+      nodes: {
+        a: functionNode({
+          activation: "any",
+          execute: async (ctx) => {
+            visits += 1;
+            await ctx.updateState({ visits });
+            return visits;
+          },
+        }),
+        gate: routeNode({ select: async (ctx) => ((ctx.upstream.a as number) <= 40 ? ["a"] : []) }),
+      },
+      edges: [
+        ["a", "gate"],
+        ["gate", "a"],
+      ],
+      limits: { maxSupersteps: 200 },
+    });
+    const result = await runWorkflow(workflow, null);
+    assert.equal(result.status, "succeeded");
+    assert.equal(visits, 41);
+    assert.equal(result.state.visits, 41);
+  });
+
   it("worker→reviewer→worker reflection terminates on idle drain with status: 'succeeded'; each activation emitted a node_started/node_finished pair with iteration populated", async () => {
     const events: WorkflowEvent[] = [];
 

@@ -109,7 +109,13 @@ export async function connectAgent(endpoint: ConnectEndpoint, options: ConnectAg
   try {
     init = await dispatcher.initialize();
     source = { agent: init.agent.name, agentId: init.agent.id, endpointId: options.endpointId ?? init.endpointId };
-    const listed = (await dispatcher.request("commands.list")) as unknown as ReturnType<Agent["commands"]["list"]>;
+    let listed: ReturnType<Agent["commands"]["list"]>;
+    try {
+      listed = (await dispatcher.request("commands.list")) as unknown as ReturnType<Agent["commands"]["list"]>;
+    } catch (error) {
+      if (error instanceof RemoteError && error.code === "forbidden") listed = [];
+      else throw error;
+    }
     commands = {
       list: () => listed,
       run: (name, args, runOptions) =>
@@ -215,7 +221,7 @@ export async function connectAgent(endpoint: ConnectEndpoint, options: ConnectAg
       spawned?.kill();
     },
     inspect() {
-      return { ...inspection, remote: remoteBlock } as AgentInspection;
+      return { ...(inspection ?? {}), remote: remoteBlock } as AgentInspection;
     },
   };
   return agent;

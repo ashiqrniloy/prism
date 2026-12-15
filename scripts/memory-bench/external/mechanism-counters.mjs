@@ -59,7 +59,7 @@ export function mechanismObserver(record, { isMain = (request) => (request.tools
   return definePackage({
     name,
     version: "0.13.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(api) {
       api.hooks.on("model.request", (request) => {
         if (!isMain(request)) return;

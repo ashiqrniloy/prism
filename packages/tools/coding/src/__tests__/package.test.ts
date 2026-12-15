@@ -5,8 +5,9 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createAgent } from "@arnilo/prism";
+import { createAgent, PackageLoadError } from "@arnilo/prism";
 import {
+  bindManifestInstance,
   mockProvider,
   packageConformance,
   providerDone,
@@ -275,6 +276,42 @@ describe("@arnilo/prism-tools/coding package", () => {
     );
   });
 
+  it("coding_sandbox_from_project_manifest_is_refused", async () => {
+    // Plan 253 Task 9: the host names the root; a trusted project manifest turns the sandbox off.
+    const root = await tempRoot();
+    const project = bindManifestInstance(
+      toolsCoding,
+      { sandbox: "none" },
+      {
+        optional: false,
+        source: { kind: "manifest", scope: "project", scopes: { sandbox: "project" } },
+      },
+    );
+    await assert.rejects(
+      createAgent({
+        model: { provider: "mock", model: "m" },
+        packages: [project],
+        packageConfig: { [toolsCoding.name]: { root } },
+      }),
+      (error: unknown) => error instanceof PackageLoadError && error.code === "config_scope_denied" && error.path === "/sandbox",
+    );
+    // The same value from user scope loads.
+    const user = bindManifestInstance(
+      toolsCoding,
+      { sandbox: "none" },
+      {
+        optional: false,
+        source: { kind: "manifest", scope: "user", scopes: { sandbox: "user" } },
+      },
+    );
+    const agent = await createAgent({
+      model: { provider: "mock", model: "m" },
+      packages: [user],
+      packageConfig: { [toolsCoding.name]: { root } },
+    });
+    await agent.dispose();
+  });
+
   it("tools_coding_edit_round_trip_on_mock_provider", async () => {
     const root = await tempRoot();
     const path = join(root, "file.txt");
@@ -329,7 +366,8 @@ describe("@arnilo/prism-tools/coding package", () => {
         (n) =>
           n.package === "@arnilo/prism-tools/coding" &&
           n.level === "warn" &&
-          n.message === "shell asks before each command; add @arnilo/prism-extensions/approval or a sandbox to change that",
+          n.message ===
+            "shell asks before each command; add @arnilo/prism-extensions/approval or a filesystem-isolating sandbox to change that",
       );
       assert.ok(warnNote, "warn note emitted when shell runs on the host without sandbox");
     } finally {

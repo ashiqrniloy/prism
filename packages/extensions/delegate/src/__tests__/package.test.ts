@@ -84,7 +84,7 @@ function scripted(
 const childTools = definePackage({
   name: "child-tools",
   version: "0.12.1",
-  requires: { api: 2 },
+  requires: { api: 3 },
   setup(prism) {
     prism.tools.register({
       name: "child_tool",
@@ -99,7 +99,7 @@ function countingChildTools(onRun: () => void) {
   return definePackage({
     name: "counted-tools",
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       prism.tools.register({
         name: "child_tool",
@@ -116,7 +116,7 @@ function countingChildTools(onRun: () => void) {
 const otherTools = definePackage({
   name: "other-tools",
   version: "0.12.1",
-  requires: { api: 2 },
+  requires: { api: 3 },
   setup(prism) {
     prism.tools.register({
       name: "other_tool",
@@ -129,7 +129,7 @@ const otherTools = definePackage({
 const askingPackage = definePackage({
   name: "asking-hooks",
   version: "0.12.1",
-  requires: { api: 2 },
+  requires: { api: 3 },
   setup(prism) {
     prism.hooks.on("tool.call", (payload) => (payload.name === "child_tool" ? { ask: "needs approval" } : "allow"));
   },
@@ -670,6 +670,59 @@ describe("delegate package", () => {
     await agent.dispose();
   });
 
+  for (const failure of ["mismatch", "missing", "throws", "legacy"]) {
+    const title =
+      failure === "legacy" ? "old_suspended_record_without_worktree_behaves_as_before" : `isolated_child_rebind_${failure}_fails_closed`;
+    it(title, async () => {
+      let runs = 0;
+      let attempts = 0;
+      const tree = { path: "/child", branch: "child", parentBranch: "main", async dispose() {} };
+      const workspace = definePackage({
+        name: "test-workspace",
+        version: "0.0.1",
+        requires: { api: 3 },
+        setup({ services }) {
+          services.provide("workspace", {
+            worktree: {
+              create: async () => tree,
+              rebind:
+                failure === "missing"
+                  ? undefined
+                  : async () => {
+                      attempts++;
+                      if (failure === "throws") throw new Error("gone");
+                      return { ...tree, path: "/other" };
+                    },
+            },
+          });
+        },
+      });
+      const options = {
+        delegateArgs: { child: "reviewer", input: "x" },
+        childCallsTool: true,
+        replaceChildTools: countingChildTools(() => runs++),
+        extra: [askingPackage, workspace()],
+        store: createMemorySessionStore(),
+      };
+      const inherit = ["counted-tools"];
+      const children = { reviewer: { inherit, isolation: "worktree" } };
+      const first = await build({ ...options, children: failure === "legacy" ? { reviewer: { inherit } } : children });
+      const parent = await first.session();
+      const result = await parent.run("go", { interactive: false });
+      const [decision] = result.pending ?? [];
+      assert.ok(decision);
+      await first.dispose();
+      const second = await build({ ...options, children, resumedParent: true });
+      const reopened = await second.session({ id: parent.id });
+      for await (const _event of reopened.resume([{ approvalId: decision.approvalId, outcome: "allow_once" }], { interactive: false })) {
+      }
+      assert.match(JSON.stringify(await reopened.messages()), /isolation_unavailable/);
+      assert.equal(runs, 0);
+      assert.equal(attempts, failure === "missing" || failure === "legacy" ? 0 : 1);
+      await second.dispose();
+    });
+  }
+
   it("sync_child_resumes_after_the_parent_is_reopened_by_a_new_agent", async () => {
     // A new process: a second agent over the same store, with no child session open and no runtime memory.
     const store = createMemorySessionStore();
@@ -727,7 +780,7 @@ describe("delegate package", () => {
     const spy = definePackage({
       name: "setup-spy",
       version: "0.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       setup() {
         setups += 1;
       },
@@ -785,7 +838,7 @@ describe("delegate package", () => {
     const otherCounted = definePackage({
       name: "other-counted",
       version: "0.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       setup(prism) {
         prism.tools.register({
           name: "other_tool",

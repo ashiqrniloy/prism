@@ -48,7 +48,7 @@ export interface JsonlStoreConfig {
 const configSchema: JsonSchema = {
   type: "object",
   properties: {
-    dir: { type: "string", minLength: 1, maxLength: 4096 },
+    dir: { "x-prism-authority": true, examples: ["/var/lib/prism/sessions"], type: "string", minLength: 1, maxLength: 4096 },
     queryLimits: {
       type: "object",
       description: "Store query limits: largest list and search page, search text, cursor and snippet bytes, full-text candidates.",
@@ -69,7 +69,7 @@ const definition = definePackage<JsonlStoreConfig>({
   name: "@arnilo/prism-extensions/store-jsonl",
   version: manifest.version,
   description: "One JSONL file per session under a directory, as a durable single-process session store.",
-  requires: { api: 2 },
+  requires: { api: 3 },
   capabilities: ["slot:store"],
   config: configSchema,
   setup: (prism) => {

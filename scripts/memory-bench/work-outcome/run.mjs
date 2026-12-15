@@ -366,7 +366,7 @@ function observer(record, actionTool) {
   return definePackage({
     name: "work-outcome-observer",
     version: "0.13.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(api) {
       api.hooks.on("model.request", (request) => {
         if (!(request.tools ?? []).some((tool) => tool.name === "write_file")) return;

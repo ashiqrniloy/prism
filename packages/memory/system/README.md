@@ -22,7 +22,7 @@ work alone, and the [example](../../../examples/memory-and-wiki.ts) runs all thr
 | --- | --- | --- |
 | `stm` | the observer: records source-backed observations and the current task | plan 217 |
 | `rehearsal` | judges STM records into long-term memory and releases what is done ([Rehearsal](#rehearsal)) | plan 219 |
-| `ltm` | the former fabric: typed notes, scopes, recall, consolidation, lifecycle ([Long-term memory](#long-term-memory)) | plans 219–220 |
+| `ltm` | the former fabric: typed notes, scopes, recall, consolidation, lifecycle ([Long-term memory](#long-term-memory)) | plans 219–220 Host or user scope only. |
 | `sleep` | nothing yet: a no-op component | plan 221 |
 
 Installing the package is the opt-in; the `memory:session` command turns the session tiers on per
@@ -75,7 +75,8 @@ unknown key, and `resolveMemorySystemConfig` / `resolveMemorySystemComponents` t
 
 **A component that is off loads and registers nothing:** no hook, tool, command, slot claim, service or model call, and
 its code is not imported. With `stm: false` (or `context.compaction: false`) the package does not claim the `compaction`
-slot; with `ltm: false` it registers no `memory.*` tool and no `memory.ltm` service. The package's capabilities are
+slot. With `ltm` omitted or set to `false`, the package provides no long-term tools or `memory.ltm` service.
+STM still provides read-only `memory.recall` for the session. The package's capabilities are
 computed from the enabled components (the kernel's `capabilitiesFor`): `stm` declares `models`, `session-state`,
 `background`, `host-ui` (`memory:scope { path }` asks the host for the file's text) and, unless `context.compaction` is
 `false`, `slot:compaction`; `ltm` declares `models`, `session-state`, `background`, `credentials` and `host-ui`.
@@ -1011,9 +1012,9 @@ For a conversational assistant, one line selects the measured configuration (see
 packages: [memorySystem({ ltm: { preset: "conversational", tools: { root: "./memory" } } })],
 ```
 
-The fabric is on for every session by default (`enabled: true`); `installing` the package is the
-opt-in. Run the `memory` command to toggle it per session. Its tools are hidden from and
-uncallable by a session where it is off.
+An explicit `ltm` configuration enables long-term memory for every session by default. Run the
+`memory` command to toggle it per session. A session with long-term memory off cannot see or call
+its tools.
 
 ### Private recall diagnostics
 
@@ -2697,7 +2698,7 @@ every one; the package never writes a skill file.
   directory the host lists in `skills.dirs`, and the skill joins the catalog at the host's next `agent.reload()` or in
   the next agent, never inside a running prompt.
   ```ts
-  definePackage({ name: "my-host/skills", version: "1.0.0", requires: { api: 2 }, setup(prism) {
+  definePackage({ name: "my-host/skills", version: "1.0.0", requires: { api: 3 }, setup(prism) {
     prism.services.provide(MEMORY_SKILL_ACCEPT_SERVICE, async (draft) => {
       await mkdir(join(dir, draft.name));
       await writeFile(join(dir, draft.name, "SKILL.md"), draft.content, { flag: "wx" });

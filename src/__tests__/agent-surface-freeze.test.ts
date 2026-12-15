@@ -57,7 +57,7 @@ const TESTING_VALUES = ["createMockProvider", "mockProvider", "packageConformanc
 /** Member names pinned for the Phase 4 build. A new or renamed member is a deliberate edit here and in the doc. */
 const FROZEN_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   Agent: ["id", "config", "commands", "tools", "skills", "sessions", "models", "session", "reload", "subscribe", "dispose", "inspect"],
-  AgentInspection: ["packages", "tools", "skills", "commands", "hooks", "slots", "store", "disabled", "statusNotes"],
+  AgentInspection: ["packages", "tools", "skills", "commands", "hooks", "slots", "store", "disabled", "statusNotes", "sessions"],
   Session: [
     "id",
     "leafId",
@@ -79,6 +79,7 @@ const FROZEN_MEMBERS: Readonly<Record<string, readonly string[]>> = {
     "limits",
     "getLoadedSkillNames",
     "restoreLoadedSkills",
+    "Symbol.asyncDispose",
   ],
   RunOptions: [
     "signal",
@@ -135,7 +136,9 @@ const FROZEN_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   HostPort: ["ui", "log"],
 };
 
-const union = (names: readonly string[]) => names.map((name) => JSON.stringify(name)).join(" | ");
+/** `Symbol.<name>` stands for a well-known symbol key (plan 255 Task 5: `Session[Symbol.asyncDispose]`). */
+const union = (names: readonly string[]) =>
+  names.map((name) => (name.startsWith("Symbol.") ? `typeof ${name}` : JSON.stringify(name))).join(" | ");
 
 /** Compile a generated probe against the root's declarations; the diagnostics are the answer. */
 function probe(source: string): string {

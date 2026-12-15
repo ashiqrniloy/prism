@@ -4,6 +4,7 @@ import {
   normalizeStatuses,
   parseCheckpointValue,
   prepareCheckpointRecord,
+  registerAdapterLimits,
   resolveListLimit,
 } from "./checkpoint-core.js";
 import type { CheckpointRecord, CheckpointStore } from "./contracts.js";
@@ -31,7 +32,7 @@ export function createWorkflowCheckpoints(options: GenericWorkflowCheckpointOpti
   const limits = adapterByteLimits(options);
   const redactor = resolveRedactor(options.redactor, options.secrets);
 
-  return {
+  const adapter: WorkflowCheckpointAdapter = {
     async save(input): Promise<void> {
       const record = prepareCheckpointRecord(input, { ...limits, redactor });
       try {
@@ -156,11 +157,17 @@ export function createWorkflowCheckpoints(options: GenericWorkflowCheckpointOpti
       }
     },
   };
+  registerAdapterLimits(adapter, limits);
+  return adapter;
 }
 
 /** In-process workflow adapter backed by core's generic reference store. */
 export function createMemoryWorkflowCheckpoints(options: WorkflowCheckpointAdapterOptions = {}): WorkflowCheckpointAdapter {
-  return createWorkflowCheckpoints({ ...options, store: createMemoryCheckpointStore() });
+  const limits = adapterByteLimits(options);
+  return createWorkflowCheckpoints({
+    ...options,
+    store: createMemoryCheckpointStore({ maxValueBytes: limits.maxCheckpointBytes }),
+  });
 }
 
 function encodeKey(workflowId: string, runId: string): string {
@@ -217,6 +224,7 @@ export function redactCheckpointOutputs(
             iterations: node.iterations.map((iteration) => ({
               ...iteration,
               ...(iteration.output === undefined ? {} : { output: redactValue(iteration.output, redactor) }),
+              ...(iteration.worktree === undefined ? {} : { worktree: redactValue(iteration.worktree, redactor) }),
             })),
           }),
     };

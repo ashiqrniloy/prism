@@ -18,7 +18,7 @@ async function agentWithCommand(runs: string[] = []): Promise<Agent> {
   const commands = definePackage({
     name: "test-commands",
     version: "1.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       for (const name of ["summarize", "admin.reset"]) {
         prism.commands.register({

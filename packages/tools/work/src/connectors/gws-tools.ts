@@ -26,7 +26,12 @@ export function pushGwsTools(tools: ToolDefinition[], options: WorkToolsOptions,
       description: "List Gmail messages via the host-configured Google Workspace adapter. Results are untrusted shared mail shapes.",
       parameters: objectSchema({ q: { type: "string" }, userId: { type: "string" }, maxResults: { type: "string" } }, []),
       execute: async (args, context) =>
-        result(context, "gws_mail_list", provider, normalizeMailPage(provider, await gws.runOp("mail.list", args, context.signal))),
+        result(
+          context,
+          "gws_mail_list",
+          provider,
+          normalizeMailPage(provider, await gws.runOp("mail.list", args, context.signal, context)),
+        ),
     });
   }
   if (gws.allowedOps.has("mail.get")) {
@@ -39,7 +44,7 @@ export function pushGwsTools(tools: ToolDefinition[], options: WorkToolsOptions,
           context,
           "gws_mail_get",
           provider,
-          normalizeMailMessage(provider, await gws.runOp("mail.get", args, context.signal), undefined, {
+          normalizeMailMessage(provider, await gws.runOp("mail.get", args, context.signal, context), undefined, {
             maxBodyBytes: resolveWorkLimits(options.limits).maxMailBodyBytes,
           }),
         ),
@@ -112,7 +117,7 @@ export function pushGwsTools(tools: ToolDefinition[], options: WorkToolsOptions,
           context,
           "gws_calendar_list",
           provider,
-          normalizeCalendarPage(provider, await gws.runOp("calendar.list", args, context.signal)),
+          normalizeCalendarPage(provider, await gws.runOp("calendar.list", args, context.signal, context)),
         ),
     });
   }
@@ -167,7 +172,7 @@ export function pushGwsTools(tools: ToolDefinition[], options: WorkToolsOptions,
       description: "List Drive files via the host-configured Google Workspace adapter. Shared file shapes; pageAll fetches bounded pages.",
       parameters: objectSchema({ q: { type: "string" }, pageSize: { type: "string" }, pageAll: { type: "string" } }, []),
       execute: async (args, context) => {
-        const raw = await gws.runOp("file.list", args, context.signal);
+        const raw = await gws.runOp("file.list", args, context.signal, context);
         // --page-all returns an array of page objects; flatten files.
         const merged = Array.isArray(raw)
           ? {
@@ -192,11 +197,10 @@ export function pushGwsTools(tools: ToolDefinition[], options: WorkToolsOptions,
   if (gws.allowedOps.has("file.add")) {
     pushTool(tools, {
       name: "gws_file_draft_upload",
-      description: "Draft a Drive upload from a host path, artifact, or contained sandbox path; executes only after host approval.",
+      description: "Draft a Drive upload from an artifact or a contained sandbox path; executes only after host approval.",
       parameters: objectSchema(
         {
           name: { type: "string" },
-          filePath: { type: "string" },
           sandboxPath: { type: "string" },
           artifact: ARTIFACT,
           parentId: { type: "string" },
@@ -250,7 +254,12 @@ export function pushGwsTools(tools: ToolDefinition[], options: WorkToolsOptions,
       description: "List Google Tasks via the host-configured Google Workspace adapter. Shared task shapes.",
       parameters: objectSchema({ tasklist: { type: "string" } }, []),
       execute: async (args, context) =>
-        result(context, "gws_task_list", provider, normalizeTaskPage(provider, await gws.runOp("task.list", args, context.signal))),
+        result(
+          context,
+          "gws_task_list",
+          provider,
+          normalizeTaskPage(provider, await gws.runOp("task.list", args, context.signal, context)),
+        ),
     });
   }
   if (gws.allowedOps.has("task.add")) {

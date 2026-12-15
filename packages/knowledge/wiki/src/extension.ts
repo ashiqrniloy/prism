@@ -167,7 +167,7 @@ export const definition = definePackage<WikiConfig>({
     "The wiki: concepts, claims and sources in their own store, consolidated from cited evidence; reads memory read-only when installed.",
   // No required service: the wiki runs on its own sources. Long-term memory, when installed, is read through the
   // read-only `memory.ltm` service, resolved per call so the order of the packages does not matter.
-  requires: { api: 2 },
+  requires: { api: 3 },
   capabilities: ["models", "background", "session-state"],
   config: {
     type: "object",
@@ -230,7 +230,10 @@ export const definition = definePackage<WikiConfig>({
   setup(prism) {
     const config = resolveWikiConfig(prism.config, process.cwd());
     // The wiki's own store. Long-term memory is resolved per call: it may be listed after this package, or absent.
-    const store = config.store === "memory" ? createMemoryWikiStore() : createMarkdownWikiStore({ root: config.root });
+    const store =
+      config.store === "memory"
+        ? createMemoryWikiStore()
+        : createMarkdownWikiStore({ root: config.root, warn: (message) => prism.status.note("warn", message) });
     const ontology = createWikiOntology({
       store,
       ltm: () => prism.services.consume<LtmPort>(MEMORY_LTM_SERVICE),

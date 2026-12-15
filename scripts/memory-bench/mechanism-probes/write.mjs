@@ -134,7 +134,7 @@ export const probes = [
       const tool = prism.definePackage({
         name: "@probe/tool",
         version: "0.0.0",
-        requires: { api: 2 },
+        requires: { api: 3 },
         setup(api) {
           api.tools.register({
             name: "deploy_status",

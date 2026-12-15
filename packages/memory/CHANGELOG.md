@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.16.0] (release candidate)
+
+- **Breaking (plan 260.1 Task 5):** `@arnilo/prism-memory-system` now targets kernel API level **3** (`requires: { api: 3 }`).
+- `@arnilo/prism-memory-system` (**Security, behavior-changing**, plan 253 Task 9): `ltm` is an `x-prism-authority` key (it holds the store root, tool root and trigger allow-list), refused from a project manifest (`config_scope_denied`).
+
 ## [0.15.0] - 2026-12-09
 
 Requires `@arnilo/prism` `^0.15.0` (kernel API level 2). Removes working memory and unifies recall on `memory.recall` (breaking; see [migration guide](../../docs/migration.md#014x--0150)). Experimental long-term capabilities from plans 220 and 220.1 ship off by default while gate M-4.1 completes.

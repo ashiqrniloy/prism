@@ -29,15 +29,15 @@ interface CredentialResolver {
 interface CredentialContext {
   readonly package?: string;      // the package asking, when the kernel knows it
   readonly signal?: AbortSignal;
-  readonly sessionId?: string;    // kernel-set: the session of the model call (0.14.1)
-  readonly principal?: Principal; // kernel-set: that call's host principal (0.14.1)
+  readonly sessionId?: string;    // kernel-set: the session of the provider or tool call
+  readonly principal?: Principal; // kernel-set: that call's host principal
 }
 createEnvRefCredentialResolver(env?: Readonly<Record<string, string | undefined>>): CredentialResolver
 
 type SecretSource = () => Promise<string | undefined>; // @arnilo/prism/provider-kit
 refSource(resolve: (ref: string, request?: ProviderRequest) => Promise<Secret | undefined>, ref: string): () => Promise<string>
 optionalRefSource(resolve: (ref: string, request?: ProviderRequest) => Promise<Secret | undefined>, ref: string): () => Promise<string | undefined>
-PackageAPI["credentials"].resolve(ref: string, request?: ProviderRequest): Promise<Secret | undefined>
+PackageAPI["credentials"].resolve(ref: string, caller?: CredentialCaller): Promise<Secret | undefined>
 
 redactSecrets<T>(value: T, secrets: readonly (string | undefined)[]): T
 errorToErrorInfo(error: unknown, secrets?: readonly (string | undefined)[]): ErrorInfo
@@ -45,15 +45,22 @@ errorToErrorInfo(error: unknown, secrets?: readonly (string | undefined)[]): Err
 
 `secrets` must be the exact values to redact. Undefined and empty values are ignored.
 
-**Who a credential is for.** `sessionId` and `principal` are set by the kernel, never by a package. They are present when a credential is resolved for a model call the kernel is serving:
+**Who a credential is for.** The kernel supplies `sessionId`, `principal` and `signal` when the
+credential call names a live provider request or tool context. `CredentialCaller` is the union of
+`ProviderRequest` and `ToolExecutionContext`. Pass it to `credentials.resolve(ref, caller)`,
+`credentials.store(ref, secret, caller)` or `credentials.delete(ref, caller)`.
 
-- the built-in `openai-compatible` provider resolves `ModelSpec.credential` with the context of the request it serves;
-- a package provider passes the `request` its `generate` received to `credentials.resolve(ref, request)`. A `refSource` / `optionalRefSource` built from such a `resolve` does this by itself under `createRoutedProvider`;
-- a package's `models.client(...).generate(..., { session })` call carries that session's id and principal.
+- A package tool passes the context it received unchanged. A copy, including a spread, resolves
+  with only `{ package }`. The live context expires when execution settles, times out or is aborted.
+- A provider passes the request its `generate` received. Spread copies keep its private token until
+  the stream settles. `refSource` and `optionalRefSource` forward it under `createRoutedProvider`.
+  The built-in provider forwards its request automatically. A package's `models.client` call
+  can supply a session through `generate(..., { session })`.
 
-The kernel marks each request it hands a provider with a private token. A spread copy of the request keeps the token, so a provider that adds headers still resolves for its caller. An object the package builds has no token, whatever its `options.sessionId` says, and its context holds only `package`. `credentials.store(ref, secret, request?)` and `credentials.delete(ref, request?)` follow the same rule: given the kernel's request (or a spread copy), the slot's context names the call's `sessionId` and `principal`, so a slot that keeps one record per principal under one ref writes a rotated grant back for the principal it was read for; without a request, or with an object the package built, the context is `{ package }`. The principal is the run's (`RunOptions.principal`), else the agent's (`AgentConfig.principal`). It stays opaque and host-asserted: the kernel never verifies it. Use it for attribution, or to pick a credential that belongs to one user, such as an OAuth grant. Do not use it as the boundary between tenants; bind one resolver per tenant instead.
-
-The token lives only while its call's stream is open. Once the stream ends, throws, or is closed early, the kernel revokes it, so a request (or its token) that a package kept names no session afterwards.
+An omitted, fabricated or expired caller yields only `{ package }` for package credential calls.
+The principal comes from `RunOptions.principal` or the agent default. It is opaque and
+host-asserted. A resolver can use it to read and rotate one user's OAuth grant. Bind a separate
+resolver per tenant when you need tenant isolation.
 
 Two limits apply:
 
@@ -65,6 +72,8 @@ Two limits apply:
 - `CredentialResolver.resolve()` returns a `Secret` (`{ type, value, metadata? }`) or `undefined` for a ref it does not know.
 - `refSource()` throws `CredentialUnavailableError` (`credential_unavailable`) when the ref resolves to nothing; `optionalRefSource()` returns `undefined`.
 - `redactSecrets()` returns the same value shape with known string secrets replaced by `[REDACTED]`.
+  - Order: secrets are deduplicated and replaced longest first, so a secret that is a prefix of another (`abcd1234` and `abcd1234wxyz`) never leaves the longer one's tail visible.
+  - Short secrets: a secret shorter than 8 characters is replaced only as a whole token, where both neighbors are non-alphanumeric (`[A-Za-z0-9]`) or the string edge. `redactSecrets("banana a", ["a"])` gives `"banana [REDACTED]"`. A secret of 8 characters or more is replaced anywhere, inside words included.
 - `errorToErrorInfo()` returns `{ name?, message, code?, cause? }` with known secret values removed from message/cause text.
 
 ## Request/response example
@@ -102,6 +111,15 @@ console.log(error.message);
 - Keep resolved credential values local to the request path. Do not put them in registries, model configs, messages, provider events, agent events, session entries, compaction summaries, or logs.
 - 0.12's `resolveCredentialValue()` and `CredentialValueSource` (which accepted a literal string) are gone; see [Migrating to 0.13](migrate-to-0.13.md).
 
+### Per-principal keyring refs
+
+Set `namespace: "principal"` in host or user keyring configuration to scope `keyring:` reads, writes,
+and deletes to the caller's principal. Pass the live tool context or provider request through
+`PackageAPI.credentials` for private refs. Use the `shared` names for outside-run logins and
+background workers that have no principal. Shared names default to `kilo` and `openai-codex`.
+Without a principal, reads of private refs return `undefined` and writes and deletes fail. See
+[Per-principal secrets](../packages/extensions/keyring/README.md#per-principal-secrets).
+
 ### Subscription OAuth eligibility
 
 A package that refreshes tokens at request time persists the rotated record through
@@ -119,6 +137,7 @@ A future provider-local OAuth adapter needs published permission for third-party
 ## Security and performance notes
 
 - Redaction only removes exact known secret values passed to the helper. It is not a general-purpose secret detector.
+- `host.ui` requests: the display text of a package's prompt (`title`, `detail`, `message`, `placeholder`, option `label`) and the kernel's own approval confirm (hook `reason` and argument preview) pass through the agent's redactor, run-resolved secrets included, before a host sees them. Fields the host acts on (`url`, `command`, `env`, `cwd`, `ref`, `value`, option `value`) are not changed.
 - Do not pass empty strings as secrets; they are ignored.
 - `redactSecrets()` recursively walks arrays and object entries, so avoid using it on huge objects unless needed.
 - Cycle and non-JSON value handling: `redactSecrets()` is cycle-safe via an active-path `WeakSet`. Ancestor cycles render `"[Circular]"` at the back-reference instead of throwing; shared diamond references on separate branches stay structured (they are not collapsed to `"[Circular]"`). String object keys and `Map` keys are redacted like values, with deterministic `__2`/`__3`/… suffixes on collisions. `Date` and `RegExp` values are passed through unchanged; `ArrayBuffer` and typed arrays are passed through unchanged; `Map` is normalized to a plain object and `Set` to an array so the output stays JSON-compatible. `errorToErrorInfo()` tolerates a cyclic `error.cause` (rendered via `String()`). Symbols and non-enumerable properties remain outside JSON-shaped redaction.

@@ -1,4 +1,4 @@
-import { describe, it } from "bun:test";
+import { describe, it, spyOn } from "bun:test";
 import assert from "node:assert/strict";
 import {
   type AgentEvent,
@@ -12,6 +12,7 @@ import {
   type ToolDefinition,
 } from "@arnilo/prism";
 import { packageConformance, providerDone, providerTextDelta, providerToolCall, toolCallContent } from "@arnilo/prism/testing";
+import * as compile from "../compile.js";
 import guardrailPacks, { describeGuardrailPacks, GuardrailPackError, guardrailPacksConfigSchema, resolveGuardrailPacks } from "../index.js";
 
 function recordingTool(name: string, executed: string[]): ToolDefinition {
@@ -52,11 +53,33 @@ function callingProvider(tool: string, args: JsonObject, finish = true): ModelPr
   };
 }
 
+/**
+ * One tool call per turn from `script`; a `"text"` entry (and the end of the script) answers with
+ * text, which ends that run. The script is shared across runs: a later run picks up after the last text.
+ */
+function scriptedProvider(script: readonly ("text" | readonly [string, JsonObject])[]): ModelProvider {
+  let index = 0;
+  return {
+    id: "mock",
+    async *generate() {
+      const next = script[index];
+      index += 1;
+      if (next !== undefined && next !== "text") {
+        yield providerToolCall(toolCallContent(`c${index}`, next[0], next[1]));
+        yield providerDone();
+        return;
+      }
+      yield providerTextDelta("done");
+      yield providerDone();
+    },
+  };
+}
+
 function providerPackageFor(provider: ModelProvider) {
   return definePackage({
     name: "@test/guardrail-provider",
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       prism.providers.register(provider);
     },
@@ -164,6 +187,76 @@ describe("guardrail packs package", () => {
     assert.match(refusal?.message ?? "", /pack:secrets-hygiene\/no-secret-material-in-arguments/);
     assert.equal(refusal?.message.includes(fakeToken), false, "the refusal never echoes the token");
     assert.deepEqual(executed, []);
+    await agent.dispose();
+  });
+
+  it("guardrails_not_rebuilt_when_state_unchanged", async () => {
+    // Ten calls on an unchanged session state build the pack's guardrails once. Plan 259 Task 14.
+    const builds = spyOn(compile, "ruleGuardrail");
+    const executed: string[] = [];
+    try {
+      const agent = await createAgent({
+        id: "memo",
+        model: { provider: "mock", model: "m" },
+        slots: { store: createMemorySessionStore() },
+        packages: [
+          providerPackageFor(scriptedProvider(Array.from({ length: 10 }, (_, i) => ["write", { path: `f${i}` }] as const))),
+          guardrailPacks({ packs: ["validation-respect"] }),
+        ],
+        tools: { add: [recordingTool("write", executed)] },
+      });
+      const result = await (await agent.session({ id: "s", create: true })).run("go");
+      assert.equal(result.status, "completed");
+      assert.equal(executed.length, 10);
+      assert.equal(builds.mock.calls.length, 1, "one guardrail build for ten calls");
+      await agent.dispose();
+    } finally {
+      builds.mockRestore();
+    }
+  });
+
+  it("guardrails_rebuilt_after_observer_state_change", async () => {
+    const executed: string[] = [];
+    let validationPasses = false;
+    const validation: ToolDefinition = {
+      name: "run_tests",
+      parameters: { type: "object" },
+      execute: (_args, ctx) =>
+        validationPasses
+          ? { toolCallId: ctx.toolCallId, name: "run_tests", value: { ok: true } }
+          : { toolCallId: ctx.toolCallId, name: "run_tests", error: { message: "2 tests failed" } },
+    };
+    const store = createMemorySessionStore();
+    const agent = await createAgent({
+      id: "memo-observer",
+      model: { provider: "mock", model: "m" },
+      slots: { store },
+      packages: [
+        providerPackageFor(
+          scriptedProvider([
+            ["write", { path: "a" }],
+            ["run_tests", {}],
+            ["write", { path: "b" }],
+            ["write", { path: "c" }],
+            "text",
+            ["run_tests", {}],
+            ["write", { path: "d" }],
+            "text",
+          ]),
+        ),
+        guardrailPacks({ packs: ["validation-respect"] }),
+      ],
+      tools: { add: [recordingTool("write", executed), validation] },
+    });
+    const session = await agent.session({ id: "s", create: true });
+    await session.run("one");
+    assert.deepEqual(executed, ["write"], "allowed before the failed validation, denied twice after it");
+    const refusals = await refusalsOf(store, session.id);
+    assert.equal(refusals.filter((r) => r.tool === "write").length, 2);
+    // A passing validation changes the state again; the next call sees the rebuilt (empty) state.
+    validationPasses = true;
+    await session.run("two");
+    assert.deepEqual(executed, ["write", "write"], "allowed again after the passing validation");
     await agent.dispose();
   });
 

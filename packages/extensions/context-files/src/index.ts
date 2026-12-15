@@ -1,7 +1,7 @@
-import manifest from "../../package.json" with { type: "json" };
 import { dirname, join, resolve } from "node:path";
 import type { AgentState, ContextDraft, HookContext, Message, PackageAPI, PackageInstance, SystemPromptContribution } from "@arnilo/prism";
 import { composeSystemPrompt, createPathTrustPolicy, definePackage } from "@arnilo/prism";
+import manifest from "../../package.json" with { type: "json" };
 import { type ContextFilesConfig, contextFilesConfigSchema } from "./config.js";
 import { type ContextFileLayersResult, readFileMtime, resolveContextFileLayers } from "./layers.js";
 import { agentsMdCandidates, installNested, resolveNestedConfig } from "./nested.js";
@@ -20,6 +20,7 @@ interface SessionCache {
 
 interface FilesPlan {
   readonly root: string;
+  readonly onTruncate: (path: string, size: number, omitted: number) => void;
   readonly agentsMdPaths: readonly string[];
   readonly agentsMdFallbackPaths: readonly (string | undefined)[];
   readonly systemMdPaths: readonly string[];
@@ -31,7 +32,7 @@ const definition = definePackage<ContextFilesConfig>({
   name: PACKAGE,
   version: manifest.version,
   description: "AGENTS.md and SYSTEM.md context layers, trust-gated and cached per session.",
-  requires: { api: 2 },
+  requires: { api: 3 },
   capabilities: ["session-state"],
   config: contextFilesConfigSchema,
   async setup(prism) {
@@ -79,8 +80,15 @@ function planFiles(prism: PackageAPI<ContextFilesConfig>): FilesPlan {
     config.systemMd === false
       ? []
       : [join(resolvedRoot, "SYSTEM.md"), ...(globalRoot ? [join(globalRoot, ".prism", "agent", "SYSTEM.md")] : [])];
+  const warned = new Set<string>();
   return {
     root: resolvedRoot,
+    onTruncate(path, size, omitted) {
+      const key = `${size}:${path}`;
+      if (warned.has(key)) return;
+      warned.add(key);
+      prism.status.note("warn", `truncated ${path}: ${omitted} of ${size} bytes omitted`);
+    },
     agentsMdPaths,
     agentsMdFallbackPaths,
     systemMdPaths,
@@ -95,6 +103,7 @@ function unique(): (value: string, index: number, all: readonly string[]) => boo
 
 function install(prism: PackageAPI<ContextFilesConfig>, plan: FilesPlan): void {
   const sessions = prism.state.agent<Map<string, SessionCache>>("sessions", new Map());
+  prism.hooks.on("session.closed", (event) => void sessions.get().delete(event.sessionId));
   prism.hooks.on("run.started", (payload) => {
     const cached = sessions.get().get(payload.sessionId);
     sessions.get().set(payload.sessionId, { ...cached, runId: payload.runId });
@@ -144,6 +153,8 @@ async function layersFor(
   }
   cache.files = await resolveContextFileLayers({
     workspaceRoot: plan.root,
+    maxLayerBytes: prism.config.maxLayerBytes,
+    onTruncate: plan.onTruncate,
     agentsMdPaths: plan.agentsMdPaths,
     agentsMdFallbackPaths: plan.agentsMdFallbackPaths,
     systemMdPaths: plan.systemMdPaths,

@@ -1,6 +1,6 @@
 # Prism
 
-This page describes `@arnilo/prism` 0.15.0. The contract is documented page by page in [docs/index.md](docs/index.md), and [roadmap.md](roadmap.md) has the architecture and the build order.
+This page describes `@arnilo/prism` 0.16.0. The contract is documented page by page in [docs/index.md](docs/index.md), and [roadmap.md](roadmap.md) has the architecture and the build order.
 
 ## What Prism is
 
@@ -90,7 +90,7 @@ const isDangerous = (args: Record<string, unknown>) =>
 export default definePackage({
   name: "@acme/prism-audit",
   version: "1.0.0",
-  requires: { api: 2 },
+  requires: { api: 3 },
   setup(prism) {
     prism.hooks.on("tool.call", (call) => (call.name === "shell" && isDangerous(call.args) ? { deny: "blocked by audit policy" } : undefined));
     prism.hooks.on("tool.completed", (event) => {

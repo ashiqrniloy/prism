@@ -1,6 +1,7 @@
 import type { ModelProvider, ProviderRequest } from "@arnilo/prism";
 import { trimTrailingSlashes } from "@arnilo/prism";
 import {
+  createProviderMediaCache,
   createRoutedProvider,
   createSystemOneDecisionProvider,
   DEFAULT_MAX_BUFFER_BYTES,
@@ -53,6 +54,8 @@ export function createOllamaCloudProvider(options: OllamaCloudProviderOptions = 
   const baseUrl = trimTrailingSlashes(options.baseUrl ?? OLLAMA_CLOUD_DEFAULT_BASE_URL);
   const route = options.route ?? "native";
   const maxStructuredBytes = options.transport?.maxBufferBytes ?? DEFAULT_MAX_BUFFER_BYTES;
+  // The native route's media resolutions (plan 257 Task 10); the compat and decision providers own theirs.
+  const mediaCache = createProviderMediaCache();
   const compat = createRoutedProvider({
     ...(options.transport === undefined ? {} : { streamLimits: options.transport }),
     id,
@@ -87,6 +90,7 @@ export function createOllamaCloudProvider(options: OllamaCloudProviderOptions = 
           baseUrl,
           apiKey: options.apiKey,
           fetch: options.fetch,
+          mediaCache,
           ...(options.transport?.maxEventBytes === undefined ? {} : { maxLineBytes: options.transport.maxEventBytes }),
         });
         return;

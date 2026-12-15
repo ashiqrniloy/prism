@@ -74,10 +74,12 @@ use a pinned model for repeatable tests and production requirements.
 ## Capabilities
 
 Declares only provider registration and credential resolution capabilities through
-`defineProviderPackage`; requires kernel API level 1. No runtime dependency or sibling provider
+`defineProviderPackage`; requires kernel API level 3. No runtime dependency or sibling provider
 is imported. Import/setup performs no network calls.
 
 ## Cost, security, and failure behavior
+
+A failed `/models` discovery (no key, an HTTP error, a body over `transport.maxCatalogBytes`) answers the offline catalog (`openRouterModels`) instead of an empty one.
 
 Missing key records a `warn` status note and still registers the provider; a run fails with
 `credential_unavailable`. Secrets resolve per request, so rotation is observed. Provider-owned

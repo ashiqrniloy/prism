@@ -18,18 +18,18 @@
  * A ref that resolves to nothing records a `warn` status note and registers the provider anyway, so
  * `agent.models` still lists the catalog; a run then fails with `credential_unavailable`.
  */
-import { type JsonSchema, type ModelConfig, type PackageInstance, type ProviderRequest } from "@arnilo/prism";
+import { type JsonSchema, type ModelConfig, type PackageInstance } from "@arnilo/prism";
 import {
   baseUrlProperty,
   defineProviderPackage,
   modelsProperty,
-  providerPackageInstance,
   type ProviderTransportConfig,
-  refSource,
+  providerPackageInstance,
+  registerKeyedProvider,
   secretRefProperty,
   transportProperty,
 } from "@arnilo/prism/provider-kit";
-import { listCommandCodeModels } from "./models.js";
+import { commandCodeModels, listCommandCodeModels } from "./models.js";
 import { createCommandCodeProvider } from "./provider.js";
 
 /** The `apiKey` ref used when config names none. */
@@ -78,31 +78,18 @@ function definitionFor(options: CommandCodeProviderPackageOptions) {
     name: "@arnilo/prism-ai/commandcode",
     description: "Command Code provider package for Prism.",
     config: configSchema,
-    setup: async (prism) => {
+    setup: (prism) => {
       const id = options.id ?? "commandcode";
-      const ref = prism.config.apiKey ?? COMMAND_CODE_DEFAULT_API_KEY_REF;
-      const resolve = (target: string, request?: ProviderRequest) => prism.credentials.resolve(target, request);
-      const apiKey = refSource(resolve, ref);
-      // Register regardless: a credential problem must not turn into `Unknown provider`, and the
-      // catalog should still list. The note is what a host shows the user.
-      if ((await resolve(ref)) === undefined) prism.status.note("warn", `commandcode: no API key at ${ref}`);
-      const baseUrl = prism.config.baseUrl;
       const zdr = prism.config.zdr ?? false;
-      const provider = createCommandCodeProvider({
-        ...(prism.config.transport === undefined ? {} : { transport: prism.config.transport }),
+      return registerKeyedProvider(prism, {
         id,
-        baseUrl,
-        apiKey,
-        zdr,
+        ref: COMMAND_CODE_DEFAULT_API_KEY_REF,
+        label: "commandcode",
+        create: ({ apiKey, baseUrl, transport }) =>
+          createCommandCodeProvider({ ...(transport === undefined ? {} : { transport }), id, baseUrl, apiKey, zdr, fetch: options.fetch }),
+        list: listCommandCodeModels,
+        offline: commandCodeModels,
         fetch: options.fetch,
-      });
-      const configured = prism.config.models;
-      prism.providers.register({
-        ...provider,
-        async models() {
-          if (configured !== undefined) return configured;
-          return listCommandCodeModels({ provider: id, baseUrl, apiKey, fetch: options.fetch });
-        },
       });
     },
   });

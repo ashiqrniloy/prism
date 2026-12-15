@@ -62,7 +62,7 @@ const orchestrator = await createAgent({
     definePackage({
       name: "@prism-agent/build-command",
       version: "0.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       setup: (prism) => {
         prism.commands.register(workflowCommand(prism, "build", () => buildWorkflow(config, workers)));
       },
@@ -71,7 +71,7 @@ const orchestrator = await createAgent({
 });
 ```
 
-Config is refs, paths, and modes only ([`src/host/config.ts`](src/host/config.ts)):
+Config is refs, paths, and modes only ([`src/host/config.ts`](src/host/config.ts)). Save this example as a host-owned file beside the workspace, for example `/srv/prism/prism-agent.json`. Start `prism-agent` from `/srv/prism` with the workspace at `/srv/prism/workspace`.
 
 ```jsonc
 {
@@ -81,7 +81,7 @@ Config is refs, paths, and modes only ([`src/host/config.ts`](src/host/config.ts
     "research": { "provider": "openai", "model": "gpt-5" }
   },
   "storePath": ".prism/sessions.db",
-  "workspace": ".",
+  "workspace": "./workspace",
   "approval": "ask",
   "web": { "backend": "brave", "apiKey": "env:PRISM_WEB_API_KEY" },
   "gate": { "command": ["bun", "test"] },
@@ -129,8 +129,8 @@ tools as every other backend.
 > and `embeddings` load `@arnilo/prism-knowledge` (experimental): the wiki, and `memory-rag` with `rag_search` on the
 > research worker.
 
-`memory: "conversational"` (off by default) installs `@arnilo/prism-memory-system` on the research and
-coding workers with long-term memory on the conversational preset (`ltm: { preset }`). The preset archives each completed exchange verbatim,
+`memory: "conversational"` (off by default) enables the conversational long-term memory preset on the
+research and coding workers (`ltm: { preset }`). The preset archives each completed exchange verbatim,
 injects recalled exchanges for the turn's task, enables `memory.recall`/`memory.read`, and makes no
 write-path model or embedding call; retrieval is lexical. `memory.recall` and `memory.read` join the
 research worker's prompt-free allow-list; `memory.forget` and the other writes still ask.
@@ -313,7 +313,7 @@ prism-agent schedule [--config <file>]
 prism-agent recover [--agent orchestrator|coding|research] [--config <file>]
 ```
 
-`--config` defaults to `./prism-agent.json` and must name a file. Credential values stay refs in that file; they are not accepted on the command line.
+`--config` defaults to `./prism-agent.json`. Keep the file outside the configured workspace. The CLI follows symlinks and exits with code 2 if the config resolves inside the workspace or its location cannot be verified. Relative `--config` and `workspace` paths resolve from the process working directory. Credential values stay refs in the file.
 
 `run` writes each kernel `AgentEvent` as one JSON line, then a final `{"type":"prism-agent.exit","code":N}`. The host does no redaction or reshaping: the JSONL is the kernel's own event catalog. A research run then calls `research.verify` and folds the citation verdict into the exit code.
 

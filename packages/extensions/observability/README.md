@@ -82,6 +82,12 @@ The timeline projectors stamp each step with `origin` and add `byOrigin`: steps 
 
 A host decision on a gated tool call is a `hitl` step. `run.suspended` opens one step per pending decision, `status: "suspended"`, with `metadata.toolCallId`, `toolName`, and `guardrail`; `decision.resolved` settles each matching step to `approved` or `denied` and records `metadata.via` (`inline` or `resume`). A decision whose suspension this timeline never saw — an inline answer, or a durable resume over a fresh timeline — adds a settled step before the tool runs. Decision steps carry the call id, the outcome, and `via` only, never the tool arguments.
 
+A suspended run is not an error. On `run.suspended` the `invoke_agent` span and every child span still open end with status `ok` and the attribute `prism.run.suspended: true`, and the `gen_ai.invoke_agent.duration` sample is recorded with `prism.run.outcome: "suspended"`. `decision.resolved` ends nothing: the resumed run opens its own `invoke_agent` span. A workflow suspension (`workflow_suspended`) still ends its spans with `error`.
+
+With `content: "metadata"`, `gen_ai.response.finish_reasons` is a string array (`["end_turn"]`), as the OpenTelemetry GenAI conventions define it. `PrismSpan.setAttribute` takes a `PrismAttributeValue` (a scalar or a string array); a custom tracer must accept both.
+
+A timeline keeps at most `maxSteps` steps (default 1,000). Later steps are dropped, not thrown: the timeline then has `truncated: true` and `droppedSteps` (how many were dropped). A timeline under the bound has neither field.
+
 `handleDelegation` takes the delegation lifecycle (`started` / `finished` / `error` / `rejected`) with the child's `origin` and opens one `prism.agent.delegate` child span under the parent run, attributed with the same `ORIGIN_ATTRIBUTES`.
 
 ## Evaluation telemetry

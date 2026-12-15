@@ -7,7 +7,8 @@
  * for free: `get(id, sessionId)` refuses another session's id, `cancelOwned(sessionId)` kills
  * exactly that session's processes without touching another's, and the listener in `src/index.ts`
  * makes `session.closed` — also emitted for every open session by `agent.dispose()` — the kill
- * switch.
+ * switch. That also drops the session's records and deletes their spill files (plan 258 Task 3), and
+ * `dispose()` (agent dispose) disposes every registry.
  *
  * The process-session registry is the single spawner: this module never spawns a child itself.
  */
@@ -18,6 +19,7 @@ import { createProcessSessions } from "./process/sessions.js";
 import type { ProcessSandboxBackend, ProcessSession, ProcessSessions } from "./process/types.js";
 import { ProcessSessionError } from "./process/types.js";
 import type { ShellConfig } from "./shell.js";
+import type { ShellSpillDir } from "./shell-spill.js";
 import { formatSize, truncateTail } from "./truncate.js";
 
 /** Default live background processes per session. */
@@ -44,6 +46,8 @@ export interface BackgroundProcessOptions {
   /** The same adapter the shell uses; absent means native spawn on the host. */
   readonly sandbox?: ProcessSandboxBackend;
   readonly policy?: ExecutionPolicy;
+  /** Where spilled output goes: the owning session's spill directory (plan 258 Task 3). Default `os.tmpdir()`. */
+  readonly spillDir?: ShellSpillDir;
 }
 
 export interface BackgroundStartInput {
@@ -84,8 +88,13 @@ export interface BackgroundProcesses {
   readonly maxWaitSeconds: number;
   start(input: BackgroundStartInput): Promise<BackgroundStarted>;
   read(input: BackgroundReadInput): Promise<BackgroundRead>;
-  /** Kill every process this session owns. Idempotent; also runs on `session.closed`. */
+  /**
+   * Kill every process this session owns, then drop its records and delete their spill files.
+   * Idempotent; also runs on `session.closed`.
+   */
   killSession(sessionId: string): Promise<void>;
+  /** Dispose every registry: kill what still runs, delete spill files, drop records. Idempotent. */
+  dispose(): Promise<void>;
   /** Live (starting/running) processes owned by `sessionId`. */
   liveCount(sessionId: string): number;
 }
@@ -105,14 +114,19 @@ export function createBackgroundProcesses(options: BackgroundProcessOptions = {}
   // One registry per workspace root: the session library contains every cwd under its own root,
   // and a worktree-bound session runs in a directory outside the package root.
   const registries = new Map<string, ProcessSessions>();
+  let disposed = false;
+  const spillDir = options.spillDir;
 
   const sessions = (cwd: string): ProcessSessions => {
+    if (disposed) throw new ProcessSessionError("ERR_PRISM_PROCESS_STATE", "background processes are disposed");
     const existing = registries.get(cwd);
     if (existing !== undefined) return existing;
     const created = createProcessSessions({
       cwd,
       ...(options.sandbox !== undefined ? { sandbox: options.sandbox } : {}),
       ...(options.policy !== undefined ? { policy: options.policy } : {}),
+      // Held: the budget sweep after a foreground spill never deletes a live record's file.
+      ...(spillDir !== undefined ? { spillFilePath: (owner: string) => spillDir.filePath(owner, "prism-proc", { held: true }) } : {}),
       // The per-session cap below is the real bound; this only bounds the total.
       limits: {
         maxSessions: validateCodingLimit("maxTotalProcesses", options.maxTotalProcesses ?? DEFAULT_MAX_BACKGROUND_TOTAL_PROCESSES),
@@ -122,9 +136,6 @@ export function createBackgroundProcesses(options: BackgroundProcessOptions = {}
     registries.set(cwd, created);
     return created;
   };
-
-  /** The registries this session actually owns processes in. */
-  const registriesOf = (sessionId: string): ProcessSessions[] => [...new Set(owned(sessionId).map((entry) => sessions(entry.cwd)))];
 
   const owned = (sessionId: string): Tracked[] => [...tracked.values()].filter((e) => e.handle.owner === sessionId);
   const alive = (handle: ProcessSession): boolean => handle.state === "starting" || handle.state === "running";
@@ -251,10 +262,28 @@ export function createBackgroundProcesses(options: BackgroundProcessOptions = {}
     },
 
     async killSession(sessionId) {
-      const entries = owned(sessionId);
-      if (entries.length === 0) return;
-      for (const registry of registriesOf(sessionId)) await registry.cancelOwned(sessionId);
+      if (disposed) return;
       for (const [id, entry] of tracked) if (entry.handle.owner === sessionId) tracked.delete(id);
+      // Every registry, not only those `tracked` names: `prune` drops finished entries from the map early.
+      for (const registry of [...registries.values()]) {
+        try {
+          // Kill, not release: a closed session's processes stop with it.
+          await registry.cancelOwned(sessionId);
+          await registry.forgetOwned(sessionId);
+        } catch (error) {
+          // Agent dispose can overtake `session.closed`; the registry's own dispose then cleans up.
+          if (!disposed) throw error;
+        }
+      }
+    },
+
+    async dispose() {
+      if (disposed) return;
+      disposed = true;
+      tracked.clear();
+      const all = [...registries.values()];
+      registries.clear();
+      await Promise.all(all.map((registry) => registry.dispose().catch(() => undefined)));
     },
 
     liveCount(sessionId) {

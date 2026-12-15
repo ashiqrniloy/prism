@@ -70,3 +70,102 @@ export function repairUnansweredToolCalls(
   }
   return { messages: output, repaired };
 }
+
+/**
+ * Plan 255 Task 11: the repair of a branch, kept on the session across runs so a run start walks only the entries
+ * appended since the last one instead of the whole branch. Keyed by the branch it verified: its first and last
+ * entry ids, entry count and message count. A branch that does not extend it (a checkout, a tip moved by another
+ * writer, a compaction) is repaired whole and replaces it.
+ */
+export interface HistoryRepairState {
+  firstEntryId: string | undefined;
+  lastEntryId: string | undefined;
+  entryCount: number;
+  messageCount: number;
+  /** The provider view of the verified branch. Grows in place; callers copy it. */
+  readonly view: Message[];
+  /** Calls the view answered with a synthetic row, in branch order. */
+  readonly repaired: string[];
+  readonly unanswered: Set<string>;
+  /** The view ends in synthetic rows: a following tool row would move them. */
+  trailing: boolean;
+  /** Every assistant `tool_call` id on the branch (plan 243 Task 2 seeds each run's id set from it). */
+  readonly callIds: Set<string>;
+  /** The branch holds a compaction entry. */
+  readonly compacted: boolean;
+}
+
+interface BranchEntry {
+  readonly id: string;
+  readonly kind: string;
+  readonly message?: Message;
+}
+
+/** Repair the whole branch and keep the state. No calls are skipped: a resume's owned calls are never cached. */
+export function buildHistoryRepair(
+  entries: readonly BranchEntry[],
+  messages: readonly Message[],
+): { readonly repair: HistoryRepair; readonly state: HistoryRepairState } {
+  const callIds = new Set<string>();
+  const repair = repairUnansweredToolCalls(messages, undefined, callIds);
+  let compacted = false;
+  for (const entry of entries) if (entry.kind === "compaction") compacted = true;
+  const state: HistoryRepairState = {
+    firstEntryId: entries[0]?.id,
+    lastEntryId: entries.at(-1)?.id,
+    entryCount: entries.length,
+    messageCount: messages.length,
+    view: [...repair.messages],
+    repaired: [...repair.repaired],
+    unanswered: new Set(repair.repaired),
+    trailing: endsInSynthetic(repair, messages),
+    callIds,
+    compacted,
+  };
+  return { repair: { messages: state.view, repaired: state.repaired.slice() }, state };
+}
+
+/**
+ * Extend `state` with the entries `entries` holds past it, walking only those, and return the whole branch's repair,
+ * equal to `repairUnansweredToolCalls(messages)`. Answers `undefined`, leaving `state` as it was, when the branch does
+ * not extend the verified one or the new entries would change the verified view (a result for a call the view
+ * repaired, a tool row after trailing synthetic rows, a compaction); the caller then repairs the whole branch.
+ */
+export function extendHistoryRepair(
+  state: HistoryRepairState,
+  entries: readonly BranchEntry[],
+  messages: readonly Message[],
+): HistoryRepair | undefined {
+  if (entries.length < state.entryCount || messages.length < state.messageCount) return undefined;
+  if (state.entryCount > 0 && (entries[0]?.id !== state.firstEntryId || entries[state.entryCount - 1]?.id !== state.lastEntryId)) {
+    return undefined;
+  }
+  let appended = 0;
+  for (const entry of entries.slice(state.entryCount)) {
+    if (entry.kind === "compaction") return undefined;
+    if (entry.kind === "message" && entry.message) appended += 1;
+  }
+  if (messages.length - state.messageCount !== appended) return undefined;
+  const tail = messages.slice(state.messageCount);
+  if (state.trailing && tail[0]?.role === "tool") return undefined;
+  for (const message of tail) {
+    if (message.role === "assistant") continue;
+    for (const block of message.content) if (block.type === "tool_result" && state.unanswered.has(block.toolCallId)) return undefined;
+  }
+  const repair = repairUnansweredToolCalls(tail, undefined, state.callIds);
+  for (const message of repair.messages) state.view.push(message);
+  for (const id of repair.repaired) {
+    state.repaired.push(id);
+    state.unanswered.add(id);
+  }
+  if (tail.length > 0) state.trailing = endsInSynthetic(repair, tail);
+  if (state.entryCount === 0) state.firstEntryId = entries[0]?.id;
+  state.entryCount = entries.length;
+  state.lastEntryId = entries.at(-1)?.id;
+  state.messageCount = messages.length;
+  return { messages: state.view, repaired: state.repaired.slice() };
+}
+
+function endsInSynthetic(repair: HistoryRepair, messages: readonly Message[]): boolean {
+  return repair.messages !== messages && repair.messages.at(-1) !== messages.at(-1);
+}

@@ -1,16 +1,16 @@
-import { type JsonSchema, type ModelConfig, type PackageInstance, type ProviderRequest } from "@arnilo/prism";
+import { type JsonSchema, type ModelConfig, type PackageInstance } from "@arnilo/prism";
 import {
   baseUrlProperty,
   defineProviderPackage,
   modelsProperty,
-  providerPackageInstance,
   type ProviderTransportConfig,
-  refSource,
+  providerPackageInstance,
+  registerKeyedProvider,
   secretRefProperty,
   transportProperty,
 } from "@arnilo/prism/provider-kit";
+import { listOpenRouterModels, openRouterModels } from "./models.js";
 import { createOpenRouterProvider, type OpenRouterRouting } from "./provider.js";
-import { listOpenRouterModels } from "./models.js";
 
 export const OPENROUTER_DEFAULT_API_KEY_REF = "env:OPENROUTER_API_KEY";
 export interface OpenRouterProviderConfig {
@@ -73,25 +73,14 @@ function definitionFor(options: OpenRouterProviderPackageOptions) {
           throw new Error("OpenRouter appUrl must be an HTTPS URL without credentials");
       }
       const id = options.id ?? "openrouter";
-      const ref = prism.config.apiKey ?? OPENROUTER_DEFAULT_API_KEY_REF;
-      const resolve = (target: string, request?: ProviderRequest) => prism.credentials.resolve(target, request);
-      const apiKey = refSource(resolve, ref);
-      if ((await resolve(ref)) === undefined) prism.status.note("warn", `openrouter: no API key at ${ref}`);
-      const provider = createOpenRouterProvider({ ...prism.config, apiKey, id, fetch: options.fetch });
-      prism.providers.register({
-        ...provider,
-        async models() {
-          return (
-            prism.config.models ??
-            listOpenRouterModels({
-              ...(prism.config.transport?.maxCatalogBytes === undefined ? {} : { maxBodyBytes: prism.config.transport.maxCatalogBytes }),
-              provider: id,
-              baseUrl: prism.config.baseUrl,
-              apiKey,
-              fetch: options.fetch,
-            })
-          );
-        },
+      return registerKeyedProvider(prism, {
+        id,
+        ref: OPENROUTER_DEFAULT_API_KEY_REF,
+        label: "openrouter",
+        create: ({ apiKey }) => createOpenRouterProvider({ ...prism.config, apiKey, id, fetch: options.fetch }),
+        list: listOpenRouterModels,
+        offline: openRouterModels,
+        fetch: options.fetch,
       });
     },
   });
@@ -102,18 +91,18 @@ export function openrouter(options: OpenRouterProviderPackageOptions & OpenRoute
   return providerPackageInstance(definition, definitionFor, ["id", "fetch"], options);
 }
 export {
+  type ListOpenRouterModelsOptions,
+  listOpenRouterModels,
+  mapOpenRouterModel,
+  OPENROUTER_DEFAULT_BASE_URL,
+  type OpenRouterModelEntry,
+  openRouterModels,
+} from "./models.js";
+export {
   createOpenRouterProvider,
   mapOpenRouterHttpError,
   mapOpenRouterUsage,
-  openrouterSession,
   type OpenRouterProviderOptions,
   type OpenRouterRouting,
+  openrouterSession,
 } from "./provider.js";
-export {
-  listOpenRouterModels,
-  mapOpenRouterModel,
-  openRouterModels,
-  OPENROUTER_DEFAULT_BASE_URL,
-  type ListOpenRouterModelsOptions,
-  type OpenRouterModelEntry,
-} from "./models.js";

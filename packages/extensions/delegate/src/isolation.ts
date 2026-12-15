@@ -24,7 +24,10 @@ export interface IsolationMergeResult {
 
 /** The parts of the `workspace` service isolation uses; structural, so this package imports no tool package. */
 export interface IsolationWorkspace {
-  readonly worktree: { create(request: { sessionId: string }): Promise<IsolatedWorktree> };
+  readonly worktree: {
+    create(request: { sessionId: string }): Promise<IsolatedWorktree>;
+    rebind?(request: { path: string; sessionId: string; branch: string }): Promise<IsolatedWorktree>;
+  };
   merge(path: string, request: { into: string; commit?: { message: string } }): Promise<IsolationMergeResult>;
   /** Records pending changes on the worktree's branch, so a kept branch carries the work, not just its commits. */
   commit?(path: string, request: { message: string }): Promise<{ commit: string }>;

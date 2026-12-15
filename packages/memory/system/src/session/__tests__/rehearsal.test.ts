@@ -913,7 +913,7 @@ async function rehearsalAgent(
   const host = definePackage({
     name: "@test/rehearsal-host",
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     capabilities: ["session-state"],
     setup(prism) {
       prism.providers.register(provider);

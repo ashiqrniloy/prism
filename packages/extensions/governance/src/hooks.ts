@@ -5,20 +5,36 @@
  * The inline matcher is the only new policy logic; the evaluator, OPA adapter, ledger, and bounds are
  * the moved `./policy` modules.
  */
+import type { OwnershipScope } from "@arnilo/prism";
+import type { GovernanceConfig, GovernanceRule, GovernanceRuleKind } from "./config.js";
 import type { AgentIdentity } from "./identity/index.js";
-import type { GovernanceConfig, GovernanceRule } from "./config.js";
 import { createPolicyEvaluator, type PolicyEvaluateRequest, type PolicyEvaluateResult, type PolicyEvaluator } from "./policy/index.js";
 
-/** Per-call facts a rule matches on. Never persisted: `PolicyEvaluateRequest.context` is evaluator-only. */
+/**
+ * Per-request facts a rule matches on. Never persisted: `PolicyEvaluateRequest.context` is
+ * evaluator-only. `effects` is present on tool requests only; run and model requests carry the principal.
+ */
 export interface GovernanceCallContext {
-  readonly effects: readonly string[];
+  readonly effects?: readonly string[];
   readonly principalKind?: string;
   readonly principalId?: string;
 }
 
-function matchesFields(rule: GovernanceRule, toolName: string, context: GovernanceCallContext): boolean {
-  if (rule.tools && !rule.tools.includes(toolName)) return false;
-  if (rule.effects && !rule.effects.some((effect) => context.effects.includes(effect))) return false;
+/** Plan 259 Task 1: a rule applies only to the decision point it names (`on`, default `"tool"`). */
+function ruleApplies(rule: GovernanceRule, kind: GovernanceRuleKind): boolean {
+  return (rule.on ?? "tool") === kind;
+}
+
+/** The rule kind of a policy request: `run` and `model` resources are their own kinds, all else is a tool call. */
+function requestKind(resourceKind: string): GovernanceRuleKind {
+  return resourceKind === "run" || resourceKind === "model" ? resourceKind : "tool";
+}
+
+/** `subject` is the tool name for a tool rule and the model id for a model rule; a run rule has none. */
+function matchesFields(rule: GovernanceRule, subject: string, context: GovernanceCallContext): boolean {
+  if (rule.tools && !rule.tools.includes(subject)) return false;
+  if (rule.models && !rule.models.includes(subject)) return false;
+  if (rule.effects && !rule.effects.some((effect) => context.effects?.includes(effect) === true)) return false;
   if (rule.principalKinds && (context.principalKind === undefined || !rule.principalKinds.includes(context.principalKind))) {
     return false;
   }
@@ -35,13 +51,16 @@ function matchesFields(rule: GovernanceRule, toolName: string, context: Governan
  */
 export function requiredScopes(rules: readonly GovernanceRule[], toolName: string, context: GovernanceCallContext): readonly string[] {
   for (const rule of rules) {
-    if (!rule.scopes || rule.scopes.length === 0) continue;
+    if (!rule.scopes || rule.scopes.length === 0 || !ruleApplies(rule, "tool")) continue;
     if (matchesFields(rule, toolName, context)) return rule.scopes;
   }
   return [];
 }
 
-/** Inline-rule evaluator: first matching rule wins, else `config.default` (roadmap §2.9 deny by default). */
+/**
+ * Inline-rule evaluator: the first rule that applies to the request's kind and matches wins, else
+ * `config.default` (roadmap §2.9 deny by default), applied per kind.
+ */
 export function createRuleEvaluator(config: GovernanceConfig): PolicyEvaluator {
   const rules = config.rules ?? [];
   const fallback = config.default ?? "deny";
@@ -50,8 +69,9 @@ export function createRuleEvaluator(config: GovernanceConfig): PolicyEvaluator {
     policyVersion: "1",
     evaluate: (request) => {
       const context = (request.context ?? {}) as unknown as GovernanceCallContext;
+      const kind = requestKind(request.resource.kind);
       for (const rule of rules) {
-        if (matchesFields(rule, request.resource.id, context)) {
+        if (ruleApplies(rule, kind) && matchesFields(rule, request.resource.id, context)) {
           return { outcome: rule.outcome, ...(rule.reason !== undefined ? { reason: rule.reason } : {}) };
         }
       }
@@ -63,17 +83,38 @@ export function createRuleEvaluator(config: GovernanceConfig): PolicyEvaluator {
 /**
  * The identity a policy request is evaluated against when no `identity` verifier is configured.
  *
- * An agent without a host principal is evaluated as a local `agent` principal so inline rules and
- * OPA still run; with `identity` configured, `identity-hooks.ts` supplies the verified identity
- * instead. The kernel itself never synthesizes an identity (roadmap Phase 3).
+ * Uses the kernel-set `session.ownership` when present, falling back to `local/<principal or session id>`
+ * only for unscoped agents. With `identity` configured, `identity-hooks.ts` supplies the verified
+ * identity instead. The kernel itself never synthesizes an identity (roadmap Phase 3).
  */
 export function sessionIdentity(
-  session: { readonly id: string; readonly principal?: { readonly kind: string; readonly id: string } } | undefined,
+  session:
+    | {
+        readonly id: string;
+        readonly principal?: { readonly kind: string; readonly id: string };
+        readonly ownership?: OwnershipScope;
+      }
+    | undefined,
   now = Date.now(),
 ): AgentIdentity {
   const principal = session?.principal;
   const id = principal?.id ?? session?.id ?? "session";
   const kind = principal?.kind ?? "agent";
+  const ownership = session?.ownership;
+  const tenantId = ownership?.tenantId?.trim() ? ownership.tenantId : undefined;
+  const accountId = ownership?.accountId?.trim() ? ownership.accountId : undefined;
+  const userId = ownership?.userId?.trim() ? ownership.userId : undefined;
+  if (tenantId !== undefined || accountId !== undefined || userId !== undefined) {
+    return {
+      tenantId: tenantId ?? "local",
+      ...(accountId !== undefined ? { accountId } : {}),
+      ...(userId !== undefined ? { userId } : {}),
+      principal: { kind, id },
+      scopes: ["prism.session"],
+      issuedAt: new Date(now).toISOString(),
+      verified: true,
+    };
+  }
   return {
     tenantId: "local",
     userId: id,
@@ -82,16 +123,6 @@ export function sessionIdentity(
     issuedAt: new Date(now).toISOString(),
     verified: true,
   };
-}
-
-/**
- * @deprecated No replacement: nothing reads it since the 0.13 split, no compat baseline tracks it,
- * and no package subpath exports it. Removed at the next breaking cut
- * (docs/_evidence/dead-export-verification-2026-09-03.md).
- */
-export interface GovernanceEvaluation {
-  readonly result: PolicyEvaluateResult;
-  readonly context: GovernanceCallContext;
 }
 
 export function toolCallRequest(

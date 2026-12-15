@@ -38,6 +38,7 @@ test("office tools keep OOXML bytes in a contained filesystem or host artifact s
   const tools = createOfficeTools({
     filesystem: {
       root: "/workspace",
+      rootKind: "remote",
       async readFile(path) {
         const bytes = files.get(path);
         if (!bytes) throw new Error("missing file");
@@ -45,9 +46,6 @@ test("office tools keep OOXML bytes in a contained filesystem or host artifact s
       },
       async writeFile(path, bytes) {
         files.set(path, bytes);
-      },
-      async assertPathInsideRoots(roots, path) {
-        return roots[0] === "/workspace" && path.startsWith("/workspace/");
       },
     },
     artifacts: {

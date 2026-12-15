@@ -18,16 +18,18 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { JsonObject, Message, PackageAPI, RunEndPayload, ToolCallDecision, ToolResult } from "@arnilo/prism";
 import { PackageLoadError } from "@arnilo/prism";
 
-import { type ContextQueue, createContextQueue, defaultHookOutputDir } from "./async-queue.js";
+import { type ContextQueue, createContextQueue, hostSpillDir, privateSpillDir, type SpillDir } from "./async-queue.js";
 import {
   DEFAULT_HANDLER_TIMEOUT_SECONDS,
+  emptyOutcome,
   type HookHandlerInput,
   type HookOutcome,
+  hookBaseEnv,
   runCommandHandler,
   tokenizeCommand,
 } from "./handlers/command.js";
 import { type McpToolClient, runMcpToolHandler } from "./handlers/mcp.js";
-import { compileMatcher } from "./matchers.js";
+import { compileMatcher, literalAlternatives, toolMatchNames } from "./matchers.js";
 import {
   type CommandHookHandler,
   type HookDefinition,
@@ -40,7 +42,14 @@ import {
 
 /** Warning surfaced through the extension bus (`hooks:warning`) and `onWarning`. */
 export interface HooksWarning {
-  readonly code: "untrusted_handler" | "trust_all" | "handler_failed" | "handler_timed_out" | "matcher_ignored" | "seam_missing";
+  readonly code:
+    | "untrusted_handler"
+    | "trust_all"
+    | "handler_failed"
+    | "handler_timed_out"
+    | "matcher_ignored"
+    | "matcher_matches_nothing"
+    | "seam_missing";
   readonly event: HookEventName;
   readonly handler: string;
   readonly message: string;
@@ -52,7 +61,11 @@ export interface HooksJsonOptions {
   readonly cwd?: string;
   /** Digest algorithm for `hookCommandHash`; default `sha256`. */
   readonly hashAlgorithm?: string;
-  /** Spill directory for oversized context; default `<tmpdir>/hook_outputs`. */
+  /**
+   * Spill directory for oversized context. Default: a private per-agent `mkdtemp(<tmpdir>/prism-hooks-)` (mode 0700),
+   * created on first spill and removed on dispose. A host directory is created 0700 if missing and kept; a symlink or a
+   * group- or world-writable directory fails the load.
+   */
   readonly hookOutputDir?: string;
   readonly onWarning?: (warning: HooksWarning) => void;
   /**
@@ -62,6 +75,11 @@ export interface HooksJsonOptions {
   readonly allowCommands?: "all" | Readonly<Record<string, string>>;
   /** Environment for command handlers: name → `env:` / `keyring:` ref, resolved through the credentials slot. */
   readonly env?: Readonly<Record<string, string>>;
+  /**
+   * Parent variables a command hook inherits beyond the base set (`PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`,
+   * `LC_*`, `TZ`, `TERM`, `TMPDIR`, `PWD`), or `"all"` for the whole parent environment. Host code only.
+   */
+  readonly inheritEnv?: "all" | readonly string[];
 }
 
 /** Config after schema defaults: hook definitions and output caps only. Trust is in `HooksJsonOptions`. */
@@ -181,6 +199,8 @@ interface SessionHookState {
   readonly queue: ContextQueue;
   readonly preToolUse: DecisionMap<PreToolUseEntry>;
   readonly callArguments: DecisionMap<Readonly<Record<string, unknown>>>;
+  /** Runs where a failed `onFailure: "block"` Stop hook already continued the run once. */
+  readonly failureContinued: Set<string>;
 }
 
 function canonical(value: unknown): unknown {
@@ -199,6 +219,8 @@ function canonicalJson(value: unknown): string {
 
 interface HandlerRunResult {
   readonly blocked: boolean;
+  /** Every block came from a failed `onFailure: "block"` handler, not from a handler's decision. */
+  readonly failureOnly: boolean;
   /** A handler returned the common-field stop signal (`continue: false`); the Stop seam honours it. */
   readonly stopped: boolean;
   readonly reason: string;
@@ -235,19 +257,7 @@ async function withTimeout(outcome: Promise<HookOutcome>, timeoutMs: number, lab
       outcome,
       new Promise<HookOutcome>((resolve) => {
         // ponytail: the losing call keeps running detached; cancel needs an MCP client with abort support.
-        timer = setTimeout(
-          () =>
-            resolve({
-              blocked: false,
-              stopped: false,
-              reason: `${label} timed out`,
-              context: "",
-              timedOut: true,
-              failed: false,
-              exitCode: null,
-            }),
-          timeoutMs,
-        );
+        timer = setTimeout(() => resolve(emptyOutcome({ reason: `${label} timed out`, timedOut: true })), timeoutMs);
         timer.unref?.();
       }),
     ]);
@@ -257,6 +267,15 @@ async function withTimeout(outcome: Promise<HookOutcome>, timeoutMs: number, lab
 }
 
 const PACKAGE = "@arnilo/prism-extensions/hooks-json";
+
+/**
+ * The one failure-to-decision mapping: a failed or timed-out handler with `onFailure: "block"` blocks its event. An
+ * aborted hook is not a failure (the kernel already stops the run), and `"continue"` (default) only warns.
+ */
+function failureBlock(handler: HookHandler, label: string, outcome: HookOutcome): string | undefined {
+  if (handler.onFailure !== "block" || outcome.reason === "aborted") return undefined;
+  return `hooks-json denied: ${label} failed (${outcome.reason !== "" ? outcome.reason : "unknown failure"})`;
+}
 const UNPINNED_REASON = "hooks-json denied: hook script changed since it was pinned";
 
 const SECRET_REF = /^(env|keyring):[A-Za-z0-9_.\-/]+$/;
@@ -324,8 +343,19 @@ export async function compileHooks(prism: PackageAPI<HooksJsonConfig>, options: 
     }
     env[key] = credential.value;
   }
-  const _name = PACKAGE;
-  const hookOutputDir = options.hookOutputDir ?? defaultHookOutputDir();
+  const baseEnv = hookBaseEnv(options.inheritEnv);
+  let spillDir: SpillDir;
+  if (options.hookOutputDir === undefined) spillDir = privateSpillDir();
+  else {
+    try {
+      spillDir = hostSpillDir(options.hookOutputDir);
+    } catch (error) {
+      throw new PackageLoadError("config_invalid", `Package ${PACKAGE} hookOutputDir refused: ${(error as Error).message}`, {
+        package: PACKAGE,
+      });
+    }
+  }
+  prism.onDispose(() => spillDir.dispose());
   const warned = new Set<string>();
   /** Per-session state in least-recently-used order (a `Map` keeps insertion order; a touch re-inserts). */
   const sessions = new Map<string, SessionHookState>();
@@ -345,7 +375,8 @@ export async function compileHooks(prism: PackageAPI<HooksJsonConfig>, options: 
       }
     }
     state = {
-      queue: createContextQueue(config.additionalContextLimit, hookOutputDir),
+      queue: createContextQueue(config.additionalContextLimit, spillDir),
+      failureContinued: new Set(),
       preToolUse: boundedMap(),
       callArguments: boundedMap(),
     };
@@ -355,6 +386,17 @@ export async function compileHooks(prism: PackageAPI<HooksJsonConfig>, options: 
 
   const definitions = (event: HookEventName): readonly HookDefinition[] => config.events[event] ?? [];
   const configured = (event: HookEventName): boolean => definitions(event).length > 0;
+  /** Matchers compiled once at setup, not per event. */
+  const compiled = new Map<
+    HookEventName,
+    readonly { readonly definition: HookDefinition; readonly matches: (name: string) => boolean }[]
+  >();
+  for (const [event, list] of Object.entries(config.events) as [HookEventName, readonly HookDefinition[] | undefined][]) {
+    compiled.set(
+      event,
+      (list ?? []).map((definition) => ({ definition, matches: compileMatcher(definition.matcher) })),
+    );
+  }
 
   function warn(event: HookEventName, handler: string, code: HooksWarning["code"], message: string, once = false): void {
     const key = `${code}:${handler}`;
@@ -365,11 +407,13 @@ export async function compileHooks(prism: PackageAPI<HooksJsonConfig>, options: 
     prism.status.note("warn", `${code}: ${message}`.slice(0, 240));
   }
 
-  async function invoke(handler: HookHandler, input: HookHandlerInput): Promise<HookOutcome> {
+  async function invoke(handler: HookHandler, input: HookHandlerInput, signal: AbortSignal | undefined): Promise<HookOutcome> {
     if (handler.type === "command")
       return runCommandHandler(handler, input, {
         cwd: options.cwd,
+        baseEnv,
         env,
+        ...(signal === undefined ? {} : { signal }),
         ...(prism.config.maxOutputChars === undefined ? {} : { maxOutputChars: prism.config.maxOutputChars }),
       });
     const call = runMcpToolHandler(handler, input, { mcpClient: options.mcpClient });
@@ -380,29 +424,33 @@ export async function compileHooks(prism: PackageAPI<HooksJsonConfig>, options: 
     event: HookEventName,
     candidates: readonly string[] | undefined,
     input: HookHandlerInput & { readonly sessionId: string },
+    /** The run's abort signal (`HookContext.signal`); an aborted command hook is killed and takes no decision. */
+    signal?: AbortSignal,
   ): Promise<HandlerRunResult> {
     let blocked = false;
     let stopped = false;
     let reason = "";
+    /** Set when every block so far came from `onFailure: "block"`, so the Stop seam continues only once. */
+    let failureOnly = false;
     const contexts: string[] = [];
     const contextItems: { text: string; limit: number | undefined }[] = [];
     let updatedInput: Readonly<Record<string, unknown>> | undefined;
 
-    for (const definition of definitions(event)) {
-      const matcher = compileMatcher(definition.matcher);
-      if (candidates !== undefined && !candidates.some((candidate) => matcher(candidate))) continue;
+    for (const { definition, matches } of compiled.get(event) ?? []) {
+      if (candidates !== undefined && !candidates.some((candidate) => matches(candidate))) continue;
       for (const handler of definition.hooks) {
         const label = handlerLabel(handler);
         if (handler.type === "command" && !stillPinned(handler)) {
           warn(event, label, "untrusted_handler", `${label} changed since it was pinned; not run`);
           if (event === "PreToolUse") {
             blocked = true;
+            failureOnly = false;
             reason = UNPINNED_REASON;
           }
           continue;
         }
         if (handler.async === true) {
-          void invoke(handler, input)
+          void invoke(handler, input, signal)
             .then((outcome) => {
               // Late context goes to the session that invoked the handler, never the latest one.
               if (outcome.context !== "") stateFor(input.sessionId).queue.add(outcome.context, handler.additionalContextLimit);
@@ -412,13 +460,15 @@ export async function compileHooks(prism: PackageAPI<HooksJsonConfig>, options: 
             .catch((error: unknown) => warn(event, label, "handler_failed", (error as Error).message));
           continue;
         }
-        const outcome = await invoke(handler, input);
-        if (outcome.timedOut) {
-          warn(event, label, "handler_timed_out", outcome.reason);
-          continue;
-        }
-        if (outcome.failed) {
-          warn(event, label, "handler_failed", outcome.reason);
+        const outcome = await invoke(handler, input, signal);
+        if (outcome.timedOut || outcome.failed) {
+          warn(event, label, outcome.timedOut ? "handler_timed_out" : "handler_failed", outcome.reason);
+          const failure = failureBlock(handler, label, outcome);
+          if (failure !== undefined) {
+            if (!blocked) failureOnly = true;
+            blocked = true;
+            reason = reason !== "" ? reason : failure;
+          }
           continue;
         }
         if (outcome.context !== "") {
@@ -429,6 +479,7 @@ export async function compileHooks(prism: PackageAPI<HooksJsonConfig>, options: 
         if (outcome.stopped) stopped = true;
         if (outcome.blocked) {
           blocked = true;
+          failureOnly = false;
           reason = outcome.reason !== "" ? outcome.reason : reason;
           // Keep evaluating: later handlers can still contribute context, which the
           // caller drops for a blocked call (dropping beats injecting into a veto).
@@ -438,6 +489,7 @@ export async function compileHooks(prism: PackageAPI<HooksJsonConfig>, options: 
 
     return {
       blocked,
+      failureOnly: blocked && failureOnly,
       stopped,
       reason,
       context: blocked ? "" : contexts.join("\n\n"),
@@ -452,14 +504,6 @@ export async function compileHooks(prism: PackageAPI<HooksJsonConfig>, options: 
     for (const item of result.contextItems) queue.add(item.text, item.limit);
   }
 
-  if (configured("PreToolUse")) {
-    // PreToolUse now runs as a `tool.call` hook (see `setup`), not a tool-input guardrail.
-  }
-
-  if (configured("PostToolUse")) {
-    // PostToolUse now runs as a `tool.result` hook (see `setup`).
-  }
-
   if (options.allowCommands === "all") {
     warn("SessionStart", "all", "trust_all", 'allowCommands "all": every command handler runs without a hash check');
   }
@@ -471,27 +515,56 @@ export async function compileHooks(prism: PackageAPI<HooksJsonConfig>, options: 
     }
   }
 
+  if (configured("PreToolUse") || configured("PostToolUse")) {
+    // A literal tool matcher that names no registered tool (nor a Claude alias of one) guards nothing: say so once.
+    // Tools are listable only after setup, so the check runs on the first run.
+    let checked = false;
+    prism.hooks.on("run.started", () => {
+      if (checked) return;
+      checked = true;
+      const known = new Set(prism.tools.list().flatMap((tool) => toolMatchNames(tool.name)));
+      for (const event of ["PreToolUse", "PostToolUse"] as const) {
+        for (const definition of definitions(event)) {
+          for (const name of literalAlternatives(definition.matcher) ?? []) {
+            if (known.has(name)) continue;
+            warn(event, name, "matcher_matches_nothing", `${event} matcher ${JSON.stringify(name)} names no registered tool`, true);
+          }
+        }
+      }
+    });
+  }
+
   if (configured("SessionStart")) {
-    prism.hooks.on("session.opened", async (event) => {
+    prism.hooks.on("session.opened", async (event, context) => {
       const source = event.restored ? "resume" : "startup";
-      const started = await runHandlers("SessionStart", [source], {
-        event: "SessionStart",
-        sessionId: event.sessionId,
-        runId: event.runId,
-        payload: { source },
-      });
+      const started = await runHandlers(
+        "SessionStart",
+        [source],
+        {
+          event: "SessionStart",
+          sessionId: event.sessionId,
+          runId: event.runId,
+          payload: { source },
+        },
+        context.signal,
+      );
       if (started.context !== "") queueContext(event.sessionId, started);
     });
   }
 
   if (configured("UserPromptSubmit")) {
     prism.hooks.on("run.input", async (messages, context) => {
-      const result = await runHandlers("UserPromptSubmit", undefined, {
-        event: "UserPromptSubmit",
-        sessionId: context.sessionId,
-        runId: context.runId,
-        payload: { prompt: messageText(messages) },
-      });
+      const result = await runHandlers(
+        "UserPromptSubmit",
+        undefined,
+        {
+          event: "UserPromptSubmit",
+          sessionId: context.sessionId,
+          runId: context.runId,
+          payload: { prompt: messageText(messages) },
+        },
+        context.signal,
+      );
       if (result.context !== "") queueContext(context.sessionId, result);
       // `run.input` is a transform: a blocking handler rejects the run instead of returning a decision.
       return result.blocked ? context.reject(result.reason !== "" ? result.reason : "blocked by UserPromptSubmit hook") : undefined;
@@ -502,19 +575,24 @@ export async function compileHooks(prism: PackageAPI<HooksJsonConfig>, options: 
     // The kernel re-runs `tool.call` on the rewritten arguments (plan 177 Task 2) and re-gates an approved call on
     // resume. Replay a decision only for the same call and the arguments it answered (or its own rewrite), so the
     // external handler runs (and its context queues) once; changed arguments run the handlers again.
-    prism.hooks.on("tool.call", async (call) => {
+    prism.hooks.on("tool.call", async (call, context) => {
       const state = stateFor(call.sessionId);
       if (configured("PostToolUse")) state.callArguments.put(call.callId, call.args);
       const args = canonicalJson(call.args);
       const cached = state.preToolUse.get(call.callId);
       if (cached !== undefined && (cached.input === args || cached.output === args)) return cached.decision;
       state.preToolUse.delete(call.callId);
-      const result = await runHandlers("PreToolUse", [call.name], {
-        event: "PreToolUse",
-        sessionId: call.sessionId,
-        runId: call.runId,
-        payload: { tool_name: call.name, tool_input: call.args, tool_use_id: call.callId },
-      });
+      const result = await runHandlers(
+        "PreToolUse",
+        toolMatchNames(call.name),
+        {
+          event: "PreToolUse",
+          sessionId: call.sessionId,
+          runId: call.runId,
+          payload: { tool_name: call.name, tool_input: call.args, tool_use_id: call.callId },
+        },
+        context.signal,
+      );
       if (result.blocked) {
         const decision: ToolCallDecision = { deny: result.reason !== "" ? result.reason : `blocked by PreToolUse hook for ${call.name}` };
         state.preToolUse.put(call.callId, { input: args, decision });
@@ -533,17 +611,22 @@ export async function compileHooks(prism: PackageAPI<HooksJsonConfig>, options: 
 
   if (configured("PostToolUse")) {
     prism.hooks.on("tool.result", async (result, context) => {
-      const decision = await runHandlers("PostToolUse", [result.name], {
-        event: "PostToolUse",
-        sessionId: context.sessionId,
-        runId: context.runId,
-        payload: {
-          tool_name: result.name,
-          tool_input: sessions.get(context.sessionId)?.callArguments.get(result.toolCallId) ?? {},
-          tool_response: resultSummary(result),
-          tool_use_id: result.toolCallId,
+      const decision = await runHandlers(
+        "PostToolUse",
+        toolMatchNames(result.name),
+        {
+          event: "PostToolUse",
+          sessionId: context.sessionId,
+          runId: context.runId,
+          payload: {
+            tool_name: result.name,
+            tool_input: sessions.get(context.sessionId)?.callArguments.get(result.toolCallId) ?? {},
+            tool_response: resultSummary(result),
+            tool_use_id: result.toolCallId,
+          },
         },
-      });
+        context.signal,
+      );
       if (decision.context !== "") queueContext(context.sessionId, decision);
       if (decision.blocked) {
         // `tool.result` is a transform: withhold the raw result by returning an error result.
@@ -560,16 +643,28 @@ export async function compileHooks(prism: PackageAPI<HooksJsonConfig>, options: 
   if (configured("Stop")) {
     prism.hooks.on(
       "run.end",
-      async (payload: RunEndPayload) => {
-        const result = await runHandlers("Stop", undefined, {
-          event: "Stop",
-          sessionId: payload.sessionId,
-          runId: payload.runId,
-          payload: { stop_hook_active: payload.history.length > 0, turn: payload.history.length },
-        });
+      async (payload: RunEndPayload, context) => {
+        const result = await runHandlers(
+          "Stop",
+          undefined,
+          {
+            event: "Stop",
+            sessionId: payload.sessionId,
+            runId: payload.runId,
+            payload: { stop_hook_active: payload.continuations > 0, turn: payload.turn },
+          },
+          context.signal,
+        );
         // Codex: on Stop, `continue: false` wins over every continuation decision.
         if (result.stopped) return undefined;
         if (result.blocked) {
+          // A failing Stop hook would fail again on every end: continue once per run, then let the run end.
+          if (result.failureOnly) {
+            const state = stateFor(payload.sessionId);
+            if (state.failureContinued.has(payload.runId)) return undefined;
+            if (state.failureContinued.size >= 128) state.failureContinued.clear();
+            state.failureContinued.add(payload.runId);
+          }
           return { continue: { reason: result.reason !== "" ? result.reason : "blocked by Stop hook" } };
         }
         if (result.context !== "") return { continue: { reason: "additional context from Stop hook", steer: result.context } };

@@ -236,6 +236,9 @@ export function createSessionProxy(
         if (!(error instanceof RemoteError) || !CLOSE_IGNORED.has(error.code)) throw error;
       }
     },
+    [Symbol.asyncDispose]() {
+      return session.close();
+    },
     async messages() {
       const result = (await dispatcher.request("sessions.messages", { sessionId })) as unknown as { messages: readonly Message[] };
       return result.messages;

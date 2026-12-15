@@ -18,18 +18,18 @@
  * every request. A ref that resolves to nothing records a `warn` status note and registers the
  * provider anyway; a run then fails with `credential_unavailable`.
  */
-import type { JsonSchema, ModelConfig, PackageInstance, ProviderRequest } from "@arnilo/prism";
+import type { JsonSchema, ModelConfig, PackageInstance } from "@arnilo/prism";
 import {
   baseUrlProperty,
   defineProviderPackage,
   modelsProperty,
-  providerPackageInstance,
   type ProviderTransportConfig,
-  refSource,
+  providerPackageInstance,
+  registerKeyedProvider,
   secretRefProperty,
   transportProperty,
 } from "@arnilo/prism/provider-kit";
-import { listOllamaCloudModels } from "./models.js";
+import { listOllamaCloudModels, ollamaCloudModels } from "./models.js";
 import { createOllamaCloudProvider } from "./provider.js";
 
 /** The `apiKey` ref used when config names none. */
@@ -79,29 +79,25 @@ function definitionFor(options: OllamaCloudProviderPackageOptions) {
     name: "@arnilo/prism-ai/ollama-cloud",
     description: "Ollama Cloud provider package for Prism.",
     config: configSchema,
-    setup: async (prism) => {
+    setup: (prism) => {
       const id = options.id ?? "ollama-cloud";
-      const ref = prism.config.apiKey ?? OLLAMA_CLOUD_DEFAULT_API_KEY_REF;
-      const resolve = (target: string, request?: ProviderRequest) => prism.credentials.resolve(target, request);
-      const apiKey = refSource(resolve, ref);
-      if ((await resolve(ref)) === undefined) prism.status.note("warn", `ollama-cloud: no API key at ${ref}`);
-      const baseUrl = prism.config.baseUrl;
       const route = prism.config.route;
-      const provider = createOllamaCloudProvider({
-        ...(prism.config.transport === undefined ? {} : { transport: prism.config.transport }),
+      return registerKeyedProvider(prism, {
         id,
-        baseUrl,
-        apiKey,
-        route,
+        ref: OLLAMA_CLOUD_DEFAULT_API_KEY_REF,
+        label: "ollama-cloud",
+        create: ({ apiKey, baseUrl, transport }) =>
+          createOllamaCloudProvider({
+            ...(transport === undefined ? {} : { transport }),
+            id,
+            baseUrl,
+            apiKey,
+            route,
+            fetch: options.fetch,
+          }),
+        list: listOllamaCloudModels,
+        offline: ollamaCloudModels,
         fetch: options.fetch,
-      });
-      const configured = prism.config.models;
-      prism.providers.register({
-        ...provider,
-        async models() {
-          if (configured !== undefined) return configured;
-          return listOllamaCloudModels({ provider: id, baseUrl, apiKey, fetch: options.fetch });
-        },
       });
     },
   });

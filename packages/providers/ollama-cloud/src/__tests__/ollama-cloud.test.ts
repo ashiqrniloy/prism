@@ -451,6 +451,30 @@ describe("@arnilo/prism-ai/ollama-cloud discovery and balance", () => {
     assert.ok(maxActive <= 4, `max concurrent show requests was ${maxActive}`);
   });
 
+  // Plan 257 Task 6: one failing `/api/show` keeps that model (tags fields, no limits) instead of rejecting the list.
+  it("one_failing_api_show_keeps_the_other_models", async () => {
+    const entries = [
+      { model: "good", capabilities: ["completion"] },
+      { model: "broken", capabilities: ["completion", "vision"] },
+    ];
+    const models = await listOllamaCloudModels({
+      apiKey: async () => "test-key",
+      fetch: (async (input, init) => {
+        if (String(input).endsWith("/api/tags")) return new Response(JSON.stringify({ models: entries }));
+        if (String(init?.body).includes("broken")) return new Response("upstream error", { status: 500 });
+        return new Response(JSON.stringify({ model_info: { "x.context_length": 4096 }, capabilities: ["completion"] }));
+      }) as typeof fetch,
+    });
+    assert.deepEqual(
+      models.map((model) => [model.model, model.limits?.contextWindow]),
+      [
+        ["good", 4096],
+        ["broken", undefined],
+      ],
+    );
+    assert.deepEqual(models[1]!.capabilities?.input, ["text", "image"]);
+  });
+
   it("ollama_cloud_balance_parses_and_hides_key", async () => {
     const balance = await ollamaCloudBalance({
       apiKey: async () => secret,
@@ -607,5 +631,120 @@ describe("@arnilo/prism-ai/ollama-cloud native media budget (plan 245 Task 4)", 
     assert.ok(wire[0]!.content.includes("[image omitted: older than this request's media budget]"));
     assert.equal(wire[0]!.images, undefined);
     assert.equal(messages.filter((message) => message.content.some((block) => block.type === "image")).length, 33);
+  });
+});
+
+describe("@arnilo/prism-ai/ollama-cloud credential abort (plan 257 Task 4)", () => {
+  it("ollama_native_stalled_key_is_aborted", async () => {
+    let fetched = 0;
+    const provider = createOllamaCloudProvider({
+      apiKey: () => new Promise<string>(() => {}),
+      fetch: (async () => {
+        fetched += 1;
+        return new Response("{}", { status: 200 });
+      }) as unknown as typeof fetch,
+    });
+    const controller = new AbortController();
+    const started = Date.now();
+    setTimeout(() => controller.abort(new Error("native turn aborted")), 10);
+    const events = await collectProviderEvents(provider, request(gemma, { signal: controller.signal }));
+    assert.ok(Date.now() - started < 60, "abort must end the stalled key read at once");
+    const error = events.find((event) => event.type === "error");
+    assert.ok(error && error.type === "error");
+    assert.match(error.error.message, /native turn aborted/);
+    assert.equal(fetched, 0);
+  });
+});
+
+describe("@arnilo/prism-ai/ollama-cloud native tool-call ids (plan 257 Task 8)", () => {
+  it("ollama_calls_without_id_are_numbered_per_response", async () => {
+    const frame = (name: string, args: JsonObject) => ({
+      message: { role: "assistant", content: "", tool_calls: [{ function: { name, arguments: args } }] },
+      done: false,
+    });
+    const provider = createOllamaCloudProvider({
+      apiKey: async () => secret,
+      fetch: (async () =>
+        ok(
+          ndjson([
+            frame("get_weather", { city: "Paris" }),
+            frame("get_weather", { city: "Rome" }),
+            { message: { role: "assistant", content: "" }, done: true, done_reason: "stop", prompt_eval_count: 1, eval_count: 1 },
+          ]),
+        )) as unknown as typeof fetch,
+    });
+    const events = await collectProviderEvents(provider, request(gemma, { tools: [weatherTool()] }));
+    const calls = events.flatMap((event) => (event.type === "tool_call" ? [event.call] : []));
+    assert.deepEqual(
+      calls.map((call) => [call.id, call.arguments]),
+      [
+        ["call_0", { city: "Paris" }],
+        ["call_1", { city: "Rome" }],
+      ],
+    );
+  });
+});
+
+describe("@arnilo/prism-ai/ollama-cloud native byte bounds (plan 257 Task 11)", () => {
+  const structuredOptions = { options: { structuredOutput: { name: "bounded", schema: { type: "object" } } } };
+  const done = { message: { role: "assistant", content: "" }, done: true, done_reason: "stop", prompt_eval_count: 1, eval_count: 1 };
+
+  async function structuredRun(deltas: readonly string[]) {
+    const frames = [...deltas.map((content) => ({ message: { content }, done: false })), done];
+    const provider = createOllamaCloudProvider({ apiKey: async () => secret, fetch: (async () => ok(ndjson(frames))) as typeof fetch });
+    return collectProviderEvents(provider, request(gemma, structuredOptions));
+  }
+
+  it("structured_output_overflow_fires_at_the_same_byte_count", async () => {
+    // 4 × 65,536 two-byte characters = 524,288 bytes (DEFAULT_MAX_BUFFER_BYTES), half that many UTF-16 units.
+    const deltas = Array.from({ length: 4 }, () => "é".repeat(65_536));
+    const atBound = await structuredRun(deltas);
+    assert.equal(atBound.at(-1)?.type, "done");
+    const text = atBound
+      .flatMap((event) => (event.type === "content_delta" && event.content.type === "text" ? [event.content.text] : []))
+      .join("");
+    assert.equal(new TextEncoder().encode(text).byteLength, 524_288);
+
+    const error = terminalError(await structuredRun([...deltas, "x"]));
+    assert.equal(error.message, "Ollama Cloud native structured output exceeded 524288 bytes");
+  });
+
+  it("ndjson_line_bound_fires_at_the_same_byte_count", async () => {
+    const maxEventBytes = 160;
+    const lineOf = (bytes: number) => {
+      const base = JSON.stringify({ ...done, message: { role: "assistant", content: "" } });
+      const room = bytes - new TextEncoder().encode(base).byteLength;
+      const content = "é".repeat(Math.floor(room / 2)) + "x".repeat(room % 2);
+      const line = JSON.stringify({ ...done, message: { role: "assistant", content } });
+      assert.equal(new TextEncoder().encode(line).byteLength, bytes);
+      return line;
+    };
+    // One byte per chunk splits every two-byte character across reads.
+    const byteStream = (text: string) => {
+      const bytes = new TextEncoder().encode(text);
+      let index = 0;
+      return new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (index < bytes.length) controller.enqueue(bytes.slice(index, ++index));
+          else controller.close();
+        },
+      });
+    };
+    const run = (text: string) =>
+      collectProviderEvents(
+        createOllamaCloudProvider({
+          apiKey: async () => secret,
+          transport: { maxEventBytes },
+          fetch: (async () => ok(byteStream(text))) as typeof fetch,
+        }),
+        request(),
+      );
+
+    assert.equal((await run(`${lineOf(maxEventBytes)}\n`)).at(-1)?.type, "done");
+    assert.equal((await run(lineOf(maxEventBytes))).at(-1)?.type, "done");
+    for (const text of [`${lineOf(maxEventBytes + 1)}\n`, lineOf(maxEventBytes + 1), `${lineOf(maxEventBytes + 1)}\r\n`]) {
+      const error = terminalError(await run(text));
+      assert.equal(error.message, `Ollama Cloud native NDJSON line exceeded ${maxEventBytes} bytes`);
+    }
   });
 });

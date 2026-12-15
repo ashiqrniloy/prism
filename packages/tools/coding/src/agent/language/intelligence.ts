@@ -6,12 +6,11 @@
 import { readFile } from "node:fs/promises";
 import { extname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-
+import { containCodingPath, expandCodingPath } from "../../paths.js";
 import { atomicWriteUtf8File } from "../atomic-write.js";
 import { diagnosticDelta, type NormalizedDiagnostic } from "../diagnostics.js";
 import { assertExecutionAllowed, ExecutionDeniedError } from "../execution-policy.js";
 import { withFileMutationQueue } from "../file-mutation-queue.js";
-import { resolveContainedMutationPath } from "../mutation-path.js";
 import { LspClient } from "./client.js";
 import {
   type CreateLanguageIntelligenceOptions,
@@ -386,12 +385,18 @@ function resolveWorkspacePathLoose(workspaceRoot: string, file: string): string 
   return candidate;
 }
 
+/** The workspace file to open or rewrite: realpathed (`final: "follow"`), contained, and existing. */
 async function resolveWorkspaceFile(workspaceRoot: string, file: string): Promise<string> {
-  try {
-    return await resolveContainedMutationPath(workspaceRoot, file);
-  } catch (error) {
-    throw new LanguageIntelligenceError("ERR_PRISM_LSP_WORKSPACE", error instanceof Error ? error.message : String(error));
-  }
+  const root = resolve(workspaceRoot);
+  const result = await containCodingPath(expandCodingPath("diagnostics", file, root, false), [root], "follow", { mustExist: true });
+  if (result.ok) return result.path;
+  const message =
+    result.reason === "not_found"
+      ? `ENOENT: no such file or directory: ${file}`
+      : result.reason === "root_unresolvable"
+        ? `workspace root is missing or unreadable: ${root}`
+        : `path escapes workspace root: ${file}`;
+  throw new LanguageIntelligenceError("ERR_PRISM_LSP_WORKSPACE", message);
 }
 
 function fileUriFor(workspaceRoot: string, absPath: string): string {
@@ -626,7 +631,7 @@ async function applyWorkspaceEdit(
   }
 
   for (const [file, fileEdits] of byFile) {
-    const abs = await resolveContainedMutationPath(workspaceRoot, file);
+    const abs = await resolveWorkspaceFile(workspaceRoot, file);
     await withFileMutationQueue(abs, async () => {
       if (signal?.aborted) {
         throw new LanguageIntelligenceError("ERR_PRISM_LSP_TIMEOUT", "Rename aborted");

@@ -76,6 +76,7 @@ export { serializeOpenAIChatMessage } from "./codecs/openai-chat.js";
 export function mapOpenAIChatUsage(usage: unknown): Usage | undefined {
   if (!usage || typeof usage !== "object" || Array.isArray(usage)) return undefined;
   const wire = usage as OpenAIWireUsage;
+  const reasoningTokens = wire.completion_tokens_details?.reasoning_tokens;
   return normalizeUsage({
     inputTokens: wire.prompt_tokens,
     outputTokens: wire.completion_tokens,
@@ -88,6 +89,7 @@ export function mapOpenAIChatUsage(usage: unknown): Usage | undefined {
       wire.prompt_tokens_details?.cache_write_tokens ??
       wire.prompt_tokens_details?.cache_creation_input_tokens ??
       wire.cache_creation_input_tokens,
+    ...(typeof reasoningTokens === "number" && reasoningTokens > 0 ? { metadata: { reasoningTokens } } : {}),
   });
 }
 
@@ -97,6 +99,7 @@ interface OpenAIWireUsage {
   readonly total_tokens?: number;
   readonly prompt_cache_hit_tokens?: number;
   readonly cache_creation_input_tokens?: number;
+  readonly completion_tokens_details?: { readonly reasoning_tokens?: number };
   readonly prompt_tokens_details?: {
     readonly cached_tokens?: number;
     readonly cache_write_tokens?: number;

@@ -125,6 +125,27 @@ describe("hook catalog coverage", () => {
       assert.ok(limits.fired.has("run.failed"), `run.failed did not fire from ${loopName}`);
     });
 
+    it(`throwing_tool_call_handler_denies_with_fixed_reason_from_${loopName}`, async () => {
+      const { result, events, session } = await loopConformance({
+        loop,
+        probe: false,
+        hooks: (h) =>
+          h.on("tool.call", () => {
+            throw new Error("connect ECONNREFUSED db.internal:5432");
+          }),
+      });
+      assert.equal(result?.status, "completed");
+      const hookError = events.find((event) => event.type === "hook.error");
+      assert.ok(hookError?.type === "hook.error" && hookError.hook === "tool.call" && hookError.owner === "host");
+      assert.match(hookError.error.message, /db\.internal/);
+      // The model, the transcript and the ledger see only the fixed reason.
+      const transcript = JSON.stringify(await session.entries());
+      assert.match(transcript, /host:tool\.call failed/);
+      assert.doesNotMatch(transcript, /db\.internal|ECONNREFUSED/);
+      const nonHookEvents = JSON.stringify(events.filter((event) => event.type !== "hook.error"));
+      assert.doesNotMatch(nonHookEvents, /db\.internal|ECONNREFUSED/);
+    });
+
     it(`every_observe_hook_fires_from_${loopName}`, async () => {
       const { fired } = await loopConformance({ loop, emitEvents: OBSERVE_HOOKS });
       for (const name of OBSERVE_HOOKS) assert.ok(fired.has(name), `${name} did not fire from ${loopName}`);

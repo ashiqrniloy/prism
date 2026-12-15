@@ -1,7 +1,8 @@
-import { describe, it } from "bun:test";
+import { describe, it, spyOn } from "bun:test";
 import assert from "node:assert/strict";
 import { createSecretRedactor, MediaContentError } from "@arnilo/prism";
 import { pinnedFetch } from "@arnilo/prism/net";
+import { withOpaStub } from "../../__tests__/opa-stub.js";
 import { type AgentIdentity } from "../../identity/index.js";
 import { createMemoryPolicyDecisionStore, createOpaPolicyEvaluator, evaluateAndAppend, PolicyError } from "../index.js";
 import type { OpaDecisionDocument } from "../opa.js";
@@ -310,19 +311,123 @@ describe("@arnilo/prism-extensions/governance OPA adapter", () => {
     await assert.rejects(pending, (error: unknown) => error instanceof Error && error.name === "AbortError");
   });
 
-  it("applies SSRF policy to the endpoint (denial surfaces MediaContentError, zero calls, any onFailure)", async () => {
-    for (const onFailure of ["deny", "escalate"] as const) {
-      const { verifier, fetchApi } = makeVerifier({
-        url: "http://127.0.0.1:8181/v1/data/prism/allow",
-        script: () => ({ body: { result: true } }),
-        overrides: { onFailure },
+  it("applies SSRF policy to the endpoint (a named deny, or the PolicyError under escalate; zero calls)", async () => {
+    const { verifier, fetchApi } = makeVerifier({
+      url: "http://127.0.0.1:8181/v1/data/prism/allow",
+      script: () => ({ body: { result: true } }),
+    });
+    assert.deepEqual(await verifier.evaluate(request()), { outcome: "deny", reason: "OPA endpoint host is not allowed" });
+    const escalating = makeVerifier({
+      url: "http://127.0.0.1:8181/v1/data/prism/allow",
+      script: () => ({ body: { result: true } }),
+      overrides: { onFailure: "escalate" },
+    });
+    await assert.rejects(
+      async () => escalating.verifier.evaluate(request()),
+      (error: unknown) => error instanceof PolicyError && error.code === "ERR_PRISM_OPA_SSRF_DENIED",
+    );
+    assert.equal(fetchApi.calls + escalating.fetchApi.calls, 0);
+  });
+
+  it("opa_loopback_without_allow_list_is_a_named_deny", async () => {
+    // Probe P5: a real OPA stub on loopback over the default (pinned) fetch.
+    await withOpaStub(async (stub) => {
+      const evaluator = createOpaPolicyEvaluator({ url: stub.url, policyId: "p", policyVersion: "1" });
+      assert.deepEqual(await evaluator.evaluate(request()), { outcome: "deny", reason: "OPA endpoint host is not allowed" });
+      assert.equal(stub.requests.length, 0);
+    });
+  });
+
+  it("opa_loopback_with_allowed_hostname_evaluates", async () => {
+    await withOpaStub(async (stub) => {
+      const evaluator = createOpaPolicyEvaluator({
+        url: stub.url,
+        policyId: "p",
+        policyVersion: "1",
+        ssrf: { allowedHostnames: ["127.0.0.1"] },
       });
-      await assert.rejects(
-        async () => verifier.evaluate(request()),
-        (error: unknown) => error instanceof MediaContentError && error.code === "ssrf_denied",
-      );
-      assert.equal(fetchApi.calls, 0);
+      assert.equal((await evaluator.evaluate(request())).outcome, "allow");
+      assert.equal(stub.requests.length, 1);
+    });
+  });
+
+  it("an allow-list that does not name the loopback endpoint still denies it", async () => {
+    await withOpaStub(async (stub) => {
+      const evaluator = createOpaPolicyEvaluator({
+        url: stub.url,
+        policyId: "p",
+        policyVersion: "1",
+        ssrf: { allowedHostnames: ["opa.example.internal"] },
+      });
+      assert.deepEqual(await evaluator.evaluate(request()), { outcome: "deny", reason: "OPA endpoint host is not allowed" });
+      assert.equal(stub.requests.length, 0);
+    });
+  });
+
+  it("a plaintext non-loopback endpoint is refused before any lookup, even when allow-listed", async () => {
+    const evaluator = createOpaPolicyEvaluator({
+      url: "http://opa.example.internal:8181/v1/data/prism/allow",
+      policyId: "p",
+      policyVersion: "1",
+      ssrf: { allowedHostnames: ["opa.example.internal"] },
+    });
+    assert.deepEqual(await evaluator.evaluate(request()), { outcome: "deny", reason: "OPA endpoint host is not allowed" });
+  });
+
+  it("opa_headers_use_pinned_fetch", async () => {
+    // Before plan 259 Task 2 the package sent headers through the global fetch, skipping DNS pinning.
+    let globalCalls = 0;
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async () => {
+      globalCalls += 1;
+      throw new Error("global fetch must not be used");
+    }) as unknown as typeof fetch);
+    try {
+      await withOpaStub(async (stub) => {
+        const evaluator = createOpaPolicyEvaluator({
+          url: stub.url,
+          policyId: "p",
+          policyVersion: "1",
+          ssrf: { allowedHostnames: ["127.0.0.1"] },
+          headers: () => ({ authorization: "Bearer pinned" }),
+        });
+        assert.equal((await evaluator.evaluate(request())).outcome, "allow");
+        assert.deepEqual(stub.requests, ["Bearer pinned"]);
+      });
+    } finally {
+      fetchSpy.mockRestore();
     }
+    assert.equal(globalCalls, 0);
+  });
+
+  it("headers resolve per evaluation, and a resolver failure is a credential deny without its message", async () => {
+    let n = 0;
+    const seen: string[] = [];
+    const { verifier } = makeVerifier({
+      script: () => ({ body: { result: true } }),
+      overrides: {
+        headers: () => ({ authorization: `Bearer t${++n}` }),
+        fetch: (async (_input: RequestInfo | URL, init?: RequestInit) => {
+          seen.push(String((init?.headers as Record<string, string> | undefined)?.authorization));
+          return new Response(JSON.stringify({ result: true }), { status: 200 });
+        }) as typeof fetch,
+      },
+    });
+    await verifier.evaluate(request());
+    await verifier.evaluate(request());
+    assert.deepEqual(seen, ["Bearer t1", "Bearer t2"]);
+
+    const failing = makeVerifier({
+      script: () => ({ body: { result: true } }),
+      overrides: {
+        headers: () => {
+          throw new Error("token sk-live-leak");
+        },
+      },
+    });
+    const denied = await failing.verifier.evaluate(request());
+    assert.equal(denied.outcome, "deny");
+    assert.equal(denied.reason, "OPA credential unavailable: OPA headers could not be resolved");
+    assert.equal(failing.fetchApi.calls, 0);
   });
 
   it("default OPA path pins DNS through the core pinnedFetch primitive", async () => {
@@ -367,5 +472,120 @@ describe("@arnilo/prism-extensions/governance OPA adapter", () => {
       () => createOpaPolicyEvaluator({ url: "not a url", policyId: "p", policyVersion: "v" }),
       (error: unknown) => error instanceof PolicyError && error.code === "ERR_PRISM_POLICY_VALIDATION",
     );
+  });
+});
+
+describe("OPA decision cache (plan 259 Task 4)", () => {
+  const later = () => new Date(Date.now() + 3_600_000).toISOString();
+  const fresh = (outcome: "allow" | "deny" = "allow") => ({ body: { result: { outcome, expiresAt: later() } } });
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  it("opa_fresh_decision_is_served_from_cache", async () => {
+    let resolves = 0;
+    const { verifier, fetchApi } = makeVerifier({
+      script: () => fresh(),
+      overrides: { headers: () => ({ authorization: `Bearer t${++resolves}` }) },
+    });
+    const first = await verifier.evaluate(request());
+    const second = await verifier.evaluate(request());
+    assert.equal(fetchApi.calls, 1, "equal input before expiresAt is one request");
+    assert.equal(resolves, 1, "a hit costs no headers resolve");
+    assert.equal(first.outcome, "allow");
+    assert.equal(second.outcome, "allow");
+    assert.equal(first.evidenceRefs, undefined);
+    assert.deepEqual(second.evidenceRefs, ["opa_cache:hit"]);
+    await verifier.evaluate(request({ resource: { kind: "mailbox", id: "sent" } }));
+    assert.equal(fetchApi.calls, 2, "a different input document is a miss");
+  });
+
+  it("opa_decision_without_expiry_is_not_cached", async () => {
+    const { verifier, fetchApi } = makeVerifier({ script: () => ({ body: { result: true } }) });
+    await verifier.evaluate(request());
+    await verifier.evaluate(request());
+    assert.equal(fetchApi.calls, 2);
+  });
+
+  it("opa_cache_respects_max_age and OPA's own expiresAt", async () => {
+    const aged = makeVerifier({ script: () => fresh(), overrides: { cacheMaxAgeMs: 20 } });
+    await aged.verifier.evaluate(request());
+    await aged.verifier.evaluate(request());
+    assert.equal(aged.fetchApi.calls, 1);
+    await sleep(40);
+    await aged.verifier.evaluate(request());
+    assert.equal(aged.fetchApi.calls, 2, "past cacheMaxAgeMs the decision is asked again");
+
+    const soon = makeVerifier({
+      script: () => ({ body: { result: { outcome: "allow", expiresAt: new Date(Date.now() + 30).toISOString() } } }),
+    });
+    await soon.verifier.evaluate(request());
+    await soon.verifier.evaluate(request());
+    assert.equal(soon.fetchApi.calls, 1);
+    await sleep(60);
+    await soon.verifier.evaluate(request());
+    assert.equal(soon.fetchApi.calls, 2, "a cached decision never outlives OPA's expiresAt");
+
+    const past = makeVerifier({ script: () => ({ body: { result: { outcome: "allow", expiresAt: "2020-01-01T00:00:00.000Z" } } }) });
+    await past.verifier.evaluate(request());
+    await past.verifier.evaluate(request());
+    assert.equal(past.fetchApi.calls, 2, "an already expired decision is not cached");
+  });
+
+  it("opa_cache_is_bounded (least recently used dropped; 0 disables)", async () => {
+    const { verifier, fetchApi } = makeVerifier({ script: () => fresh(), overrides: { cacheMaxEntries: 2 } });
+    const on = (id: string) => request({ resource: { kind: "mailbox", id } });
+    await verifier.evaluate(on("a"));
+    await verifier.evaluate(on("b"));
+    await verifier.evaluate(on("a")); // hit: a is now most recent
+    await verifier.evaluate(on("c")); // evicts b
+    assert.equal(fetchApi.calls, 3);
+    await verifier.evaluate(on("a"));
+    await verifier.evaluate(on("c"));
+    assert.equal(fetchApi.calls, 3, "a and c stay cached");
+    await verifier.evaluate(on("b"));
+    assert.equal(fetchApi.calls, 4, "b was dropped");
+
+    const off = makeVerifier({ script: () => fresh(), overrides: { cacheMaxEntries: 0 } });
+    await off.verifier.evaluate(request());
+    await off.verifier.evaluate(request());
+    assert.equal(off.fetchApi.calls, 2);
+
+    assert.throws(
+      () => createOpaPolicyEvaluator({ url: ISSUER_URL, policyId: "p", policyVersion: "v", cacheMaxEntries: -1 }),
+      (error: unknown) => error instanceof PolicyError && error.code === "ERR_PRISM_POLICY_LIMITS",
+    );
+  });
+
+  it("opa_failure_is_not_cached", async () => {
+    const { verifier, fetchApi } = makeVerifier({
+      script: (call) => (call === 1 ? { status: 500 } : call === 2 ? { raw: "not json" } : fresh()),
+    });
+    const a = await verifier.evaluate(request());
+    const b = await verifier.evaluate(request());
+    assert.equal(a.outcome, "deny");
+    assert.equal(b.outcome, "deny");
+    const c = await verifier.evaluate(request());
+    assert.equal(c.outcome, "allow");
+    assert.equal(fetchApi.calls, 3, "a handleFailure deny is never served from the cache");
+
+    const version = makeVerifier({
+      script: () => fresh(),
+      overrides: { requirePolicyVersion: "rev-2" },
+    });
+    await version.verifier.evaluate(request());
+    await version.verifier.evaluate(request());
+    assert.equal(version.fetchApi.calls, 2, "a version-mismatch deny is not cached");
+  });
+
+  it("opa_cache_hit_is_audited", async () => {
+    const store = createMemoryPolicyDecisionStore();
+    const { verifier, fetchApi } = makeVerifier({ script: () => fresh("deny") });
+    await evaluateAndAppend(request(), { store, evaluator: verifier, id: "d1" });
+    await evaluateAndAppend(request(), { store, evaluator: verifier, id: "d2" });
+    assert.equal(fetchApi.calls, 1);
+    const page = await store.query({ tenantId: "tenant-1", userId: "user-1" });
+    const byId = new Map(page.items.map((record) => [record.id, record]));
+    assert.deepEqual(byId.get("d1")?.evidenceRefs, []);
+    assert.deepEqual(byId.get("d2")?.evidenceRefs, ["opa_cache:hit"]);
+    assert.equal(byId.get("d2")?.outcome, "deny");
   });
 });

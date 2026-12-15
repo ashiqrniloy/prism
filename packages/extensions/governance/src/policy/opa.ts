@@ -1,7 +1,9 @@
 import { assertSsrfAllowedUrl, MediaContentError, type SecretRedactor, type SsrfPolicy } from "@arnilo/prism";
-import { pinnedFetch } from "@arnilo/prism/net";
+import { isLoopbackHostname, pinnedFetch } from "@arnilo/prism/net";
+import { canonicalJson } from "./canonical.js";
 import { PolicyError } from "./errors.js";
 import { createPolicyEvaluator } from "./evaluator.js";
+import { DEFAULT_POLICY_LIMITS } from "./limits.js";
 import { assertNoUnrestrictedPayload } from "./prepare.js";
 import type { PolicyEvaluateRequest, PolicyEvaluateResult, PolicyEvaluator } from "./types.js";
 
@@ -10,7 +12,12 @@ import type { PolicyEvaluateRequest, PolicyEvaluateResult, PolicyEvaluator } fro
  * `{"input": <document>}` over native fetch. No OPA SDK dependency.
  *
  * - Endpoint URL is host-pinned and SSRF-checked (`assertSsrfAllowedUrl`);
- *   SSRF denials surface the core `MediaContentError`, never a policy outcome.
+ *   an SSRF refusal (URL precheck or pinned DNS) is `ERR_PRISM_OPA_SSRF_DENIED`
+ *   and fails closed like the transport codes below (plan 259 Task 2). `ssrf`
+ *   names a private endpoint the host trusts; a loopback endpoint it names is
+ *   reached over plaintext `http:` (a sidecar), any other host needs `https:`.
+ * - `headers` resolves request headers per evaluation (rotation); a throw is
+ *   `ERR_PRISM_OPA_CREDENTIAL_UNAVAILABLE` and never carries a header value.
  * - Default input carries only redacted actor refs (tenant/account/user/
  *   principal/sponsor/scopes + action + resource) — never prompts, tool args,
  *   JWTs, or credentials. Hosts opt into bounded context via `mapInput`;
@@ -23,9 +30,17 @@ import type { PolicyEvaluateRequest, PolicyEvaluateResult, PolicyEvaluator } fro
  *   (`ERR_PRISM_OPA_VERSION_MISMATCH`).
  * - Redirects are never followed; response body read is capped; retries are
  *   bounded (default 0, hard 2) and only for timeout/transport/5xx.
+ * - Decision cache (plan 259 Task 4): a mapped decision carrying `expiresAt` is
+ *   cached under the canonical JSON of the input document (after `mapInput`)
+ *   until `expiresAt` or `cacheMaxAgeMs`, whichever is earlier; at most
+ *   `cacheMaxEntries` entries, least recently used dropped first (`0`
+ *   disables). A decision without `expiresAt` and any failure are never
+ *   cached. A hit skips the `headers` resolve and the request, and carries the
+ *   evidence ref `opa_cache:hit`.
  * - Frozen error codes: ERR_PRISM_OPA_TIMEOUT, ERR_PRISM_OPA_TRANSPORT,
  *   ERR_PRISM_OPA_RESPONSE_PARSE, ERR_PRISM_OPA_RESPONSE_BOUNDS,
- *   ERR_PRISM_OPA_DECISION_MAPPING, ERR_PRISM_OPA_VERSION_MISMATCH.
+ *   ERR_PRISM_OPA_DECISION_MAPPING, ERR_PRISM_OPA_VERSION_MISMATCH,
+ *   ERR_PRISM_OPA_SSRF_DENIED, ERR_PRISM_OPA_CREDENTIAL_UNAVAILABLE.
  */
 
 export type OpaDecisionDocument = Readonly<Record<string, unknown>>;
@@ -141,8 +156,80 @@ export interface OpaPolicyEvaluatorOptions {
   readonly maxInputBytes?: number;
   readonly maxResponseBytes?: number;
   readonly maxRetries?: number;
+  /** Exact hosts or CIDRs the endpoint may be; a listed loopback host may use plaintext `http:`. */
   readonly ssrf?: SsrfPolicy;
+  /**
+   * Request headers, resolved once per evaluation so a rotated credential is sent on the next call.
+   * A `PolicyError` it throws keeps its message (never put a header value in it); any other throw is
+   * reported without its message. Either way the evaluation fails as `ERR_PRISM_OPA_CREDENTIAL_UNAVAILABLE`.
+   */
+  readonly headers?: (request: PolicyEvaluateRequest) => Readonly<Record<string, string>> | Promise<Readonly<Record<string, string>>>;
+  /** Most cached decisions (default 1,024); `0` disables the cache. Only decisions with `expiresAt` are cached. */
+  readonly cacheMaxEntries?: number;
+  /** Longest a cached decision is served, in ms (default 60,000); never past the decision's own `expiresAt`. */
+  readonly cacheMaxAgeMs?: number;
   readonly fetch?: typeof fetch;
+}
+
+/** The evidence ref a decision served from the cache carries. */
+const CACHE_HIT_REF = "opa_cache:hit";
+
+const DEFAULT_CACHE_MAX_ENTRIES = 1024;
+const DEFAULT_CACHE_MAX_AGE_MS = 60_000;
+
+interface CachedDecision {
+  readonly result: PolicyEvaluateResult;
+  readonly until: number;
+}
+
+/** Bounded LRU of fresh decisions, keyed by the canonical input document. */
+function createDecisionCache(maxEntries: number, maxAgeMs: number) {
+  const entries = new Map<string, CachedDecision>();
+  return {
+    get(key: string): PolicyEvaluateResult | undefined {
+      const hit = entries.get(key);
+      if (!hit) return undefined;
+      entries.delete(key);
+      if (Date.now() >= hit.until) return undefined;
+      entries.set(key, hit);
+      return hit.result;
+    },
+    set(key: string, result: PolicyEvaluateResult): void {
+      if (maxEntries === 0 || result.expiresAt === undefined) return;
+      const now = Date.now();
+      const until = Math.min(Date.parse(result.expiresAt), now + maxAgeMs);
+      if (!(until > now)) return;
+      entries.delete(key);
+      const stored = Object.freeze({
+        ...result,
+        ...(result.evidenceRefs ? { evidenceRefs: Object.freeze([...result.evidenceRefs]) } : {}),
+      });
+      entries.set(key, { result: stored, until });
+      while (entries.size > maxEntries) entries.delete(entries.keys().next().value as string);
+    },
+  };
+}
+
+function cacheSetting(name: string, value: number | undefined, fallback: number): number {
+  const out = value ?? fallback;
+  // Host-set: the host's value is the cap (plan 239 Task 5).
+  if (!Number.isSafeInteger(out) || out < 0)
+    throw new PolicyError(`${name} must be a non-negative safe integer`, "ERR_PRISM_POLICY_LIMITS");
+  return out;
+}
+
+/** The canonical input document, or undefined when it is not canonical JSON (then the decision is not cached). */
+function cacheKey(doc: OpaDecisionDocument): string | undefined {
+  try {
+    return canonicalJson(doc);
+  } catch {
+    return undefined;
+  }
+}
+
+function withCacheHitRef(result: PolicyEvaluateResult): PolicyEvaluateResult {
+  const refs = [CACHE_HIT_REF, ...(result.evidenceRefs ?? []).filter((ref) => ref !== CACHE_HIT_REF)];
+  return { ...result, evidenceRefs: refs.slice(0, DEFAULT_POLICY_LIMITS.maxEvidenceRefs) };
 }
 
 const FAILURE_REASONS: Record<string, string> = {
@@ -152,7 +239,33 @@ const FAILURE_REASONS: Record<string, string> = {
   ERR_PRISM_OPA_RESPONSE_BOUNDS: "OPA response exceeded bounds",
   ERR_PRISM_OPA_VERSION_MISMATCH: "OPA policy version mismatch",
   ERR_PRISM_OPA_DECISION_MAPPING: "OPA decision could not be mapped",
+  ERR_PRISM_OPA_SSRF_DENIED: "OPA endpoint host is not allowed",
+  ERR_PRISM_OPA_CREDENTIAL_UNAVAILABLE: "OPA credential unavailable",
 };
+
+const SSRF_DENIED = "ERR_PRISM_OPA_SSRF_DENIED";
+const CREDENTIAL_UNAVAILABLE = "ERR_PRISM_OPA_CREDENTIAL_UNAVAILABLE";
+
+/** An SSRF refusal as the named OPA code; the host name stays out of the reason. */
+function ssrfDenied(): PolicyError {
+  return new PolicyError(FAILURE_REASONS[SSRF_DENIED]!, SSRF_DENIED);
+}
+
+function isSsrfRefusal(error: unknown): boolean {
+  return error instanceof MediaContentError && (error.code === "ssrf_denied" || error.code === "unsupported_url_scheme");
+}
+
+async function resolveRequestHeaders(
+  headers: OpaPolicyEvaluatorOptions["headers"],
+  request: PolicyEvaluateRequest,
+): Promise<Readonly<Record<string, string>> | undefined> {
+  if (!headers) return undefined;
+  try {
+    return await headers(request);
+  } catch (error) {
+    throw new PolicyError(error instanceof PolicyError ? error.message : "OPA headers could not be resolved", CREDENTIAL_UNAVAILABLE);
+  }
+}
 
 async function readBoundedBody(response: Response, maxBytes: number): Promise<string> {
   const reader = response.body?.getReader();
@@ -178,7 +291,7 @@ interface OpaEnvelope {
   readonly provenance?: { readonly bundles?: Readonly<Record<string, { readonly revision?: string }>> };
 }
 
-/** One bounded POST attempt; throws PolicyError (or MediaContentError on SSRF). */
+/** One bounded POST attempt; throws PolicyError (an SSRF refusal is `ERR_PRISM_OPA_SSRF_DENIED`). */
 async function callOpa(
   url: URL,
   body: string,
@@ -186,8 +299,14 @@ async function callOpa(
   limits: OpaLimits,
   ssrf: SsrfPolicy | undefined,
   fetchImpl: typeof fetch,
+  headers: Readonly<Record<string, string>> | undefined,
 ): Promise<OpaEnvelope> {
-  assertSsrfAllowedUrl(url.toString(), ssrf);
+  try {
+    assertSsrfAllowedUrl(url.toString(), ssrf);
+  } catch (error) {
+    if (isSsrfRefusal(error)) throw ssrfDenied();
+    throw error;
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), limits.timeoutMs);
   const signal = request.signal ? AbortSignal.any([request.signal, controller.signal]) : controller.signal;
@@ -195,13 +314,15 @@ async function callOpa(
   try {
     response = await fetchImpl(url.toString(), {
       method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json" },
+      headers: { ...headers, "content-type": "application/json", accept: "application/json" },
       body,
       signal,
       redirect: "manual",
     });
   } catch (error) {
-    if (error instanceof MediaContentError) throw error; // pinned DNS/redirect denials stay security errors
+    // A refused address (URL or pinned DNS answer) is the SSRF code; a redirect, failed lookup, or
+    // timeout from the pinned fetch is a transport failure like any other.
+    if (isSsrfRefusal(error)) throw ssrfDenied();
     if (request.signal?.aborted) throw error;
     if (error instanceof Error && error.name === "AbortError") {
       throw new OpaFetchError("OPA decision timed out", "ERR_PRISM_OPA_TIMEOUT");
@@ -242,9 +363,18 @@ export function createOpaPolicyEvaluator(options: OpaPolicyEvaluatorOptions): Po
     maxResponseBytes: options.maxResponseBytes,
     maxRetries: options.maxRetries,
   });
+  const cacheMaxEntries = cacheSetting("cacheMaxEntries", options.cacheMaxEntries, DEFAULT_CACHE_MAX_ENTRIES);
+  const cache =
+    cacheMaxEntries > 0
+      ? createDecisionCache(cacheMaxEntries, cacheSetting("cacheMaxAgeMs", options.cacheMaxAgeMs, DEFAULT_CACHE_MAX_AGE_MS))
+      : undefined;
   const onFailure = options.onFailure ?? "deny";
   const mapInput = options.mapInput ?? defaultOpaMapInput;
   const mapDecision = options.mapDecision ?? defaultOpaMapDecision;
+  // A loopback endpoint the host names in `ssrf` (a sidecar) is reached over plaintext and must
+  // resolve to loopback; `callOpa` has already checked the URL against that allow-list.
+  const allowLoopback =
+    isLoopbackHostname(url.hostname) && Boolean(options.ssrf?.allowedHostnames?.length || options.ssrf?.allowedCidrs?.length);
   const pinnedEvaluateFetch = (input: RequestInfo | URL, init?: RequestInit) => {
     // Default path: DNS-pinned, redirect-free OPA decision fetches via the core
     // pinnedFetch primitive (0.2.1 task 4); hosts may inject their own fetch.
@@ -252,6 +382,7 @@ export function createOpaPolicyEvaluator(options: OpaPolicyEvaluatorOptions): Po
     return pinnedFetch(url, init, {
       errorPrefix: "OPA decision",
       hostnameErrorPrefix: "OPA decision",
+      allowLoopback,
       ssrf: options.ssrf,
     });
   };
@@ -266,12 +397,17 @@ export function createOpaPolicyEvaluator(options: OpaPolicyEvaluatorOptions): Po
     policyVersion: options.policyVersion,
     async evaluate(request) {
       let envelope: OpaEnvelope;
+      let key: string | undefined;
       try {
         const doc = await mapInput(request);
         if (typeof doc !== "object" || doc === null) {
           throw new PolicyError("mapInput must return an object", "ERR_PRISM_POLICY_VALIDATION");
         }
         assertNoUnrestrictedPayload(doc);
+        // Before the headers resolve: a fresh hit costs no credentials resolve and no request.
+        key = cache ? cacheKey(doc) : undefined;
+        const cached = key !== undefined ? cache?.get(key) : undefined;
+        if (cached) return withCacheHitRef(cached);
         let body: string;
         try {
           body = JSON.stringify({ input: doc });
@@ -281,7 +417,8 @@ export function createOpaPolicyEvaluator(options: OpaPolicyEvaluatorOptions): Po
         if (Buffer.byteLength(body, "utf8") > limits.maxInputBytes) {
           throw new PolicyError(`OPA input exceeds ${limits.maxInputBytes} bytes`, "ERR_PRISM_OPA_RESPONSE_BOUNDS");
         }
-        envelope = await retryingCall(url, body, request, limits, options.ssrf, fetchImpl);
+        const headers = await resolveRequestHeaders(options.headers, request);
+        envelope = await retryingCall(url, body, request, limits, options.ssrf, fetchImpl, headers);
       } catch (error) {
         return handleFailure(error, onFailure);
       }
@@ -312,6 +449,7 @@ export function createOpaPolicyEvaluator(options: OpaPolicyEvaluatorOptions): Po
           ...(result.evidenceRefs !== undefined ? { evidenceRefs: options.redactor.redact([...result.evidenceRefs]) } : {}),
         };
       }
+      if (key !== undefined) cache?.set(key, result);
       return result;
     },
   });
@@ -324,11 +462,12 @@ async function retryingCall(
   limits: OpaLimits,
   ssrf: SsrfPolicy | undefined,
   fetchImpl: typeof fetch,
+  headers: Readonly<Record<string, string>> | undefined,
 ): Promise<OpaEnvelope> {
   let last: unknown;
   for (let attempt = 0; attempt <= limits.maxRetries; attempt++) {
     try {
-      return await callOpa(url, body, request, limits, ssrf, fetchImpl);
+      return await callOpa(url, body, request, limits, ssrf, fetchImpl, headers);
     } catch (error) {
       last = error;
       if (attempt < limits.maxRetries && isRetryable(error)) continue;
@@ -347,6 +486,10 @@ function isRetryable(error: unknown): boolean {
 
 function handleFailure(error: unknown, onFailure: "deny" | "escalate"): PolicyEvaluateResult | never {
   if (onFailure === "escalate") throw error;
+  if (error instanceof PolicyError && error.code === CREDENTIAL_UNAVAILABLE) {
+    // The detail names the header and its ref, never a value.
+    return { outcome: "deny", reason: `${FAILURE_REASONS[CREDENTIAL_UNAVAILABLE]}: ${error.message}` };
+  }
   if (error instanceof PolicyError && FAILURE_REASONS[error.code]) {
     return { outcome: "deny", reason: FAILURE_REASONS[error.code] };
   }

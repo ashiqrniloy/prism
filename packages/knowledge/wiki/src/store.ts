@@ -19,6 +19,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { resolveContainedPath } from "@arnilo/prism";
 import { MemoryValidationError } from "@arnilo/prism-memory-system/core";
 import { reviewConceptFile } from "./ontology/review.js";
 import {
@@ -100,6 +101,17 @@ export interface WikiStore {
 }
 
 const SOURCE_ID = /^[0-9a-f]{12}$/;
+
+/**
+ * The one path a source record may name: `sources/<dir>/extract.md`, `<dir>` a single plain segment. A `source.json`
+ * sits in a directory a checked-in wiki controls, so any other shape (`..`, an absolute path, another source's
+ * directory) is refused. Returns `<dir>`, or `undefined` for any other path.
+ */
+function sourceDirOf(path: string): string | undefined {
+  const match = /^sources\/([^/\\]+)\/extract\.md$/.exec(path);
+  const dir = match?.[1];
+  return dir === undefined || dir === "." || dir === ".." ? undefined : dir;
+}
 
 /** The id a staged source directory gets: stable for the directory, 12 hex characters like every cited id. */
 export function wikiSourceId(rawDir: string): string {
@@ -326,7 +338,12 @@ interface DiskScopeState extends WikiScopeState {
 }
 
 /** The markdown store under `root`. */
-export function createMarkdownWikiStore(options: { readonly root: string; readonly now?: () => Date }): WikiStore {
+export function createMarkdownWikiStore(options: {
+  readonly root: string;
+  readonly now?: () => Date;
+  /** Told once per source load which `sources/` directories were skipped for a malformed `source.json` path. */
+  readonly warn?: (message: string) => void;
+}): WikiStore {
   const root = options.root;
   const now = options.now ?? (() => new Date());
   const loaded = new Map<WikiScopeLevel, Map<string, WikiConceptRecord>>();
@@ -409,6 +426,7 @@ export function createMarkdownWikiStore(options: { readonly root: string; readon
   async function loadSources(): Promise<Map<string, WikiSourceRecord>> {
     if (sourceCache !== undefined) return sourceCache;
     const map = new Map<string, WikiSourceRecord>();
+    const skipped: string[] = [];
     let dirs: string[] = [];
     try {
       dirs = await readdir(join(root, "sources"));
@@ -420,6 +438,10 @@ export function createMarkdownWikiStore(options: { readonly root: string; readon
       if (raw === null || typeof raw !== "object") continue;
       const entry = raw as Record<string, unknown>;
       if (typeof entry.id !== "string" || !SOURCE_ID.test(entry.id) || typeof entry.path !== "string") continue;
+      if (sourceDirOf(entry.path) !== dir) {
+        skipped.push(dir);
+        continue;
+      }
       if (typeof entry.title !== "string" || typeof entry.contentHash !== "string" || typeof entry.createdAt !== "string") continue;
       if (!isStringList(entry.keywords ?? [])) continue;
       map.set(entry.id, {
@@ -431,6 +453,10 @@ export function createMarkdownWikiStore(options: { readonly root: string; readon
         createdAt: entry.createdAt,
         ...(typeof entry.refused === "string" ? { refused: entry.refused } : {}),
       });
+    }
+    if (skipped.length > 0) {
+      const named = skipped.map((dir) => JSON.stringify(dir.slice(0, 80))).join(", ");
+      options.warn?.(`wiki: skipped ${skipped.length} source(s) whose source.json path is not sources/<dir>/extract.md: ${named}`);
     }
     sourceCache = map;
     return map;
@@ -468,7 +494,7 @@ export function createMarkdownWikiStore(options: { readonly root: string; readon
       return [...(await loadSources()).values()];
     },
     async putSource(record, _extract) {
-      if (!record.path.startsWith("sources/") || !record.path.endsWith("/extract.md")) {
+      if (sourceDirOf(record.path) === undefined) {
         throw new MemoryValidationError("a wiki source lives at sources/<id>/extract.md");
       }
       const dir = join(root, dirname(record.path));
@@ -479,7 +505,9 @@ export function createMarkdownWikiStore(options: { readonly root: string; readon
     async sourceText(id) {
       const record = (await loadSources()).get(id);
       if (record === undefined) return undefined;
-      return readText(join(root, record.path));
+      // Contained read: a linked extract or source directory that leaves the wiki is not read.
+      const contained = await resolveContainedPath(record.path, { roots: [root], links: "follow", mustExist: true });
+      return contained.ok ? readText(contained.path) : undefined;
     },
     async bindings(scope) {
       const known = bindingCache.get(scope);

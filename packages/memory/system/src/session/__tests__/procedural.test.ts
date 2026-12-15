@@ -163,7 +163,7 @@ async function session(
   const host = definePackage({
     name: "@test/procedural-host",
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       prism.providers.register(provider);
       prism.tools.register({
@@ -505,7 +505,7 @@ describe("procedure writers end to end (plan 220.1 Task 3)", () => {
     const hostSkills = definePackage({
       name: "@acme/host-skills",
       version: "1.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       setup(prism) {
         const accept: MemorySkillAcceptHandler = async (draft) => {
           await mkdir(join(skillsDir, draft.name));

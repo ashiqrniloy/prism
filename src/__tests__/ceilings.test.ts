@@ -65,6 +65,7 @@ describe("ceilings (plan 239 Task 4)", () => {
         externalStateBytes: 8 * MiB,
         branchReadPages: 64,
         toolConcurrency: 16,
+        askPreviewChars: 32_768,
       },
     );
     assert.equal(resolveCeilings().maxResponseBytes, HARD_RUN_LIMITS.maxResponseBytes);
@@ -117,7 +118,7 @@ describe("ceilings (plan 239 Task 4)", () => {
     const probe = definePackage({
       name: "probe",
       version: "1.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       setup(prism) {
         seen.api = prism as PackageAPI<never>;
         try {
@@ -187,7 +188,19 @@ describe("ceilings (plan 239 Task 4)", () => {
       runId: "run",
       sessionId: "s",
       status: "running",
-      counters: {},
+      counters: {
+        turns: 0,
+        providerAttempts: 0,
+        toolRounds: 0,
+        toolCalls: 0,
+        wallTimeMs: 0,
+        requestBytes: 0,
+        responseBytes: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        totalTokens: 0,
+        cost: 0,
+      },
       padding: "x".repeat(4096),
     };
     assert.equal(parseAgentRunState(state).runId, "run");

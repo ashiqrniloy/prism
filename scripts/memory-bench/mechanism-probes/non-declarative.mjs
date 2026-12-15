@@ -943,7 +943,7 @@ async function denyWinsOverAsk(dir) {
     const policy = prism.definePackage({
       name: "@probe/policy",
       version: "1.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       setup(api) {
         api.hooks.on("tool.call", (payload) => (payload.name === "bash" ? { deny: "policy: no pushes" } : undefined));
       },

@@ -1,12 +1,12 @@
-import { afterEach, describe, it } from "bun:test";
+import { afterEach, describe, it, spyOn } from "bun:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, open, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createAgent, type ProviderRequest } from "@arnilo/prism";
+import { createAgent, definePackage, type ProviderRequest } from "@arnilo/prism";
 import { providerPackage } from "@arnilo/prism/provider-kit";
 import { createMockProvider, packageConformance, providerDone } from "@arnilo/prism/testing";
-import contextFiles, { contextFiles as files, readContextFileLayers } from "../index.js";
+import contextFiles, { type ContextFilesConfig, contextFiles as files, readContextFileLayers } from "../index.js";
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -36,6 +36,88 @@ function systemText(request: ProviderRequest | undefined): string {
 }
 
 describe("@arnilo/prism-extensions/context-files package", () => {
+  it("root_layer_over_bound_is_cut_and_noted", async () => {
+    const root = await tempRoot();
+    const path = join(root, "AGENTS.md");
+    await writeFile(path, `é\n${"x".repeat(2 ** 20 - 3)}`);
+    const captured: ProviderRequest[] = [];
+    const agent = await createAgent({
+      model: { provider: "mock", model: "m" },
+      packages: [capturingProvider(captured), files({ root })],
+    });
+    try {
+      for (let i = 0; i < 3; i++) {
+        if (i === 2) await writeFile(path, "x".repeat(65537));
+        await (await agent.session()).run("hi");
+      }
+      assert.equal(systemText(captured[0]).length < 65536, true);
+      assert.equal(systemText(captured[0]), "é\n[truncated: 1048573 bytes omitted from AGENTS.md]");
+      assert.equal(systemText(captured[2]), "[truncated: 65537 bytes omitted from AGENTS.md]");
+      assert.equal(agent.inspect().statusNotes.filter((n) => n.level === "warn" && n.message.includes(path)).length, 2);
+    } finally {
+      await agent.dispose();
+    }
+  });
+
+  it("root_layer_read_is_bounded", async () => {
+    const root = await tempRoot();
+    const path = join(root, "SYSTEM.md");
+    await writeFile(path, `abc\n${"x".repeat(10000)}`);
+    const handle = await open(path);
+    const read = spyOn(Object.getPrototypeOf(handle), "read");
+    try {
+      const layers = await readContextFileLayers({ systemMdPath: path, maxLayerBytes: 4 });
+      assert.deepEqual(
+        read.mock.calls.map((args) => args[2]),
+        [5],
+      );
+      assert.equal(layers[0]?.text, "abc\n[truncated: 10000 bytes omitted from SYSTEM.md]");
+    } finally {
+      read.mockRestore();
+      await handle.close();
+    }
+    await writeFile(path, "abcd");
+    assert.equal((await readContextFileLayers({ systemMdPath: path, maxLayerBytes: 4 }))[0]?.text, "abcd");
+  });
+
+  it("session_caches_released_on_close", async () => {
+    const root = await tempRoot();
+    const caches = new Map<string, Map<string, unknown>>();
+    const observed = definePackage<ContextFilesConfig>({
+      ...contextFiles,
+      setup(prism) {
+        return contextFiles.setup({
+          ...prism,
+          state: {
+            ...prism.state,
+            agent(key, initial) {
+              if (initial instanceof Map) caches.set(key, initial);
+              return prism.state.agent(key, initial);
+            },
+          },
+        });
+      },
+    });
+    const agent = await createAgent({
+      model: { provider: "mock", model: "m" },
+      packages: [capturingProvider([]), observed({ root })],
+    });
+    try {
+      const a = await agent.session();
+      const b = await agent.session();
+      await a.run("a");
+      await b.run("b");
+      const maps = ["sessions", "nested-sessions"].map((key) => caches.get(key));
+      for (const map of maps) assert.equal(map?.size, 2);
+      await a.close();
+      for (const map of maps) assert.deepEqual([...(map?.keys() ?? [])], [b.id]);
+      await b.close();
+      for (const map of maps) assert.equal(map?.size, 0);
+    } finally {
+      await agent.dispose();
+    }
+  });
+
   it("context_files_package_conformance", async () => {
     const root = await tempRoot();
     const result = await packageConformance(files({ root }));

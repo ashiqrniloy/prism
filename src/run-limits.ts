@@ -96,6 +96,9 @@ export const HARD_RUN_LIMITS = Object.freeze({
   maxResponseBytes: 64 * 1024 * 1024,
 });
 
+/** Default `ceilings.askPreviewChars`: the longest argument preview a kernel `host.ui` confirm shows (plan 255 Task 10). */
+const DEFAULT_ASK_PREVIEW_CHARS = 32_768;
+
 const CEILING_NAMES = [
   "maxRequestBytes",
   "maxResponseBytes",
@@ -112,6 +115,7 @@ const CEILING_NAMES = [
   "externalStateBytes",
   "branchReadPages",
   "toolConcurrency",
+  "askPreviewChars",
 ] as const satisfies readonly (keyof AgentCeilings)[];
 
 /** The shipped ceilings, read at call time so module order never matters. */
@@ -132,6 +136,7 @@ function defaultCeilings(): ResolvedAgentCeilings {
     externalStateBytes: MAX_EXTERNAL_STATE_BYTES,
     branchReadPages: DEFAULT_MAX_BRANCH_PAGES,
     toolConcurrency: MAX_TOOL_CONCURRENCY,
+    askPreviewChars: DEFAULT_ASK_PREVIEW_CHARS,
   };
 }
 
@@ -449,7 +454,8 @@ export class RunLimitTracker {
     return this.costCurrency;
   }
   snapshot(): RunLimitCounters {
-    const elapsed = Math.ceil(performance.now() - this.startedAt);
+    // A resumed run continues from its stored wall counter (plan 255 Task 3); the stored `deadlineAt` still decides the limit.
+    const elapsed = this.counters.wallTimeMs + Math.ceil(performance.now() - this.startedAt);
     return {
       ...this.counters,
       wallTimeMs: this.limits.maxWallTimeMs === null ? elapsed : Math.min(this.limits.maxWallTimeMs, elapsed),

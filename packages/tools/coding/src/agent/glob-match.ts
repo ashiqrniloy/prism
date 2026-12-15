@@ -82,25 +82,33 @@ export function validateGlobPattern(pattern: string, maxPatternBytes: number, op
   }
 }
 
+/**
+ * Two-pointer wildcard match: on a mismatch, resume after the last `*` with
+ * one more segment character consumed by it. O(pattern × segment), no
+ * recursion, so a model-supplied pattern cannot backtrack exponentially.
+ */
 function matchSegment(pattern: string, segment: string): boolean {
-  function go(pi: number, si: number): boolean {
-    if (pi === pattern.length) return si === segment.length;
+  let pi = 0;
+  let si = 0;
+  let starPi = -1;
+  let starSi = 0;
+  while (si < segment.length) {
     const pc = pattern[pi];
-    if (pc === "*") {
-      if (pi === pattern.length - 1) return true;
-      for (let k = si; k <= segment.length; k++) {
-        if (go(pi + 1, k)) return true;
-      }
+    if (pi < pattern.length && (pc === "?" || pc === segment[si])) {
+      pi++;
+      si++;
+    } else if (pc === "*") {
+      starPi = pi++;
+      starSi = si;
+    } else if (starPi !== -1) {
+      pi = starPi + 1;
+      si = ++starSi;
+    } else {
       return false;
     }
-    if (pc === "?") {
-      if (si >= segment.length) return false;
-      return go(pi + 1, si + 1);
-    }
-    if (si >= segment.length || pc !== segment[si]) return false;
-    return go(pi + 1, si + 1);
   }
-  return go(0, 0);
+  while (pattern[pi] === "*") pi++;
+  return pi === pattern.length;
 }
 
 function splitPattern(pattern: string): string[] {
@@ -112,23 +120,46 @@ function splitPattern(pattern: string): string[] {
   return parts;
 }
 
-function matchSegments(patternParts: readonly string[], pathParts: readonly string[], pi: number, pj: number): boolean {
-  while (pi < patternParts.length) {
-    const part = patternParts[pi];
-    if (part === "**") {
-      pi++;
-      if (pi === patternParts.length) return true;
-      for (let k = pj; k <= pathParts.length; k++) {
-        if (matchSegments(patternParts, pathParts, pi, k)) return true;
+/**
+ * Segment-level match with `**`. Runs of `**` are collapsed before this is
+ * called, and failed (pattern index, path index) states are memoised, so a
+ * pattern with k `**` on a depth-d path costs O(k × d) segment checks.
+ */
+function matchSegments(patternParts: readonly string[], pathParts: readonly string[]): boolean {
+  const width = pathParts.length + 1;
+  const failed = new Set<number>();
+  const go = (pi: number, pj: number): boolean => {
+    while (pi < patternParts.length) {
+      const part = patternParts[pi];
+      if (part === "**") {
+        pi++;
+        if (pi === patternParts.length) return true;
+        for (let k = pj; k <= pathParts.length; k++) {
+          const key = pi * width + k;
+          if (failed.has(key)) continue;
+          if (go(pi, k)) return true;
+          failed.add(key);
+        }
+        return false;
       }
-      return false;
+      if (pj >= pathParts.length) return false;
+      if (!matchSegment(part, pathParts[pj])) return false;
+      pi++;
+      pj++;
     }
-    if (pj >= pathParts.length) return false;
-    if (!matchSegment(part, pathParts[pj])) return false;
-    pi++;
-    pj++;
+    return pj === pathParts.length;
+  };
+  return go(0, 0);
+}
+
+/** Collapse consecutive `**` segments: a run of them matches exactly what one does. */
+function collapseGlobstars(parts: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const part of parts) {
+    if (part === "**" && out[out.length - 1] === "**") continue;
+    out.push(part);
   }
-  return pj === pathParts.length;
+  return out;
 }
 
 /** Match a workspace-relative path against a glob pattern using `/` separators. */
@@ -136,7 +167,7 @@ export function matchGlobPattern(pattern: string, path: string): boolean {
   const patternParts = splitPattern(pattern);
   const pathParts = splitPattern(path);
   if (patternParts.length === 0) return pathParts.length === 0;
-  return matchSegments(patternParts, pathParts, 0, 0);
+  return matchSegments(collapseGlobstars(patternParts), pathParts);
 }
 
 /** A path predicate for one pattern, brace-expanded (bounded) unless disabled. */

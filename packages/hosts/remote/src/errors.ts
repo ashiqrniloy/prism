@@ -9,6 +9,7 @@ export type RemoteErrorCode =
   | "not_initialized"
   | "protocol_unsupported"
   | "unauthorized"
+  | "forbidden"
   | "forbidden_host"
   | "forbidden_origin"
   | "body_too_large"
@@ -52,6 +53,7 @@ const JSON_RPC_CODES: Record<RemoteErrorCode, number> = {
   unauthenticated_bind: -32013,
   nothing_to_continue: -32014,
   overloaded: -32015,
+  forbidden: -32016,
 };
 
 export function jsonRpcCodeOf(code: RemoteErrorCode): number {

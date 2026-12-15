@@ -1,5 +1,5 @@
 import type { JsonObject } from "../contracts.js";
-import { merge as mergeConfig } from "../packages/config.js";
+import { mergeJson as mergeConfig } from "../json-safe.js";
 import type { SlotName } from "../slots/index.js";
 import { ManifestError } from "./errors.js";
 import { assertSlotOwners, isInstalledEntry, type ManifestEntry, type ManifestScope, type PrismManifestV1 } from "./format.js";

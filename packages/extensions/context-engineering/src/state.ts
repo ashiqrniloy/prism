@@ -17,14 +17,14 @@
  */
 import type { JsonObject, JsonValue } from "@arnilo/prism";
 import {
-  createAttentionFoldLedger,
-  createAttentionStickyFrontier,
   type AttentionFoldLedger,
   type AttentionStickyFrontier,
+  createAttentionStickyFrontier,
   parseAttentionStickyFrontier,
   restoreAttentionStickyFrontier,
   serializeAttentionStickyFrontier,
 } from "./attention.js";
+import { readFoldBodies } from "./fold-row.js";
 
 export const ATTENTION_STATE_KEY = "contextEngineering.attention";
 /** Cache-aware fold batch frontier (plan 194 Task 4): the tool-call ids already cleared. */
@@ -60,13 +60,7 @@ export function writeFrontier(frontier: AttentionStickyFrontier): JsonObject {
 
 /** Rebuild the ledger from the log's records, newest last, capped at {@link MAX_LEDGER_BODIES}. */
 export function readLedger(entries: readonly JsonValue[]): AttentionFoldLedger {
-  const ledger = createAttentionFoldLedger();
-  for (const entry of entries) {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
-    const record = entry as { readonly id?: unknown; readonly body?: unknown };
-    if (typeof record.id !== "string" || typeof record.body !== "string") continue;
-    ledger.bodies.set(record.id, record.body);
-  }
+  const ledger = { bodies: readFoldBodies(entries) };
   while (ledger.bodies.size > MAX_LEDGER_BODIES) {
     const oldest = ledger.bodies.keys().next();
     if (oldest.done) break;

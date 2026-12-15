@@ -14,7 +14,8 @@ import {
   loadTextResource,
   type CredentialResolver,
 } from "../index.js";
-import { createPathTrustPolicy, isPathInside, isPathInsideReal } from "../node/trust.js";
+import { resolveContainedPath } from "../node/contained-path.js";
+import { createPathTrustPolicy, isPathInside } from "../node/trust.js";
 
 const tmp = () => mkdtemp(join(tmpdir(), "prism-test-"));
 
@@ -87,7 +88,7 @@ describe("settings auth trust security", () => {
 
     const target = join(link, "secret.txt");
     assert.equal(isPathInside(root, target), true);
-    assert.equal(await isPathInsideReal(root, target), false);
+    assert.equal((await resolveContainedPath(target, { roots: [root] })).ok, false);
     const decision = await createPathTrustPolicy({ trustedRoots: [root] }).check({ kind: "resource", target });
     assert.equal(decision.trusted, false);
   });
@@ -101,12 +102,32 @@ describe("settings auth trust security", () => {
     const link = join(dir, "link");
     await symlink(root, link);
 
-    assert.equal(await isPathInsideReal(link, file), true);
+    assert.equal((await resolveContainedPath(file, { roots: [link] })).ok, true);
     assert.equal((await createPathTrustPolicy({ trustedRoots: [link] }).check({ kind: "resource", target: file })).trusted, true);
   });
 
   it("fails closed when trusted root cannot be resolved", async () => {
-    assert.equal(await isPathInsideReal("/nonexistent/root", "/nonexistent/root/file"), false);
+    const contained = await resolveContainedPath("/nonexistent/root/file", { roots: ["/nonexistent/root"] });
+    assert.deepEqual(contained, { ok: false, reason: "root_unresolvable", input: "/nonexistent/root/file" });
+    assert.equal(
+      (await createPathTrustPolicy({ trustedRoots: ["/nonexistent/root"] }).check({ kind: "resource", target: "/nonexistent/root/file" }))
+        .trusted,
+      false,
+    );
+  });
+
+  it("path_trust_policy_checks_a_missing_target_against_its_nearest_ancestor", async () => {
+    const dir = await tmp();
+    const root = join(dir, "root");
+    const outside = join(dir, "outside");
+    await mkdir(root, { recursive: true });
+    await mkdir(outside, { recursive: true });
+    await symlink(outside, join(root, "dirlink"));
+    const policy = createPathTrustPolicy({ trustedRoots: [root] });
+    // Two missing levels under an in-root directory: trusted (the parent-only rule refused this).
+    assert.equal((await policy.check({ kind: "resource", target: join(root, "new", "deeper", "f") })).trusted, true);
+    // Two missing levels under a link to the outside: the nearest ancestor is outside.
+    assert.equal((await policy.check({ kind: "resource", target: join(root, "dirlink", "new", "f") })).trusted, false);
   });
 
   it("blocks an untrusted tool before validation and execution", async () => {
@@ -138,5 +159,31 @@ describe("settings auth trust security", () => {
   it("redacts known secrets through redactor helper", () => {
     const redactor = createSecretRedactor(["token-value"]);
     assert.deepEqual(redactor.redact({ text: "token-value" }), { text: "[REDACTED]" });
+  });
+});
+
+describe("createStaticPermissionPolicy closed allow list (plan 257 Task 13)", () => {
+  const request = { kind: "tool", target: "echo", action: "execute" } as const;
+
+  it("empty_allow_list_denies_everything", async () => {
+    const decision = await createStaticPermissionPolicy({ allow: [] }).check(request);
+    assert.deepEqual(decision, { allowed: false, reason: "Permission not allowed: tool:echo:execute" });
+    await assert.rejects(() => assertPermission(createStaticPermissionPolicy({ allow: [], deny: [] }), request), /Permission not allowed/);
+  });
+
+  it("absent_allow_list_allows_what_is_not_denied", async () => {
+    assert.equal((await createStaticPermissionPolicy({}).check(request)).allowed, true);
+    assert.equal((await createStaticPermissionPolicy({ deny: ["tool:other:execute"] }).check(request)).allowed, true);
+    assert.deepEqual(await createStaticPermissionPolicy({ deny: ["tool:echo:execute"] }).check(request), {
+      allowed: false,
+      reason: "Permission denied: tool:echo:execute",
+    });
+  });
+
+  it("deny_wins_over_allow", async () => {
+    const policy = createStaticPermissionPolicy({ allow: ["tool:echo:execute"], deny: ["tool:echo:execute"] });
+    assert.deepEqual(await policy.check(request), { allowed: false, reason: "Permission denied: tool:echo:execute" });
+    const listed = createStaticPermissionPolicy({ allow: ["tool:echo:execute"] });
+    assert.deepEqual(await listed.check(request), { allowed: true });
   });
 });

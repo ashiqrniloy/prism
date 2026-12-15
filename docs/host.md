@@ -29,6 +29,13 @@ fail closed on `unavailable` rather than assume an answer.
 
 Every request also carries `package` and `sessionId?`, both set by the kernel.
 
+When a `tool.call` handler returns `{ ask }`, the kernel sends its own `confirm`: `title` is `Approve tool "<name>"`
+and `detail` is the ask reason, a newline, and the call's arguments as indented JSON with sorted keys; the whole
+confirm (reason included) passes through the run's redactor, and the arguments are never cut. A call whose rendered arguments are longer than
+`AgentConfig.ceilings.askPreviewChars` (default 32,768 characters) is not prompted: it is handled as an
+`unavailable` answer — it suspends with the full call in its pending decision for the host's own review path, or
+is denied under `approvals: "deny"`. A host never approves a call from a cut-down view.
+
 ### Terminal
 
 A `terminal` request asks the host to run an interactive command (a vendor login) where the person can see it:
@@ -94,6 +101,12 @@ decision it cannot show yet and answer it later with `resume(decisions)`.
 `title`, `detail`, `options`, and `notify.message` are authored by the package, which may be
 third-party. A host renders them as text: never as markup, never as a command, never as a path.
 `ref` is not free text — it is validated against the ref grammar before any host sees it.
+
+Before a package's request reaches the host, the kernel passes its display text — `title`, `detail`,
+`message`, `placeholder`, and each option's `label` — through the agent's redactor, which includes the
+secrets the credentials slot resolved or stored during this run. A known secret shows as `[REDACTED]`.
+Data the host acts on is not changed: `url`, `command`, `env`, `cwd`, `ref`, `value`, and option `value`.
+Redaction removes known secret values only; it does not make package text trusted.
 
 ## Outputs / response / events
 

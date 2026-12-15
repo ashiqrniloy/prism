@@ -15,6 +15,7 @@ import { createAgent } from "../index.js";
 import {
   assertRecordedStreamConforms,
   createRoutedProvider,
+  mapOpenAIChatUsage,
   type OpenAIChatEventsOptions,
   openAIChatBody,
   openAIChatEvents,
@@ -506,6 +507,86 @@ describe("OpenAI Chat codec: reasoning_details provenance (plan 245 Task 5)", ()
       replayed([{ type: "thinking", text: "r", data: JSON.stringify(entry) }]).reasoning_details,
       [entry],
       "legacy entry replays",
+    );
+  });
+});
+
+describe("OpenAI Chat codec: calls without index (plan 257 Task 8)", () => {
+  const toolCalls = (events: readonly ProviderEvent[]) => events.flatMap((event) => (event.type === "tool_call" ? [event.call] : []));
+  const deltaIndexes = (events: readonly ProviderEvent[]) =>
+    events.flatMap((event) => (event.type === "tool_call_delta" ? [[event.index, event.id]] : []));
+  const chunk = (toolCall: JsonObject) => ({ choices: [{ delta: { tool_calls: [toolCall] } }] });
+  const finish = { choices: [{ delta: {}, finish_reason: "tool_calls" }] };
+
+  it("chat_calls_without_index_are_not_merged", async () => {
+    const events = await eventsOf([
+      chunk({ id: "call_a", type: "function", function: { name: "read", arguments: '{"x":1}' } }),
+      chunk({ id: "call_b", type: "function", function: { name: "write", arguments: '{"y":2}' } }),
+      finish,
+    ]);
+    assert.equal(events.at(-1)?.type, "done");
+    const calls = toolCalls(events);
+    assert.deepEqual(
+      calls.map((call) => [call.id, call.name, call.arguments, call.argumentsError]),
+      [
+        ["call_a", "read", { x: 1 }, undefined],
+        ["call_b", "write", { y: 2 }, undefined],
+      ],
+    );
+  });
+
+  it("chat_id_less_continuation_appends_to_its_call", async () => {
+    const events = await eventsOf([
+      chunk({ id: "call_a", type: "function", function: { name: "read", arguments: '{"x"' } }),
+      chunk({ function: { arguments: ":1}" } }),
+      chunk({ id: "call_b", type: "function", function: { name: "write", arguments: '{"y"' } }),
+      chunk({ function: { arguments: ":2}" } }),
+      // Repeating the held id is a continuation, not a new call.
+      chunk({ id: "call_b", function: { arguments: "" } }),
+      finish,
+    ]);
+    assert.deepEqual(
+      toolCalls(events).map((call) => [call.id, call.arguments]),
+      [
+        ["call_a", { x: 1 }],
+        ["call_b", { y: 2 }],
+      ],
+    );
+  });
+
+  it("chat_split_call_gets_a_new_delta_index", async () => {
+    const events = await eventsOf([
+      chunk({ id: "call_a", type: "function", function: { name: "read", arguments: "{}" } }),
+      chunk({ id: "call_b", type: "function", function: { name: "write", arguments: "{" } }),
+      chunk({ function: { arguments: "}" } }),
+      // A later wire index 1 must not land on the split call's index.
+      chunk({ index: 1, id: "call_c", type: "function", function: { name: "list", arguments: "{}" } }),
+      finish,
+    ]);
+    assert.deepEqual(deltaIndexes(events), [
+      [0, "call_a"],
+      [1, "call_b"],
+      [1, undefined],
+      [2, "call_c"],
+    ]);
+    assert.deepEqual(
+      toolCalls(events).map((call) => [call.id, call.name, call.arguments]),
+      [
+        ["call_a", "read", {}],
+        ["call_b", "write", {}],
+        ["call_c", "list", {}],
+      ],
+    );
+  });
+});
+
+describe("OpenAI Chat codec: reasoning tokens (plan 257 Task 9)", () => {
+  it("chat_usage_carries_reasoning_tokens", () => {
+    const usage = mapOpenAIChatUsage({ prompt_tokens: 10, completion_tokens: 20, completion_tokens_details: { reasoning_tokens: 12 } });
+    assert.deepEqual(usage?.metadata, { reasoningTokens: 12 });
+    assert.equal(
+      mapOpenAIChatUsage({ prompt_tokens: 1, completion_tokens: 1, completion_tokens_details: { reasoning_tokens: 0 } })?.metadata,
+      undefined,
     );
   });
 });

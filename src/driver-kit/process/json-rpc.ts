@@ -9,7 +9,10 @@ const DEFAULT_MAX_LINE_BYTES = 1_048_576;
 export interface JsonRpcPeerOptions {
   readonly readable: Readable;
   readonly writable: Writable;
-  /** Answers a server→client request. A throw becomes a JSON-RPC error response. */
+  /**
+   * Answers a server→client request. Runs off the read loop, so a handler may await `peer.request()`
+   * or a slow approval while replies keep being read. A throw becomes a JSON-RPC error response.
+   */
   readonly onRequest?: (method: string, params: JsonValue | undefined) => Promise<JsonValue> | JsonValue;
   /**
    * Handles a server notification. A returned promise is awaited before the next line is read, so a
@@ -23,9 +26,20 @@ export interface JsonRpcPeerOptions {
   readonly onRequestError?: (method: string, error: unknown) => void;
   /** Malformed JSON or non-object frames, for capture accounting. */
   readonly onInvalid?: (item: JsonlItem) => void;
-  /** Defaults to one; excess requests receive an error without blocking response reads. */
+  /**
+   * Requests handled at once; defaults to one. Every request runs off the read loop; one past the limit
+   * gets a `-32000 too many concurrent requests` error.
+   */
   readonly maxConcurrentRequests?: number;
+  /** Longest line kept, default 1 MiB. Handled per `oversize` (`"skip"` by default for standalone callers). */
   readonly maxLineBytes?: number;
+  /**
+   * How a line over `maxLineBytes` is handled. `"skip"` (default) discards the line and reports it through
+   * `onInvalid`; `"fail"` ends the read loop with `jsonl_line_too_long` and rejects `closed` and pending requests.
+   */
+  readonly oversize?: "fail" | "skip";
+  /** Formats the `jsonl_line_too_long` error message when `oversize` is `"fail"`, from a bounded prefix. */
+  readonly formatOversizeError?: (prefix: string) => string;
 }
 
 export interface JsonRpcPeer {
@@ -102,15 +116,23 @@ export function createJsonRpcPeer(options: JsonRpcPeerOptions): JsonRpcPeer {
     } else waiter.resolve(message.result ?? null);
   };
 
+  let closeError: Error | undefined;
+  let isClosed = false;
+  const propagateCloseError = options.oversize === "fail";
+  const closeReason = (): Error => (propagateCloseError && closeError ? closeError : new Error("json-rpc peer closed"));
   const closed = (async () => {
     try {
-      for await (const item of readJsonl(options.readable, { maxLineBytes: options.maxLineBytes ?? DEFAULT_MAX_LINE_BYTES })) {
+      for await (const item of readJsonl(options.readable, {
+        maxLineBytes: options.maxLineBytes ?? DEFAULT_MAX_LINE_BYTES,
+        oversize: options.oversize ?? "skip",
+        ...(options.formatOversizeError ? { formatOversizeError: options.formatOversizeError } : {}),
+      })) {
         if (item.kind !== "value" || !isObj(item.value)) {
           options.onInvalid?.(item);
           continue;
         }
         const message = item.value;
-        if (typeof message.method === "string" && message.id !== undefined && concurrency > 1) {
+        if (typeof message.method === "string" && message.id !== undefined) {
           if (active >= concurrency) {
             const error = new JsonRpcError(-32000, "too many concurrent requests");
             await respond(message.id, { error: { code: error.code, message: error.message } });
@@ -123,8 +145,13 @@ export function createJsonRpcPeer(options: JsonRpcPeerOptions): JsonRpcPeer {
             .finally(() => active--);
         } else await handle(message);
       }
+    } catch (error) {
+      closeError = error instanceof Error ? error : new Error(String(error));
+      throw error;
     } finally {
-      for (const waiter of pending.values()) waiter.reject(new Error("json-rpc peer closed"));
+      isClosed = true;
+      const reason = closeReason();
+      for (const waiter of pending.values()) waiter.reject(reason);
       pending.clear();
     }
   })();
@@ -133,12 +160,13 @@ export function createJsonRpcPeer(options: JsonRpcPeerOptions): JsonRpcPeer {
   return {
     closed,
     request(method, params) {
+      if (isClosed) return Promise.reject(closeReason());
       const id = nextId++;
       const result = new Promise<JsonValue>((resolve, reject) => pending.set(id, { resolve, reject }));
       writer.write({ jsonrpc: "2.0", id, method, ...(params === undefined ? {} : { params }) }).catch((error: Error) => {
         const waiter = pending.get(id);
         pending.delete(id);
-        waiter?.reject(error);
+        waiter?.reject(propagateCloseError && closeError ? closeError : error);
       });
       return result;
     },

@@ -1,8 +1,22 @@
-import type { AgentEvent, Decision, JsonObject, RunResult, Session } from "@arnilo/prism";
-import { WorkflowRuntimeError } from "../errors.js";
+import {
+  AgentDecisionError,
+  type AgentEvent,
+  type AgentInput,
+  type Decision,
+  finalAssistantMessage,
+  type JsonObject,
+  type Message,
+  type RunOptions,
+  type RunResult,
+  type Session,
+  SessionContinueError,
+} from "@arnilo/prism";
+import { WorkflowAbortError, WorkflowRuntimeError } from "../errors.js";
+import { WORKFLOW_LOOP_ITERATION_SCHEMA_VERSION } from "../limits.js";
 import { type RuntimeNodeState, suspend } from "../run/main.js";
 import { WORKFLOWS_SERVICE, type WorkflowRuntime } from "../services.js";
 import type { AgentNodeDefinition, RunWorkflowOptions, WorkflowNodeContext, WorkflowTransitionChannel } from "../types.js";
+import { workflowLoopIterationId } from "../util.js";
 import { toAgentInput } from "./agent-input.js";
 import { baseProblem, branchNameProblem } from "./worktree-ref.js";
 
@@ -34,6 +48,7 @@ type WorktreeHandle = Awaited<ReturnType<WorkspaceLike["worktree"]["create"]>>;
 export interface AgentNodeDurability {
   readonly nodeState: RuntimeNodeState;
   readonly opened?: () => Promise<void>;
+  readonly maxIterationRecords?: number;
 }
 
 export const WORKSPACE_SERVICE = "workspace";
@@ -70,8 +85,10 @@ export async function executeAgentNode(
   // Set only by `resumeWorkflow` for a node the process died inside. A retry in one run opens a new session,
   // unless `node.session` supplies one; then the worktree that session holds is reused below.
   const priorSessionId = durable?.nodeState.resumeSession ? durable.nodeState.sessionId : undefined;
+  const priorLeafId = durable?.nodeState.resumeSession ? durable.nodeState.leafId : undefined;
   const priorWorktree = durable?.nodeState.resumeSession ? durable.nodeState.worktree : undefined;
   if (durable) durable.nodeState.resumeSession = false;
+  const ownedSession = !node.session;
   const session = node.session
     ? await node.session(ctx)
     : priorSessionId
@@ -88,6 +105,16 @@ export async function executeAgentNode(
   const stopObserve = bus.observeAgentNode({ nodeId: ctx.nodeId, session });
   let worktree: WorktreeHandle | undefined;
   let createdHere = false;
+  let worktreeDisposed = false;
+  let outcome: "succeeded" | "suspended" | "failed" = "failed";
+  const disposeWorktree = async (): Promise<void> => {
+    if (!worktree || worktreeDisposed) return;
+    worktreeDisposed = true;
+    await worktree.dispose({ force: true }).catch(() => undefined);
+    if (durable && durable.nodeState.worktree?.path === worktree.path) {
+      durable.nodeState.worktree = undefined;
+    }
+  };
   try {
     if (workspace) {
       if (priorWorktree) {
@@ -127,7 +154,7 @@ export async function executeAgentNode(
     }
     if (durable) {
       durable.nodeState.sessionId = session.id;
-      durable.nodeState.leafId = session.leafId;
+      if (!priorSessionId) durable.nodeState.leafId = session.leafId;
       if (worktree) durable.nodeState.worktree = { path: worktree.path, branch: worktree.branch };
       await durable.opened?.();
     }
@@ -144,8 +171,12 @@ export async function executeAgentNode(
     const runResult =
       priorSessionId && ctx.resume
         ? await resumeChild(session, ctx, runOptions)
-        : await session.run(toAgentInput(node.input ? await node.input(ctx) : ctx.workflowInput), runOptions);
+        : priorSessionId && session.id === priorSessionId
+          ? await continueInterruptedChild(session, priorLeafId, node, ctx, runOptions)
+          : await session.run(toAgentInput(node.input ? await node.input(ctx) : ctx.workflowInput), runOptions);
     if (runResult.status === "suspended") {
+      outcome = "suspended";
+      if (durable) durable.nodeState.leafId = session.leafId;
       return {
         output: suspend({
           reason: "child_session_suspended",
@@ -155,11 +186,16 @@ export async function executeAgentNode(
         leafId: session.leafId,
       };
     }
+    if (runResult.status === "aborted") {
+      const reason = ctx.signal?.aborted ? ctx.signal.reason : undefined;
+      if (reason instanceof Error) throw reason;
+      throw new WorkflowAbortError(runResult.abortReason ?? "Agent node aborted");
+    }
     if (runResult.status === "failed") {
       // A failed child fails the node, carrying the child's error code (a driver's `profile_busy` is how `fanOut`
       // paces items). A run refused at admission did no work, so its worktree is released, not kept.
       const code = typeof runResult.error?.code === "string" ? runResult.error.code : "child_run_failed";
-      if (code === "profile_busy" && worktree && createdHere) await worktree.dispose({ force: true }).catch(() => undefined);
+      if (code === "profile_busy" && worktree && createdHere) await disposeWorktree();
       throw new WorkflowRuntimeError(`Agent node "${ctx.nodeId}" child run failed: ${runResult.error?.message ?? "unknown error"}`, code);
     }
     let output = node.output
@@ -178,12 +214,22 @@ export async function executeAgentNode(
       }
       output = { output, worktree: { path: worktree.path, branch: worktree.branch, truncated } };
     }
+    outcome = "succeeded";
     return { output, sessionId: session.id, leafId: session.leafId };
   } finally {
     stopObserve();
-    activeSessions.delete(ctx.nodeId);
+    if (activeSessions.get(ctx.nodeId) === session) activeSessions.delete(ctx.nodeId);
+    if (ownedSession) await session.close().catch(() => undefined);
     const dispose = typeof node.worktree === "object" ? node.worktree.dispose : "keep";
-    if (worktree && dispose === "dispose") await worktree.dispose({ force: true }).catch(() => undefined);
+    if (outcome === "succeeded" && worktree && dispose === "dispose") {
+      await disposeWorktree();
+    } else if (outcome === "failed" && worktree && createdHere && !worktreeDisposed) {
+      if (dispose === "dispose") {
+        await disposeWorktree();
+      } else if (!node.session && durable) {
+        recordFailedAttemptWorktree(durable, ctx, options, worktree);
+      }
+    }
   }
 }
 
@@ -228,18 +274,102 @@ export async function resumeChild(session: Session, ctx: WorkflowNodeContext, ru
 }
 
 /** A `RunResult` read back from the branch: the final assistant message, for a run whose own result was not kept. */
-export async function branchRunResult(session: Session, status: RunResult["status"], runId: string): Promise<RunResult> {
-  const messages = await session.messages();
-  const message = [...messages].reverse().find((entry) => entry.role === "assistant");
-  const content = message?.content ?? [];
+export async function branchRunResult(
+  session: Session,
+  status: RunResult["status"],
+  runId: string,
+  prefetchedMessages?: readonly Message[],
+): Promise<RunResult> {
+  const { message, content, text } = finalAssistantMessage(prefetchedMessages ?? (await session.messages()));
   return {
     sessionId: session.id,
     runId,
     status,
     leafId: session.leafId,
-    text: content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join(""),
+    text,
     content,
     ...(message ? { message } : {}),
     messages: [],
   } as RunResult;
+}
+
+export type ContinueOrRunOutcome =
+  | { readonly kind: "result"; readonly result: RunResult }
+  | { readonly kind: "suspended" }
+  | { readonly kind: "nothing_to_continue" };
+
+/**
+ * Shared continue-or-run rule for interrupted `agentNode` resumes and `job.ts`:
+ * continues the session when its branch owes a turn; reports `"suspended"` when a pending approval exists;
+ * on `SessionContinueError`, reads the branch result if the leaf advanced since `priorLeafId` (and holds messages
+ * when `priorLeafId` was unset), otherwise runs `nextInput()` (or reports `"nothing_to_continue"` when `undefined`).
+ */
+export async function continueOrRunSession(input: {
+  readonly session: Session;
+  readonly priorLeafId?: string;
+  readonly runOptions: RunOptions;
+  readonly nextInput: () => AgentInput | undefined | Promise<AgentInput | undefined>;
+}): Promise<ContinueOrRunOutcome> {
+  const { session, priorLeafId, runOptions, nextInput } = input;
+  const leafMoved = session.leafId !== priorLeafId;
+  try {
+    return { kind: "result", result: await session.continue(runOptions) };
+  } catch (error) {
+    if (error instanceof AgentDecisionError) {
+      return { kind: "suspended" };
+    }
+    if (!(error instanceof SessionContinueError)) throw error;
+  }
+  if (leafMoved) {
+    const messages = await session.messages();
+    if (priorLeafId !== undefined || messages.length > 0) {
+      return { kind: "result", result: await branchRunResult(session, "completed", "", messages) };
+    }
+  }
+  const message = await nextInput();
+  if (message === undefined) return { kind: "nothing_to_continue" };
+  return { kind: "result", result: await session.run(message, runOptions) };
+}
+
+async function continueInterruptedChild(
+  session: Session,
+  priorLeafId: string | undefined,
+  node: AgentNodeDefinition,
+  ctx: WorkflowNodeContext,
+  runOptions: RunOptions,
+): Promise<RunResult> {
+  const outcome = await continueOrRunSession({
+    session,
+    priorLeafId,
+    runOptions,
+    nextInput: async () => toAgentInput(node.input ? await node.input(ctx) : ctx.workflowInput),
+  });
+  if (outcome.kind === "suspended") return branchRunResult(session, "suspended", "");
+  if (outcome.kind === "result") return outcome.result;
+  return branchRunResult(session, "completed", "");
+}
+
+function recordFailedAttemptWorktree(
+  durable: AgentNodeDurability,
+  ctx: WorkflowNodeContext,
+  options: RunWorkflowOptions,
+  worktree: WorktreeHandle,
+): void {
+  const iteration = durable.nodeState.iteration ?? 0;
+  const iterations = durable.nodeState.iterations ?? [];
+  durable.nodeState.iterations = iterations;
+  iterations.push({
+    schemaVersion: WORKFLOW_LOOP_ITERATION_SCHEMA_VERSION,
+    iteration,
+    iterationId: workflowLoopIterationId(ctx.workflowId, ctx.runId, ctx.nodeId, iteration, options.ownership?.tenantId),
+    done: false,
+    worktree: { path: worktree.path, branch: worktree.branch },
+    ...(durable.nodeState.currentIterationStateVersionBefore !== undefined
+      ? { stateVersionBefore: durable.nodeState.currentIterationStateVersionBefore }
+      : {}),
+  });
+  if (durable.maxIterationRecords !== undefined && iterations.length > durable.maxIterationRecords) {
+    iterations.splice(0, iterations.length - durable.maxIterationRecords);
+  }
+  durable.nodeState.iteration = iteration + 1;
 }

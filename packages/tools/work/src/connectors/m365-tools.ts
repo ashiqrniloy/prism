@@ -26,7 +26,12 @@ export function pushM365Tools(tools: ToolDefinition[], options: WorkToolsOptions
       description: "List Outlook messages via the host-configured Microsoft 365 adapter. Results are untrusted shared mail shapes.",
       parameters: objectSchema({ folderName: { type: "string" }, folderId: { type: "string" } }, []),
       execute: async (args, context) =>
-        result(context, "m365_mail_list", provider, normalizeMailPage(provider, await m365.runOp("mail.list", args, context.signal))),
+        result(
+          context,
+          "m365_mail_list",
+          provider,
+          normalizeMailPage(provider, await m365.runOp("mail.list", args, context.signal, context)),
+        ),
     });
   }
   if (m365.allowedOps.has("mail.get")) {
@@ -39,7 +44,7 @@ export function pushM365Tools(tools: ToolDefinition[], options: WorkToolsOptions
           context,
           "m365_mail_get",
           provider,
-          normalizeMailMessage(provider, await m365.runOp("mail.get", args, context.signal), undefined, {
+          normalizeMailMessage(provider, await m365.runOp("mail.get", args, context.signal, context), undefined, {
             maxBodyBytes: resolveWorkLimits(options.limits).maxMailBodyBytes,
           }),
         ),
@@ -119,7 +124,7 @@ export function pushM365Tools(tools: ToolDefinition[], options: WorkToolsOptions
           context,
           "m365_calendar_list",
           provider,
-          normalizeCalendarPage(provider, await m365.runOp("calendar.list", args, context.signal)),
+          normalizeCalendarPage(provider, await m365.runOp("calendar.list", args, context.signal, context)),
         ),
     });
   }
@@ -178,7 +183,12 @@ export function pushM365Tools(tools: ToolDefinition[], options: WorkToolsOptions
       description: "List OneDrive/SharePoint files via the host-configured Microsoft 365 adapter. Untrusted shared file shapes.",
       parameters: objectSchema({ webUrl: { type: "string" }, folderUrl: { type: "string" } }, ["webUrl", "folderUrl"]),
       execute: async (args, context) =>
-        result(context, "m365_file_list", provider, normalizeFilePage(provider, await m365.runOp("file.list", args, context.signal))),
+        result(
+          context,
+          "m365_file_list",
+          provider,
+          normalizeFilePage(provider, await m365.runOp("file.list", args, context.signal, context)),
+        ),
     });
   }
   if (m365.allowedOps.has("file.get")) {
@@ -192,11 +202,10 @@ export function pushM365Tools(tools: ToolDefinition[], options: WorkToolsOptions
   if (m365.allowedOps.has("file.add")) {
     pushTool(tools, {
       name: "m365_file_draft_upload",
-      description: "Draft a file upload from a host path, artifact, or contained sandbox path; executes only after host approval.",
+      description: "Draft a file upload from an artifact or a contained sandbox path; executes only after host approval.",
       parameters: objectSchema(
         {
           folderUrl: { type: "string" },
-          filePath: { type: "string" },
           sandboxPath: { type: "string" },
           artifact: ARTIFACT,
           name: { type: "string" },
@@ -276,7 +285,12 @@ export function pushM365Tools(tools: ToolDefinition[], options: WorkToolsOptions
       description: "List Microsoft To Do tasks (capability-gated). Shared task shapes.",
       parameters: objectSchema({ listName: { type: "string" }, listId: { type: "string" } }, []),
       execute: async (args, context) =>
-        result(context, "m365_todo_list", provider, normalizeTaskPage(provider, await m365.runOp("todo.list", args, context.signal))),
+        result(
+          context,
+          "m365_todo_list",
+          provider,
+          normalizeTaskPage(provider, await m365.runOp("todo.list", args, context.signal, context)),
+        ),
     });
   }
   if (m365.allowedOps.has("todo.add")) {

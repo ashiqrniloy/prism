@@ -1,11 +1,12 @@
-import type { OwnershipScope } from "@arnilo/prism";
+import type { OwnershipScope, Principal } from "@arnilo/prism";
 import { type AgentIdentity, assertIdentityActive, assertIdentityMatchesOwnership, ownershipFromIdentity } from "../identity/index.js";
 import { PolicyError } from "./errors.js";
-import { DEFAULT_POLICY_LIMITS, resolvePolicyLimits } from "./limits.js";
+import { boundedText, DEFAULT_POLICY_LIMITS, resolvePolicyLimits, utf8Bytes } from "./limits.js";
 import type {
   AppendPolicyDecisionInput,
   PolicyActorRef,
   PolicyDecisionOutcome,
+  PolicyDecisionQueryScope,
   PolicyDecisionRecord,
   PolicyLimits,
   PolicyTarget,
@@ -37,19 +38,30 @@ export interface PreparePolicyDecisionOptions {
   readonly now?: number;
 }
 
-function utf8Bytes(value: unknown): number {
-  return Buffer.byteLength(typeof value === "string" ? value : JSON.stringify(value), "utf8");
-}
+const PREPARE_TEXT_CODES = { empty: "ERR_PRISM_POLICY_VALIDATION", size: "ERR_PRISM_POLICY_BOUNDS" } as const;
 
 function requireNonEmpty(value: string | undefined, label: string, maxBytes: number): string {
-  if (typeof value !== "string" || !value.trim()) throw new PolicyError(`${label} required`, "ERR_PRISM_POLICY_VALIDATION");
-  if (utf8Bytes(value) > maxBytes) throw new PolicyError(`${label} exceeds ${maxBytes} bytes`, "ERR_PRISM_POLICY_BOUNDS");
-  return value;
+  return boundedText(value, label, maxBytes, PREPARE_TEXT_CODES);
 }
 
-function requireOwnership(input: OwnershipScope): OwnershipScope {
+export interface RequireOwnershipOptions {
+  /** `"tenant"` permits `{ tenantId }` alone; `"owner"` (default) requires `accountId` or `userId`. */
+  readonly scope?: PolicyDecisionQueryScope;
+}
+
+function requireOwnership(input: OwnershipScope, options: RequireOwnershipOptions = {}): OwnershipScope {
   if (!input.tenantId?.trim()) throw new PolicyError("tenantId required", "ERR_PRISM_POLICY_OWNERSHIP");
-  if (!input.accountId?.trim() && !input.userId?.trim()) {
+  const scope = options.scope ?? "owner";
+  if (scope !== "owner" && scope !== "tenant") {
+    throw new PolicyError('scope must be "owner" or "tenant"', "ERR_PRISM_POLICY_OWNERSHIP");
+  }
+  if (input.accountId !== undefined && !input.accountId.trim()) {
+    throw new PolicyError("accountId must be non-empty", "ERR_PRISM_POLICY_OWNERSHIP");
+  }
+  if (input.userId !== undefined && !input.userId.trim()) {
+    throw new PolicyError("userId must be non-empty", "ERR_PRISM_POLICY_OWNERSHIP");
+  }
+  if (scope !== "tenant" && !input.accountId?.trim() && !input.userId?.trim()) {
     throw new PolicyError("accountId or userId required", "ERR_PRISM_POLICY_OWNERSHIP");
   }
   return {
@@ -71,6 +83,30 @@ function actorFromIdentity(identity: AgentIdentity): PolicyActorRef {
     principalId: identity.principal.id,
     principalKind: identity.principal.kind,
     ...(identity.sponsor ? { sponsorId: identity.sponsor.id } : {}),
+  });
+}
+
+function normalizeResolvedBy(principal: Principal | undefined): Principal | undefined {
+  if (principal === undefined) return undefined;
+  if (typeof principal !== "object" || principal === null) {
+    throw new PolicyError("resolvedBy must be a Principal", "ERR_PRISM_POLICY_VALIDATION");
+  }
+  const kind = requireNonEmpty(principal.kind, "resolvedBy.kind", 64);
+  const id = requireNonEmpty(principal.id, "resolvedBy.id", 256);
+  let displayName: string | undefined;
+  if (principal.displayName !== undefined) {
+    if (typeof principal.displayName !== "string") {
+      throw new PolicyError("resolvedBy.displayName must be a string", "ERR_PRISM_POLICY_VALIDATION");
+    }
+    if (utf8Bytes(principal.displayName) > 256) {
+      throw new PolicyError("resolvedBy.displayName exceeds 256 bytes", "ERR_PRISM_POLICY_BOUNDS");
+    }
+    displayName = principal.displayName;
+  }
+  return Object.freeze({
+    kind,
+    id,
+    ...(displayName !== undefined ? { displayName } : {}),
   });
 }
 
@@ -113,11 +149,16 @@ export function preparePolicyDecision(input: AppendPolicyDecisionInput, options:
   const limits = resolvePolicyLimits(options.limits);
   assertIdentityActive(input.identity, { now: options.now });
   const fromIdentity = ownershipFromIdentity(input.identity);
-  const ownership = requireOwnership({
-    tenantId: input.tenantId ?? fromIdentity.tenantId,
-    accountId: input.accountId ?? fromIdentity.accountId,
-    userId: input.userId ?? fromIdentity.userId,
-  });
+  // Writes already carry a validated `AgentIdentity` (with tenantId + principal), so tenant-only
+  // sessions may record decisions; query-time widening stays gated by `scope: "tenant"`.
+  const ownership = requireOwnership(
+    {
+      tenantId: input.tenantId ?? fromIdentity.tenantId,
+      accountId: input.accountId ?? fromIdentity.accountId,
+      userId: input.userId ?? fromIdentity.userId,
+    },
+    { scope: "tenant" },
+  );
   assertIdentityMatchesOwnership(input.identity, ownership);
   if (options.requirePolicyVersion !== undefined && input.policyVersion !== options.requirePolicyVersion) {
     throw new PolicyError("policy version mismatch", "ERR_PRISM_POLICY_VERSION");
@@ -131,6 +172,7 @@ export function preparePolicyDecision(input: AppendPolicyDecisionInput, options:
   const reason = input.reason === undefined ? undefined : requireNonEmpty(input.reason, "reason", limits.maxReasonBytes);
   const evidenceRefs = normalizeEvidenceRefs(input.evidenceRefs, limits);
   const target = normalizeTarget(input.target, limits.maxTargetBytes);
+  const resolvedBy = normalizeResolvedBy(input.resolvedBy);
   const createdAt = input.createdAt ?? new Date().toISOString();
   if (!Number.isFinite(Date.parse(createdAt))) throw new PolicyError("createdAt must be ISO timestamp", "ERR_PRISM_POLICY_VALIDATION");
   if (input.expiresAt !== undefined && !Number.isFinite(Date.parse(input.expiresAt))) {
@@ -142,6 +184,7 @@ export function preparePolicyDecision(input: AppendPolicyDecisionInput, options:
     policyVersion,
     outcome: input.outcome,
     actor: actorFromIdentity(input.identity),
+    ...(resolvedBy !== undefined ? { resolvedBy } : {}),
     target,
     ...(reason !== undefined ? { reason } : {}),
     evidenceRefs,
@@ -155,8 +198,15 @@ export function preparePolicyDecision(input: AppendPolicyDecisionInput, options:
   return record;
 }
 
-export function ownershipMatches(query: OwnershipScope, record: OwnershipScope): boolean {
-  return sameOwnership(requireOwnership(query), record);
+export function ownershipMatches(query: OwnershipScope & { readonly scope?: PolicyDecisionQueryScope }, record: OwnershipScope): boolean {
+  const ownership = requireOwnership(query, { scope: query.scope });
+  if (query.scope === "tenant") {
+    if (record.tenantId !== ownership.tenantId) return false;
+    if (ownership.accountId !== undefined && record.accountId !== ownership.accountId) return false;
+    if (ownership.userId !== undefined && record.userId !== ownership.userId) return false;
+    return true;
+  }
+  return sameOwnership(ownership, record);
 }
 
 export { DEFAULT_POLICY_LIMITS, requireOwnership, sameOwnership };
