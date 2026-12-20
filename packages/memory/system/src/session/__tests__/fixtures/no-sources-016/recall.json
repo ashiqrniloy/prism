@@ -1,0 +1,112 @@
+{
+  "ids-summary": {
+    "found": true,
+    "records": [
+      {
+        "found": true,
+        "id": "<mem#3>",
+        "kind": "observation",
+        "observation": {
+          "id": "<mem#3>",
+          "kind": "result",
+          "description": "Build passed with 35 tests",
+          "count": 1,
+          "timestamp": "2026-12-01T10:00:00.000Z",
+          "observedAt": "2026-12-01T10:00:00.000Z",
+          "lastAt": "2026-12-01T10:00:00.000Z",
+          "relevance": "medium",
+          "sourceEntryIds": [
+            "<entry#2>",
+            "<entry#3>"
+          ],
+          "attribution": "assistant",
+          "tokenCount": 7
+        },
+        "state": "active",
+        "missingSourceEntryIds": [],
+        "dropped": false,
+        "text": "Observation [<mem#3>]: result: Build passed with 35 tests\ntime: 2026-12-01T10:00:00.000Z\nsources: <entry#2>, <entry#3>"
+      }
+    ],
+    "unknown": [],
+    "text": "Observation [<mem#3>]: result: Build passed with 35 tests\ntime: 2026-12-01T10:00:00.000Z\nsources: <entry#2>, <entry#3>"
+  },
+  "ids-full": {
+    "found": true,
+    "records": [
+      {
+        "found": true,
+        "id": "<mem#3>",
+        "kind": "observation",
+        "observation": {
+          "id": "<mem#3>",
+          "kind": "result",
+          "description": "Build passed with 35 tests",
+          "count": 1,
+          "timestamp": "2026-12-01T10:00:00.000Z",
+          "observedAt": "2026-12-01T10:00:00.000Z",
+          "lastAt": "2026-12-01T10:00:00.000Z",
+          "relevance": "medium",
+          "sourceEntryIds": [
+            "<entry#2>",
+            "<entry#3>"
+          ],
+          "attribution": "assistant",
+          "tokenCount": 7
+        },
+        "state": "active",
+        "missingSourceEntryIds": [],
+        "dropped": false,
+        "text": "Observation [<mem#3>]: result: Build passed with 35 tests\ntime: 2026-12-01T10:00:00.000Z\nsources: <entry#2>, <entry#3>\n\nSource evidence:\n[2026-12-01T10:00:00.000Z] [<entry#2>] assistant (27 bytes):\n[tool call run_build b1] {}\n[2026-12-01T10:00:00.000Z] [<entry#3>] tool (1147 bytes):\n[tool result run_build b1] BUILD-OK 35 tests across 3 files\n0 fail\nlog line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line ",
+        "sourceEntryIds": [
+          "<entry#2>",
+          "<entry#3>"
+        ]
+      }
+    ],
+    "unknown": [],
+    "text": "Observation [<mem#3>]: result: Build passed with 35 tests\ntime: 2026-12-01T10:00:00.000Z\nsources: <entry#2>, <entry#3>\n\nSource evidence:\n[2026-12-01T10:00:00.000Z] [<entry#2>] assistant (27 bytes):\n[tool call run_build b1] {}\n[2026-12-01T10:00:00.000Z] [<entry#3>] tool (1147 bytes):\n[tool result run_build b1] BUILD-OK 35 tests across 3 files\n0 fail\nlog line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line "
+  },
+  "query": {
+    "query": "deploy release",
+    "tiers": [
+      "stm"
+    ],
+    "hits": [
+      {
+        "id": "<mem#5>",
+        "kind": "observation",
+        "recordKind": "result",
+        "time": "2026-12-01T10:00:00.000Z",
+        "state": "active",
+        "description": "Deploy of release 7 passed",
+        "coverage": 1
+      }
+    ],
+    "found": true,
+    "limit": 8,
+    "text": "1 session memory record(s) match; call memory.recall with ids for a record and its original source entries.\n- [<mem#5>] result 2026-12-01T10:00:00.000Z (active): Deploy of release 7 passed"
+  },
+  "cursor": {
+    "found": true,
+    "cursor": "<entry#3>",
+    "direction": "backward",
+    "limit": 4,
+    "nextCursor": "<entry#6>",
+    "text": "[<entry#1>] user: build it\n[<entry#2>] assistant: [tool_call run_build {}]\n[<entry#3>] tool: [tool_result run_build \"BUILD-OK 35 tests across 3 files\\n0 fail\\nlog line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line log line \"]",
+    "entryIds": [
+      "<entry#1>",
+      "<entry#2>",
+      "<entry#3>"
+    ]
+  },
+  "entry": {
+    "entry": "<entry#3>",
+    "offset": 0,
+    "bytes": 0,
+    "totalBytes": 0,
+    "found": false,
+    "reason": "limit_exceeded",
+    "text": "Entry page limit must be a safe integer from 1024 to 16384 bytes."
+  }
+}

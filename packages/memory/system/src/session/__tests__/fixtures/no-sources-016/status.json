@@ -1,0 +1,39 @@
+{
+  "enabled": true,
+  "contextMode": "none",
+  "stm": "session",
+  "observations": {
+    "recorded": 3,
+    "dropped": 0,
+    "active": 3
+  },
+  "tokens": {
+    "activeObservationPool": 18
+  },
+  "thresholds": {
+    "triggerTokens": 1,
+    "rehearsalTriggerTokens": 80000,
+    "rehearsalTargetRatio": 0.2,
+    "compaction": true,
+    "compactAt": {
+      "ratio": 0.8
+    },
+    "compactAfterRun": {
+      "maxTokens": 80000
+    }
+  },
+  "scope": {
+    "set": false
+  },
+  "rehearsal": {
+    "enabled": false,
+    "passes": 0,
+    "episodes": 0
+  },
+  "outputCapped": {
+    "stmFallbackRecords": 0,
+    "rehearsalCalls": 0
+  },
+  "inFlight": false,
+  "text": "Session memory on: 3 active / 3 recorded observations (0 dropped).\nPass: idle.\nEpisode scope: none.\nRehearsal: no pass yet."
+}

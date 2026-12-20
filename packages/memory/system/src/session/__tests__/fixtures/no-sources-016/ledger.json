@@ -1,0 +1,317 @@
+[
+  {
+    "type": "memory.session.observations.recorded",
+    "observations": [
+      {
+        "id": "<mem#1>",
+        "kind": "result",
+        "description": "Recall exchange",
+        "count": 1,
+        "timestamp": "2026-12-01T10:00:00.000Z",
+        "observedAt": "2026-12-01T10:00:00.000Z",
+        "lastAt": "2026-12-01T10:00:00.000Z",
+        "relevance": "medium",
+        "sourceEntryIds": [
+          "<entry#1>"
+        ],
+        "attribution": "user",
+        "tokenCount": 4
+      }
+    ],
+    "coversUpToId": "<entry#1>"
+  },
+  {
+    "type": "memory.session.task_state.recorded",
+    "taskState": {
+      "id": "<mem#2>",
+      "goal": "Ship release 7",
+      "nextSteps": [
+        "Deploy release 7"
+      ],
+      "sourceEntryIds": [
+        "<entry#1>"
+      ]
+    }
+  },
+  {
+    "type": "memory.session.boundary.recorded",
+    "reason": "task_state",
+    "entryId": "<entry#1>",
+    "recordId": "<mem#2>",
+    "at": "2026-12-01T10:00:00.000Z"
+  },
+  {
+    "type": "memory.session.observations.recorded",
+    "observations": [
+      {
+        "id": "<mem#3>",
+        "kind": "result",
+        "description": "Build passed with 35 tests",
+        "count": 1,
+        "timestamp": "2026-12-01T10:00:00.000Z",
+        "observedAt": "2026-12-01T10:00:00.000Z",
+        "lastAt": "2026-12-01T10:00:00.000Z",
+        "relevance": "medium",
+        "sourceEntryIds": [
+          "<entry#2>",
+          "<entry#3>"
+        ],
+        "attribution": "assistant",
+        "tokenCount": 7
+      }
+    ],
+    "coversUpToId": "<entry#4>"
+  },
+  {
+    "type": "memory.session.task_state.recorded",
+    "taskState": {
+      "id": "<mem#4>",
+      "goal": "Ship release 7",
+      "nextSteps": [
+        "Deploy release 7"
+      ],
+      "sourceEntryIds": [
+        "<entry#2>",
+        "<entry#3>"
+      ]
+    }
+  },
+  {
+    "type": "memory.session.observations.recorded",
+    "observations": [],
+    "coversUpToId": "<entry#5>"
+  },
+  {
+    "type": "memory.session.observations.repeated",
+    "observationId": "<mem#1>",
+    "count": 2,
+    "lastAt": "2026-12-01T10:00:00.000Z",
+    "sourceEntryIds": [
+      "<entry#6>",
+      "<entry#5>"
+    ]
+  },
+  {
+    "type": "memory.session.observations.recorded",
+    "observations": [
+      {
+        "id": "<mem#5>",
+        "kind": "result",
+        "description": "Deploy of release 7 passed",
+        "count": 1,
+        "timestamp": "2026-12-01T10:00:00.000Z",
+        "observedAt": "2026-12-01T10:00:00.000Z",
+        "lastAt": "2026-12-01T10:00:00.000Z",
+        "relevance": "medium",
+        "sourceEntryIds": [
+          "<entry#7>",
+          "<entry#8>"
+        ],
+        "attribution": "assistant",
+        "tokenCount": 7
+      }
+    ],
+    "coversUpToId": "<entry#9>"
+  },
+  {
+    "type": "memory.session.observations.recorded",
+    "observations": [],
+    "coversUpToId": "<entry#10>"
+  },
+  {
+    "type": "memory.session.observations.repeated",
+    "observationId": "<mem#1>",
+    "count": 3,
+    "lastAt": "2026-12-01T10:00:00.000Z",
+    "sourceEntryIds": [
+      "<entry#11>",
+      "<entry#10>"
+    ]
+  },
+  {
+    "type": "memory.session.observations.recorded",
+    "observations": [],
+    "coversUpToId": "<entry#12>"
+  },
+  {
+    "type": "memory.session.observations.repeated",
+    "observationId": "<mem#1>",
+    "count": 4,
+    "lastAt": "2026-12-01T10:00:00.000Z",
+    "sourceEntryIds": [
+      "<entry#13>",
+      "<entry#14>"
+    ]
+  },
+  {
+    "type": "memory.session.observations.recorded",
+    "observations": [],
+    "coversUpToId": "<entry#15>"
+  },
+  {
+    "type": "memory.session.observations.repeated",
+    "observationId": "<mem#1>",
+    "count": 5,
+    "lastAt": "2026-12-01T10:00:00.000Z",
+    "sourceEntryIds": [
+      "<entry#16>",
+      "<entry#15>"
+    ]
+  },
+  {
+    "type": "memory.session.observations.recorded",
+    "observations": [],
+    "coversUpToId": "<entry#17>"
+  },
+  {
+    "type": "memory.session.observations.repeated",
+    "observationId": "<mem#3>",
+    "count": 2,
+    "lastAt": "2026-12-01T10:00:00.000Z",
+    "sourceEntryIds": [
+      "<entry#18>",
+      "<entry#19>"
+    ]
+  },
+  {
+    "type": "memory.session.observations.recorded",
+    "observations": [],
+    "coversUpToId": "<entry#20>"
+  },
+  {
+    "type": "memory.session.observations.repeated",
+    "observationId": "<mem#1>",
+    "count": 6,
+    "lastAt": "2026-12-01T10:00:00.000Z",
+    "sourceEntryIds": [
+      "<entry#21>",
+      "<entry#20>"
+    ]
+  },
+  {
+    "type": "memory.session.observations.recorded",
+    "observations": [],
+    "coversUpToId": "<entry#22>"
+  },
+  {
+    "type": "memory.session.observations.repeated",
+    "observationId": "<mem#1>",
+    "count": 7,
+    "lastAt": "2026-12-01T10:00:00.000Z",
+    "sourceEntryIds": [
+      "<entry#23>",
+      "<entry#24>"
+    ]
+  },
+  {
+    "type": "memory.session.observations.recorded",
+    "observations": [],
+    "coversUpToId": "<entry#25>"
+  },
+  {
+    "type": "memory.session.observations.repeated",
+    "observationId": "<mem#1>",
+    "count": 8,
+    "lastAt": "2026-12-01T10:00:00.000Z",
+    "sourceEntryIds": [
+      "<entry#26>",
+      "<entry#25>"
+    ]
+  },
+  {
+    "type": "memory.session.observations.recorded",
+    "observations": [],
+    "coversUpToId": "<entry#27>"
+  },
+  {
+    "type": "memory.session.observations.repeated",
+    "observationId": "<mem#3>",
+    "count": 3,
+    "lastAt": "2026-12-01T10:00:00.000Z",
+    "sourceEntryIds": [
+      "<entry#28>",
+      "<entry#29>"
+    ]
+  },
+  {
+    "type": "memory.session.task_state.recorded",
+    "taskState": {
+      "id": "<mem#6>",
+      "goal": "Ship release 7",
+      "nextSteps": [
+        "Deploy release 7"
+      ],
+      "sourceEntryIds": [
+        "<entry#28>",
+        "<entry#29>"
+      ]
+    }
+  },
+  {
+    "type": "memory.session.observations.recorded",
+    "observations": [],
+    "coversUpToId": "<entry#30>"
+  },
+  {
+    "type": "memory.session.observations.repeated",
+    "observationId": "<mem#1>",
+    "count": 9,
+    "lastAt": "2026-12-01T10:00:00.000Z",
+    "sourceEntryIds": [
+      "<entry#31>",
+      "<entry#30>"
+    ]
+  },
+  {
+    "type": "memory.session.observations.recorded",
+    "observations": [],
+    "coversUpToId": "<entry#32>"
+  },
+  {
+    "type": "memory.session.observations.repeated",
+    "observationId": "<mem#1>",
+    "count": 10,
+    "lastAt": "2026-12-01T10:00:00.000Z",
+    "sourceEntryIds": [
+      "<entry#33>",
+      "<entry#34>"
+    ]
+  },
+  {
+    "type": "memory.session.observations.recorded",
+    "observations": [],
+    "coversUpToId": "<entry#35>"
+  },
+  {
+    "type": "memory.session.observations.repeated",
+    "observationId": "<mem#1>",
+    "count": 11,
+    "lastAt": "2026-12-01T10:00:00.000Z",
+    "sourceEntryIds": [
+      "<entry#36>"
+    ]
+  },
+  {
+    "type": "memory.session.compacted",
+    "coversUpToId": "<entry#35>",
+    "point": "between-loops",
+    "coverage": {
+      "entries": 1,
+      "tokens": 7
+    }
+  },
+  {
+    "type": "memory.session.observations.recorded",
+    "observations": [],
+    "coversUpToId": "<entry#37>"
+  },
+  {
+    "type": "memory.session.observations.repeated",
+    "observationId": "<mem#1>",
+    "count": 12,
+    "lastAt": "2026-12-01T10:00:00.000Z",
+    "sourceEntryIds": [
+      "<entry#37>"
+    ]
+  }
+]
