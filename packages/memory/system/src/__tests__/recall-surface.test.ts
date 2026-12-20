@@ -12,12 +12,15 @@ import { createHashEmbedder, createMemoryVectorStore } from "@arnilo/prism-memor
 import memorySystem, {
   createLongTermMemory,
   createMemory,
+  EVENT_RECORDED,
   type MemoryObservation,
+  type MemorySessionReader,
   type MemorySystemConfig,
   memorySystemConfigSchema,
   OBSERVATIONS_RECORDED,
   resolveMemorySystemComponents,
   resolveMemorySystemConfig,
+  SOURCES_RECORDED,
 } from "../index.js";
 import { createLongTermMemoryTools } from "../ltm/tools.js";
 import { createSessionRecall, createSessionRecallTool } from "../session/recall-tool.js";
@@ -64,7 +67,7 @@ const find = (tools: readonly ToolDefinition[], name: string) => {
 };
 
 /** Long-term memory's tools with the session tier, as the package builds them; `on` is the session toggle. */
-async function ltmWithSession(on = true) {
+async function ltmWithSession(on = true, reader?: MemorySessionReader) {
   const memory = createMemory({
     tenantId: "t1",
     resourceId: "u1",
@@ -74,7 +77,7 @@ async function ltmWithSession(on = true) {
   });
   const fabric = createLongTermMemory({ memory, consolidate: false });
   const note = await fabric.remember({ kind: "fact", content: "The deploy pipeline publishes to the staging bucket first." });
-  const session = createSessionRecall({ enabled: () => on });
+  const session = createSessionRecall({ enabled: () => on, ...(reader ? { reader: () => reader } : {}) });
   const tools = createLongTermMemoryTools({
     memory,
     remember: fabric.remember,
@@ -294,5 +297,68 @@ describe("one recall surface (plan 219 Task 4)", () => {
     assert.match(text(hit), /blue cluster/);
     const deniedLtm = await tool.execute({ query: "blue cluster", tier: "ltm" } as JsonObject, contextFor(session));
     assert.equal((deniedLtm.value as { reason: string }).reason, "tier_unavailable");
+  });
+});
+
+describe("long-term memory's memory.recall resolves linked and event originals (plan 260.2 Task 6)", () => {
+  const roleTool: SessionEntry = {
+    id: "role-e1",
+    sessionId: "role-1",
+    timestamp: at,
+    kind: "message",
+    message: { role: "user", content: [{ type: "text", text: "ROLE-ORIGINAL: serde missing field id" }] },
+  };
+  const linkedRecord: MemoryObservation = {
+    ...record("dddddddddddd", "serde error in the role session", ["role-e1"]),
+    source: { kind: "session", sessionId: "role-1", label: "T2 implementer" },
+  };
+  const eventRecord: MemoryObservation = {
+    ...record("eeeeeeeeeeee", "gate failed", ["ffffffffffff"]),
+    source: { kind: "event", label: "gate" },
+  };
+  const withSources: readonly SessionEntry[] = [
+    ...branch,
+    custom("x1", {
+      type: EVENT_RECORDED,
+      eventId: "ffffffffffff",
+      kind: "result",
+      label: "gate",
+      text: "GATE-TEXT: cargo test failed",
+      at,
+    }),
+    custom("x2", {
+      type: SOURCES_RECORDED,
+      source: linkedRecord.source,
+      observations: [linkedRecord],
+      coversUpToId: "role-e1",
+    }),
+    custom("x3", { type: SOURCES_RECORDED, source: eventRecord.source, observations: [eventRecord], coversUpToId: "ffffffffffff" }),
+  ];
+  const gets: string[] = [];
+  const reader: MemorySessionReader = {
+    read: async () => ({ entries: [], more: false }),
+    get: async (sessionId, ids) => {
+      gets.push(sessionId);
+      return sessionId === "role-1" ? [roleTool].filter((entry) => ids.includes(entry.id)) : [];
+    },
+  };
+
+  it("ltm_recall_full_and_entry_resolve_linked_and_event_originals", async () => {
+    const { tools } = await ltmWithSession(true, reader);
+    const recall = find(tools, "memory.recall");
+    const session = fakeSession(withSources);
+    const full = await recall.execute({ ids: [linkedRecord.id, eventRecord.id], detail: "full" } as JsonObject, contextFor(session));
+    assert.ok(text(full).includes("ROLE-ORIGINAL: serde missing field id"), "the linked original, read through the reader");
+    assert.ok(text(full).includes("GATE-TEXT: cargo test failed"), "the event text, from the ledger");
+    assert.deepEqual(gets, ["role-1"], "one read of the one linked session");
+    const page = await recall.execute({ entry: "role-e1" } as JsonObject, contextFor(session));
+    assert.ok(text(page).includes("ROLE-ORIGINAL"), text(page));
+    // Without a reader the original is unavailable, not "not found".
+    const bare = await ltmWithSession(true);
+    const missing = await find(bare.tools, "memory.recall").execute(
+      { ids: [linkedRecord.id], detail: "full" } as JsonObject,
+      contextFor(session),
+    );
+    assert.ok(text(missing).includes('in linked session "T2 implementer", unavailable'), text(missing));
   });
 });

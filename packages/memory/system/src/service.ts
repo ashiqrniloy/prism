@@ -6,6 +6,16 @@
 import type { SessionContext } from "@arnilo/prism";
 import { type MemorySystemComponents, MemorySystemError } from "./components.js";
 import type { SessionTiers } from "./session/setup.js";
+import type {
+  MemorySessionLinkOptions,
+  MemorySessionLinkResult,
+  MemorySessionObserveOptions,
+  MemorySessionObserveResult,
+  MemorySessionRecallOptions,
+  MemorySessionRecallResult,
+  MemorySessionRecordOptions,
+  MemorySessionRecordResult,
+} from "./session/sources.js";
 import type { RehearsalReport } from "./session/types.js";
 
 export const MEMORY_SYSTEM_SERVICE = "memory.system";
@@ -39,6 +49,33 @@ export interface MemorySystemService {
   rehearse(session: SessionContext): Promise<RehearsalReport>;
   /** Runs an offline consolidation pass. Plan 221. */
   sleep(...args: readonly unknown[]): Promise<never>;
+  /**
+   * Links (or, with `active: false`, unlinks) another session, so `observe` records its entries into this session's STM
+   * under its label (plan 260.2). Needs the host's `memory.system.sessionReader` service. Rejects with
+   * `MemorySessionLinkError` (`session_memory_off`, `reader_missing`, `source_unreachable`, `invalid_input`,
+   * `too_many_links`), or `component_off` while `stm` is off.
+   */
+  link?(session: SessionContext, options: MemorySessionLinkOptions): Promise<MemorySessionLinkResult>;
+  /**
+   * One pass now: the session's own branch, then every active linked session. Without `wait` it runs in the
+   * background. A linked session's failure is in its report, never thrown. Rejects with `MemorySessionLinkError`
+   * (`session_memory_off`), or `component_off` while `stm` is off.
+   */
+  observe?(session: SessionContext, options?: MemorySessionObserveOptions): Promise<MemorySessionObserveResult>;
+  /**
+   * Records a host event (a gate result, a CI failure) into the session's STM (plan 260.2): the next observe or turn
+   * pass runs it through the STM worker under its label. Answers `{ recorded: false, reason }` for a key the session
+   * already holds (`duplicate`) or a full backlog (`backlog_full`). Rejects with `MemorySessionLinkError`
+   * (`session_memory_off`, `invalid_input`), or `component_off` while `stm` is off.
+   */
+  record?(session: SessionContext, options: MemorySessionRecordOptions): Promise<MemorySessionRecordResult>;
+  /**
+   * The session tier of `memory.recall`, run by the host (plan 260.2): the same text the tool answers in that session,
+   * each requested id's record, and an entry page's next offset. Originals of records from linked sessions are read
+   * through the host's reader. Read-only. Unknown ids are `found: false`. Rejects with `MemorySessionLinkError`
+   * (`session_memory_off`, `invalid_input`), or `component_off` while `stm` is off.
+   */
+  recall?(session: SessionContext, options: MemorySessionRecallOptions): Promise<MemorySessionRecallResult>;
 }
 
 const notYet = (method: string, plan: number) => async (): Promise<never> => {
@@ -72,5 +109,25 @@ export function createMemorySystemService(
       return current.rehearse(session);
     },
     sleep: notYet("sleep", 221),
+    async link(session: SessionContext, options: MemorySessionLinkOptions): Promise<MemorySessionLinkResult> {
+      const current = tiers();
+      if (!current) throw new MemorySystemError("component_off", "memory.system link needs the stm component");
+      return current.link(session, options);
+    },
+    async observe(session: SessionContext, options?: MemorySessionObserveOptions): Promise<MemorySessionObserveResult> {
+      const current = tiers();
+      if (!current) throw new MemorySystemError("component_off", "memory.system observe needs the stm component");
+      return current.observe(session, options);
+    },
+    async record(session: SessionContext, options: MemorySessionRecordOptions): Promise<MemorySessionRecordResult> {
+      const current = tiers();
+      if (!current) throw new MemorySystemError("component_off", "memory.system record needs the stm component");
+      return current.record(session, options);
+    },
+    async recall(session: SessionContext, options: MemorySessionRecallOptions): Promise<MemorySessionRecallResult> {
+      const current = tiers();
+      if (!current) throw new MemorySystemError("component_off", "memory.system recall needs the stm component");
+      return current.hostRecall(session, options);
+    },
   });
 }

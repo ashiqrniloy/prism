@@ -33,6 +33,8 @@ import {
   recallObservationalMemoryEntryPage,
   recallObservationalMemoryQuery,
 } from "./recall.js";
+import { entryOriginals, idsOriginals } from "./recall-sources.js";
+import type { MemorySessionReader } from "./sources.js";
 
 export interface SessionRecallOptions {
   /** The page size of a cursor page when the call carries none. Default {@link DEFAULT_RECALL_PAGE_LIMIT}. */
@@ -45,6 +47,11 @@ export interface SessionRecallOptions {
   readonly secretsFor?: (sessionId: string) => readonly (string | undefined)[];
   /** Whether the session tier is on for this session (`memory:session`). Off, it answers nothing. */
   readonly enabled: (session: SessionContext) => boolean;
+  /**
+   * The host's reader (plan 260.2 Task 6), resolved at each call: originals of records from linked sessions are read
+   * through it. Absent, or answering `undefined`, those originals are unavailable.
+   */
+  readonly reader?: () => MemorySessionReader | undefined;
 }
 
 export function createSessionRecall(options: SessionRecallOptions): SessionRecall {
@@ -53,6 +60,7 @@ export function createSessionRecall(options: SessionRecallOptions): SessionRecal
   if (maxPageLimit !== undefined && (!Number.isSafeInteger(maxPageLimit) || maxPageLimit < 1))
     throw new RangeError("maxPageLimit must be a positive safe integer");
   const secretsOf = (session: SessionContext) => options.secretsFor?.(session.id) ?? [];
+  const reader = () => options.reader?.();
   return {
     enabled: (session) => options.enabled(session),
     async ids(session, ids, detail) {
@@ -62,11 +70,18 @@ export function createSessionRecall(options: SessionRecallOptions): SessionRecal
       const ledger = foldObservationalMemoryLedger(entries);
       // The answer stays within the page bytes: each record gets an equal share of them.
       const share = Math.max(MIN_RECALL_PAGE_BYTES, Math.floor(pageBytes / candidates.length));
+      // Records from linked sessions and recorded events cite originals off this branch (plan 260.2 Task 6).
+      const originals = await idsOriginals(ledger, session.id, candidates, detail === "full", reader);
       const records: SessionIdRecall[] = [];
       const unknown: string[] = [];
       for (const id of ids) {
         const result = isMemoryId(id)
-          ? recallObservationalMemory(entries, id, secretsOf(session), { ledger, detail, pageBytes: share })
+          ? recallObservationalMemory(entries, id, secretsOf(session), {
+              ledger,
+              detail,
+              pageBytes: share,
+              ...(originals ? { originals } : {}),
+            })
           : undefined;
         if (result === undefined || !result.found) {
           unknown.push(id);
@@ -93,6 +108,7 @@ export function createSessionRecall(options: SessionRecallOptions): SessionRecal
       const secrets = secretsOf(session);
       const limit = typeof args.limit === "number" ? args.limit : undefined;
       if (typeof args.entry === "string") {
+        const originals = await entryOriginals(foldObservationalMemoryLedger(entries), session.id, args.entry.trim(), reader);
         // The model receives the value: the page travels once, in `text` (plan 218.3 Task 12; `content` doubled it).
         const { content: _page, ...page } = recallObservationalMemoryEntryPage(
           entries,
@@ -102,7 +118,7 @@ export function createSessionRecall(options: SessionRecallOptions): SessionRecal
             ...(limit === undefined ? {} : { limit }),
           },
           secrets,
-          { pageBytes },
+          { pageBytes, ...(originals ? { originals } : {}) },
         );
         return page;
       }
@@ -158,34 +174,43 @@ export function createSessionRecallTool(recall: SessionRecall): ToolDefinition {
       if (!session) return answer({ found: false, reason: "no_session", text: "Recall needs the executing session." });
       if (args.tier !== undefined && args.tier !== "session")
         return answer({ found: false, reason: "tier_unavailable", text: "Long-term memory is off; only tier session is available." });
-      const modes = [
-        args.ids !== undefined ? "ids" : undefined,
-        ...(["query", "cursor", "entry"] as const).filter((key) => hasText(args, key)),
-      ].filter(Boolean);
-      if (modes.length !== 1)
-        return answer({ found: false, reason: "invalid_request", text: "Provide exactly one of ids, query, cursor or entry." });
-      switch (modes[0]) {
-        case "ids": {
-          let ids: readonly string[];
-          try {
-            ids = readRecallIds(args) ?? [];
-          } catch (error) {
-            return answer({ found: false, reason: "invalid_request", text: (error as Error).message });
-          }
-          const { records, unknown } = await recall.ids(session, ids, args.detail === "full" ? "full" : "summary");
-          const lines = [
-            ...renderSessionIdRecalls(records),
-            ...unknown.map((id) => `${id} unknown: no record with this id in this session`),
-          ];
-          return answer({ found: records.length > 0, records, unknown, text: lines.join("\n\n") });
-        }
-        case "query": {
-          const limit = typeof args.limit === "number" ? args.limit : undefined;
-          return answer({ ...(await recall.query(session, args.query as string, limit)) });
-        }
-        default:
-          return answer(await recall.page(session, args));
-      }
+      return answer(await answerSessionRecall(recall, session, args));
     },
   };
+}
+
+/**
+ * The session tier's answer to `memory.recall` arguments (empty placeholders already removed): exactly one of `ids`,
+ * `query`, `cursor` or `entry`. The session-only tool and `memory:session:recall` both answer through it, so the host's
+ * text is the tool's text (plan 260.2 Task 6). Read-only: no ledger append, no event, no model call.
+ */
+export async function answerSessionRecall(
+  recall: SessionRecall,
+  session: SessionContext,
+  args: JsonObject,
+): Promise<{ readonly text: string } & Record<string, unknown>> {
+  const modes = [
+    args.ids !== undefined ? "ids" : undefined,
+    ...(["query", "cursor", "entry"] as const).filter((key) => hasText(args, key)),
+  ].filter(Boolean);
+  if (modes.length !== 1) return { found: false, reason: "invalid_request", text: "Provide exactly one of ids, query, cursor or entry." };
+  switch (modes[0]) {
+    case "ids": {
+      let ids: readonly string[];
+      try {
+        ids = readRecallIds(args) ?? [];
+      } catch (error) {
+        return { found: false, reason: "invalid_request", text: (error as Error).message };
+      }
+      const { records, unknown } = await recall.ids(session, ids, args.detail === "full" ? "full" : "summary");
+      const lines = [...renderSessionIdRecalls(records), ...unknown.map((id) => `${id} unknown: no record with this id in this session`)];
+      return { found: records.length > 0, records, unknown, text: lines.join("\n\n") };
+    }
+    case "query": {
+      const limit = typeof args.limit === "number" ? args.limit : undefined;
+      return { ...(await recall.query(session, args.query as string, limit)) };
+    }
+    default:
+      return recall.page(session, args);
+  }
 }

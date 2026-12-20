@@ -45,9 +45,20 @@ export { SCOPE_SET } from "./scope.js";
 // Linked sessions and recorded host events (plan 260.2): the host's reader port, the named refusal, and the config.
 export {
   MEMORY_SESSION_READER_SERVICE,
+  type MemorySessionEventReport,
   MemorySessionLinkError,
   type MemorySessionLinkErrorCode,
+  type MemorySessionLinkOptions,
+  type MemorySessionLinkResult,
+  type MemorySessionObserveOptions,
+  type MemorySessionObserveResult,
   type MemorySessionReader,
+  type MemorySessionRecallOptions,
+  type MemorySessionRecallRecord,
+  type MemorySessionRecallResult,
+  type MemorySessionRecordOptions,
+  type MemorySessionRecordResult,
+  type MemorySessionSourceReport,
   type MemorySessionSourcesConfig,
 } from "./sources.js";
 export type {

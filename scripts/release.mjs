@@ -320,9 +320,11 @@ export function detectBaselineTag(root, name, currentVersion) {
   return tags[0] ?? "HEAD";
 }
 
+// A non-root package whose only change since the baseline is its own CHANGELOG.md (a release
+// closure's dated sections) is unchanged (plan 260.2, owner decision). The root package spans the tree.
 export function defaultGitDiff(root, baseline, pkgPath) {
-  const target = pkgPath === "." ? "." : `./${pkgPath}`;
-  const result = spawnSync("git", ["diff", "--quiet", baseline, "--", target], { cwd: root, encoding: "utf8" });
+  const targets = pkgPath === "." ? ["."] : [`./${pkgPath}`, `:(exclude)./${pkgPath}/CHANGELOG.md`];
+  const result = spawnSync("git", ["diff", "--quiet", baseline, "--", ...targets], { cwd: root, encoding: "utf8" });
   if (result.error) return true; // git failed (e.g. path new at baseline) -> treat as changed
   return result.status !== 0;
 }

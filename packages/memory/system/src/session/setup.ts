@@ -14,10 +14,12 @@ import {
   type SessionContext,
 } from "@arnilo/prism";
 
+import { resolveMemoryWorkerLimits } from "@arnilo/prism-memory-system/core";
+
 import { type MemorySystemComponents, MemorySystemError } from "../components.js";
 import type { MemorySystemConfig } from "../config.js";
 import type { LtmRehearsalPort } from "../ltm/rehearsal-write.js";
-import type { SessionRecall } from "../recall-surface.js";
+import { readRecallIds, type SessionIdRecall, type SessionRecall, withoutEmptyRecallArgs } from "../recall-surface.js";
 import { createObservationalMemoryCommands } from "./commands.js";
 import { createObservationalCompactor } from "./compactor.js";
 import {
@@ -30,9 +32,26 @@ import {
 } from "./config.js";
 import { createCompactionContextCache } from "./context-cache.js";
 import { keptTailStartMessages } from "./cut.js";
+import { createEventRecorder } from "./events.js";
 import { createObservationalFlush, type ObservationalWorkerKind } from "./flush.js";
-import { createSessionRecall, createSessionRecallTool } from "./recall-tool.js";
+import { linkSession } from "./links.js";
+import { answerSessionRecall, createSessionRecall, createSessionRecallTool } from "./recall-tool.js";
 import { createScopeStore, type PreparedScope } from "./scope.js";
+import {
+  MEMORY_SESSION_READER_SERVICE,
+  MemorySessionLinkError,
+  type MemorySessionLinkOptions,
+  type MemorySessionLinkResult,
+  type MemorySessionObserveOptions,
+  type MemorySessionObserveResult,
+  type MemorySessionReader,
+  type MemorySessionRecallOptions,
+  type MemorySessionRecallRecord,
+  type MemorySessionRecallResult,
+  type MemorySessionRecordOptions,
+  type MemorySessionRecordResult,
+  resolveSourceSettings,
+} from "./sources.js";
 import {
   initialObservationalMemoryState,
   ledgerOf,
@@ -63,6 +82,17 @@ export interface SessionTiers {
   endEpisode(session: SessionContext): Promise<RehearsalReport | undefined>;
   /** The session tier `memory.recall` reads through (plan 219 Task 4). */
   readonly recall: SessionRecall;
+  /** Links or unlinks a session (plan 260.2 Task 4). Throws `MemorySessionLinkError`. */
+  link(session: SessionContext, options: MemorySessionLinkOptions): Promise<MemorySessionLinkResult>;
+  /** One pass now over the session and its linked sessions. Throws `MemorySessionLinkError` (`session_memory_off`) only. */
+  observe(session: SessionContext, options?: MemorySessionObserveOptions): Promise<MemorySessionObserveResult>;
+  /** Records a host event for the next pass (plan 260.2 Task 5). Throws `MemorySessionLinkError`. */
+  record(session: SessionContext, options: MemorySessionRecordOptions): Promise<MemorySessionRecordResult>;
+  /**
+   * The session tier of `memory.recall`, run by the host (plan 260.2 Task 6): the tool's text, plus each id's record.
+   * Throws `MemorySessionLinkError` (`session_memory_off`, `invalid_input`).
+   */
+  hostRecall(session: SessionContext, options: MemorySessionRecallOptions): Promise<MemorySessionRecallResult>;
 }
 
 export interface SessionTiersOptions {
@@ -87,6 +117,9 @@ export function setupSessionTiers(
   const log = prism.state.log<JsonValue>(SESSION_LEDGER_KEY);
   const contextCache = createCompactionContextCache(log, config);
   const read = (session: SessionContext) => readObservationalMemoryState(state.get(session));
+  const sourceSettings = resolveSourceSettings(prism.config?.sources);
+  // The host's reader (plan 260.2), resolved at each call: a host package listed after this one is visible.
+  const reader = () => prism.services.consume<MemorySessionReader>(MEMORY_SESSION_READER_SERVICE);
 
   const status = (session: SessionContext, extra: { inFlight: boolean; lastError?: string }) => {
     const ledger = ledgerOf(log.entries(session));
@@ -121,7 +154,68 @@ export function setupSessionTiers(
     onStatus: status,
     writer: () => ltm,
     onRehearsal: (_session, report) => prism.events.emit("memory.rehearsal.completed", report as unknown as JsonObject),
+    sources: {
+      settings: sourceSettings,
+      reader,
+      onObserved: (_session, report) =>
+        prism.events.emit("memory.session.sources.observed", {
+          source: { kind: "session", label: report.label },
+          entries: report.entries,
+          observations: report.observations,
+          cutEntries: report.cutEntries,
+          pending: report.pending,
+        }),
+      onEventsObserved: (_session, report) =>
+        prism.events.emit("memory.session.sources.observed", {
+          source: { kind: "event", label: report.label },
+          entries: report.entries,
+          observations: report.observations,
+          cutEntries: report.cutEntries,
+          pending: report.pending,
+        }),
+    },
   });
+  const maxErrorBytes = resolveMemoryWorkerLimits(config.worker).maxErrorBytes;
+  const link = (session: SessionContext, options: MemorySessionLinkOptions) =>
+    linkSession(
+      { log, settings: sourceSettings, enabled: (s) => read(s).enabled, reader, secretsFor: (s) => secrets.get(s.id), maxErrorBytes },
+      session,
+      options,
+    );
+  // `memory:session:record` (plan 260.2 Task 5): a host event, observed by the next observe or turn pass.
+  const record = createEventRecorder({
+    log,
+    settings: sourceSettings,
+    enabled: (session) => read(session).enabled,
+    secretsFor: (session) => secrets.get(session.id),
+    onRefused: (session) => {
+      flush.events.get(session.id).refused += 1;
+    },
+  });
+  // `memory:session:observe` (plan 260.2 Task 4): the session's own pass as a turn runs it, then every active linked
+  // session. Without `wait` it runs in the background; a pass in flight runs one more pass, with the linked sessions.
+  const observe = async (session: SessionContext, options: MemorySessionObserveOptions = {}): Promise<MemorySessionObserveResult> => {
+    if (!read(session).enabled) throw new MemorySessionLinkError("session_memory_off", "session memory is off for this session");
+    if (flush.status(session.id).inFlight) {
+      await flush.flush(session, { sources: true });
+      return { skipped: "in_flight" };
+    }
+    if (options.wait !== true) {
+      session.background("memory.session.observe", (signal) => flush.flush(session, { signal, sources: true }));
+      return { started: true };
+    }
+    try {
+      const result = await flush.flush(session, { sources: true });
+      if (result.skipped) return { skipped: result.skipped };
+      return {
+        observations: result.observations,
+        sources: result.sources ?? [],
+        ...(result.events?.length ? { events: result.events } : {}),
+      };
+    } catch (error) {
+      return { error: flush.status(session.id).lastError ?? (error instanceof Error ? error.message : "pass failed") };
+    }
+  };
 
   // Rehearsal's entry points (plan 219 Task 2). A session with turns since its last episode end gets one bounded
   // best-effort pass on dispose, which ends its episode (owner, 2026-11-30, gate M-3 smoke: a disposed session has
@@ -194,6 +288,7 @@ export function setupSessionTiers(
       ...config.recallLimits,
       secretsFor: (sessionId) => secrets.get(sessionId),
       enabled: (session) => read(session).enabled,
+      reader,
     }),
     // Long-term notes this session used (plan 219 Task 5): one record per channel per call, ids not yet recorded only.
     async recordNotes(session, via, noteIds) {
@@ -217,6 +312,12 @@ export function setupSessionTiers(
     scope: (session) => scope.get(session)?.text,
   };
   if (options.recallTool) prism.tools.register(createSessionRecallTool(recall), { when: (session) => read(session).enabled });
+  // `memory:session:recall` and `memory.system.recall()` (plan 260.2 Task 6): the same answer, read-only.
+  const hostRecall = async (session: SessionContext, recallOptions: MemorySessionRecallOptions): Promise<MemorySessionRecallResult> => {
+    if (!read(session).enabled) throw new MemorySessionLinkError("session_memory_off", "session memory is off for this session");
+    const args = withoutEmptyRecallArgs(recallOptions as unknown as JsonObject);
+    return hostRecallAnswer(await answerSessionRecall(recall, session, args), args);
+  };
 
   prism.hooks.on("compaction.completed", (event, context) => {
     if (event.error || !context.session) return;
@@ -260,6 +361,8 @@ export function setupSessionTiers(
       return contextCache.mode(session);
     },
     onStatus: (session) => status(session, { inFlight: flush.status(session.id).inFlight }),
+    sources: { link, observe, record, recall: hostRecall },
+    labelBytes: sourceSettings.labelBytes,
     ...(rehearse ? { rehearse: (session: SessionContext) => rehearse(session, "command") } : {}),
     endEpisode,
   })) {
@@ -270,6 +373,40 @@ export function setupSessionTiers(
     ...(rehearse ? { rehearse: (session: SessionContext) => rehearse(session, "api") } : {}),
     endEpisode,
     recall,
+    link,
+    observe,
+    record,
+    hostRecall,
+  };
+}
+
+/**
+ * The host's form of a session recall answer (plan 260.2 Task 6): the tool's text, and for `ids` each requested id in the
+ * order asked, with the source of a record from a linked session or a recorded event.
+ */
+function hostRecallAnswer(value: { readonly text: string } & Record<string, unknown>, args: JsonObject): MemorySessionRecallResult {
+  if (value.reason === "invalid_request") throw new MemorySessionLinkError("invalid_input", value.text);
+  const answered = value as {
+    readonly text: string;
+    readonly found?: boolean;
+    readonly records?: readonly SessionIdRecall[];
+    readonly nextOffset?: number;
+  };
+  let records: MemorySessionRecallRecord[] | undefined;
+  if (answered.records !== undefined) {
+    const found = new Map(answered.records.map((record) => [record.id, record]));
+    records = (readRecallIds(args) ?? []).map((id): MemorySessionRecallRecord => {
+      const record = found.get(id);
+      if (!record) return { id, found: false };
+      const source = record.observation?.source;
+      return { id, found: true, ...(source ? { source: { kind: source.kind, label: source.label } } : {}) };
+    });
+  }
+  return {
+    found: answered.found === true,
+    text: answered.text,
+    ...(records ? { records } : {}),
+    ...(typeof answered.nextOffset === "number" ? { nextOffset: answered.nextOffset } : {}),
   };
 }
 

@@ -9,7 +9,15 @@ import { parseBunLock } from "./bun-lock.mjs";
 import { classifyChange, extractPackageSurface, normalizeDeclaration } from "./compat-shape.mjs";
 import { publishableWorkspaceDirs } from "./package-truth.mjs";
 import { CONSOLIDATION_SPEC } from "./phase54-package-map.mjs";
-import { loadRelease, publishArgs, satisfiesInternalRange, tarballName, validateRelease } from "./release.mjs";
+import {
+  changedPackages,
+  loadRelease,
+  publishArgs,
+  satisfiesInternalRange,
+  tarballName,
+  validateRelease,
+  validateReleaseIndependent,
+} from "./release.mjs";
 import {
   assertTarballAllowDeny,
   BASELINE_DIR,
@@ -923,6 +931,41 @@ describe("per-bundle versioning after 0.13", () => {
     for (const name of published) {
       if (name === kernel || name === hosts || independent.has(name) || experimental.has(name)) continue;
       assert.fail(`${name} has no versioning decision: list it in scripts/independent-packages.json or keep it on the kernel line`);
+    }
+  });
+});
+
+// Plan 260.2 Task 9 (owner decision, Task 1): a package whose only change since the baseline tag is
+// its own CHANGELOG.md (the release closure's dated sections) is unchanged and needs no bump.
+describe("changelog-only package diffs", () => {
+  it("changelog_only_diff_is_unchanged", () => {
+    const { dir } = lockstepFixture();
+    const git = (...args) => {
+      const result = spawnSync("git", args, { cwd: dir, encoding: "utf8" });
+      assert.equal(result.status, 0, `git ${args.join(" ")}: ${result.stderr}`);
+    };
+    try {
+      writeFileSync(join(dir, "packages/core/CHANGELOG.md"), "# Changelog\n");
+      git("init", "-q");
+      git("add", "-A");
+      git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "base");
+      git("tag", "v0.5.7");
+      writeFileSync(join(dir, "packages/core/CHANGELOG.md"), "# Changelog\n\n## [0.5.7] - 2026-12-20\n");
+      // The root package spans the whole tree, so it changes and is bumped; that is not under test.
+      const rootManifest = join(dir, "package.json");
+      writeFileSync(rootManifest, readFileSync(rootManifest, "utf8").replace('"version": "0.5.7"', '"version": "0.5.8"'));
+      const names = (release) => changedPackages(release, { baseline: "v0.5.7" }).map((pkg) => pkg.manifest.name);
+      assert.deepEqual(names(loadRelease(dir)), ["@arnilo/prism"]);
+      assert.doesNotThrow(() => validateReleaseIndependent(loadRelease(dir), { baseline: "v0.5.7" }));
+      writeFileSync(join(dir, "packages/core/index.js"), "export {};\n");
+      git("add", "-A"); // git diff sees tracked files only; a release runs on a committed tree
+      assert.deepEqual(names(loadRelease(dir)).sort(), ["@arnilo/prism", "@arnilo/prism-sample"]);
+      assert.throws(
+        () => validateReleaseIndependent(loadRelease(dir), { baseline: "v0.5.7" }),
+        /@arnilo\/prism-sample changed since v0\.5\.7 .*bump required/,
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

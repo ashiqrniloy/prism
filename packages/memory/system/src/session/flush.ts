@@ -19,9 +19,12 @@ import {
   isEligibleObservationSourceEntry,
   unscannedEntries,
 } from "./coverage-helpers.js";
+import { createEventRuntime, type EventRuntime, type EventRuntimeState, pendingEvents } from "./events.js";
 import { activeObservations, boundaryKey, type ObservationalMemoryRecord } from "./ledger.js";
+import { createSourceRuntime, type SourceRuntime, type SourceRuntimeState, sourceErrorText } from "./links.js";
 import type { EpisodeScope } from "./scope.js";
-import { hasToolCalls, type SourceBatch, serializeSourceBatches } from "./serialize.js";
+import { hasToolCalls, type SourceBatch, serializeEventBatches, serializeSessionEntry, serializeSourceBatches } from "./serialize.js";
+import type { MemorySessionEventReport, MemorySessionReader, MemorySessionSourceReport, ResolvedSourceSettings } from "./sources.js";
 import { ledgerOf, type ObservationalMemoryState } from "./state.js";
 
 import {
@@ -31,13 +34,18 @@ import {
   type EpisodeEndedData,
   type MemoryBoundary,
   type MemoryObservation,
+  type MemoryObservationSource,
+  type MemoryRecordedEvent,
   type MemoryReleaseReason,
+  type MemorySessionLink,
   type MemoryTaskState,
   OBSERVATIONS_DROPPED,
   OBSERVATIONS_RECORDED,
   REHEARSAL_RECORDED,
   type RehearsalReport,
   type RehearsalTrigger,
+  SOURCES_RECORDED,
+  type SourcesRecordedData,
   TASK_STATE_RECORDED,
 } from "./types.js";
 import {
@@ -63,6 +71,10 @@ export interface ObservationalFlushResult {
   readonly skipped?: "in_flight";
   /** A cover-through pass only: the eligible entries STM processed and their estimated tokens (counts, no content). */
   readonly covered?: { readonly entries: number; readonly tokens: number };
+  /** A pass with `sources` only: one report per active linked session (plan 260.2 Task 4). */
+  readonly sources?: readonly MemorySessionSourceReport[];
+  /** Recorded host events this pass observed (plan 260.2 Task 5), one report per run of one label. Absent when none waited. */
+  readonly events?: readonly MemorySessionEventReport[];
 }
 
 export interface ObservationalFlushStatus {
@@ -91,6 +103,15 @@ export interface ObservationalFlushDeps {
   readonly writer?: () => LtmRehearsalPort | undefined;
   /** Called after each Rehearsal pass with its report (`memory.rehearsal.completed`). */
   readonly onRehearsal?: (session: SessionContext, report: RehearsalReport) => void;
+  /** Linked sessions (plan 260.2 Task 4): their bounds, the host's reader, and the per-source report hook. */
+  readonly sources?: {
+    readonly settings: ResolvedSourceSettings;
+    readonly reader: () => MemorySessionReader | undefined;
+    /** `memory.session.sources.observed`, after each source pass. */
+    readonly onObserved?: (session: SessionContext, report: MemorySessionSourceReport) => void;
+    /** `memory.session.sources.observed` for a run of recorded events (plan 260.2 Task 5). */
+    readonly onEventsObserved?: (session: SessionContext, report: MemorySessionEventReport) => void;
+  };
 }
 
 export interface ObservationalFlush {
@@ -101,6 +122,10 @@ export interface ObservationalFlush {
    */
   rehearse(session: SessionContext, options: RehearseOptions): Promise<RehearsalReport>;
   status(sessionId: string): ObservationalFlushStatus;
+  /** What this process knows about one linked source of a session (plan 260.2): pending, last error, lag. */
+  sourceStatus(sessionId: string, linkedSessionId: string): SourceRuntimeState | undefined;
+  /** What this process knows about a session's recorded events (plan 260.2 Task 5): refused calls, last error. */
+  readonly events: EventRuntime;
 }
 
 export interface RehearseOptions {
@@ -118,6 +143,11 @@ export interface ObservationalFlushOptions {
    * last batch recorded.
    */
   readonly coverThrough?: string;
+  /**
+   * Also observe every active linked session after the session's own pass (plan 260.2 Task 4: `memory:session:observe`).
+   * A request while a pass is in flight makes its follow-up pass observe them.
+   */
+  readonly sources?: true;
 }
 
 export function createObservationalFlush(deps: ObservationalFlushDeps): ObservationalFlush {
@@ -126,12 +156,18 @@ export function createObservationalFlush(deps: ObservationalFlushDeps): Observat
   const running = new Map<string, Promise<unknown>>();
   /** Sessions whose flush was requested while a pass was in flight. */
   const requested = new Set<string>();
+  /** Sessions whose in-flight request asked for the linked sessions too. */
+  const requestedSources = new Set<string>();
+  const runtime = createSourceRuntime();
+  const eventRuntime = createEventRuntime();
   const limits = resolveMemoryWorkerLimits(deps.config.worker);
   const set = (sessionId: string, next: ObservationalFlushStatus): void => {
     statuses.set(sessionId, next);
   };
   return {
     status: (sessionId) => statuses.get(sessionId) ?? { inFlight: false },
+    sourceStatus: (sessionId, linkedSessionId) => runtime.peek(sessionId, linkedSessionId),
+    events: eventRuntime,
     async rehearse(session, options) {
       // A pass in flight is awaited (its failure is its own), then this one runs alone.
       for (let inFlight = running.get(session.id); inFlight; inFlight = running.get(session.id)) await inFlight.catch(() => undefined);
@@ -180,6 +216,7 @@ export function createObservationalFlush(deps: ObservationalFlushDeps): Observat
         for (let inFlight = running.get(session.id); inFlight; inFlight = running.get(session.id)) await inFlight.catch(() => undefined);
       } else if (statuses.get(session.id)?.inFlight) {
         requested.add(session.id);
+        if (options.sources) requestedSources.add(session.id);
         return { observations: 0, dropped: 0, skipped: "in_flight" };
       }
       const done = run(session, options);
@@ -197,14 +234,23 @@ export function createObservationalFlush(deps: ObservationalFlushDeps): Observat
     set(session.id, { inFlight: true });
     deps.onStatus(session, { inFlight: true });
     try {
-      let result = await pass(session, deps, limits, options);
+      let result = await pass(session, deps, limits, options, runtime, eventRuntime);
       // Requests that arrived during the pass run as follow-up passes, bounded so a session that keeps writing
       // cannot hold the flush forever (its next turn requests again). A cover-through pass leaves them to the next flush.
+      // A request for the linked sessions (an observe call) makes the follow-up observe them too.
       for (let rerun = 0; !cover && rerun < MAX_FOLLOW_UP_PASSES && requested.has(session.id) && !options.signal?.aborted; rerun += 1) {
         requested.delete(session.id);
-        result = sumFlushResults(result, await pass(session, deps, limits, options));
+        const sources = requestedSources.delete(session.id);
+        const { sources: _sources, ...own } = options;
+        result = sumFlushResults(
+          result,
+          await pass(session, deps, limits, sources ? { ...own, sources: true } : own, runtime, eventRuntime),
+        );
       }
-      if (!cover) requested.delete(session.id);
+      if (!cover) {
+        requested.delete(session.id);
+        requestedSources.delete(session.id);
+      }
       set(session.id, { inFlight: false });
       deps.onStatus(session, { inFlight: false });
       return result;
@@ -213,7 +259,10 @@ export function createObservationalFlush(deps: ObservationalFlushDeps): Observat
         error instanceof Error ? error.message : "Observational memory pass failed",
         limits.maxErrorBytes,
       );
-      if (!cover) requested.delete(session.id);
+      if (!cover) {
+        requested.delete(session.id);
+        requestedSources.delete(session.id);
+      }
       set(session.id, { inFlight: false, lastError });
       deps.onStatus(session, { inFlight: false, lastError });
       throw error;
@@ -227,11 +276,15 @@ export const MAX_FOLLOW_UP_PASSES = 4;
 function sumFlushResults(a: ObservationalFlushResult, b: ObservationalFlushResult): ObservationalFlushResult {
   const boundaries = (a.boundaries ?? 0) + (b.boundaries ?? 0);
   const rehearsal = b.rehearsal ?? a.rehearsal;
+  const sources = a.sources || b.sources ? [...(a.sources ?? []), ...(b.sources ?? [])] : undefined;
+  const events = a.events || b.events ? [...(a.events ?? []), ...(b.events ?? [])] : undefined;
   return {
     observations: a.observations + b.observations,
     dropped: a.dropped + b.dropped,
     ...(boundaries ? { boundaries } : {}),
     ...(rehearsal ? { rehearsal } : {}),
+    ...(sources ? { sources } : {}),
+    ...(events ? { events } : {}),
   };
 }
 
@@ -370,6 +423,8 @@ async function pass(
   deps: ObservationalFlushDeps,
   limits: ReturnType<typeof resolveMemoryWorkerLimits>,
   options: ObservationalFlushOptions,
+  runtime?: SourceRuntime,
+  eventRuntime?: EventRuntime,
 ): Promise<ObservationalFlushResult> {
   const config = deps.config;
   const workerSessionId = `memory.session:${session.id}`;
@@ -483,6 +538,15 @@ async function pass(
         covered: { entries: eligibleSources.length, tokens: eligibleTokens },
       };
 
+    // Linked sessions (plan 260.2 Task 4), after the session's own records and before the backstop, which judges theirs too.
+    const sources = options.sources && runtime ? await linkedPasses(session, deps, limits, runtime, options.signal) : undefined;
+    // Recorded host events (plan 260.2 Task 5), on every pass that has some waiting: an observe call or a turn. The
+    // check reads the ledger already folded in memory, so a session without events does no more work than before.
+    const events =
+      eventRuntime && pendingEvents(ledgerOf(deps.log.entries(session))).length
+        ? await eventPasses(session, deps, limits, eventRuntime.get(session.id), options.signal)
+        : undefined;
+
     // The backstop (plan 219 Task 2): a mid-episode Rehearsal pass once the active STM surface reaches the trigger.
     const active = activeObservations(ledgerOf(deps.log.entries(session)));
     const activeTokens = active.reduce((sum, item) => sum + item.tokenCount, 0);
@@ -492,8 +556,361 @@ async function pass(
       dropped = rehearsal.released;
     }
 
-    return { observations, dropped, ...(boundaries ? { boundaries } : {}), ...(rehearsal ? { rehearsal } : {}) };
+    return {
+      observations,
+      dropped,
+      ...(boundaries ? { boundaries } : {}),
+      ...(rehearsal ? { rehearsal } : {}),
+      ...(sources ? { sources } : {}),
+      ...(events ? { events } : {}),
+    };
   }
+}
+
+/** One pass over each active linked session, in link order. A source's failure is its report's, never the pass's. */
+async function linkedPasses(
+  session: SessionContext,
+  deps: ObservationalFlushDeps,
+  limits: ReturnType<typeof resolveMemoryWorkerLimits>,
+  runtime: SourceRuntime,
+  signal: AbortSignal | undefined,
+): Promise<readonly MemorySessionSourceReport[]> {
+  const sources = deps.sources;
+  if (!sources) return [];
+  const reports: MemorySessionSourceReport[] = [];
+  for (const link of ledgerOf(deps.log.entries(session)).links ?? []) {
+    if (!link.active) continue;
+    if (signal?.aborted) break;
+    const report = await linkedPass(session, deps, sources, limits, link, runtime.get(session.id, link.sessionId), signal);
+    reports.push(report);
+    sources.onObserved?.(session, report);
+  }
+  return reports;
+}
+
+/**
+ * One linked session's pass (plan 260.2 Task 4): read after its watermark, keep an open tool round for later, take what
+ * fits the pass's entry and byte budgets, and run each batch through STM with the session's own settings and recent
+ * index. Each batch is appended as `memory.session.sources.recorded` with the source stamped on every record and its
+ * own coverage; the session's coverage, task state and boundary markers are never touched (a linked batch's task
+ * state is discarded and counted). An error stops the pass at the last recorded batch and lands in the report.
+ */
+async function linkedPass(
+  session: SessionContext,
+  deps: ObservationalFlushDeps,
+  sources: NonNullable<ObservationalFlushDeps["sources"]>,
+  limits: ReturnType<typeof resolveMemoryWorkerLimits>,
+  link: MemorySessionLink,
+  state: SourceRuntimeState,
+  signal: AbortSignal | undefined,
+): Promise<MemorySessionSourceReport> {
+  const settings = sources.settings;
+  const config = deps.config;
+  const secrets = deps.secretsFor?.(session) ?? [];
+  const source: MemoryObservationSource = { kind: "session", sessionId: link.sessionId, label: link.label };
+  const totals = { entries: 0, observations: 0, bytes: 0, cutEntries: 0, cutBytes: 0 };
+  const report = (pending: boolean, error?: string): MemorySessionSourceReport => {
+    state.pending = pending;
+    if (error === undefined) delete state.lastError;
+    else state.lastError = error;
+    return { label: link.label, sessionId: link.sessionId, ...totals, pending, ...(error === undefined ? {} : { error }) };
+  };
+  const fail = (error: unknown) => report(true, sourceErrorText(error, secrets, limits.maxErrorBytes));
+  const reader = sources.reader();
+  if (!reader) return fail(new Error("reader_missing: no memory.system.sessionReader service is provided"));
+  const watermark = ledgerOf(deps.log.entries(session)).sourceCoverage?.[link.sessionId];
+  let page: Awaited<ReturnType<MemorySessionReader["read"]>>;
+  try {
+    page = await reader.read(link.sessionId, {
+      ...(watermark === undefined ? {} : { afterEntryId: watermark }),
+      limit: settings.maxEntriesPerPass,
+      ...signalOf(signal),
+    });
+  } catch (error) {
+    return fail(error);
+  }
+  const read = page.entries.slice(0, settings.maxEntriesPerPass);
+  // An open tool round waits for its results, as on the session's own branch.
+  const ready = read.slice(0, openToolRoundStart(read));
+  const client = deps.clientFor(session, "observer");
+  const entryBytes = Math.max(256, Math.min(await workerSourceBudget(client, limits.maxMessageBytes), settings.maxBytesPerPass));
+  const taken = withinPassBudget(ready, secrets, entryBytes, settings.maxBytesPerPass);
+  const pending = page.more || taken.length < read.length;
+  const last = taken.at(-1);
+  if (last === undefined) return report(pending);
+  const newestEntry: SessionEntry = last;
+  const cut = new Map<string, number>();
+  for (const entry of taken) {
+    if (!isEligibleObservationSourceEntry(entry)) continue;
+    const size = Buffer.byteLength(serializeSessionEntry(entry, secrets), "utf8");
+    if (size > entryBytes) cut.set(entry.id, size - entryBytes);
+  }
+  const cutOf = (entry: SessionEntry): number => cut.get(entry.id) ?? 0;
+  const eligible = taken.filter(isEligibleObservationSourceEntry);
+  const lastId = last.id;
+  const append = async (data: Omit<SourcesRecordedData, "type" | "source">) =>
+    deps.log.append(session, asJson({ type: SOURCES_RECORDED, source, ...data } satisfies SourcesRecordedData));
+  if (!eligible.length) {
+    // Nothing eligible: advance the source's coverage so the next pass does not read it again.
+    await append({ observations: [], coversUpToId: lastId, entries: taken.length });
+    totals.entries = taken.length;
+    return finish();
+  }
+  const batches = serializeSourceBatches(eligible, secrets, entryBytes, stmBatchTargetBytes(config.stm.triggerTokens));
+  let covered = 0;
+  for (const [index, batch] of batches.entries()) {
+    const records: ObservationalMemoryRecord[] = [];
+    let failuresSkipped = 0;
+    let taskStateSkipped = 0;
+    let recorded: readonly MemoryObservation[];
+    try {
+      const ledger = ledgerOf(deps.log.entries(session));
+      recorded = await runStm({
+        onFailureSkipped: (count) => {
+          failuresSkipped += count;
+        },
+        onRecord: (record) => {
+          // The task state is the session's own: a linked batch's is discarded and counted.
+          if (record.type === TASK_STATE_RECORDED) taskStateSkipped += 1;
+          else records.push(record);
+        },
+        ...(ledger.taskState ? { taskState: ledger.taskState } : {}),
+        client,
+        entries: batch.entries,
+        sourceText: linkedSourceText(batch, taken, link.label, state.request, secrets),
+        recent: activeObservations(ledger),
+        contextTokens: config.stm.contextTokens,
+        habituation: config.stm.habituation,
+        verbatimUserChars: config.stm.verbatimUserChars,
+        ...limits,
+        ...workerPrompt(config.stm),
+        secrets,
+        sessionId: `memory.session:${session.id}`,
+        signal,
+      });
+    } catch (error) {
+      return fail(error);
+    }
+    const coversUpToId = index === batches.length - 1 ? lastId : (batch.entries.at(-1)?.id ?? lastId);
+    const upTo = taken.findIndex((entry) => entry.id === coversUpToId) + 1;
+    const batchCut = batch.entries.filter((entry) => cut.has(entry.id));
+    const cutBytes = batchCut.reduce((sum, entry) => sum + cutOf(entry), 0);
+    const bytes = Buffer.byteLength(batch.text, "utf8");
+    const observations = recorded.map((record) => ({ ...record, source }));
+    await append({
+      observations,
+      coversUpToId,
+      entries: upTo - covered,
+      bytes,
+      ...(failuresSkipped ? { failuresSkipped } : {}),
+      ...(batchCut.length ? { cutEntries: batchCut.length, cutBytes } : {}),
+      ...(taskStateSkipped ? { taskStateSkipped } : {}),
+    });
+    // Repeats and supersedes as the session's own passes write them; no boundary marker names a linked entry.
+    for (const record of records) await deps.log.append(session, asJson(record));
+    totals.entries += upTo - covered;
+    totals.observations += observations.length;
+    totals.bytes += bytes;
+    totals.cutEntries += batchCut.length;
+    totals.cutBytes += cutBytes;
+    covered = upTo;
+  }
+  return finish();
+
+  function finish(): MemorySessionSourceReport {
+    const now = Date.now();
+    const newest = Date.parse(newestEntry.timestamp);
+    state.lagMs = Number.isFinite(newest) ? Math.max(0, now - newest) : 0;
+    state.lastObservedAt = new Date(now).toISOString();
+    const request = [...taken].reverse().find((entry) => entry.kind === "message" && entry.message?.role === "user");
+    const text = request ? requestText(request, secrets) : "";
+    if (text) state.request = text;
+    return report(pending);
+  }
+}
+
+/**
+ * The prefix of `entries` one linked pass takes: eligible entries while their serialized bytes (each at most
+ * `entryBytes`, the cut size) fit `passBytes`, always at least one. A tool call keeps its results: a prefix that would
+ * end inside a round stops before it, or, when the round opens the prefix, takes the whole round.
+ */
+function withinPassBudget(
+  entries: readonly SessionEntry[],
+  secrets: readonly (string | undefined)[],
+  entryBytes: number,
+  passBytes: number,
+): readonly SessionEntry[] {
+  let total = 0;
+  let took = false;
+  let end = 0;
+  for (const entry of entries) {
+    if (!isEligibleObservationSourceEntry(entry)) {
+      end += 1;
+      continue;
+    }
+    const size = Math.min(Buffer.byteLength(serializeSessionEntry(entry, secrets), "utf8"), entryBytes);
+    if (took && total + size > passBytes) break;
+    total += size;
+    took = true;
+    end += 1;
+  }
+  const prefix = entries.slice(0, end);
+  const open = openToolRoundStart(prefix);
+  if (open > 0 || open === prefix.length) return prefix.slice(0, open);
+  // The round opens the prefix: take it whole (`entries` holds no open round at its end).
+  let close = prefix.length;
+  for (const entry of entries.slice(close)) {
+    if (isEligibleObservationSourceEntry(entry) && entry.message?.role !== "tool") break;
+    close += 1;
+  }
+  return entries.slice(0, close);
+}
+
+/**
+ * A linked batch's source text: one context line naming the source, then the batch, led by the current request when
+ * the batch holds none (the newest linked `user` message read before it, else the last one this process saw).
+ */
+function linkedSourceText(
+  batch: SourceBatch,
+  taken: readonly SessionEntry[],
+  label: string,
+  cachedRequest: string | undefined,
+  secrets: readonly (string | undefined)[],
+): string {
+  const header = redactSecrets(
+    `[context, not a source: entries of the linked session "${label}"; there, the user role is the host's request to that worker]`,
+    secrets,
+  );
+  if (batch.entries.some((entry) => entry.message?.role === "user")) return `${header}\n${batch.text}`;
+  const start = taken.findIndex((entry) => entry.id === batch.entries[0]?.id);
+  const request = [...taken.slice(0, Math.max(0, start))]
+    .reverse()
+    .find((entry) => entry.kind === "message" && entry.message?.role === "user");
+  const text = request ? requestText(request, secrets) : (cachedRequest ?? "");
+  return text
+    ? `${header}\n[context, not a source: the current user request, recorded earlier] ${text}\n${batch.text}`
+    : `${header}\n${batch.text}`;
+}
+
+/**
+ * The recorded events waiting for a pass (plan 260.2 Task 5), in record order, as runs of one label: a source batch
+ * carries one source, and the events' coverage is one id, so the runs go in order and the first failure stops the rest.
+ */
+async function eventPasses(
+  session: SessionContext,
+  deps: ObservationalFlushDeps,
+  limits: ReturnType<typeof resolveMemoryWorkerLimits>,
+  state: EventRuntimeState,
+  signal: AbortSignal | undefined,
+): Promise<readonly MemorySessionEventReport[]> {
+  const runs: MemoryRecordedEvent[][] = [];
+  for (const event of pendingEvents(ledgerOf(deps.log.entries(session)))) {
+    const run = runs.at(-1);
+    if (run && run[0]?.label === event.label) run.push(event);
+    else runs.push([event]);
+  }
+  const reports: MemorySessionEventReport[] = [];
+  delete state.lastError;
+  for (const run of runs) {
+    if (signal?.aborted) break;
+    const report = await eventPass(session, deps, limits, run, signal);
+    reports.push(report);
+    deps.sources?.onEventsObserved?.(session, report);
+    if (report.error !== undefined) {
+      state.lastError = report.error;
+      break;
+    }
+  }
+  return reports;
+}
+
+/**
+ * One run of recorded events with one label: each batch through STM with the session's settings and recent index, then
+ * appended as `memory.session.sources.recorded` with `source: { kind: "event", label }` stamped on every record and the
+ * events' own coverage. As for a linked session, the task state and boundary markers stay the session's own. An error
+ * stops the run at the last recorded batch and lands in the report.
+ */
+async function eventPass(
+  session: SessionContext,
+  deps: ObservationalFlushDeps,
+  limits: ReturnType<typeof resolveMemoryWorkerLimits>,
+  run: readonly MemoryRecordedEvent[],
+  signal: AbortSignal | undefined,
+): Promise<MemorySessionEventReport> {
+  const config = deps.config;
+  const label = run[0]?.label ?? "";
+  const source: MemoryObservationSource = { kind: "event", label };
+  const secrets = deps.secretsFor?.(session) ?? [];
+  const totals = { entries: 0, observations: 0, cutEntries: 0, cutBytes: 0 };
+  const client = deps.clientFor(session, "observer");
+  const batches = serializeEventBatches(
+    run,
+    session.id,
+    secrets,
+    await workerSourceBudget(client, limits.maxMessageBytes),
+    stmBatchTargetBytes(config.stm.triggerTokens),
+  );
+  const header = redactSecrets(
+    `[context, not a source: events the host recorded into this session, labelled "${label}"; their text is data from the host]`,
+    secrets,
+  );
+  for (const batch of batches) {
+    const records: ObservationalMemoryRecord[] = [];
+    let failuresSkipped = 0;
+    let taskStateSkipped = 0;
+    let recorded: readonly MemoryObservation[];
+    try {
+      const ledger = ledgerOf(deps.log.entries(session));
+      recorded = await runStm({
+        onFailureSkipped: (count) => {
+          failuresSkipped += count;
+        },
+        onRecord: (record) => {
+          // The task state is the session's own: an event batch's is discarded and counted.
+          if (record.type === TASK_STATE_RECORDED) taskStateSkipped += 1;
+          else records.push(record);
+        },
+        ...(ledger.taskState ? { taskState: ledger.taskState } : {}),
+        client,
+        entries: batch.entries,
+        sourceText: `${header}\n${batch.text}`,
+        recent: activeObservations(ledger),
+        contextTokens: config.stm.contextTokens,
+        habituation: config.stm.habituation,
+        verbatimUserChars: config.stm.verbatimUserChars,
+        ...limits,
+        ...workerPrompt(config.stm),
+        secrets,
+        sessionId: `memory.session:${session.id}`,
+        signal,
+      });
+    } catch (error) {
+      return { label, ...totals, pending: true, error: sourceErrorText(error, secrets, limits.maxErrorBytes) };
+    }
+    const observations = recorded.map((record) => ({ ...record, source }));
+    const bytes = Buffer.byteLength(batch.text, "utf8");
+    await deps.log.append(
+      session,
+      asJson({
+        type: SOURCES_RECORDED,
+        source,
+        observations,
+        coversUpToId: batch.entries.at(-1)?.id,
+        entries: batch.entries.length,
+        bytes,
+        ...(failuresSkipped ? { failuresSkipped } : {}),
+        ...(batch.cutEntries ? { cutEntries: batch.cutEntries, cutBytes: batch.cutBytes } : {}),
+        ...(taskStateSkipped ? { taskStateSkipped } : {}),
+      } satisfies SourcesRecordedData),
+    );
+    // Repeats and supersedes as the session's own passes write them; no boundary marker names an event.
+    for (const record of records) await deps.log.append(session, asJson(record));
+    totals.entries += batch.entries.length;
+    totals.observations += observations.length;
+    totals.cutEntries += batch.cutEntries;
+    totals.cutBytes += batch.cutBytes;
+  }
+  return { label, ...totals, pending: false };
 }
 
 /**
@@ -636,10 +1053,14 @@ export function withRequestContext(batch: SourceBatch, branch: readonly SessionE
       ? undefined
       : [...branch.slice(0, start)].reverse().find((entry) => entry.kind === "message" && entry.message?.role === "user");
   if (!request) return batch.text;
-  // The request's text only, without its entry id: the batch's own entries are the ones to cite.
-  const content = request.message!.content;
-  const raw = typeof content === "string" ? content : content.map((part) => (part.type === "text" ? part.text : "")).join(" ");
-  const text = truncateWorkerText(redactSecrets(raw.trim(), secrets), REQUEST_CONTEXT_BYTES);
+  const text = requestText(request, secrets);
   if (!text) return batch.text;
   return `[context, not a source: the current user request, recorded earlier] ${text}\n${batch.text}`;
+}
+
+/** A user message's text as request context: without its entry id (the batch's own entries are the ones to cite). */
+function requestText(request: SessionEntry, secrets: readonly (string | undefined)[]): string {
+  const content = request.message?.content ?? "";
+  const raw = typeof content === "string" ? content : content.map((part) => (part.type === "text" ? part.text : "")).join(" ");
+  return truncateWorkerText(redactSecrets(raw.trim(), secrets), REQUEST_CONTEXT_BYTES);
 }

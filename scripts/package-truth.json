@@ -1,15 +1,15 @@
 {
-  "generatedAt": "2026-12-15T08:36:48.715Z",
+  "generatedAt": "2026-12-20T19:26:41.655Z",
   "root": {
     "name": "@arnilo/prism",
-    "version": "0.16.0"
+    "version": "0.16.1"
   },
   "versions": {
-    "@arnilo/prism": "0.16.0",
+    "@arnilo/prism": "0.16.1",
     "@arnilo/prism-extensions": "0.16.0",
-    "@arnilo/prism-hosts": "0.16.0",
+    "@arnilo/prism-hosts": "0.16.1",
     "@arnilo/prism-knowledge": "0.16.0-experimental.0",
-    "@arnilo/prism-memory-system": "0.16.0",
+    "@arnilo/prism-memory-system": "0.16.1",
     "@arnilo/prism-ai": "0.16.0",
     "@arnilo/prism-tools": "0.16.0",
     "@arnilo/prism-ai/anthropic": "0.16.0",
@@ -63,7 +63,7 @@
   "profiles": {},
   "peerPolicy": {
     "decision": "B",
-    "spec": "^0.16.0",
+    "spec": "^0.16.1",
     "atomicUpgrade": false
   }
 }

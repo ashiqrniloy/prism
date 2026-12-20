@@ -268,6 +268,9 @@ export interface SourcesRecordedData {
   readonly source: MemoryObservationSource;
   readonly observations: readonly unknown[];
   readonly coversUpToId?: string;
+  /** Source entries this batch covered (linked entries, or events), and the bytes of source text it sent (Task 4). */
+  readonly entries?: number;
+  readonly bytes?: number;
   /** Failed tool calls of the batch STM could not record as a failure: skipped and counted. */
   readonly failuresSkipped?: number;
   /** Entries over the pass's byte budget that were cut with the marker, and the bytes cut. */
@@ -587,7 +590,7 @@ export function isSourcesRecordedData(value: unknown): value is SourcesRecordedD
     isMemoryObservationSource(value.source) &&
     Array.isArray(value.observations) &&
     (value.coversUpToId === undefined || (typeof value.coversUpToId === "string" && value.coversUpToId.length > 0)) &&
-    [value.failuresSkipped, value.cutEntries, value.cutBytes, value.taskStateSkipped].every(isCount)
+    [value.entries, value.bytes, value.failuresSkipped, value.cutEntries, value.cutBytes, value.taskStateSkipped].every(isCount)
   );
 }
 

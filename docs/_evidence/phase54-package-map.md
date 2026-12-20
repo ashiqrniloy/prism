@@ -1,7 +1,7 @@
 # Phase 54 — 0.3.3 Package/Export Baseline & 0.4 Import Map Evidence
 
-Generated: `2026-12-15T08:36:48.718Z`
-Repository root version: `0.16.0`
+Generated: `2026-12-20T19:26:41.659Z`
+Repository root version: `0.16.1`
 
 ## 1. Executive Summary & Counts
 
@@ -560,6 +560,6 @@ Total declared exports across all packages are frozen in `scripts/compat-baselin
 | `@arnilo/prism-extensions` | 0 | 1685 | `scripts/compat-baseline/arnilo__prism-extensions.txt` |
 | `@arnilo/prism-hosts` | 0 | 1078 | `scripts/compat-baseline/arnilo__prism-hosts.txt` |
 | `@arnilo/prism-knowledge` | 0 | 381 | `scripts/compat-baseline/arnilo__prism-knowledge.txt` |
-| `@arnilo/prism-memory-system` | 0 | 1386 | `scripts/compat-baseline/arnilo__prism-memory-system.txt` |
+| `@arnilo/prism-memory-system` | 0 | 1465 | `scripts/compat-baseline/arnilo__prism-memory-system.txt` |
 | `@arnilo/prism-ai` | 0 | 365 | `scripts/compat-baseline/arnilo__prism-ai.txt` |
 | `@arnilo/prism-tools` | 0 | 1817 | `scripts/compat-baseline/arnilo__prism-tools.txt` |

@@ -1,5 +1,9 @@
 # Migration guide
 
+## 0.16.0 → 0.16.1
+
+Additive patch: nothing to change. Upgrade `@arnilo/prism`, `@arnilo/prism-hosts` and `@arnilo/prism-memory-system` to `0.16.1`; AI, extensions and tools stay at `0.16.0`, and knowledge at `0.16.0-experimental.0`. Peers stay `^0.16.0` and the API level stays 3. A session with no linked sessions and no recorded events behaves exactly as in 0.16.0. The new memory-system surface is opt-in: see [Linked sessions](../packages/memory/system/README.md#linked-sessions).
+
 ## 0.15.x → 0.16.0
 
 Upgrade the kernel, hosts, AI, extensions, tools and memory-system together to `0.16.0`. If you use knowledge, pin it to `0.16.0-experimental.0` from the `experimental` dist-tag. Third-party packages that support this kernel should peer `@arnilo/prism` at `^0.16.0`. These are the release candidate versions. Publication is pending.

@@ -148,3 +148,76 @@ function truncatedEntry(entry: SessionEntry, full: string, size: number, maxByte
   const marker = `\n[truncated: entry ${entry.id} is ${size} bytes; the rest was not sent]`;
   return `${truncateWorkerText(full, maxBytes - Buffer.byteLength(marker, "utf8"))}${marker}`;
 }
+
+/** One recorded host event as a serializer reads it (plan 260.2 Task 5). */
+export interface SerializableEvent {
+  readonly id: string;
+  readonly kind: string;
+  readonly label: string;
+  readonly text: string;
+  readonly at: string;
+}
+
+/** An event batch: the {@link SourceBatch} STM reads, plus the events cut to fit and the bytes cut. */
+export interface EventBatch extends SourceBatch {
+  readonly cutEntries: number;
+  readonly cutBytes: number;
+}
+
+/**
+ * Recorded host events as STM source batches (plan 260.2 Task 5): one line per event, `[at] [<id>] event <label>
+ * (<kind>): <text>`, redacted with the session's secrets, in batches of about `targetBytes` that each fit `maxBytes`.
+ * An event longer than `maxBytes` is cut and ends with a marker naming its id and full size.
+ *
+ * Each batch's entries are synthetic: one `tool`-role message per event, whose id is the event id, so STM cites the
+ * event and its records are attributed `tool`. They exist only in memory, for citation checks, and are never appended.
+ */
+export function serializeEventBatches(
+  events: readonly SerializableEvent[],
+  sessionId: string,
+  secrets: readonly (string | undefined)[],
+  maxBytes: number,
+  targetBytes: number = maxBytes,
+): readonly EventBatch[] {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 256) throw new RangeError("maxBytes must be a safe integer of at least 256");
+  const closeAt = Math.max(256, Math.min(maxBytes, targetBytes));
+  const batches: EventBatch[] = [];
+  let lines: string[] = [];
+  let entries: SessionEntry[] = [];
+  let bytes = 0;
+  let cutEntries = 0;
+  let cutBytes = 0;
+  const close = (): void => {
+    if (entries.length) batches.push({ entries, text: lines.join("\n"), cutEntries, cutBytes });
+    lines = [];
+    entries = [];
+    bytes = 0;
+    cutEntries = 0;
+    cutBytes = 0;
+  };
+  for (const event of events) {
+    let line = redactSecrets(`[${event.at}] [${event.id}] event ${event.label} (${event.kind}): ${event.text}`, secrets);
+    const size = Buffer.byteLength(line, "utf8");
+    if (size > maxBytes) {
+      const marker = `\n[truncated: event ${event.id} is ${size} bytes; the rest was not sent]`;
+      line = `${truncateWorkerText(line, maxBytes - Buffer.byteLength(marker, "utf8"))}${marker}`;
+    }
+    const lineBytes = Buffer.byteLength(line, "utf8");
+    if (entries.length && bytes + 1 + lineBytes > closeAt) close();
+    if (size > maxBytes) {
+      cutEntries += 1;
+      cutBytes += size - lineBytes;
+    }
+    lines.push(line);
+    bytes += (entries.length ? 1 : 0) + lineBytes;
+    entries.push({
+      id: event.id,
+      sessionId,
+      kind: "message",
+      timestamp: event.at,
+      message: { role: "tool", content: [{ type: "text", text: redactSecrets(event.text, secrets) }] },
+    } as unknown as SessionEntry);
+  }
+  close();
+  return batches;
+}

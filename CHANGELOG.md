@@ -1,8 +1,20 @@
 ## [Unreleased]
 
+## [0.16.1] (release candidate)
+
+Patch release (plan 260.2): `@arnilo/prism` 0.16.1 and `@arnilo/prism-hosts` 0.16.1 (lockstep; version and refreshed host-builder index only) and `@arnilo/prism-memory-system` 0.16.1. `@arnilo/prism-ai`, `@arnilo/prism-extensions` and `@arnilo/prism-tools` stay at 0.16.0, and `@arnilo/prism-knowledge` stays at 0.16.0-experimental.0. Kernel API level stays 3; peers stay `^0.16.0`. Everything here is additive: a session with no links and no recorded events behaves exactly as in 0.16.0.
+
 ### Added
 
 - `@arnilo/prism-memory-system` (plan 260.2 Task 3; additive, no behavior change yet): source-aware ledger types (`MemoryObservation.source?`, `SOURCES_RECORDED`, `SESSION_LINK_RECORDED`, `EVENT_RECORDED`), the host reader port `MEMORY_SESSION_READER_SERVICE` / `MemorySessionReader`, `MemorySessionLinkError`, and the `sources` config key (needs `stm`). A session with no links and no recorded events is byte-identical to 0.16.0. See [the package changelog](packages/memory/CHANGELOG.md).
+- `@arnilo/prism-memory-system` (plan 260.2 Task 4): `memory:session:link` and `memory:session:observe` (and the optional `memory.system.link?()` / `observe?()`) let a host link another session, read through its `memory.system.sessionReader` service, and record that session's entries into this session's STM under a label, bounded per pass, with the linked session's own coverage. `memory:session:status` gains `sources` once links exist; each linked pass emits `memory.session.sources.observed`. A turn's pass and a session with no links are unchanged. See [Linked sessions](packages/memory/system/README.md#linked-sessions).
+- `@arnilo/prism-memory-system` (plan 260.2 Task 5): `memory:session:record` (and the optional `memory.system.record?()`) records a host event (a gate result, a CI failure) into a session's STM: bounded, redacted, deduplicated by `key`, and refused with `backlog_full` past `sources.maxPendingEvents`. The next observe or turn pass runs waiting events through STM under the host's label as `memory.session.sources.recorded` batches with their own coverage. `memory:session:status` gains `events` once an event is recorded. A session with no events is unchanged. See [Recorded events](packages/memory/system/README.md#recorded-events).
+- `@arnilo/prism-memory-system` (plan 260.2 Task 6): `memory:session:recall` (and the optional `memory.system.recall?()`) runs the session tier of `memory.recall` for a named session, read-only, with the tool's own text plus each requested id's record (`found`, and the `source` of a linked or event record) and an entry page's `nextOffset`. Records from linked sessions resolve their originals through the host's reader (`detail: "full"`, `entry`), and records from recorded events resolve to the stored event text, in the agent's `memory.recall` too; an unreadable original says `in linked session "<label>", unavailable`. A session with no links or events recalls as before. See [Host-run recall](packages/memory/system/README.md#host-run-recall).
+- `@arnilo/prism-memory-system` (plan 260.2 Task 7): `memory:session:view` takes optional `kinds`, `sources` (labels or `"own"`), `query` (ranked by the recall scorer), `limit` and `maxBytes`, and then answers `{ observations, omitted, bytes, text }`. With no arguments it answers as in 0.16.0; unknown arguments now fail the command's schema. See [Filtered view](packages/memory/system/README.md#filtered-view).
+
+### Changed
+
+- Release tooling (plan 260.2 Task 9, owner decision): `scripts/release.mjs` treats a non-root package whose only change since the baseline tag is its own `CHANGELOG.md` as unchanged, so a release closure's dated changelog sections no longer demand a bump (`changed`, `gate`, `check --independent`). Not part of any published package.
 
 ## [0.16.0] (2026-12-15)
 

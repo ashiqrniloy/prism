@@ -20,6 +20,33 @@ export function renderObservationalMemory(
   const options: RenderObservationalMemoryOptions = Array.isArray(secretsOrOptions)
     ? { secrets: secretsOrOptions }
     : (secretsOrOptions as RenderObservationalMemoryOptions);
+  return renderMemory(observations, options, "time").text;
+}
+
+/** A filtered view's render (plan 260.2 Task 7): its text and how many records it shows. */
+export interface RenderedObservationalMemoryView {
+  readonly text: string;
+  readonly shown: number;
+}
+
+/**
+ * Plan 260.2 Task 7: the render behind `memory:session:view` with arguments. `order: "time"` is
+ * {@link renderObservationalMemory}'s (oldest first under `### date` headers; the oldest leave first under `maxBytes`).
+ * `order: "given"` keeps the caller's order (a ranking), puts the full date and time on each line with no headers, and
+ * drops from the end (the lowest rank) under `maxBytes`.
+ */
+export function renderObservationalMemoryView(
+  observations: readonly MemoryObservation[],
+  options: RenderObservationalMemoryOptions & { readonly order: "time" | "given" },
+): RenderedObservationalMemoryView {
+  return renderMemory(observations, options, options.order);
+}
+
+function renderMemory(
+  observations: readonly MemoryObservation[],
+  options: RenderObservationalMemoryOptions,
+  order: "time" | "given",
+): RenderedObservationalMemoryView {
   const secrets = options.secrets ?? [];
   const maxBytes = options.maxBytes ?? HARD_MAX_RENDERED_MEMORY_BYTES;
   const prefix = ["# Session Memory"];
@@ -33,7 +60,7 @@ export function renderObservationalMemory(
   // compaction, the pinned block and `memory:session:view`.
   prefix.push("## Observations");
   const dateOf = (item: MemoryObservation) => item.observedAt ?? item.timestamp;
-  const kept = [...observations].sort((a, b) => Date.parse(dateOf(a)) - Date.parse(dateOf(b)));
+  const kept = order === "given" ? [...observations] : [...observations].sort((a, b) => Date.parse(dateOf(a)) - Date.parse(dateOf(b)));
   const task = options.taskState;
   const taskLines = task
     ? [
@@ -51,31 +78,35 @@ export function renderObservationalMemory(
       ]
     : [];
   const taskText = truncateWorkerText(taskLines.join("\n"), options.maxTaskStateBytes ?? DEFAULT_MAX_TASK_STATE_BYTES);
-  const render = (start: number) => {
+  // `time` drops the oldest (the start); `given` drops the lowest rank (the end).
+  const window = (dropped: number) => (order === "given" ? kept.slice(0, kept.length - dropped) : kept.slice(dropped));
+  const render = (dropped: number) => {
     const lines: string[] = [];
     let previousDate: string | undefined;
-    for (const item of kept.slice(start)) {
+    for (const item of window(dropped)) {
       const date = dateOf(item);
-      if (date.slice(0, 10) !== previousDate) lines.push(`### ${date.slice(0, 10)}`);
+      if (order === "time" && date.slice(0, 10) !== previousDate) lines.push(`### ${date.slice(0, 10)}`);
       previousDate = date.slice(0, 10);
+      const at = order === "time" ? date.slice(11, 16) : `${date.slice(0, 10)} ${date.slice(11, 16)}`;
       // Task 4.1: an assistant-only request, statement or decision renders `assistant proposal`; a mixed one names both
       // sides.
       lines.push(
-        `- [${item.id}] ${date.slice(11, 16)} (${item.relevance}) ${attributionLabel(item.kind, item.attribution, isAssistantProposal(item))}${signalMarks(item)}${(item.count ?? 1) > 1 ? ` ×${item.count}` : ""}: ${item.description}${item.referencedAt ? ` (refers to ${item.referencedAt})` : ""}`,
+        `- [${item.id}] ${at} (${item.relevance}) ${item.source ? `[${item.source.label}] ` : ""}${attributionLabel(item.kind, item.attribution, isAssistantProposal(item))}${signalMarks(item)}${(item.count ?? 1) > 1 ? ` ×${item.count}` : ""}: ${item.description}${item.referencedAt ? ` (refers to ${item.referencedAt})` : ""}`,
       );
     }
     return redactSecrets([...prefix, ...(lines.length ? lines : ["- none"]), ...(taskText ? [taskText] : [])].join("\n"), secrets);
   };
-  let start = 0;
-  let text = render(start);
-  while (start < kept.length && Buffer.byteLength(text, "utf8") > maxBytes) text = render(++start);
+  let dropped = 0;
+  let text = render(dropped);
+  while (dropped < kept.length && Buffer.byteLength(text, "utf8") > maxBytes) text = render(++dropped);
+  const shown = kept.length - dropped;
   if (taskText && Buffer.byteLength(text, "utf8") > maxBytes) {
     const tail = truncateWorkerText(redactSecrets(taskText, secrets), maxBytes);
     const body = text.slice(0, text.lastIndexOf("\n## Current task"));
     const remaining = maxBytes - Buffer.byteLength(tail, "utf8");
-    return `${truncateWorkerText(body, remaining)}${tail}`;
+    return { text: `${truncateWorkerText(body, remaining)}${tail}`, shown };
   }
-  return truncateWorkerText(text, maxBytes);
+  return { text: truncateWorkerText(text, maxBytes), shown };
 }
 
 /** Plan 218.2 Task 2: the recorder's signals after the kind: `(failed)`, `(constraint)`, `(correction)`, `(verbatim)`. */

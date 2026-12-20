@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.16.1] (release candidate)
+
+- `./host-builder`: the generated index (`data/api.json`, `data/errors.json`, `data/examples.json`) is refreshed for `@arnilo/prism` 0.16.1 and `@arnilo/prism-memory-system` 0.16.1 (the linked-session, recorded-event, host-run recall and filtered-view exports and README sections). No code change.
+
 ## [0.16.0] (2026-12-15)
 
 - **Breaking (plan 260.1 Task 5):** migrated all first-party package definitions, host-builder skill references, and generated `host-builder/data/` indexes to kernel API level **3** (`requires: { api: 3 }`).

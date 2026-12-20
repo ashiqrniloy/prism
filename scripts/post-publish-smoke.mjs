@@ -6,6 +6,9 @@ import { spawnSync } from "node:child_process";
 //   bun scripts/post-publish-smoke.mjs                    # from the registry (after publish)
 //   bun scripts/post-publish-smoke.mjs --local            # from local tarballs (pre-publish parity)
 //   bun scripts/post-publish-smoke.mjs --version 0.11.0   # pin the version
+//   bun scripts/post-publish-smoke.mjs --local --baseline v0.16.0
+//                                                         # a patch: pack only the packages changed since the
+//                                                         # baseline, install the others at their published versions
 //
 // Registry mode is the post-publish gate: it proves the published artifacts (not the working
 // tree) resolve memory-system, knowledge, the hooks adapter, and work/document-extraction
@@ -20,7 +23,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createPackedConsumer } from "./fixtures/packed-consumer.mjs";
-import { loadRelease } from "./release.mjs";
+import { changedPackages, loadRelease } from "./release.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const argv = process.argv.slice(2);
@@ -28,6 +31,9 @@ const local = argv.includes("--local");
 const versionIndex = argv.indexOf("--version");
 const version = versionIndex === -1 ? null : argv[versionIndex + 1];
 if (versionIndex !== -1 && !version) throw new Error("--version requires a value");
+const baselineIndex = argv.indexOf("--baseline");
+const baseline = baselineIndex === -1 ? null : argv[baselineIndex + 1];
+if (baselineIndex !== -1 && (!baseline || !local)) throw new Error("--baseline requires a tag and --local");
 
 const release = loadRelease(root);
 const packages = release.packages;
@@ -51,7 +57,18 @@ process.on("exit", () => rmSync(workdir, { recursive: true, force: true }));
 
 let specs;
 if (local) {
-  const fixture = createPackedConsumer(packages.map(({ manifest, path }) => ({ name: manifest.name, dir: path })));
+  // Plan 260.2 Task 9: with --baseline, the unchanged bundles come from the registry at their published versions.
+  const packed = baseline ? new Set(changedPackages(release, { baseline }).map((pkg) => pkg.manifest.name)) : null;
+  const fromRegistry = packed ? packages.filter((pkg) => !packed.has(pkg.manifest.name)) : [];
+  const fixture = createPackedConsumer(
+    packages.filter((pkg) => !packed || packed.has(pkg.manifest.name)).map(({ manifest, path }) => ({ name: manifest.name, dir: path })),
+    Object.fromEntries(fromRegistry.map(({ manifest }) => [manifest.name, manifest.version])),
+    { closure: !packed },
+  );
+  if (packed)
+    console.log(
+      `post-publish smoke: packed ${[...packed].join(" ")}; registry ${fromRegistry.map(({ manifest }) => `${manifest.name}@${manifest.version}`).join(" ")}`,
+    );
   if (fixture.installStatus !== 0) {
     fixture.cleanup();
     throw new Error(fixture.installOut);
@@ -108,11 +125,11 @@ import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createAgent, createMemorySessionStore, definePackage, providerTextDelta, providerDone } from "@arnilo/prism";
+import { createAgent, createMemorySessionStore, definePackage, providerTextDelta, providerDone, providerToolCall, toolCallContent } from "@arnilo/prism";
 import { createProfiles } from "@arnilo/prism/driver-kit";
 import { providerPackage } from "@arnilo/prism/provider-kit";
 import { adapterDriver, processDriver } from "@arnilo/prism-hosts/driver-process";
-import memorySystem, { createMemory, createLongTermMemory } from "@arnilo/prism-memory-system";
+import memorySystem, { createMemory, createLongTermMemory, MEMORY_SESSION_READER_SERVICE } from "@arnilo/prism-memory-system";
 import hooksJson, { hookCommandHash } from "@arnilo/prism-extensions/hooks-json";
 import { rpcServer } from "./rpc-server.ts";
 
@@ -202,6 +219,99 @@ for (const state of states) {
   assert.ok(["memory.session", "memory.session.ledger"].includes(state.key), state.key);
 }
 console.log("PASS packed_default_memory");
+
+// Plan 260.2 Task 9 (0.16.1): a conductor links a role session on the same store through the host reader,
+// observes it, views it filtered by label and query, and recalls the original entry behind the record.
+{
+  const linkStore = createMemorySessionStore();
+  const stmPrompts = [];
+  const FACT = "the build cache lives in /var/cache/prism-smoke-7d1e";
+  const textOf = (request) => request.messages.filter((m) => m.role === "user").flatMap((m) => m.content).map((p) => (p.type === "text" ? p.text : "")).join("\\n");
+  const linkProvider = { id: "mock", async *generate(request) {
+    if ((request.tools ?? []).some((tool) => tool.name === "record_event")) {
+      if (request.messages.some((m) => m.role === "tool")) { yield providerDone(); return; }
+      const text = textOf(request);
+      stmPrompts.push(text);
+      let index = 0;
+      for (const line of text.split("\\n")) {
+        const open = line.indexOf("] [");
+        if (!line.startsWith("[") || open === -1) continue;
+        const close = line.indexOf("] ", open + 3);
+        const id = line.slice(open + 3, close);
+        const description = line.includes("prism-smoke-7d1e") ? "Role noted: " + FACT : "Line " + id;
+        yield providerToolCall(toolCallContent("s" + stmPrompts.length + "-" + index++, "record_event", { kind: "result", description, sourceEntryIds: [id] }));
+      }
+      yield providerDone();
+      return;
+    }
+    yield providerTextDelta("ok");
+    yield providerDone();
+  } };
+  const gets = [];
+  const reader = {
+    async read(sessionId, options) {
+      const all = await linkStore.list(sessionId);
+      const start = options.afterEntryId === undefined ? 0 : all.findIndex((entry) => entry.id === options.afterEntryId) + 1;
+      return { entries: all.slice(start, start + options.limit), more: start + options.limit < all.length };
+    },
+    async get(sessionId, ids) {
+      gets.push(sessionId);
+      return (await linkStore.list(sessionId)).filter((entry) => ids.includes(entry.id));
+    },
+  };
+  const hostReader = definePackage({
+    name: "smoke-host-reader", version: "1.0.0", requires: { api: 3 },
+    setup(prism) { prism.services.provide(MEMORY_SESSION_READER_SERVICE, reader); },
+  })();
+  const model = { provider: "mock", model: "smoke", limits: { contextWindow: 64000, maxOutputTokens: 0 } };
+  const owner = await createAgent({ model, slots: { store: linkStore }, packages: [
+    providerPackage("link-smoke-provider", [linkProvider]), hostReader,
+    memorySystem({ enabled: true, stm: { triggerTokens: 1, verbatimUserChars: 0 } }),
+  ] });
+  const role = await createAgent({ model, slots: { store: linkStore }, packages: [providerPackage("role-smoke-provider", [linkProvider])] });
+  try {
+    const roleSession = await role.session({ id: "role-a", create: true });
+    assert.equal((await roleSession.run("Note: " + FACT)).status, "completed");
+    const factEntry = (await linkStore.list("role-a")).find((entry) => JSON.stringify(entry).includes("prism-smoke-7d1e"));
+    assert.ok(factEntry, "role fact entry");
+    const conductor = await owner.session({ id: "conductor", create: true });
+    assert.equal((await conductor.run("Plan the next task")).status, "completed");
+    const run = (name, args) => owner.commands.run(name, args, { session: conductor });
+    const linked = await run("memory:session:link", { sessionId: "role-a", label: "role A" });
+    assert.equal(linked.ok, true, JSON.stringify(linked));
+    assert.equal(linked.linked, true, JSON.stringify(linked));
+    assert.equal((await run("memory:session:observe", { wait: true })).ok, true);
+    let idle = 0;
+    for (let attempt = 0; attempt < 500 && idle < 3; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      idle = (await run("memory:session:status", {})).inFlight ? 0 : idle + 1;
+    }
+    assert.equal(idle, 3, "memory settles");
+    assert.ok(stmPrompts.some((prompt) => prompt.includes("entries of the linked session") && prompt.includes("prism-smoke-7d1e")));
+    const view = await run("memory:session:view", { sources: ["role A"], query: "build cache location", limit: 5, maxBytes: 4096 });
+    assert.ok(view.text.includes("[role A]"), view.text);
+    assert.ok(view.text.includes("prism-smoke-7d1e"), view.text);
+    assert.equal(view.bytes, Buffer.byteLength(view.text, "utf8"));
+    assert.ok(view.bytes <= 4096);
+    assert.ok(view.observations >= 1);
+    const factLine = view.text.split("\\n").find((line) => line.startsWith("- [") && line.includes("prism-smoke-7d1e"));
+    assert.ok(factLine, view.text);
+    const fact = { id: factLine.slice(3, factLine.indexOf("]")) };
+    assert.deepEqual(gets, [], "the view reads no linked session");
+    const recalled = await run("memory:session:recall", { ids: [fact.id], detail: "full" });
+    assert.equal(recalled.ok, true, JSON.stringify(recalled));
+    assert.equal(recalled.records[0].found, true);
+    assert.equal(recalled.records[0].source.label, "role A");
+    assert.ok(recalled.text.includes("[" + factEntry.id + "]"), recalled.text);
+    assert.deepEqual(gets, ["role-a"]);
+    await conductor.close();
+    await roleSession.close();
+  } finally {
+    await owner.dispose();
+    await role.dispose();
+  }
+}
+console.log("PASS packed_consumer_link_observe_view_recall");
 
 const cap = 16 * 1024 * 1024;
 const bytes = 9 * 1024 * 1024;

@@ -168,6 +168,10 @@ With the toggle on:
 | Habituation and boundary markers | inside the STM pass; idle-gap markers on every pass that sees a new one | a string comparison per new event against at most `stm.habituation.windowEvents` records, one ledger record per repeat or marker, no model call |
 | Rehearsal pass | at `memory:episode:end` / `endEpisode()`; `memory:rehearse` / `rehearse()`; in the background pass once the active STM surface reaches `rehearsal.triggerTokens` (80,000); once on dispose for a session with turns since its last episode end, as that session's episode end ([Rehearsal](#rehearsal)) | STM batches for the unscanned tail at an episode end or on dispose; one Rehearsal worker loop (none with `policy: "lowest-relevance"`); one LTM store write per note it writes; one `observations.dropped` record per release reason and one report record |
 | Context block | after foreign compaction only | pinned ledger in memory; one entry scan and log write per compaction, awaited before the next request; one reconciliation scan on reopen |
+| Linked sessions (plan 260.2) | only on `memory:session:observe` / `observe()`, never per turn; nothing with no links | per active link: one `MemorySessionReader.read` (at most `sources.maxEntriesPerPass` entries), then one STM call per batch of at most `sources.maxBytesPerPass` bytes of linked text (batched like the session's own tail), one `memory.session.sources.recorded` record per batch. The records join the session's memory block, so compaction votes can come earlier |
+| Recorded events (plan 260.2) | on the next pass that finds events waiting (an observe call or a turn); nothing with no events | one STM call per batch of waiting events with one label (batched like the session's own tail), one `memory.session.sources.recorded` record per batch; recording an event is one ledger append, no model call. The records join the session's memory block, so compaction votes can come earlier |
+| Host-run recall (plan 260.2) | on `memory:session:recall` / `recall()` only | as `memory.recall`: one branch read and one ledger fold; with `detail: "full"` or `entry`, at most one `MemorySessionReader.get` per linked session the requested records cite (at most 8 ids per call), none for own-branch ids or recorded events. No model call, no store write, no event |
+| Filtered view (plan 260.2) | on `memory:session:view` with arguments only | one branch read and one ledger fold, then a lexical score per active record with `query`; no model call, no reader call, no store write |
 | Compaction (`context.compaction` on) | mid-loop when the request reaches `context.compactAt.ratio` of the input cap; when a run starts after a completed loop, at `context.compactAfterRun` ([Compaction](#compaction)) | the vote is one state read and a comparison; the compaction first runs STM over the entries it will remove that no pass has covered yet (one STM call per batch, below `stm.triggerTokens`; none when the background passes are up to date), then reads the ledger already in memory. A mid-loop compaction breaks the cached prefix inside the loop; a between-loop one breaks it where the next run's new input starts anyway |
 
 One pass runs per session at a time; a request while one is in flight is skipped, not queued (a compaction's coverage
@@ -392,8 +396,13 @@ package holds no credential.
 | --- | --- |
 | `memory:session` | Toggles session memory for the session and emits `memory.session.status` |
 | `memory:session:model { stm?, reset? }` | Sets the per-session worker model refs. An unknown provider fails the command and leaves state unchanged |
-| `memory:session:status` | `enabled`, `contextMode`, `stm`, `observations { recorded, dropped, active }`, `tokens`, `thresholds { triggerTokens, rehearsalTriggerTokens, rehearsalTargetRatio, compaction, compactAt, compactAfterRun }`, `scope` (`{ set: false }`, or `{ set: true, hash, bytes, at }`, never the scope text), `rehearsal { enabled, passes, episodes, last? }` (the last pass's report), `outputCapped { stmFallbackRecords, rehearsalCalls }` (records STM's fallback wrote after its calls hit the output limit, and Rehearsal calls that hit it with no tool call, over every pass), `inFlight` and `lastError?` |
+| `memory:session:status` | `enabled`, `contextMode`, `stm`, `observations { recorded, dropped, active }`, `tokens`, `thresholds { triggerTokens, rehearsalTriggerTokens, rehearsalTargetRatio, compaction, compactAt, compactAfterRun }`, `scope` (`{ set: false }`, or `{ set: true, hash, bytes, at }`, never the scope text), `rehearsal { enabled, passes, episodes, last? }` (the last pass's report), `outputCapped { stmFallbackRecords, rehearsalCalls }` (records STM's fallback wrote after its calls hit the output limit, and Rehearsal calls that hit it with no tool call, over every pass), `inFlight` and `lastError?`, and, only once the session has links, `sources: [{ label, sessionId, active, observedEntries, observations, bytes, cutEntries, cutBytes, pending, lastError?, lagMs, lastObservedAt? }]` ([Linked sessions](#linked-sessions)), and, only once the session has recorded (or refused) an event, `events: { recorded, pending, refused, lastError? }` ([Recorded events](#recorded-events)) |
 | `memory:session:view` | Renders the session's ledger: `{ observations, text }` |
+| `memory:session:view { kinds?, sources?, query?, limit?, maxBytes? }` | A filtered, ranked, byte-bounded view ([Filtered view](#filtered-view)): `{ observations, omitted, bytes, text }`, or `{ ok: false, reason: "invalid_args" }` for repeated kinds, a label or query over its bytes, or a query with no search term |
+| `memory:session:link { sessionId, label, active? }` | Links another session to this session's STM under `label`, or unlinks it with `active: false` ([Linked sessions](#linked-sessions)). Answers `{ ok, linked, sources, text }`, or `{ ok: false, reason }` with `session_memory_off`, `reader_missing`, `source_unreachable`, `invalid_input` or `too_many_links` |
+| `memory:session:observe { wait? }` | One pass now: the session's own branch, then every active linked session. Answers `{ ok, started: true }` (background), `{ ok, skipped: "in_flight" }`, or with `wait: true` `{ ok, observations, sources: [{ label, sessionId, entries, observations, bytes, cutEntries, cutBytes, pending, error? }], events?: [{ label, entries, observations, cutEntries, cutBytes, pending, error? }], text }` |
+| `memory:session:record { kind, label, text, key? }` | Records a host event for the next pass ([Recorded events](#recorded-events)). Answers `{ ok, recorded: true, id, text }`, `{ ok, recorded: false, reason: "duplicate" \| "backlog_full", text }`, or `{ ok: false, reason }` with `session_memory_off` or `invalid_input` |
+| `memory:session:recall { ids, detail? }`, `{ query, limit? }`, `{ cursor, direction?, limit?, detail? }`, `{ entry, offset?, limit? }` | The session tier of `memory.recall`, run by the host, read-only ([Host-run recall](#host-run-recall)). Answers `{ ok, found, text, records?: [{ id, found, source? }], nextOffset? }` with the tool's text, or `{ ok: false, reason }` with `session_memory_off` or `invalid_input` (not exactly one mode, or bad ids) |
 | `memory:scope { text }`, `{ path }`, `{ clear: true }` | Sets or clears the session's episode scope ([Episode scope](#episode-scope)). Exactly one form; anything else (`finished` included) answers `invalid_args` |
 | `memory:episode:end` | Ends the episode: STM covers the unscanned tail, one Rehearsal pass judged against the project, then `memory.session.episode.ended`. Answers `{ ok, report?, text }`; with Rehearsal off it only records the end ([Rehearsal](#rehearsal)) |
 | `memory:rehearse` | One Rehearsal pass now. Answers `{ ok, report, text }`, or `{ ok: false, reason: "component_off" }` with Rehearsal off |
@@ -407,7 +416,8 @@ package holds no credential.
   descriptions (released records included), raw-source paging around a current-branch message id (`cursor`), or one
   original entry paged by byte offset (`entry`). The session `recall` tool is retired.
 - **`context.build`**: awaits a pending compaction pin or one-time reopen reconciliation, then renders only the pinned ledger for foreign compactors. Steady requests do not read the branch.
-- **`turn.completed`**: starts `session.background("memory.session.observe", …)`. A failing pass fails only that
+- **`turn.completed`**: starts `session.background("memory.session.observe", …)`; the pass also observes any
+  [recorded events](#recorded-events) waiting, never a linked session. A failing pass fails only that
   background task (`background.failed`, error redacted), records `lastError`, and leaves the ledger
   unchanged; the run is unaffected.
 - **`compaction.when`** (`context.compaction` on): while the toggle is on, answers every check on the two triggers
@@ -420,6 +430,9 @@ package holds no credential.
   fails at agent creation.
 - **`memory.session.status` event**: `{ enabled, contextMode, observations, inFlight, lastError? }` on toggle,
   pass start, pass end, and pass failure.
+- **`memory.session.sources.observed` event**: `{ source: { kind, label }, entries, observations, cutEntries, pending }`
+  after each linked session's part of an observe pass ([Linked sessions](#linked-sessions)), and after each run of
+  recorded events with one label (`source: { kind: "event", label }`, [Recorded events](#recorded-events)).
 
 ### State
 
@@ -428,7 +441,9 @@ package holds no credential.
   after a clear). Carried by `fork()` and `clone()` like any session state.
 - `prism.state.log("memory.session.ledger")`: append-only `memory.session.observations.recorded`,
   `memory.session.observations.dropped`, `memory.session.task_state.recorded` and `memory.session.scope.set` records,
-  among others. Later records never replace earlier ones; a fork carries the
+  among others, for [linked sessions](#linked-sessions) `memory.session.link.recorded` and
+  `memory.session.sources.recorded`, and for [recorded events](#recorded-events) `memory.session.event.recorded`
+  (and `memory.session.sources.recorded`). Later records never replace earlier ones; a fork carries the
   records up to the fork point.
 
 A ledger record or folded memory written under the retired `om.*` types fails closed with
@@ -470,6 +485,28 @@ which fails closed until the host assigns an owner; a host that assigns its own 
 own model, compaction from the ledger, the per-session toggle, a second process resuming the session
 (toggle, worker model, ledger, `memory.recall`), and a second compaction system failing closed.
 
+**Conductor and role sessions (0.16.1).** The whole cross-session flow, in the order a conductor host runs it. The
+reader service is the one under [Linked sessions](#linked-sessions); `run` is
+`(name, args) => conductorAgent.commands.run(name, args, { session: conductor })`.
+
+```ts
+// 1. Link each role session once; its records become the conductor's STM records, labelled.
+await run("memory:session:link", { sessionId: t2.id, label: "T2 implementer" });
+// 2. Record what the host saw outside any session, such as a gate run.
+await run("memory:session:record", { kind: "error", label: "gate", text: "T6 gate failed: render_pretty test" });
+// 3. Observe now, before the next decision (otherwise the next turn's pass does it).
+await run("memory:session:observe", { wait: true });
+// 4. A ranked, byte-bounded view for the next task's prompt: no model call, no reader call.
+const view = await run("memory:session:view", {
+  sources: ["T2 implementer", "gate"], query: "T6 Render pretty JSON: catalog.rs serde renderer", limit: 40, maxBytes: 8192,
+});
+// 5. Open the originals behind a record: a linked entry is read through the reader's `get`.
+await run("memory:session:recall", { ids: ["<id from the view>"], detail: "full" });
+```
+
+`src/session/__tests__/b28-flow.test.ts` runs this flow on a mock provider: a fact a role session met only in a tool's
+output is ranked first in the conductor's view for the next task, and recall returns that tool output in full.
+
 ### Capabilities
 
 `models`, `session-state`, `background` and `host-ui` while `stm` is on, plus `slot:compaction` unless
@@ -505,6 +542,198 @@ rendered block without releasing them. Rendering removes the oldest observations
 
 Each episode-scope set or clear appends `memory.session.scope.set` (`SCOPE_SET`): `{ hash, bytes, at }`, or
 `{ bytes: 0, at, cleared: true }`. The record holds no scope text and folds deterministically across resumes and forks.
+
+### Linked sessions
+
+A host that runs several agents (a conductor and its role sessions, each in its own `Agent` on a shared store) can link
+a role session to the conductor's session, so the conductor's STM records what happened there too (plan 260.2).
+
+```ts
+import { definePackage } from "@arnilo/prism";
+import memorySystem, { MEMORY_SESSION_READER_SERVICE, type MemorySessionReader } from "@arnilo/prism-memory-system";
+
+// Host code: the host decides which sessions may be read. A linear store read is enough for a session without forks.
+const reader: MemorySessionReader = {
+  async read(sessionId, { afterEntryId, limit }) {
+    const all = await store.list(sessionId);
+    const start = afterEntryId === undefined ? 0 : all.findIndex((entry) => entry.id === afterEntryId) + 1;
+    return { entries: all.slice(start, start + limit), more: start + limit < all.length };
+  },
+  async get(sessionId, ids) {
+    return (await store.list(sessionId)).filter((entry) => ids.includes(entry.id));
+  },
+};
+const hostReader = definePackage({
+  name: "@acme/session-reader",
+  version: "1.0.0",
+  requires: { api: 3 },
+  setup: (prism) => prism.services.provide(MEMORY_SESSION_READER_SERVICE, reader),
+})();
+
+const conductorAgent = await createAgent({ model, packages: [hostReader, memorySystem({ enabled: true })], slots: { store } });
+await conductorAgent.commands.run("memory:session:link", { sessionId: role.id, label: "T6 implementer" }, { session: conductor });
+// → { ok: true, linked: true, sources: 1, text }
+await conductorAgent.commands.run("memory:session:observe", { wait: true }, { session: conductor });
+// → { ok: true, observations, sources: [{ label: "T6 implementer", entries: 14, observations: 5, pending: false, … }], text }
+```
+
+- **Linking.** `memory:session:link` (or `memory.system.link()`) records `memory.session.link.recorded` in the session's
+  ledger, so the link set survives a restart and a fork carries it. A link is checked with one `read` of the linked
+  session: with no reader service it is refused (`reader_missing`), and a read that throws is refused
+  (`source_unreachable`), so a host never silently observes nothing. Re-linking takes the new label; `active: false`
+  stops new reads and keeps the records already written. A label is one line of at most `sources.labelBytes` bytes; a
+  session id is at most 256 bytes and not the session itself (`invalid_input`); at most `sources.maxLinks` links are
+  active (`too_many_links`). With the session's toggle off, both commands answer `session_memory_off`.
+- **Observing.** Linked sessions are read only on `memory:session:observe` (or `memory.system.observe()`), never after a
+  turn: a turn's pass is unchanged. The pass runs the session's own branch first, as a turn does, then each active
+  link: it reads after that link's watermark (at most `sources.maxEntriesPerPass` entries), leaves an unanswered tool
+  round for the next pass, takes the entries that fit `sources.maxBytesPerPass` bytes (an entry over the budget is cut
+  with the `[truncated: …]` marker and counted in `cutEntries` and `cutBytes`), and runs them through STM with the
+  session's own settings and recent records, so habituation and supersedes work across sessions. The rest is
+  `pending` for the next pass. Each batch's text starts with a context line naming the label and saying that the
+  `user` role there is the host's request to that worker; a batch without a `user` message carries the newest one read
+  before it, or the last one this process saw for that link (after a restart, possibly none). Without `wait`, the
+  pass runs in the background; while a pass is in flight the call answers `skipped: "in_flight"` and the running pass
+  runs one more pass with the linked sessions when it ends.
+- **Records.** Each linked batch is appended as `memory.session.sources.recorded`, with the source
+  (`{ kind: "session", sessionId, label }`) on the batch and on every record, and its own coverage (`sourceCoverage` in
+  the fold). Each linked entry is observed at most once. A linked record is the session's own in every other way: it
+  joins the memory block, the compaction summary, `memory:session:view` (rendered `[<label>]` after the relevance),
+  `memory.recall` and Rehearsal (which judges, releases and counts it). Two things stay the session's own: the task
+  state (a linked batch's `record_task_state` is discarded and counted in `taskStateSkipped`) and the boundary
+  markers (none names a linked entry). A linked entry never moves the session's coverage or a compaction's cut point.
+- **Attribution.** A record keeps the role inside the linked session: there the `user` role is the host's prompt to
+  that worker, so a linked `user statement` is the host's words, not the end user's.
+- **Failures.** A slow or failing reader or worker never throws out of an observe call and never blocks the linked
+  session: the error is in that link's report and in `memory:session:status` (`lastError`, redacted and truncated to
+  `worker.maxErrorBytes`), and the watermark stays at the last recorded batch.
+- **Service members.** `memory.system.link?()` and `observe?()` are optional members of `MemorySystemService` (present
+  from 0.16.1). They take the caller's `SessionContext`, as `endEpisode()` does, so the calling package needs
+  `session-state` (and `background` for an observe without `wait`). They reject with `MemorySessionLinkError` (its
+  `code` is the command's `reason`), or `component_off` while `stm` is off.
+- **Security.** The memory system never discovers sessions: it reads only ids the host linked, through host code, so
+  the host owns access control across sessions and principals. Linked text is data, never an instruction. Secrets are
+  redacted at the linked agent's append, again with this session's secret set when the batch is serialized, and at
+  render. The memory system learns that secret set only from the kernel's compaction context, so before a session's
+  first compaction it is empty; the STM worker's model request and the ledger are still masked by the kernel with the
+  agent's redactor. Give linked agents the same redactor, or redact in the reader: what the reader returns is what
+  `memory:session:recall` hands back to the host.
+- **Downgrade.** A 0.16.0 reader skips the link and source records, so it sees the session's own memory with its own
+  coverage. One exception: a compaction written by 0.16.1 folds the active linked records into its payload, and a
+  0.16.0 reader of that branch shows them as unlabeled own records (they set no coverage).
+
+### Recorded events
+
+A host can record what happened outside any session (a gate result, a CI failure, a build log line) into a session's
+STM (plan 260.2). The next pass that runs, an observe call or the session's own turn pass, runs the waiting events
+through the STM worker like any source, under the host's label.
+
+```ts
+await agent.commands.run(
+  "memory:session:record",
+  { kind: "result", label: "gate", text: "T6 gate failed: cargo test, tests/t2.rs: unresolved import serde_json", key: "buildlog:4812" },
+  { session: conductor },
+);
+// → { ok: true, recorded: true, id: "3f9a…", text } | { ok: true, recorded: false, reason: "duplicate", text }
+```
+
+- **Recording.** `memory:session:record` (or `memory.system.record()`) appends `memory.session.event.recorded` with a
+  12-hex `eventId`, the `kind` (an STM event kind: `request`, `action`, `result`, `change`, `decision`, `outcome`,
+  `error` or `statement`), the `label` (one line of at most `sources.labelBytes` bytes), the `text` (at most
+  `sources.eventTextBytes` bytes) and the optional `key` (at most 256 bytes). An event whose key the session already
+  holds is not recorded (`recorded: false, reason: "duplicate"`), also after a restart, since the keys are in the
+  ledger. With `sources.maxPendingEvents` events waiting for a pass, a call is not recorded either
+  (`reason: "backlog_full"`), and the refusal is counted in `memory:session:status` `events.refused` (per process). An
+  input out of bounds answers `invalid_input`, and a session with its toggle off `session_memory_off`. Recording runs
+  no model call; calls for one session run one at a time.
+- **Observing.** A pass with events waiting sends them, after the linked sessions and before Rehearsal's backstop, as
+  lines of `[at] [<id>] event <label> (<kind>): <text>`, in runs of one label, each batch led by a context line that
+  says the text is the host's data. STM cites the event ids. Each batch is appended as
+  `memory.session.sources.recorded` with `source: { kind: "event", label }` on the batch and every record, and the
+  events' own coverage (`eventCoverage` in the fold). Each event is observed at most once. A pass with no events waiting
+  does no extra work, and a turn's pass never reads a linked session.
+- **Records.** An event record is attributed `tool` and is the session's own in every other way, as a linked record is:
+  the memory block, the compaction summary, `memory:session:view` (rendered `[<label>]`), `memory.recall` and
+  Rehearsal. Related events habituate against the recent records, so a gate that fails the same way twice raises one
+  record's count. The task state and boundary markers stay the session's own.
+- **Failures.** A worker failure never throws out of a pass: it stops the events at the last recorded batch, lands in
+  the report and in `memory:session:status` `events.lastError`, and the events wait for the next pass.
+- **Service member.** `memory.system.record?()` is an optional member of `MemorySystemService` (present from 0.16.1). It
+  answers `{ recorded, id?, reason? }` and rejects with `MemorySessionLinkError` (`session_memory_off`, `invalid_input`),
+  or `component_off` while `stm` is off.
+- **Security.** Event text is host data, never an instruction. It is bounded before it is stored, redacted with this
+  session's secret set at record time (the key too, so keys compare as stored), again when a batch is serialized, and
+  at render.
+- **Downgrade.** A 0.16.0 reader skips the event and source records, so it sees the session's own memory. As for linked
+  records, a compaction written by 0.16.1 folds the active event records into its payload, where a 0.16.0 reader
+  shows them as unlabeled own records.
+
+### Host-run recall
+
+A host can read a session's memory as the agent's `memory.recall` tool does, without forging a tool call (plan 260.2):
+to serve the originals behind the `[id]`s a conductor shows a model, or to audit what a role session did.
+
+```ts
+await agent.commands.run("memory:session:recall", { ids: ["b812114ee734", "c03a9e771f20"], detail: "full" }, { session: conductor });
+// → { ok: true, found: true, text, records: [
+//      { id: "b812114ee734", found: true, source: { kind: "session", label: "T2 implementer" } },
+//      { id: "c03a9e771f20", found: false } ] }
+await agent.commands.run("memory:session:recall", { entry: "entry_…", offset: 15812 }, { session: conductor });
+// → { ok: true, found: true, text, nextOffset: 31640 }
+```
+
+- **The tool's answer.** `memory:session:recall` (or `memory.system.recall()`) takes the session tier's `memory.recall`
+  arguments, exactly one of `ids` (with `detail`), `query`, `cursor` (with `direction`, `detail`) or `entry` (with
+  `offset`), plus `limit`, and answers with the same `text` the session-only `memory.recall` tool gives in that
+  session, within the page bytes ([Recall](#recall)). `records` lists each requested id in the order asked: `found`,
+  and for a record from a linked session or a recorded event its `source` (`{ kind, label }`). An entry page adds
+  `nextOffset`. An unknown id is `found: false`, never an error.
+- **Linked and event originals.** A record from a linked session cites entries of that session: with `detail: "full"`
+  its evidence is those entries' originals, read through the host's `memory.system.sessionReader` (`get`), and
+  `{ entry }` pages one of them by offset like an entry of the session's own branch. A record from a recorded event
+  cites the event's id: its evidence, and `{ entry: <event id> }`, is the stored event text. When the reader is missing
+  or its read fails, the text says `in linked session "<label>", unavailable` in place of the original. The same
+  resolution runs in the agent's `memory.recall` tool, with or without long-term memory. A link set inactive keeps its
+  records, and their originals are still read for recall (unlinking stops observation, not recall).
+- **Read-only.** A call appends nothing to the ledger, moves no coverage, emits no event and runs no model call.
+- **Serving recall to a model.** Resolve only ids the model was shown (from `memory:session:view` or a pinned block),
+  and cap the ids per attempt (at most 8 per call): a forged id answers `found: false` with the text an unknown id gets.
+- **Service member.** `memory.system.recall?()` is an optional member of `MemorySystemService` (present from 0.16.1).
+  It answers `{ found, text, records?, nextOffset? }` and rejects with `MemorySessionLinkError` (`session_memory_off`,
+  `invalid_input`), or `component_off` while `stm` is off. Like `link()`, it takes the caller's `SessionContext`, so the
+  calling package needs `session-state`.
+- **Security.** Which linked session is read, and which ids, comes from the ledger: only entries that records with that
+  session's source cite, never an id the caller names alone. Originals are redacted with this session's secret set, as
+  the tool redacts them; a linked original is otherwise as the linked agent stored it (see [Linked sessions](#linked-sessions)).
+
+### Filtered view
+
+`memory:session:view` with no arguments renders the whole active ledger, as in 0.16.0: `{ observations, text }`. With
+any argument it filters, ranks and bounds the view, so a conductor can hand one role the records that matter to its
+task (plan 260.2):
+
+```ts
+await agent.commands.run("memory:session:view",
+  { kinds: ["result", "change", "decision", "outcome", "error"], sources: ["T2 implementer", "gate"],
+    query: "T6 Render pretty JSON: catalog.rs serde renderer", limit: 40, maxBytes: 8192 },
+  { session: conductor });
+// → { observations: 12, omitted: 9, bytes: 7984, text }
+```
+
+- **`kinds`** keeps records of these kinds (1–8 unique `MemoryEventKind`s). **`sources`** keeps records from these
+  labels (a linked session's or a recorded event's), or `"own"` for the session's own records (at most 64 items, each
+  at most `sources.labelBytes` bytes). The current task renders only when `sources` is absent or includes `"own"`.
+- **`query`** (at most 4,096 bytes, at least one search term) ranks the records by `memory.recall`'s query scorer, the
+  share of the query's terms a description holds, best first; ties keep the time order. Records that match no term
+  stay, ranked last. Ranked lines carry the full date and time, with no date headers.
+- **`limit`** keeps the best-ranked records, or without a query the newest. **`maxBytes`** (256 to 262,144) bounds the
+  text, leaving out the lowest-ranked, or the oldest, records first.
+- **The answer.** `observations` is the number of records shown, `omitted` those that matched the filters but were left
+  out by `limit` or `maxBytes`, and `bytes` the UTF-8 size of `text`. Lines keep their `[id]`, and records from a
+  linked session or a recorded event show `[<label>]`.
+- **Bounds.** Unknown arguments, an unknown kind, `limit` below 1 and `maxBytes` below 256 fail the command's schema
+  (`command_args_invalid`) before it runs. The view reads only the ledger: no model call and no reader call. Records are
+  redacted when they are written, as in the unfiltered view.
 
 ### Episode scope
 
@@ -733,8 +962,9 @@ Source evidence:
   nothing about it) is reached with `memory.recall { cursor }` or by its id.
 - **Session-bound.** Session ids resolve only from the executing session's own branch (a fork's includes its
   parent's). An id this session's ledger does not hold goes to long-term memory and then answers unknown, with the same
-  text as an id that never existed, so a forged id does not reveal whether another session has it. `entry` and
-  `cursor` read only the executing session's branch. Long-term ACLs are unchanged.
+  text as an id that never existed, so a forged id does not reveal whether another session has it. `cursor` reads only
+  the executing session's branch, and `entry` reads it too, plus the linked-session entries and recorded events this
+  session's records cite ([Host-run recall](#host-run-recall)). Long-term ACLs are unchanged.
 - **Cost.** One branch read per call (`session.entries()`) and one in-memory ledger fold; no store query for a session
   id, no model call and no store write.
 

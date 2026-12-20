@@ -601,3 +601,33 @@ describe("session memory defaults and explicit opt-in (plan 260.1 Task 6)", () =
     }
   });
 });
+
+describe("0.16.1 defaults (plan 260.2 Task 8)", () => {
+  it("ltm_off_by_default_016_1", async () => {
+    const off = { stm: true, rehearsal: false, ltm: false, sleep: false };
+    // `{}` and the new top-level `sources` key resolve the same components as 0.16.0: STM only, LTM off.
+    assert.deepEqual(resolveMemorySystemComponents({}), off);
+    assert.deepEqual(resolveMemorySystemComponents({ sources: {} }), off);
+    assert.deepEqual(resolveMemorySystemComponents({ sources: { maxLinks: 4 } }), off);
+    for (const config of [{}, { sources: {} }] as readonly MemorySystemConfig[]) {
+      const { probe, seen } = serviceProbe();
+      const agent = await createAgent({ model: MODEL, packages: [memorySystem(config), probe] });
+      try {
+        // STM stays the default compaction system; no LTM tool, command or service.
+        assert.equal(agent.inspect().slots.compaction, PACKAGE);
+        assert.deepEqual(
+          agent
+            .inspect()
+            .tools.filter((tool) => tool.name.startsWith("memory."))
+            .map((tool) => tool.name),
+          ["memory.recall"],
+        );
+        await agent.session({ id: "s-016-1", create: true });
+        assert.equal(seen.ltm, undefined);
+        assert.deepEqual(seen.system?.status().components, off);
+      } finally {
+        await agent.dispose();
+      }
+    }
+  });
+});

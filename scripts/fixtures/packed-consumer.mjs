@@ -69,9 +69,13 @@ export function withFirstPartyClosure(packages) {
   return [...seen.values()];
 }
 
-/** Pack `packages` ({dir, name}) and their first-party closure, then install into a fresh consumer dir. */
-export function createPackedConsumer(requested, dependencies = {}) {
-  const packages = withFirstPartyClosure(requested);
+/**
+ * Pack `packages` ({dir, name}) and their first-party closure, then install into a fresh consumer dir. With
+ * `closure: false` only the requested packages are packed, and `dependencies` (for example the unchanged bundles of
+ * a patch at their published versions) resolve from the registry.
+ */
+export function createPackedConsumer(requested, dependencies = {}, { closure = true } = {}) {
+  const packages = closure ? withFirstPartyClosure(requested) : requested;
   const staging = mkdtempSync(join(tmpdir(), "prism-e2e-pack-"));
   const consumer = mkdtempSync(join(tmpdir(), "prism-e2e-consumer-"));
   for (const pkg of packages) {
